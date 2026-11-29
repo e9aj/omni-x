@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The legacy browser adapter now sends up to 100 KB of UTF-8 code over stdin rather than placing it on the child command line, while continuing to drain output and honour cancellation. Mocked privacy and tool tests pass locally; hosted real-process regression is pending. The legacy adapter still inherits its parent environment and remains Hermes-dependent.
 - Agents and Tasks now show a loading state while their queue is fetched rather than immediately presenting an empty state. The frontend build passes; installed loading and navigation interaction remains to be checked.
 - Added native startup markers for setup and WebView window construction to distinguish those phases from the frontend frame. Rust formatting and `cargo check` pass with the existing external target directory; a default OneDrive target failed with the known build-script output-path error, and `cargo test --lib` is inapplicable because this crate has no library target. Hosted phase measurements are pending; markers begin after initial process/token setup and do not measure input.
 - The Agents empty state now links directly to task creation when connected. Frontend build passes; installed interaction verification is pending.

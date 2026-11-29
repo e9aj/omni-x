@@ -41,18 +41,30 @@ class HermesBrowserAdapter:
             raise RuntimeError("Task cancelled")
         if not isinstance(code, str) or not code.strip():
             return "Browser error: code is required"
+        if len(code.encode("utf-8")) > 100_000:
+            return "Browser error: code exceeds the size limit"
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.source), env.get("PYTHONPATH", "")]))
+        env["PYTHONIOENCODING"] = "utf-8"
         python = hermes_python() or Path(sys.executable)
         env.setdefault("HERMES_HOME", str(self.source.parent))
         launcher = (
             "from tools.browser_use_cli import browser_exec; "
             "import sys; "
-            "print(browser_exec(sys.argv[1], timeout_s=int(sys.argv[2])))"
+            "print(browser_exec(sys.stdin.read(), timeout_s=int(sys.argv[1])))"
         )
         try:
-            process = subprocess.Popen([str(python), "-c", launcher, code, str(max(1, min(int(timeout_s), 600)))], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0), start_new_session=(os.name != "nt"))
+            process = subprocess.Popen([str(python), "-c", launcher, str(max(1, min(int(timeout_s), 600)))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0), start_new_session=(os.name != "nt"))
             self._active.add(process)
+            writer_failed = threading.Event()
+            def write_code():
+                try:
+                    process.stdin.write(code)
+                    process.stdin.close()
+                except (OSError, ValueError):
+                    writer_failed.set()
+            writer = threading.Thread(target=write_code, daemon=True)
+            writer.start()
             # Drain both pipes while the child runs. Waiting first can deadlock
             # when a verbose browser fills an OS pipe; retain only a bounded tail.
             outputs = [deque(maxlen=21), deque(maxlen=21)]
@@ -64,9 +76,10 @@ class HermesBrowserAdapter:
             for reader in readers:
                 reader.start()
             termination, stopped = wait_owned_process(process, self.cancel_event, max(5, min(int(timeout_s) + 15, 615)))
+            writer.join(timeout=10)
             for reader in readers:
                 reader.join(timeout=10)
-            if any(reader.is_alive() for reader in readers):
+            if writer.is_alive() or any(reader.is_alive() for reader in readers):
                 raise subprocess.SubprocessError("browser output could not be collected")
             if stopped and termination == "termination timed out":
                 return "Browser error: termination could not be verified"
@@ -74,6 +87,8 @@ class HermesBrowserAdapter:
                 return "Browser cancelled; browser stop requested"
             if stopped:
                 return "Browser error: timeout; browser stop requested"
+            if writer_failed.is_set():
+                return "Browser error: code could not be delivered"
             output = ("".join(outputs[0]) + "".join(outputs[1])).strip()
             return output[-20_000:] or "Browser completed without output"
         except (OSError, subprocess.SubprocessError) as exc:

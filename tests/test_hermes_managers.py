@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import io
 from types import SimpleNamespace
 
 from omnix.credentials import CredentialManager
@@ -55,6 +56,24 @@ def test_hermes_browser_adapter_requires_omnix_approval(tmp_path: Path):
     (source / "tools" / "browser_use_cli.py").write_text("", encoding="utf-8")
     adapter = HermesBrowserAdapter(source=source, approver=lambda _: False)
     assert "denied" in adapter.execute("open('https://example.com')").lower()
+
+
+def test_browser_code_is_delivered_over_stdin_not_command_line(tmp_path: Path, monkeypatch):
+    source = tmp_path / "hermes"
+    (source / "tools").mkdir(parents=True)
+    (source / "tools" / "browser_use_cli.py").write_text("", encoding="utf-8")
+    class Input(io.StringIO):
+        def close(self):
+            self.received = self.getvalue()
+    process = type("Process", (), {"stdin": Input(), "stdout": io.StringIO("ok"), "stderr": io.StringIO("")})()
+    calls = []
+    monkeypatch.setattr("omnix.hermes_browser.hermes_python", lambda: Path(sys.executable))
+    monkeypatch.setattr("omnix.hermes_browser.subprocess.Popen", lambda args, **kwargs: calls.append(args) or process)
+    monkeypatch.setattr("omnix.hermes_browser.wait_owned_process", lambda *_args: ("completed", False))
+    adapter = HermesBrowserAdapter(source=source, approver=lambda _: True)
+    assert adapter.execute("private fixture code") == "ok"
+    assert process.stdin.received == "private fixture code"
+    assert all("private fixture code" not in arg for arg in calls[0])
 
 
 def test_hermes_browser_drains_verbose_child_output(tmp_path: Path, monkeypatch):

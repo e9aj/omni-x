@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Partial-response recovery now recognises the 200,000-character tail of an already saved long answer, avoiding a duplicate partial if a later finalisation step fails. Focused runtime tests pass; hosted verification is pending.
 - The new queue summary is labelled as the current view of up to 50 recent tasks, matching the backend's limit rather than implying an all-time total. Frontend build passes.
 - Memory now places its note library beside the graph, with graph controls above the canvas; it stacks at narrower widths. Local offline preview showed both areas and the accessible controls, and a 960 × 640 viewport had no document-level horizontal overflow. Frontend build passes. Connected graph interaction, internal overflow and packaged rendering still need verification.
 - Follow-up layout pass places workflow controls above the canvas, uses a compact two-column Council form and a responsive integration catalogue, and changes navigation labels to sentence case. Frontend build passes; connected and packaged interaction checks remain pending.

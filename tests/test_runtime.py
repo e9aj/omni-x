@@ -57,6 +57,35 @@ def test_interrupted_stream_persists_labelled_partial_in_session(monkeypatch, tm
     assert store.messages(session)[-1] == {"role": "assistant", "content": "Partial response before interruption:\n\nfirst part"}
 
 
+def test_failure_after_long_final_does_not_duplicate_partial(monkeypatch, tmp_path: Path):
+    answer = "a" * 200_001
+
+    class FakeRouter:
+        def __init__(self, *_args):
+            pass
+
+        def complete(self, _messages, _tools, _record, *, on_delta=None, **_kwargs):
+            on_delta(answer)
+            return {"choices": [{"message": {"content": answer}}]}, type("Route", (), {"provider": "test", "model": "test"})()
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "db.sqlite3")
+    session = store.new_session("fixture")
+    update_task = store.update_task
+
+    def fail_completion(task_id, state, *args):
+        if state == "completed":
+            raise RuntimeError("fixture finalisation failure")
+        return update_task(task_id, state, *args)
+
+    monkeypatch.setattr(store, "update_task", fail_completion)
+    runtime = AgentRuntime(Settings(), store, tmp_path)
+    with pytest.raises(RuntimeError, match="fixture finalisation failure"):
+        runtime.run("fixture", session, on_delta=lambda _text: None)
+    assistant_messages = [item["content"] for item in store.messages(session) if item["role"] == "assistant"]
+    assert assistant_messages == [answer]
+
+
 def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     skill = tmp_path / "skills" / "specialist-review"

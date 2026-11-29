@@ -91,7 +91,12 @@ class AgentRuntime:
             if partial.strip():
                 try:
                     new_messages = self.store.messages(session_id)[initial_message_count:]
-                    if not any(item["role"] == "assistant" and item["content"] == partial for item in new_messages):
+                    already_saved = any(
+                        item["role"] == "assistant" and
+                        (item["content"] == partial or (len(partial) == 200_000 and item["content"].endswith(partial)))
+                        for item in new_messages
+                    )
+                    if not already_saved:
                         self.store.add_message(session_id, "assistant", "Partial response before interruption:\n\n" + partial)
                 except Exception:
                     # Preserve the original failure if the store is unavailable.

@@ -178,6 +178,7 @@ export function App() {
   const [noteContent, setNoteContent] = useState("");
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -343,9 +344,11 @@ export function App() {
   useEffect(() => {
     if ((section !== "Tasks" && section !== "Agents") || !status.connected) return;
     let current = true;
+    setTasksLoading(true);
     void invoke<{ tasks: TaskItem[] }>("backend_tasks")
       .then((result) => { if (current) { setTasks(requireList<TaskItem>(result?.tasks, "tasks")); setModelsError(undefined); } })
-      .catch((error) => { if (current) setModelsError(String(error)); });
+      .catch((error) => { if (current) setModelsError(String(error)); })
+      .finally(() => { if (current) setTasksLoading(false); });
     return () => { current = false; };
   }, [section, status.connected]);
   useEffect(() => {
@@ -1208,7 +1211,9 @@ export function App() {
               </form>
             )}
             <div className="note-list">
-              {tasks.length === 0 ? (
+              {status.connected && tasksLoading ? (
+                <p className="muted">Loading tasks…</p>
+              ) : tasks.length === 0 ? (
                 <div>
                   <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : "No tasks have been queued."}</p>
                   {section === "Agents" && status.connected && !modelsError && <button onClick={() => setSection("Tasks")}>Queue a task</button>}

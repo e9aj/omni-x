@@ -155,6 +155,7 @@ export function App() {
   const runningRef = useRef(false);
   const [stopping, setStopping] = useState(false);
   const [streamText, setStreamText] = useState("");
+  const streamTextRef = useRef("");
   const [streamStatus, setStreamStatus] = useState("");
   const [booting, setBooting] = useState(true);
   const [usage, setUsage] = useState<string>();
@@ -404,13 +405,18 @@ export function App() {
     runningRef.current = true;
     setRunning(true);
     setStreamText("");
+    streamTextRef.current = "";
     setStreamStatus("Starting");
     let polling = true;
     const poll = async () => {
       while (polling) {
         try {
           const result = await invoke<{ text: string; status: string }>("backend_chat_stream", { streamId });
-          if (polling) { setStreamText(result.text); if (result.status) setStreamStatus(result.status); }
+          if (polling && typeof result?.text === "string" && typeof result.status === "string" && (result.text || result.status)) {
+            streamTextRef.current = result.text;
+            setStreamText(result.text);
+            if (result.status) setStreamStatus(result.status);
+          }
         } catch { /* The chat request reports connection errors. */ }
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
@@ -440,8 +446,10 @@ export function App() {
         { role: "assistant", content: result.answer },
       ]);
     } catch (error) {
+      const partial = streamTextRef.current;
       setMessages((items) => [
         ...items,
+        ...(partial ? [{ role: "assistant" as const, content: `Partial response before interruption:\n\n${partial}` }] : []),
         { role: "error", content: String(error) },
       ]);
     } finally {

@@ -33,6 +33,8 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Interrupted Chat now retains the last observed streamed text in the current UI with a partial-response label, instead of clearing it on error or Stop. The frontend build passes. This is an in-memory recovery only; persistence and installed interaction verification remain open.
+- Hosted Windows installer `46303324343` passed for `1ed8e39`; its unsigned SHA-256 was `4007E987654FF07FE7E7ADB6C65205A6575D88A70BCEF47C08E98592F13AF72F`, cold frame 8,311 ms and warm 668 ms. Storage-failure behaviour itself was not exercised by that smoke test.
 - Added a hosted Windows packaging comparison that builds an isolated directory-mode backend and alternates three `--help` launches against the existing single-file build. It measures process creation and imports only, not the installed app's WebView or interactivity. YAML and PowerShell parse; hosted results are pending. The production packaging configuration has not changed.
 - The hosted Windows smoke now attempts navigation and captures each installed workspace view for visual review, then returns to Chat. It records unavailable UI Automation patterns without claiming a pass. Workflow YAML and PowerShell parse; hosted captures and their visual review are pending.
 - A local development-mode `python -X importtime` sample measured approximately 199 ms cumulative for importing `omnix.desktop_server`; this is not a packaged startup benchmark and does not account for PyInstaller extraction or WebView initialisation. It does not explain the multi-second hosted cold frame markers.

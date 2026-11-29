@@ -119,8 +119,8 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, string> | null; created: number; finished?: number | null };
 const navigation = [
-  { label: "WORKSPACE", items: ["Chat", "Council", "Agents", "Tasks", "Workflows", "Memory"] },
-  { label: "CONFIGURE", items: ["Models", "Tools & Skills", "Integrations", "Voice", "Settings"] },
+  { label: "Workspace", items: ["Chat", "Council", "Agents", "Tasks", "Workflows", "Memory"] },
+  { label: "Configure", items: ["Models", "Tools & Skills", "Integrations", "Voice", "Settings"] },
 ];
 
 function requireList<T>(value: unknown, label: string): T[] {
@@ -189,6 +189,7 @@ export function App() {
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -363,7 +364,7 @@ export function App() {
     let current = true;
     setTasksLoading(true);
     void invoke<{ tasks: TaskItem[] }>("backend_tasks")
-      .then((result) => { if (current) { setTasks(requireList<TaskItem>(result?.tasks, "tasks")); setModelsError(undefined); } })
+      .then((result) => { if (current) { setTasks(requireList<TaskItem>(result?.tasks, "tasks")); setTasksLoaded(true); setModelsError(undefined); } })
       .catch((error) => { if (current) setModelsError(String(error)); })
       .finally(() => { if (current) setTasksLoading(false); });
     return () => { current = false; };
@@ -803,7 +804,7 @@ export function App() {
           <img className="brand-mark" src={logo} alt="OMNI-X" />
           <span>
             <strong>OMNI-X</strong>
-            <small>ONE AGENT. EVERY AI.</small>
+            <small>One agent. Every AI.</small>
           </span>
         </div>
         <nav>
@@ -830,10 +831,10 @@ export function App() {
           {status.connected ? "Backend connected" : "Backend unavailable"}
         </div>
       </aside>
-      <main className="workspace">
+      <main className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
         <header>
           <div>
-            <p className="eyebrow">WORKSPACE</p>
+            <p className="eyebrow">Workspace</p>
             <h1>{section}</h1>
           </div>
           <div className="connection" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."} role="status">
@@ -860,25 +861,25 @@ export function App() {
             <div className="message-list">
               {messages.length === 0 && (
                 <div className="empty-chat">
-                  <p className="eyebrow">YOUR LOCAL AGENT WORKSPACE</p>
-                  <h2>What shall we work on?</h2>
-                  <p className="muted">
-                    Bring an idea, a question or a task. OMNI-X will keep you
-                    in control as the work takes shape.
-                  </p>
-                  <div className="quick-links" aria-label="Explore your workspace">
-                    <button type="button" onClick={() => setSection("Tasks")}>
-                      <strong>Tasks <span aria-hidden="true">↗</span></strong>
-                      <small>Queue work for later</small>
-                    </button>
-                    <button type="button" onClick={() => setSection("Workflows")}>
-                      <strong>Workflows <span aria-hidden="true">↗</span></strong>
-                      <small>Arrange repeatable steps</small>
-                    </button>
-                    <button type="button" onClick={() => setSection("Memory")}>
-                      <strong>Memory <span aria-hidden="true">↗</span></strong>
-                      <small>Explore your local notes</small>
-                    </button>
+                  <div className="chat-intro">
+                    <p className="eyebrow">Local agent workspace</p>
+                    <h2>Start with a task</h2>
+                    <p className="muted">Ask OMNI-X to investigate, create or organise. You stay in control of approved actions.</p>
+                    <div className="quick-links" aria-label="Explore your workspace">
+                      <button type="button" onClick={() => setSection("Tasks")}><strong>Tasks</strong><small>Queue work for later</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => setSection("Workflows")}><strong>Workflows</strong><small>Arrange repeatable steps</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => setSection("Memory")}><strong>Memory</strong><small>Explore your local notes</small><span aria-hidden="true">→</span></button>
+                    </div>
+                  </div>
+                  <div className="chat-context" aria-label="Current runtime">
+                    <p className="context-title">Current runtime</p>
+                    <dl>
+                      <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
+                      <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
+                      <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
+                      <div><dt>Mode</dt><dd>{status.connected && routingMode ? routingMode : "Not loaded"}</dd></div>
+                    </dl>
+                    <button type="button" onClick={() => setSection("Models")}>View models <span aria-hidden="true">→</span></button>
                   </div>
                 </div>
               )}
@@ -909,7 +910,7 @@ export function App() {
               <button
                 type={running ? "button" : "submit"}
                 onClick={running ? stop : undefined}
-                disabled={stopping}
+                disabled={stopping || (!running && !status.connected)}
               >
                 {stopping ? "Stopping…" : running ? "Stop" : "Send"}
               </button>
@@ -921,8 +922,8 @@ export function App() {
             )}
           </section>
         ) : section === "Council" ? (
-          <section className="panel">
-            <p className="eyebrow">FREE-FIRST · BOUNDED INFERENCE</p>
+          <section className="panel panel-council">
+            <p className="eyebrow">Free-first inference</p>
             <h2>Ask the Council</h2>
             <p className="muted">
               Standard uses one model by default. Council uses three, Advanced
@@ -987,8 +988,8 @@ export function App() {
             )}
           </section>
         ) : section === "Models" ? (
-          <section className="panel">
-            <p className="eyebrow">MODEL DISCOVERY</p>
+          <section className="panel panel-models">
+            <p className="eyebrow">Model discovery</p>
             <h2>Available models</h2>
             <p className="muted">
               Discovery reports what the configured gateway currently exposes. A
@@ -1026,8 +1027,8 @@ export function App() {
             ))}
           </section>
         ) : section === "Voice" ? (
-          <section className="panel">
-            <p className="eyebrow">LOCAL-FIRST VOICE</p>
+          <section className="panel panel-voice">
+            <p className="eyebrow">Local voice</p>
             <h2>Voice</h2>
             <p className="muted">
               OMNI-X only uses locally installed engines after explicit
@@ -1057,8 +1058,8 @@ export function App() {
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>
           </section>
         ) : section === "Workflows" ? (
-          <section className="panel">
-            <p className="eyebrow">REPEATABLE WORK</p>
+          <section className="panel panel-workflows">
+            <p className="eyebrow">Repeatable work</p>
             <h2>Workflow builder</h2>
             <p className="muted">
               Arrange steps, then save, run or schedule your workflow. Actions
@@ -1140,8 +1141,8 @@ export function App() {
             ))}
           </section>
         ) : section === "Memory" ? (
-          <section className="panel">
-            <p className="eyebrow">LOCAL-FIRST MARKDOWN VAULT</p>
+          <section className="panel panel-memory">
+            <p className="eyebrow">Local Markdown vault</p>
             <h2>Brain notes</h2>
             <form className="council-form" onSubmit={searchBrain}>
               <input
@@ -1219,14 +1220,21 @@ export function App() {
             )}
           </section>
         ) : section === "Tasks" || section === "Agents" ? (
-          <section className="panel">
-            <p className="eyebrow">BACKGROUND WORK</p>
+          <section className="panel panel-tasks">
+            <p className="eyebrow">Background work</p>
             <h2>{section}</h2>
             <p className="muted">
               {section === "Agents"
                 ? "Review agent activity and delegated work from the shared task queue."
                 : "Queue and cancel background work."}
             </p>
+            {status.connected && tasksLoaded && !tasksLoading && !modelsError && (
+              <div className="queue-summary" aria-label="Task queue overview">
+                <div><span>Tasks</span><strong>{tasks.length}</strong></div>
+                <div><span>Queued</span><strong>{tasks.filter((task) => task.state === "queued").length}</strong></div>
+                <div><span>Running</span><strong>{tasks.filter((task) => task.state === "running").length}</strong></div>
+              </div>
+            )}
             {section === "Tasks" && (
               <form className="council-form" onSubmit={enqueueTask}>
                 <input
@@ -1269,9 +1277,9 @@ export function App() {
             </div>
           </section>
         ) : section === "Tools & Skills" ? (
-          <section className="panel">
+          <section className="panel panel-skills">
             <p className="eyebrow">
-              APPROVALS · REVIEWED SKILLS
+              Approvals and reviewed skills
             </p>
             <h2>Tools & Skills</h2>
             <h3>Pending approvals</h3>
@@ -1335,9 +1343,9 @@ export function App() {
             )}
           </section>
         ) : section === "Integrations" ? (
-          <section className="panel">
+          <section className="panel panel-integrations">
             <p className="eyebrow">
-              DISABLED BY DEFAULT · EXPLICIT AUTHORISATION
+              Disabled by default
             </p>
             <h2>Integrations</h2>
             <p className="muted">
@@ -1347,7 +1355,7 @@ export function App() {
             {integrations.length === 0 ? (
               <p className="muted">{!status.connected ? "Connect the local runtime to load integrations." : modelsError ? "Integrations may be incomplete." : "No catalogue entries available."}</p>
             ) : (
-              integrations.map((item) => (
+              <div className="integration-list">{integrations.map((item) => (
                 <article className="candidate integration-card" key={item.name}>
                   <strong>{item.name}</strong>
                   <span>
@@ -1403,12 +1411,12 @@ export function App() {
                     )}
                   </div>
                 </article>
-              ))
+              ))}</div>
             )}
           </section>
         ) : section === "Settings" ? (
-          <section className="panel">
-            <p className="eyebrow">CONTENT PREFERENCES</p>
+          <section className="panel panel-settings">
+            <p className="eyebrow">Content preferences</p>
             <h2>OMNI-X preferences</h2>
             <label>
               Content style{" "}
@@ -1435,7 +1443,7 @@ export function App() {
           </section>
         ) : (
           <section className="panel">
-            <p className="eyebrow">PHASE 3 FOUNDATION</p>
+            <p className="eyebrow">Workspace</p>
             <h2>{section}</h2>
             <p className="muted">
               This workspace is connected to the unified OMNI-X backend. The

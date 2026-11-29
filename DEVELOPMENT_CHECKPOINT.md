@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Added a hosted Windows packaging comparison that builds an isolated directory-mode backend and alternates three `--help` launches against the existing single-file build. It measures process creation and imports only, not the installed app's WebView or interactivity. YAML and PowerShell parse; hosted results are pending. The production packaging configuration has not changed.
 - The hosted Windows smoke now attempts navigation and captures each installed workspace view for visual review, then returns to Chat. It records unavailable UI Automation patterns without claiming a pass. Workflow YAML and PowerShell parse; hosted captures and their visual review are pending.
 - A local development-mode `python -X importtime` sample measured approximately 199 ms cumulative for importing `omnix.desktop_server`; this is not a packaged startup benchmark and does not account for PyInstaller extraction or WebView initialisation. It does not explain the multi-second hosted cold frame markers.
 - Hosted installer `46302890298` passed for `3be8d8c`, including controlled runtime death/recovery and stalled-stream shutdown. The unsigned installer SHA-256 was `EB87CF1B78BAFF0D6593BE802B385136514DD5D764D2A75C59E1869A3D6951A3`; cold frame was 6,797 ms and warm 443 ms. Hosted installer `46302747261` passed for `4a9509e`, SHA-256 `D4B29A5FE872230E9C6A192FBA0200C2814694A1966E90151C603F79EE2E9F64`, cold frame 7,076 ms and warm 624 ms. These are unsigned fixture builds and do not measure input responsiveness.

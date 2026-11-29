@@ -43,6 +43,27 @@ jobs:
           pyinstaller --clean --noconfirm --onefile --name omnix-backend --paths src src/omnix_backend_entry.py
           Copy-Item dist/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend.exe -Force
           Copy-Item dist/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend-x86_64-pc-windows-msvc.exe -Force
+      - name: Compare backend packaging startup
+        shell: pwsh
+        run: |
+          $probeRoot = Join-Path $env:RUNNER_TEMP 'omnix-startup-comparison'
+          New-Item -ItemType Directory -Force $probeRoot | Out-Null
+          pyinstaller --clean --noconfirm --onedir --name omnix-probe --paths src --distpath (Join-Path $probeRoot 'dist') --workpath (Join-Path $probeRoot 'work') --specpath $probeRoot src/omnix_backend_entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Directory-mode comparison build failed' }
+          $candidates = @(
+            @{ name = 'single-file'; path = (Resolve-Path 'dist/omnix-backend.exe').Path },
+            @{ name = 'directory'; path = (Join-Path $probeRoot 'dist/omnix-probe/omnix-probe.exe') }
+          )
+          foreach ($round in 1..3) {
+            $ordered = if ($round % 2 -eq 0) { @($candidates[1], $candidates[0]) } else { $candidates }
+            foreach ($candidate in $ordered) {
+              $timer = [System.Diagnostics.Stopwatch]::StartNew()
+              $proc = Start-Process -FilePath $candidate.path -ArgumentList '--help' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $probeRoot 'help.txt') -RedirectStandardError (Join-Path $probeRoot 'errors.txt')
+              $timer.Stop()
+              if ($proc.ExitCode -ne 0) { throw "Packaging startup comparison failed: $($candidate.name)" }
+              Write-Host "Backend --help comparison: mode=$($candidate.name); round=$round; elapsed_ms=$($timer.ElapsedMilliseconds) (includes process creation and imports, not WebView or interactivity)"
+            }
+          }
       - name: Generate OMNI-X application icons
         working-directory: desktop
         run: npm run tauri -- icon src/assets/website-logo.png

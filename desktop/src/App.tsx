@@ -172,7 +172,7 @@ export function App() {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [approvalsState, setApprovalsState] = useState<"loading" | "ready" | "error">("loading");
   const [contentPreference, setContentPreference] = useState("creative");
-  const [model, setModel] = useState("auto/best-free");
+  const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
   const [routingMode, setRoutingMode] = useState("");
   const [councilMode, setCouncilMode] = useState("standard");
@@ -997,7 +997,10 @@ export function App() {
             </p>
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
             {modelsError && (
-              <p className="muted">Discovery error: {modelsError}</p>
+              <div className="model-error" role="alert">
+                <p>{status.connected ? "Models could not be updated. Check the configured gateway and try again." : "Connect the local runtime to load models."}</p>
+                <details><summary>Technical details</summary><pre>{modelsError}</pre></details>
+              </div>
             )}
             {models.length === 0 && !modelsError && (
               <p className="muted">

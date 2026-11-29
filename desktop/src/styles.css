@@ -150,6 +150,10 @@ button:disabled { cursor: not-allowed; }
 .voice-workbench .muted { font-size: 13px; }
 .panel-integrations .integration-card { max-width: 1100px; }
 .panel-settings { max-width: 900px; }
+.model-error { max-width: 720px; margin-top: 16px; padding: 16px; border: 1px solid #444; border-left: 3px solid #ddd; border-radius: 8px; background: #1a1a1a; font-size: 13px; }
+.model-error p { margin: 0 0 8px; }
+.model-error summary { color: #bcbcbc; cursor: pointer; }
+.model-error pre { overflow-wrap: anywhere; white-space: pre-wrap; color: #bcbcbc; }
 @media (max-width: 1100px) {
   .sidebar { width: 200px; flex-basis: 200px; }
   .workspace { padding-inline: 24px; }

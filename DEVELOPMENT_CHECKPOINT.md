@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Hosted installer `46325061658` passed the first monochrome head `30482d3`, including fixture cancellation and recovery. Its unsigned SHA-256 was `21069922957CF92D0B0F03E65AC879DF9063A676DF504096953CE733FD0058F3`; cold frame 6,992 ms and warm 559 ms. Installed capture `15336310909` confirms the monochrome Chat and two-column integrations at the captured size. The settled Models view exposed a raw gateway error, now replaced by a concise explanation with optional technical details; the current model also starts as unknown until settings load. Frontend build passes; updated packaged capture remains pending.
 - Voice now groups capabilities compactly and separates dictation from speech and voice notes. Empty required fields disable the corresponding actions, and fixture-oriented copy was replaced with user-facing wording. Frontend build passes; live audio and installed interaction remain unverified.
 - Partial-response recovery now recognises the 200,000-character tail of an already saved long answer, avoiding a duplicate partial if a later finalisation step fails. Focused runtime tests pass; hosted verification is pending.
 - The new queue summary is labelled as the current view of up to 50 recent tasks, matching the backend's limit rather than implying an all-time total. Frontend build passes.

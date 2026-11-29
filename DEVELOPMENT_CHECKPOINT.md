@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Webview storage failures no longer crash initial session loading or discard successful Chat/Council responses. If saving the session identifier fails, the active session remains in memory and the workspace warns that automatic reopening may be unavailable. The frontend build passes; the storage-failure interaction has not yet been verified in the installed app.
 - Command cancellation now reports the standard task-cancelled result, allowing the runtime to record the correct cancelled state. Browser stop text no longer claims that an entire process tree was verified terminated. Mocked tool tests pass; the real hanging-command regression remains hosted-only for this continuation.
 - Hosted CI `46302747303` passed deadline-aware approvals on Windows and Linux. Hosted CI `46302890313` passed the real command-deadline return test on both platforms; it did not verify every descendant's exit. Security and installed-app checks for these later changes remain separate.
 - The task deadline now participates in the stop signal for running commands and legacy browser execution. Mocked stop/late-approval tests pass; a real command deadline test is gated to hosted CI, and real browser cleanup remains unverified. Browser shutdown and ordinary filesystem operations are not forcibly interrupted by this change; process-tree cleanup cannot be assumed if the OS reports a termination failure.

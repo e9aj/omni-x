@@ -128,6 +128,16 @@ function requireList<T>(value: unknown, label: string): T[] {
   return value as T[];
 }
 
+function savedSession(): string {
+  try { return localStorage.getItem("omnix-session-id") ?? ""; }
+  catch { return ""; }
+}
+
+function rememberSession(id: string): boolean {
+  try { localStorage.setItem("omnix-session-id", id); return true; }
+  catch { return false; }
+}
+
 export function App() {
   const [section, setSection] = useState("Chat");
   const [status, setStatus] = useState<BackendStatus>({
@@ -137,8 +147,9 @@ export function App() {
   });
   const [prompt, setPrompt] = useState("");
   const [sessionId, setSessionId] = useState<string>(
-    () => localStorage.getItem("omnix-session-id") ?? "",
+    savedSession,
   );
+  const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
@@ -412,7 +423,7 @@ export function App() {
         streamId,
       });
       setSessionId(result.session_id);
-      localStorage.setItem("omnix-session-id", result.session_id);
+      setSessionRestoreUnavailable(!rememberSession(result.session_id));
       setModel(result.model ?? model);
       setProvider(result.provider ?? provider);
       setRoutingMode(result.mode);
@@ -497,7 +508,7 @@ export function App() {
       });
       setCouncilResult(result);
       setSessionId(result.session_id);
-      localStorage.setItem("omnix-session-id", result.session_id);
+      setSessionRestoreUnavailable(!rememberSession(result.session_id));
     } catch (error) {
       setMessages((items) => [
         ...items,
@@ -787,6 +798,11 @@ export function App() {
               : "Local runtime unavailable · retrying"}
           </div>
         </header>
+        {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
+          <p className="offline-notice" role="status">
+            This session is available now, but it may not reopen automatically next time.
+          </p>
+        )}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.

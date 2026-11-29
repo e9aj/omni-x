@@ -16,6 +16,25 @@ def test_tools_are_workspace_scoped_and_writes_need_approval(tmp_path: Path):
     assert "outside" in registry.call("read_file", {"path": ".."})
 
 
+def test_search_skips_linked_files_outside_workspace(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private fixture", encoding="utf-8")
+    try:
+        (workspace / "link.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    assert ToolRegistry(workspace).search_text("private fixture") == "No matches."
+
+
+def test_search_stops_after_result_limit(tmp_path: Path):
+    (tmp_path / "many.txt").write_text("match\n" * 300, encoding="utf-8")
+    result = ToolRegistry(tmp_path).search_text("match")
+    assert len(result.splitlines()) == 200
+    assert "many.txt:200:match" in result
+
+
 def test_approved_write(tmp_path: Path):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     assert registry.write_file("new.txt", "content") == "Wrote new.txt"

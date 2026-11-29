@@ -87,14 +87,20 @@ class ToolRegistry:
         root = self._inside(path)
         matches = []
         for file in root.rglob("*"):
-            if file.is_file() and file.stat().st_size < 2_000_000:
+            # A file entry can be a symlink to content outside the workspace.
+            # Do not follow links while collecting search results.
+            resolved = file.resolve()
+            if (not file.is_symlink() and self.workspace in resolved.parents
+                    and file.is_file() and file.stat().st_size < 2_000_000):
                 try:
                     for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
                         if pattern.lower() in line.lower():
                             matches.append(f"{file.relative_to(self.workspace)}:{number}:{line[:300]}")
+                            if len(matches) >= 200:
+                                return "\n".join(matches)
                 except UnicodeDecodeError:
                     continue
-        return "\n".join(matches[:200]) or "No matches."
+        return "\n".join(matches) or "No matches."
 
     def write_file(self, path: str, content: str) -> str:
         target = self._inside(path)

@@ -32,6 +32,9 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Workspace text search now skips linked files and entries resolving outside the workspace, and stops after 200 matches. Focused local tests passed; the symlink test was skipped because local Windows symlink creation was unavailable, and hosted Linux verification is pending. This does not eliminate filesystem replacement races during a search.
+- Hosted Windows installer `46300571073` passed for `446f1ae`, including normal stalled-stream shutdown. The unsigned installer SHA-256 was `E68FC4C32DF567A6FBF047C982824B31FD1D4FE5EA01837D29965313819BB52F`; cold frame was 5,471 ms and warm frame 553 ms. This run did not test abrupt packaged parent death.
+- Hosted CI `46300988712` passed on Linux and Windows for deadline head `669521c`, including the stalled-provider deadline fixture. Installer and security checks remain separate.
 - Restored a visible focus indicator around the chat composer and added forced-colour selection, focus and disabled-control styling. The frontend production build passes; installed Windows high-contrast visual verification remains open.
 - Added a hosted installed-app parent-death scenario: terminate the authenticated desktop-owned runtime while its loopback provider is stalled, observe the worker through a retained process handle, and check supervisor recovery. Workflow YAML and PowerShell parse locally; hosted execution is pending. The test uses isolated runner data and no external service.
 - Provider operations now share the runtime's absolute task deadline rather than resetting the timeout on each provider turn. Expired tasks do not start a worker; a hosted stalled-provider deadline test is pending. Targeted local Python tests passed with five real-process cases skipped. Existing custom routers without deadline support retain their previous behaviour.

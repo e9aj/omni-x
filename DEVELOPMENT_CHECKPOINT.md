@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The new queue summary is labelled as the current view of up to 50 recent tasks, matching the backend's limit rather than implying an all-time total. Frontend build passes.
 - Memory now places its note library beside the graph, with graph controls above the canvas; it stacks at narrower widths. Local offline preview showed both areas and the accessible controls, and a 960 × 640 viewport had no document-level horizontal overflow. Frontend build passes. Connected graph interaction, internal overflow and packaged rendering still need verification.
 - Follow-up layout pass places workflow controls above the canvas, uses a compact two-column Council form and a responsive integration catalogue, and changes navigation labels to sentence case. Frontend build passes; connected and packaged interaction checks remain pending.
 - User directed a black-and-white redesign with more useful, distinct page layouts. Applied the audit and design-pass guidance from [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop), CC BY 4.0, without installing its scripts or dependencies. Chat now shows live runtime context; the task queue uses real counts; Council, workflow, memory and integration layouts use their available space differently. The green palette and decorative boot animation were removed. Local offline browser previews of Chat and Workflows and the frontend build pass; connected states, accessibility and packaged visual review remain open.

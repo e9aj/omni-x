@@ -1236,10 +1236,10 @@ export function App() {
                 : "Queue and cancel background work."}
             </p>
             {status.connected && tasksLoaded && !tasksLoading && !modelsError && (
-              <div className="queue-summary" aria-label="Task queue overview">
-                <div><span>Tasks</span><strong>{tasks.length}</strong></div>
-                <div><span>Queued</span><strong>{tasks.filter((task) => task.state === "queued").length}</strong></div>
-                <div><span>Running</span><strong>{tasks.filter((task) => task.state === "running").length}</strong></div>
+              <div className="queue-summary" aria-label="Recent task overview, up to 50 tasks">
+                <div><span>Recent tasks · up to 50</span><strong>{tasks.length}</strong></div>
+                <div><span>Queued in view</span><strong>{tasks.filter((task) => task.state === "queued").length}</strong></div>
+                <div><span>Running in view</span><strong>{tasks.filter((task) => task.state === "running").length}</strong></div>
               </div>
             )}
             {section === "Tasks" && (

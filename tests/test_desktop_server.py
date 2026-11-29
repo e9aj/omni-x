@@ -93,12 +93,14 @@ def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
 
 
 def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp_path):
+    observed = []
     class FakeRuntime:
         def __init__(self, *_args, **_kwargs):
             pass
 
         def run(self, prompt, session_id=None):
             assert prompt == "hello"
+            observed.append(session_id)
             return "real-runtime-result", session_id or "session-1"
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
@@ -116,7 +118,7 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
         with urllib.request.urlopen(request, timeout=10) as response:
             payload = json.loads(response.read())
         assert payload["answer"] == "real-runtime-result"
-        assert payload["session_id"] == "session-1"
+        assert payload["session_id"] and payload["session_id"] == observed[0]
     finally:
         server.shutdown()
         thread.join(timeout=2)

@@ -36,6 +36,27 @@ def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_pa
     assert runtime.tools.deadline == observed[0][2]
 
 
+def test_interrupted_stream_persists_labelled_partial_in_session(monkeypatch, tmp_path: Path):
+    class FakeRouter:
+        def __init__(self, *_args):
+            pass
+
+        def complete(self, _messages, _tools, _record, *, on_delta=None, **_kwargs):
+            on_delta("first ")
+            on_delta("part")
+            raise RuntimeError("fixture interruption")
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "db.sqlite3")
+    session = store.new_session("fixture")
+    runtime = AgentRuntime(Settings(), store, tmp_path)
+    observed = []
+    with pytest.raises(RuntimeError, match="fixture interruption"):
+        runtime.run("fixture", session, on_delta=observed.append)
+    assert observed == ["", "first ", "part"]
+    assert store.messages(session)[-1] == {"role": "assistant", "content": "Partial response before interruption:\n\nfirst part"}
+
+
 def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     skill = tmp_path / "skills" / "specialist-review"

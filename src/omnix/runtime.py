@@ -65,6 +65,15 @@ class AgentRuntime:
             self.store.add_message(session_id, "system", content)
         self.store.add_message(session_id, "user", prompt)
         messages = self.store.messages(session_id)
+        initial_message_count = len(messages)
+        partial = ""
+
+        def track_delta(text: str) -> None:
+            nonlocal partial
+            partial = (partial + text)[-200_000:] if text else ""
+            if on_delta:
+                on_delta(text)
+
         try:
             backend = AgentExecutionBackend(
                 router=self.router,
@@ -77,8 +86,16 @@ class AgentRuntime:
                 record_usage=self._record_usage,
                 record_tool_result=lambda route, success: self._record_tool_result(self.settings, route, success),
             )
-            return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=on_delta, on_event=on_event), session_id
+            return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=track_delta if on_delta else None, on_event=on_event), session_id
         except Exception as exc:
+            if partial.strip():
+                try:
+                    new_messages = self.store.messages(session_id)[initial_message_count:]
+                    if not any(item["role"] == "assistant" and item["content"] == partial for item in new_messages):
+                        self.store.add_message(session_id, "assistant", "Partial response before interruption:\n\n" + partial)
+                except Exception:
+                    # Preserve the original failure if the store is unavailable.
+                    pass
             self.store.update_task(task_id, "cancelled" if str(exc) == "Task cancelled" else "failed", str(exc))
             self.store.event(task_id, "failed", str(exc))
             raise

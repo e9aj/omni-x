@@ -103,6 +103,9 @@ button:disabled { cursor: not-allowed; }
 .panel .council-form button:hover:not(:disabled) { background: #d0edbd; }
 .candidate, .approval { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; padding: 14px 16px; color: #dfeade; background: #151f18; border: 1px solid #2e3f33; border-radius: 10px; font: 13px "Segoe UI", sans-serif; }
 .candidate span, .candidate small, .approval small { color: #a5b8a9; overflow-wrap: anywhere; }
+.integration-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.integration-card small { font-size: 12px; line-height: 1.5; }
+.integration-card > div { display: flex; flex-wrap: wrap; gap: 4px; }
 .candidate strong { overflow-wrap: anywhere; }
 .approval { display: block; }
 .approval p { margin: 0 0 8px; overflow-wrap: anywhere; }

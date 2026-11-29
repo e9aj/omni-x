@@ -1307,7 +1307,7 @@ export function App() {
               <p className="muted">{!status.connected ? "Connect the local runtime to load integrations." : modelsError ? "Integrations may be incomplete." : "No catalogue entries available."}</p>
             ) : (
               integrations.map((item) => (
-                <article className="candidate" key={item.name}>
+                <article className="candidate integration-card" key={item.name}>
                   <strong>{item.name}</strong>
                   <span>
                     {item.kind} · {item.interface} ·{" "}

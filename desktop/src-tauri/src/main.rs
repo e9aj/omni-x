@@ -398,7 +398,7 @@ fn shutdown_backend(state: &BackendState) {
     let _ = request(state, "POST", "/v1/shutdown", Some(json!({})));
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
-            for _ in 0..20 {
+            for _ in 0..100 {
                 if child.try_wait().ok().flatten().is_some() {
                     return;
                 }

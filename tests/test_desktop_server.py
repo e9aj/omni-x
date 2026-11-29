@@ -1,16 +1,18 @@
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.request
+import pytest
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socket import socket
 from types import SimpleNamespace
 
-from omnix.desktop_server import DesktopServer, Handler
+from omnix.desktop_server import DesktopServer, DesktopState, Handler
 from omnix.config import Settings, save_settings
 from omnix.store import Store
 
@@ -106,7 +108,7 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.state = type("State", (), {"lock": threading.Lock(), "cancel_event": None})()
+    server.state = DesktopState()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -119,6 +121,75 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+def test_server_close_cancels_and_waits_for_foreground_chat(monkeypatch, tmp_path):
+    started, finished = threading.Event(), threading.Event()
+    token = secrets.token_urlsafe(32)
+
+    class FakeRuntime:
+        def __init__(self, *_args, cancel_event=None, **_kwargs):
+            self.cancel_event = cancel_event
+        def run(self, *_args, **_kwargs):
+            started.set()
+            try:
+                if not self.cancel_event.wait(10):
+                    raise RuntimeError("fixture timed out")
+                raise RuntimeError("Task cancelled")
+            finally:
+                finished.set()
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", token)
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", FakeRuntime)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    result = []
+    def chat():
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/chat", data=json.dumps({"prompt": "fixture"}).encode(), headers={"Authorization": "Bearer " + token, "Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=15).close()
+        except urllib.error.HTTPError as exc:
+            result.append(exc.code)
+            exc.close()
+    chat_thread = threading.Thread(target=chat)
+    chat_thread.start()
+    closed = False
+    try:
+        assert started.wait(10)
+        server.shutdown()
+        server.server_close()
+        closed = True
+        chat_thread.join(5)
+        assert finished.is_set() and not chat_thread.is_alive()
+        assert result == [502]
+    finally:
+        if not closed:
+            server.shutdown()
+            server.server_close()
+        chat_thread.join(5)
+        server_thread.join(5)
+
+
+def test_chat_is_rejected_after_shutdown_begins(monkeypatch):
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", token)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.state = DesktopState()
+    server.state.closing = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/chat", data=json.dumps({"prompt": "fixture"}).encode(), headers={"Authorization": "Bearer " + token, "Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=10)
+        assert error.value.code == 503
+        error.value.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path):

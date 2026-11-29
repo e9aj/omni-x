@@ -48,6 +48,15 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
     assert events[1]["result"]["choices"][0]["message"]["content"] == "complete"
 
 
+def test_worker_protocol_rejects_invalid_input_without_echoing_it(monkeypatch):
+    stdin = type("Input", (), {"buffer": io.BytesIO(b"not-json-fixture\n")})()
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    assert worker_main() == 1
+    assert json.loads(stdout.getvalue()) == {"type": "error", "error": "Provider worker failed"}
+
+
 def test_parent_consumes_worker_events_without_command_line_content(monkeypatch):
     wire = (b'{"type":"delta","text":"partial"}\n'
             b'{"type":"result","result":{"choices":[{"message":{"content":"complete"}}]}}\n')

@@ -33,6 +33,9 @@ class DesktopState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.cancel_event: threading.Event | None = None
+        self.closing = False
+        self.chat_finished = threading.Event()
+        self.chat_finished.set()
         self.stream_id: str | None = None
         self.stream_text = ""
         self.stream_status = ""
@@ -447,14 +450,21 @@ class Handler(BaseHTTPRequestHandler):
         if stream_id is not None and (not isinstance(stream_id, str) or not 1 <= len(stream_id) <= 80 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in stream_id)):
             raise ValueError("stream_id is invalid")
         cancel = threading.Event()
+        rejected: tuple[int, str] | None = None
         with self.server.state.lock:
-            if self.server.state.cancel_event is not None:
-                self._json(409, {"error": "another chat task is already running"})
-                return
-            self.server.state.cancel_event = cancel
-            self.server.state.stream_id = stream_id
-            self.server.state.stream_text = ""
-            self.server.state.stream_status = "Starting"
+            if self.server.state.closing:
+                rejected = (503, "runtime is shutting down")
+            elif self.server.state.cancel_event is not None:
+                rejected = (409, "another chat task is already running")
+            else:
+                self.server.state.cancel_event = cancel
+                self.server.state.chat_finished.clear()
+                self.server.state.stream_id = stream_id
+                self.server.state.stream_text = ""
+                self.server.state.stream_status = "Starting"
+        if rejected:
+            self._json(rejected[0], {"error": rejected[1]})
+            return
         try:
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
@@ -502,6 +512,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.stream_id = None
                 self.server.state.stream_text = ""
                 self.server.state.stream_status = ""
+                self.server.state.chat_finished.set()
 
     def _council(self, body: dict[str, Any]) -> None:
         prompt = body.get("prompt")
@@ -560,6 +571,11 @@ class DesktopServer(ThreadingHTTPServer):
         self.integrations = register_researched_integrations(IntegrationRegistry(Store()))
 
     def server_close(self) -> None:
+        with self.state.lock:
+            self.state.closing = True
+            if self.state.cancel_event is not None:
+                self.state.cancel_event.set()
+        self.state.chat_finished.wait(timeout=20)
         self.tasks.close()
         super().server_close()
 

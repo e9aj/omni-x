@@ -1209,7 +1209,10 @@ export function App() {
             )}
             <div className="note-list">
               {tasks.length === 0 ? (
-                <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : "No tasks have been queued."}</p>
+                <div>
+                  <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : "No tasks have been queued."}</p>
+                  {section === "Agents" && status.connected && !modelsError && <button onClick={() => setSection("Tasks")}>Queue a task</button>}
+                </div>
               ) : (
                 tasks.map((task) => (
                   <article className="candidate" key={task.id}>

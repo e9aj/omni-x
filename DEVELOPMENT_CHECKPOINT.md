@@ -33,6 +33,8 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The Agents empty state now links directly to task creation when connected. Frontend build passes; installed interaction verification is pending.
+- Hosted CI `46304134941`, security `46304134812` and installer `46304134888` passed for partial-response head `8181238`. The unsigned installer SHA-256 was `AFAD3F80DF2003CE0BC4DD2D53DFBBF10B7D7BCC7FF45BB7CEAB2014209174E4`; cold frame 8,748 ms and warm 675 ms. The smoke did not exercise the partial-response UI.
 - Hosted installer `46303837806` passed for `ecf8995`, unsigned SHA-256 `B99F361E5AB3A0175A2DF699571DCAC0608E9DB0873D3EE37F572114940E5BAF`; cold frame 7,128 ms and warm 457 ms. Its backend `--help` comparison measured single-file 925–1,342 ms and directory-mode 181–208 ms across three alternating launches; this does not measure installed-app interactivity or establish a cold-start improvement.
 - Reviewed installed capture artifact `15327631254` for all eleven workspace views at the captured window size. Branding and section navigation were visible; Models was still loading and below-fold, high-contrast, keyboard and interactive states remain unreviewed. Integration permissions appeared too small and actions wrapped inconsistently, so integration cards now use a readable, stacked layout; frontend build passes, packaged recheck pending.
 - Interrupted Chat now retains the last observed streamed text in the current UI with a partial-response label, instead of clearing it on error or Stop. The frontend build passes. This is an in-memory recovery only; persistence and installed interaction verification remain open.

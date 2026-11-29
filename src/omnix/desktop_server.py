@@ -46,13 +46,13 @@ class ApprovalManager:
         self.lock = threading.Lock()
         self.pending: dict[str, dict[str, Any]] = {}
 
-    def request(self, action: str, timeout: float = 60.0, cancel_event: threading.Event | None = None) -> bool:
+    def request(self, action: str, timeout: float = 60.0, cancel_event: threading.Event | None = None, deadline: float | None = None) -> bool:
         ident = str(uuid.uuid4())
         event = threading.Event()
         item = {"id": ident, "action": action, "status": "pending", "expires_at": time.time() + timeout, "event": event}
         with self.lock:
             self.pending[ident] = item
-        deadline = time.monotonic() + timeout
+        deadline = min(time.monotonic() + timeout, deadline) if deadline is not None else time.monotonic() + timeout
         while not event.is_set():
             if cancel_event is not None and cancel_event.is_set():
                 break
@@ -62,7 +62,7 @@ class ApprovalManager:
             event.wait(min(remaining, 0.1))
         with self.lock:
             current = self.pending.pop(ident, item)
-        return (current["status"] == "approved" and current["expires_at"] > time.time()
+        return (current["status"] == "approved" and current["expires_at"] > time.time() and time.monotonic() < deadline
                 and not (cancel_event is not None and cancel_event.is_set()))
 
     def list(self) -> list[dict[str, Any]]:
@@ -475,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             # TaskService is the server's authoritative persistence owner.
             task_service = getattr(self.server, "tasks", None)
             store = task_service.store if task_service is not None else self._store()
-            approver = (lambda action: self.server.approvals.request(action, cancel_event=cancel)) if hasattr(self.server, "approvals") else (lambda _: False)
+            approver = (lambda action, deadline=None: self.server.approvals.request(action, cancel_event=cancel, deadline=deadline)) if hasattr(self.server, "approvals") else (lambda _: False)
             # OMNI-X is the sole desktop execution authority. Legacy Hermes
             # settings are migrated to the native runtime by configuration
             # loading; no Hermes process is started from the desktop shell.
@@ -566,7 +566,7 @@ class DesktopServer(ThreadingHTTPServer):
         if not config_path().exists() and settings.provider == "openai":
             settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
-                                 cancellable_approver=lambda action, cancel: self.approvals.request(action, cancel_event=cancel))
+                                 cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline))
         self.skills = SkillsManager(Path.cwd())
         self.integrations = register_researched_integrations(IntegrationRegistry(Store()))
 

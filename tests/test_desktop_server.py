@@ -332,6 +332,15 @@ def test_desktop_approval_is_explicit_scoped_and_time_limited():
     server.server_close()
 
 
+def test_task_deadline_ends_approval_wait_and_removes_request():
+    from omnix.desktop_server import ApprovalManager
+    manager = ApprovalManager()
+    started = time.monotonic()
+    assert not manager.request("fixture", timeout=5, deadline=started + .05)
+    assert time.monotonic() - started < 2
+    assert manager.list() == []
+
+
 def test_cancelling_approval_unblocks_and_removes_pending_request():
     from omnix.desktop_server import ApprovalManager
     manager = ApprovalManager()

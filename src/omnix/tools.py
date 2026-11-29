@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import os
 import subprocess
 import re
@@ -16,6 +17,15 @@ from .process_control import terminate_process_tree, wait_owned_process
 
 class PermissionDenied(RuntimeError):
     pass
+
+
+def call_with_optional_deadline(callback, *args, deadline=None):
+    """Pass a deadline only to callbacks that explicitly accept it."""
+    try:
+        inspect.signature(callback).bind(*args, deadline=deadline)
+    except (TypeError, ValueError):
+        return callback(*args)
+    return callback(*args, deadline=deadline)
 
 
 class ToolRegistry:
@@ -90,7 +100,7 @@ class ToolRegistry:
 
     def _approve_active(self, action: str) -> bool:
         self._check_active()
-        approved = self.approver(action)
+        approved = call_with_optional_deadline(self.approver, action, deadline=self.deadline)
         self._check_active()
         return approved
 

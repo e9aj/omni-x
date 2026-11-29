@@ -18,6 +18,7 @@ from .scheduling import parse_schedule
 from .runtime import AgentRuntime
 from .store import Store
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
+from .tools import call_with_optional_deadline
 
 
 def _parse_schedule(value: str) -> tuple[str, float, float | None]:
@@ -55,12 +56,12 @@ class TaskService:
         if self._thread: self._thread.join(timeout=5)
         self._pool.shutdown(wait=True, cancel_futures=True)
 
-    def _approve(self, action: str, cancel: threading.Event) -> bool:
+    def _approve(self, action: str, cancel: threading.Event, deadline: float | None = None) -> bool:
         if cancel.is_set():
             return False
         if self.cancellable_approver:
-            return bool(self.cancellable_approver(action, cancel)) and not cancel.is_set()
-        return bool(self.approver and self.approver(action)) and not cancel.is_set()
+            return bool(call_with_optional_deadline(self.cancellable_approver, action, cancel, deadline=deadline)) and not cancel.is_set()
+        return bool(self.approver and call_with_optional_deadline(self.approver, action, deadline=deadline)) and not cancel.is_set()
 
     def schedule(self, prompt: str, schedule: str) -> str:
         kind, first, _ = _parse_schedule(schedule)
@@ -155,7 +156,7 @@ class TaskService:
         def agent(payload: dict, event: threading.Event) -> str:
             runtime_store = Store(self.store.path)
             try:
-                runtime = AgentRuntime(self.settings, runtime_store, self.workspace, lambda action: self._approve(action, event), cancel_event=event)
+                runtime = AgentRuntime(self.settings, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, event, deadline), cancel_event=event)
                 result, _ = runtime.run(str(payload.get("prompt", "")), None)
                 return result
             finally:
@@ -274,7 +275,7 @@ class TaskService:
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
         runtime_store = Store(self.store.path)
         try:
-            runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action: self._approve(action, cancel),
+            runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
             result, session_id = runtime.run(row["prompt"], row.get("session_id"))

@@ -32,6 +32,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Desktop foreground and background task approval callbacks now receive the task deadline when supported. The approval manager ends its wait at that deadline and removes the pending request; older callback signatures remain supported. Thirteen focused local approval/deadline tests pass; hosted checks are pending. Already-running tools still have their own timeouts rather than the cumulative task deadline.
 - Approval-gated writes, commands and legacy browser actions now recheck the task deadline as well as cancellation after approval. Mocked regressions pass locally without starting a process; the Windows symlink test was skipped locally. This prevents a late approval starting these actions, but the deadline does not yet interrupt an approval wait or an already-running tool.
 - Hosted installer `46301074106` passed for `46d0617`: the observed packaged provider worker exited after its authenticated owning runtime was killed, and the desktop recovered its backend. The unsigned installer SHA-256 was `735C493892B51C17E7DC2E925C55507C7C0FB3C7B8D230DBE56042FEC8AF82D6`; cold frame was 5,660 ms, warm 571 ms. This controlled fixture does not diagnose the historical hang or prove live-provider behaviour.
 - Hosted CI `46301318872` passed the workspace-search changes on Linux and Windows; the Linux symlink regression ran where symlink creation was available. Hosted CI `46301429095` passed the stale-response changes.

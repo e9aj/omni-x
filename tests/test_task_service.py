@@ -1,5 +1,6 @@
 import time
 import sqlite3
+import threading
 import pytest
 from pathlib import Path
 
@@ -7,6 +8,21 @@ from omnix.config import Settings
 from omnix.store import Store
 from omnix.task_service import TaskService
 from omnix.tools import ToolRegistry
+
+
+def test_task_approval_forwards_deadline_and_supports_legacy_callbacks(tmp_path: Path):
+    seen = []
+    service = TaskService(Settings(), Store(tmp_path / "approval.sqlite3"), tmp_path,
+                          cancellable_approver=lambda action, cancel, deadline=None: seen.append(deadline) or True)
+    try:
+        deadline = time.monotonic() + 10
+        assert service._approve("fixture", threading.Event(), deadline)
+        assert seen == [deadline]
+        service.cancellable_approver = lambda action, cancel: True
+        assert service._approve("fixture", threading.Event(), deadline)
+    finally:
+        service.close()
+        service.store.db.close()
 
 
 def wait_for(service, job_id, state, timeout=10):

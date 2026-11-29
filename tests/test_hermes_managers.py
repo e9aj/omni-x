@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import io
+import pytest
 from types import SimpleNamespace
 
 from omnix.credentials import CredentialManager
@@ -74,6 +75,15 @@ def test_browser_code_is_delivered_over_stdin_not_command_line(tmp_path: Path, m
     assert adapter.execute("private fixture code") == "ok"
     assert process.stdin.received == "private fixture code"
     assert all("private fixture code" not in arg for arg in calls[0])
+
+
+def test_browser_rejects_oversized_code_without_launch(tmp_path: Path, monkeypatch):
+    source = tmp_path / "hermes"
+    (source / "tools").mkdir(parents=True)
+    (source / "tools" / "browser_use_cli.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr("omnix.hermes_browser.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("browser launched"))
+    adapter = HermesBrowserAdapter(source=source, approver=lambda _: True)
+    assert "size limit" in adapter.execute("x" * 100_001)
 
 
 def test_hermes_browser_drains_verbose_child_output(tmp_path: Path, monkeypatch):

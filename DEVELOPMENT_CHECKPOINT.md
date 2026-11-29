@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Repeated status and approval polls now retain existing React state when their displayed values have not changed, and approval entries are shape-checked before comparison. The frontend production build passes; no measured CPU saving or installed interaction result is claimed yet.
 - The hosted Models capture now allows extra time for offline gateway discovery before taking the screenshot; a later-state capture remains to be reviewed.
 - Hosted CI `46322719778` passed on Windows and Linux for the bounded browser-stdin change, including the existing real verbose-child test. Hosted installer `46322198936` passed for `7f3d971`; its unsigned SHA-256 was `E5E518E9BE3E8369A9F342CC26C420D16B89B7B13FA9B6DDD3570752C23D9DAF`, cold frame 12,910 ms and warm 541 ms. Installed capture `15334576997` confirms the integration card text and actions are visibly better grouped; this is a single window-size review.
 - The legacy browser adapter now sends up to 100 KB of UTF-8 code over stdin rather than placing it on the child command line, while continuing to drain output and honour cancellation. Mocked privacy and tool tests pass locally; hosted real-process regression is pending. The legacy adapter still inherits its parent environment and remains Hermes-dependent.

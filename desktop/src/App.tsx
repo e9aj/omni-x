@@ -138,6 +138,15 @@ function rememberSession(id: string): boolean {
   catch { return false; }
 }
 
+function sameStatus(a: BackendStatus, b: BackendStatus): boolean {
+  return a.connected === b.connected && a.endpoint === b.endpoint && a.version === b.version && a.error === b.error;
+}
+
+function sameApprovals(a: Approval[], b: Approval[]): boolean {
+  return a.length === b.length && a.every((item, index) =>
+    item.id === b[index].id && item.action === b[index].action && item.expires_at === b[index].expires_at);
+}
+
 export function App() {
   const [section, setSection] = useState("Chat");
   const [status, setStatus] = useState<BackendStatus>({
@@ -221,13 +230,14 @@ export function App() {
     try {
       const result = await invoke<BackendStatus>("backend_status");
       if (!result || typeof result.connected !== "boolean") throw new Error("Runtime status unavailable.");
-      setStatus(result);
+      setStatus((current) => sameStatus(current, result) ? current : result);
     } catch (error) {
-      setStatus({
+      const unavailable = {
         connected: false,
         endpoint: "loopback",
         error: String(error),
-      });
+      };
+      setStatus((current) => sameStatus(current, unavailable) ? current : unavailable);
     }
   }
   useEffect(() => {
@@ -275,7 +285,10 @@ export function App() {
           "backend_approvals",
         );
         const loaded = requireList<Approval>(result?.approvals, "approvals");
-        if (!stopped) { setApprovals(loaded); setApprovalsState("ready"); }
+        if (!loaded.every((item) => item && typeof item.id === "string" && typeof item.action === "string" && typeof item.expires_at === "number")) {
+          throw new Error("Could not load approvals.");
+        }
+        if (!stopped) { setApprovals((current) => sameApprovals(current, loaded) ? current : loaded); setApprovalsState("ready"); }
       } catch {
         if (!stopped) setApprovalsState("error");
       }

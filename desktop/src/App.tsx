@@ -1072,6 +1072,10 @@ export function App() {
                 onChange={(event) => setWorkflowName(event.target.value)}
               />
             </label>
+            <div className="canvas-toolbar">
+              <div><button onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected} onClick={() => void saveWorkflow()}>Save workflow</button></div>
+              <span>Drag a step or use the arrow keys to move it</span>
+            </div>
             <div className="workflow-canvas">
               {workflowNodes.map((node) => (
                 <article
@@ -1127,9 +1131,6 @@ export function App() {
                 </article>
               ))}
             </div>
-            <p className="muted">Drag a step, or focus it and use the arrow keys to move it.</p>
-            <button onClick={addWorkflowNode}>Add step</button>
-            <button disabled={!status.connected} onClick={() => void saveWorkflow()}>Save workflow</button>
             <h3>Saved workflows</h3>
             {workflows.map((workflow) => (
               <article className="candidate" key={workflow.id}>

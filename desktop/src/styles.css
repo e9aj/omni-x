@@ -124,6 +124,8 @@ button:disabled { cursor: not-allowed; }
 .queue-summary strong { font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .document-preview { max-height: 240px; overflow: auto; padding: 12px; background: #1a1a1a; border-radius: 8px; white-space: pre-wrap; }
 .workflow-canvas { position: relative; min-height: 360px; margin: 20px 0; overflow: auto; border: 1px solid #383838; border-radius: 10px; background-color: #161616; background-image: linear-gradient(#252525 1px, transparent 1px), linear-gradient(90deg, #252525 1px, transparent 1px); background-size: 40px 40px; }
+.canvas-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.canvas-toolbar span { color: #aaa; font-size: 12px; }
 .workflow-node { position: absolute; width: 150px; min-height: 74px; margin: 0; padding: 10px; background: #292929; cursor: grab; user-select: none; }
 .workflow-node:active { cursor: grabbing; }
 .workflow-node.active { outline: 2px solid #eee; }

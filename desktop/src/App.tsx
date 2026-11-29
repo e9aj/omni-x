@@ -261,10 +261,10 @@ export function App() {
         const result = await invoke<{ approvals: Approval[] }>(
           "backend_approvals",
         );
-        setApprovals(requireList<Approval>(result?.approvals, "approvals"));
-        setApprovalsState("ready");
+        const loaded = requireList<Approval>(result?.approvals, "approvals");
+        if (!stopped) { setApprovals(loaded); setApprovalsState("ready"); }
       } catch {
-        setApprovalsState("error");
+        if (!stopped) setApprovalsState("error");
       }
       if (!stopped) timer = window.setTimeout(refresh, 1000);
     }
@@ -273,16 +273,19 @@ export function App() {
   }, []);
   useEffect(() => {
     if (!status.connected) return;
+    let current = true;
     void invoke<{ content_preference: string; model: string; provider: string; mode: string }>(
       "backend_settings",
     )
       .then((result) => {
+        if (!current) return;
         setContentPreference(result.content_preference);
         setModel(result.model);
         setProvider(result.provider);
         setRoutingMode(result.mode);
       })
       .catch(() => undefined);
+    return () => { current = false; };
   }, [status.connected]);
   useEffect(() => { setModelsError(undefined); }, [section]);
   useEffect(() => {

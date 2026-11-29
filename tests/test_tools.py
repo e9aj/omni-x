@@ -1,5 +1,7 @@
 from pathlib import Path
 import threading
+import io
+import os
 import time
 import sys
 import pytest
@@ -89,6 +91,47 @@ def test_deadline_during_browser_approval_prevents_launch(tmp_path: Path, monkey
     monkeypatch.setattr("omnix.hermes_browser.subprocess.Popen", lambda *args, **kwargs: pytest.fail("browser started after deadline"))
     with pytest.raises(RuntimeError, match="Task timeout exceeded"):
         registry.browser.execute("fixture")
+
+
+def test_deadline_stops_an_active_command(tmp_path: Path, monkeypatch):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    registry.set_deadline(time.monotonic() + 10)
+    process = type("Process", (), {"stdout": io.StringIO(""), "stderr": io.StringIO("")})()
+    monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *args, **kwargs: process)
+
+    def wait(_process, stop, _timeout):
+        assert not stop.is_set()
+        registry.set_deadline(time.monotonic() - 1)
+        assert stop.is_set()
+        return "force stopped", True
+
+    monkeypatch.setattr("omnix.tools.wait_owned_process", wait)
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        registry.run_command("fixture")
+
+
+def test_browser_reports_task_deadline_after_stop_signal(tmp_path: Path, monkeypatch):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    registry.set_deadline(time.monotonic() + 10)
+
+    def execute(_code, _timeout):
+        registry.set_deadline(time.monotonic() - 1)
+        assert registry.browser.cancel_event.is_set()
+        return "Browser cancelled"
+
+    monkeypatch.setattr(registry.browser, "execute", execute)
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        registry.browser_exec("fixture")
+
+
+@pytest.mark.skipif(os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test runs in hosted CI")
+def test_real_command_stops_at_task_deadline(tmp_path: Path):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    registry.set_deadline(time.monotonic() + 1)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        registry.run_command(f'"{sys.executable}" -c "import time; time.sleep(30)"')
+    assert time.monotonic() - started < 12
 
 
 def test_dangerous_command_is_rejected(tmp_path: Path):

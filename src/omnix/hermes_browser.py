@@ -63,11 +63,13 @@ class HermesBrowserAdapter:
                        for pipe, output in zip((process.stdout, process.stderr), outputs)]
             for reader in readers:
                 reader.start()
-            _, stopped = wait_owned_process(process, self.cancel_event, max(5, min(int(timeout_s) + 15, 615)))
+            termination, stopped = wait_owned_process(process, self.cancel_event, max(5, min(int(timeout_s) + 15, 615)))
             for reader in readers:
                 reader.join(timeout=10)
             if any(reader.is_alive() for reader in readers):
                 raise subprocess.SubprocessError("browser output could not be collected")
+            if stopped and termination == "termination timed out":
+                return "Browser error: termination could not be verified"
             if stopped and self.cancel_event.is_set():
                 return "Browser cancelled; owned browser process tree terminated"
             if stopped:

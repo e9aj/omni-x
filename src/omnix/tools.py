@@ -28,17 +28,27 @@ def call_with_optional_deadline(callback, *args, deadline=None):
     return callback(*args, deadline=deadline)
 
 
+class _TaskStopSignal:
+    def __init__(self, registry):
+        self.registry = registry
+
+    def is_set(self) -> bool:
+        return (self.registry.cancel_event.is_set() or
+                (self.registry.deadline is not None and time.monotonic() >= self.registry.deadline))
+
+
 class ToolRegistry:
     def __init__(self, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event=None, delegate_handler: Callable[..., str] | None = None):
         self.workspace = (workspace or Path.cwd()).resolve()
         self.approver = approver or (lambda _: False)
         self.cancel_event = cancel_event or threading.Event()
         self.deadline: float | None = None
+        self._stop_signal = _TaskStopSignal(self)
         self.delegate_handler = delegate_handler
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
-        self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self.cancel_event)
+        self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self._stop_signal)
         if self.browser.available:
             self.tools["browser_exec"] = self.browser_exec
             self.tools["browser_shutdown"] = self.browser_shutdown
@@ -160,13 +170,17 @@ class ToolRegistry:
                        for pipe, tail in zip((process.stdout, process.stderr), output)]
             for reader in readers:
                 reader.start()
-            _, stopped = wait_owned_process(process, self.cancel_event, 120)
+            termination, stopped = wait_owned_process(process, self._stop_signal, 120)
             for reader in readers:
                 reader.join(timeout=10)
             if any(reader.is_alive() for reader in readers):
                 raise subprocess.SubprocessError("command output could not be collected")
+            if stopped and termination == "termination timed out":
+                raise subprocess.SubprocessError("command termination could not be verified")
             if stopped and self.cancel_event.is_set():
                 raise RuntimeError("Task cancelled; owned command process tree terminated")
+            if stopped and self.deadline is not None and time.monotonic() >= self.deadline:
+                raise RuntimeError("Task timeout exceeded")
             if stopped:
                 raise subprocess.TimeoutExpired(command, 120)
             return ("".join(output[0]) + "".join(output[1]))[-20_000:]
@@ -180,7 +194,15 @@ class ToolRegistry:
             terminate_process_tree(process)
 
     def browser_exec(self, code: str, timeout_s: int = 120) -> str:
-        return self.browser.execute(code, timeout_s)
+        try:
+            result = self.browser.execute(code, timeout_s)
+        except RuntimeError:
+            self._check_active()
+            raise
+        if result == "Browser error: termination could not be verified":
+            raise subprocess.SubprocessError("browser termination could not be verified")
+        self._check_active()
+        return result
 
     def browser_shutdown(self) -> str:
         return self.browser.shutdown()

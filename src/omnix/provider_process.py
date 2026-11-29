@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from typing import Any
 
 from .config import Settings
@@ -77,7 +77,9 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Task cancelled")
     try:
-        payload = json.dumps({"settings": asdict(settings), "messages": messages, "tools": tools,
+        core_fields = {field.name for field in fields(Settings)}
+        core_settings = {key: value for key, value in asdict(settings).items() if key in core_fields}
+        payload = json.dumps({"settings": core_settings, "messages": messages, "tools": tools,
                               "parameters": parameters, "stream": on_delta is not None}, ensure_ascii=True).encode() + b"\n"
         timeout = max(1.0, float(settings.agent_execution_timeout_seconds))
     except (TypeError, ValueError) as exc:

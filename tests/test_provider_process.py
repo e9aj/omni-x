@@ -6,7 +6,7 @@ import io
 import json
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -67,6 +67,30 @@ def test_parent_consumes_worker_events_without_command_line_content(monkeypatch)
     assert chunks == ["partial"]
     assert result["choices"][0]["message"]["content"] == "complete"
     assert "fixture prompt" not in " ".join(launched[0])
+
+
+def test_worker_request_uses_only_core_settings(monkeypatch):
+    @dataclass
+    class ExtendedSettings(Settings):
+        custom_note: str = "local-only"
+    class CapturePipe(io.BytesIO):
+        def close(self):
+            self.sent = self.getvalue()
+            super().close()
+    processes = []
+    class FakeProcess:
+        def __init__(self, _command, **_kwargs):
+            self.stdin = CapturePipe()
+            self.stdout = io.BytesIO(b'{"type":"result","result":{}}\n')
+            self.pid = 123
+            processes.append(self)
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    execute_provider(ExtendedSettings(provider="omniroute"), [], None, None, None, threading.Event())
+    assert "custom_note" not in json.loads(processes[0].stdin.sent)["settings"]
 
 
 def test_already_cancelled_request_never_starts_worker(monkeypatch):

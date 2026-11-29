@@ -33,6 +33,7 @@ def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_pa
     assert len(observed) == 1
     assert observed[0][:2] == (True, cancel)
     assert observed[0][2] > time.monotonic()
+    assert runtime.tools.deadline == observed[0][2]
 
 
 def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):

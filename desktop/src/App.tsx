@@ -1036,7 +1036,7 @@ export function App() {
               enabled.
             </p>
             {voiceCapabilities ? (
-              <div className="note-list">
+              <div className="capability-list">
                 {Object.entries(voiceCapabilities).map(([name, available]) => (
                   <article className="candidate" key={name}>
                     <strong>{name.replaceAll("_", " ")}</strong>
@@ -1047,15 +1047,22 @@ export function App() {
             ) : (
               <p className="muted">{!status.connected ? "Connect the local runtime to check voice capabilities." : modelsError ? "Voice capabilities could not be loaded." : "Checking local capabilities…"}</p>
             )}
+            <div className="voice-workbench">
+            <section>
             <h3>Offline dictation</h3>
-            <p className="muted">Choose a workspace-relative WAV fixture and an existing local Whisper model directory. No weights are downloaded.</p>
-            <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="fixtures/voice.wav" /></label>
+            <p className="muted">Choose a WAV file in the workspace and an existing local Whisper model directory. No model is downloaded.</p>
+            <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="audio/recording.wav" /></label>
             <label>Local Whisper model directory<input value={voiceModel} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
-            <button disabled={!status.connected} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            <button disabled={!status.connected || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            </section>
+            <section>
+            <h3>Speech and voice notes</h3>
             <label>Transcription or text to speak<textarea value={voiceText} onChange={(event) => setVoiceText(event.target.value)} rows={4} /></label>
-            <button disabled={!status.connected} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
+            <button disabled={!status.connected || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
             {voiceDevices.map((device) => <small key={device}>{device}</small>)}
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>
+            </section>
+            </div>
           </section>
         ) : section === "Workflows" ? (
           <section className="panel panel-workflows">

@@ -1145,6 +1145,8 @@ export function App() {
           <section className="panel panel-memory">
             <p className="eyebrow">Local Markdown vault</p>
             <h2>Brain notes</h2>
+            <div className="memory-layout">
+            <div className="memory-library">
             <form className="council-form" onSubmit={searchBrain}>
               <input
                 aria-label="Search the Brain vault"
@@ -1192,7 +1194,11 @@ export function App() {
                 ))
               )}
             </div>
+            </div>
+            <div className="memory-graph">
             <h3>Infinite canvas</h3>
+            <p className="muted">Select two notes to connect them. Drag cards or use arrow keys to move them.</p>
+            <div className="memory-toolbar"><button onClick={() => setCanvasZoom((value) => Math.min(2, value + 0.1))}>Zoom in</button><button onClick={() => setCanvasZoom((value) => Math.max(0.5, value - 0.1))}>Zoom out</button><button onClick={() => moveCanvas(-80, 0)}>Pan left</button><button onClick={() => moveCanvas(80, 0)}>Pan right</button><button onClick={() => moveCanvas(0, -80)}>Pan up</button><button onClick={() => moveCanvas(0, 80)}>Pan down</button><button disabled={!status.connected} onClick={() => void saveCanvas()}>Save layout</button></div>
             <div className="workflow-canvas" style={{ transform: `translate(${canvasPan.x}px, ${canvasPan.y}px) scale(${canvasZoom})`, transformOrigin: "top left" }}>
               <svg className="canvas-links" aria-hidden="true">{brainCanvas.edges.map((edge) => { const source = brainCanvas.nodes.find((node) => node.path === edge.source); const target = brainCanvas.nodes.find((node) => node.path === edge.target); return source && target ? <line key={`${edge.source}-${edge.target}`} x1={source.x + 60} y1={source.y + 30} x2={target.x + 60} y2={target.y + 30} /> : null; })}</svg>
               {brainCanvas.nodes.map((node) => <article className={`candidate workflow-node${canvasSelected === node.path ? " active" : ""}`} draggable role="button" tabIndex={0} aria-label={`${node.path}, press Enter to connect or use arrow keys to move`} key={node.id} style={{ left: node.x, top: node.y }} onClick={() => connectCanvasNode(node.path)} onKeyDown={(event) => {
@@ -1204,8 +1210,8 @@ export function App() {
                 setBrainCanvas((canvas) => ({ ...canvas, nodes: canvas.nodes.map((item) => item.id === node.id ? { ...item, x: Math.max(0, item.x + move[0]), y: Math.max(0, item.y + move[1]) } : item) }));
               }} onDragEnd={(event) => { const rect = event.currentTarget.parentElement?.getBoundingClientRect(); if (rect) setBrainCanvas((canvas) => ({ ...canvas, nodes: canvas.nodes.map((item) => item.id === node.id ? { ...item, x: Math.max(0, (event.clientX - rect.left) / canvasZoom - 60), y: Math.max(0, (event.clientY - rect.top) / canvasZoom - 30) } : item) })); }}><strong>{node.path}</strong></article>)}
             </div>
-            <p className="muted">Select two notes to connect them. Drag cards or use arrow keys to move them; use the pan controls to navigate.</p>
-            <button onClick={() => setCanvasZoom((value) => Math.min(2, value + 0.1))}>Zoom in</button><button onClick={() => setCanvasZoom((value) => Math.max(0.5, value - 0.1))}>Zoom out</button><button onClick={() => moveCanvas(-80, 0)}>Pan left</button><button onClick={() => moveCanvas(80, 0)}>Pan right</button><button onClick={() => moveCanvas(0, -80)}>Pan up</button><button onClick={() => moveCanvas(0, 80)}>Pan down</button><button disabled={!status.connected} onClick={() => void saveCanvas()}>Save layout</button>
+            </div>
+            </div>
             <h3>Document import and OCR</h3><p className="muted">Documents are read locally from the backend workspace. OCR is opt-in and requires reviewed local OCR engines.</p><label>Document path<input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="relative/path/to/document.pdf" /></label><label><input type="checkbox" checked={ocrEnabled} onChange={(event) => setOcrEnabled(event.target.checked)} /> Enable local OCR</label><button disabled={!status.connected} onClick={() => void inspectDocument()}>Inspect document</button>{documentResult && <pre className="document-preview">{documentResult}</pre>}
             {selectedNote && (
               <>

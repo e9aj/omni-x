@@ -133,12 +133,21 @@ button:disabled { cursor: not-allowed; }
 .canvas-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .canvas-links line { stroke: #d4d4d4; stroke-width: 2; }
 .panel-workflows, .panel-memory { max-width: none; }
+.memory-layout { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(360px, 1.5fr); gap: 28px; align-items: start; }
+.memory-library, .memory-graph { min-width: 0; }
+.memory-library .council-form { margin-top: 0; }
+.memory-library > label { display: block; margin: 16px 0 8px; color: #c3c3c3; font-size: 13px; }
+.memory-library > label input { display: block; width: 100%; margin-top: 8px; }
+.memory-graph h3 { margin-top: 0; }
+.memory-graph > .muted { font-size: 13px; }
+.memory-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
 .panel-integrations .integration-card { max-width: 1100px; }
 .panel-settings { max-width: 900px; }
 @media (max-width: 1100px) {
   .sidebar { width: 200px; flex-basis: 200px; }
   .workspace { padding-inline: 24px; }
   .empty-chat { gap: 24px; grid-template-columns: minmax(0, 1fr) 220px; }
+  .memory-layout { grid-template-columns: 1fr; }
 }
 @media (forced-colors: active) {
   .composer:focus-within, :focus-visible { outline-color: Highlight; }

@@ -66,6 +66,8 @@ class AgentExecutionBackend:
         actual result returned by the injected tool registry.
         """
         deadline = time.monotonic() + self.timeout_seconds
+        if hasattr(self.tools, "set_deadline"):
+            self.tools.set_deadline(deadline)
         saw_tool_result = False
         saw_tool_error = False
         saw_assistant_turn = False

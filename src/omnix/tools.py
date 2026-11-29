@@ -5,6 +5,7 @@ import os
 import subprocess
 import re
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
@@ -22,11 +23,12 @@ class ToolRegistry:
         self.workspace = (workspace or Path.cwd()).resolve()
         self.approver = approver or (lambda _: False)
         self.cancel_event = cancel_event or threading.Event()
+        self.deadline: float | None = None
         self.delegate_handler = delegate_handler
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
-        self.browser = HermesBrowserAdapter(approver=self.approver, cancel_event=self.cancel_event)
+        self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self.cancel_event)
         if self.browser.available:
             self.tools["browser_exec"] = self.browser_exec
             self.tools["browser_shutdown"] = self.browser_shutdown
@@ -77,6 +79,21 @@ class ToolRegistry:
             raise PermissionDenied("path is outside the configured workspace")
         return path
 
+    def set_deadline(self, deadline: float) -> None:
+        self.deadline = deadline
+
+    def _check_active(self) -> None:
+        if self.cancel_event.is_set():
+            raise RuntimeError("Task cancelled")
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise RuntimeError("Task timeout exceeded")
+
+    def _approve_active(self, action: str) -> bool:
+        self._check_active()
+        approved = self.approver(action)
+        self._check_active()
+        return approved
+
     def read_file(self, path: str) -> str:
         return self._inside(path).read_text(encoding="utf-8")[:100_000]
 
@@ -104,10 +121,8 @@ class ToolRegistry:
 
     def write_file(self, path: str, content: str) -> str:
         target = self._inside(path)
-        if not self.approver(f"write {target}"):
+        if not self._approve_active(f"write {target}"):
             raise PermissionDenied("write requires explicit approval")
-        if self.cancel_event.is_set():
-            raise RuntimeError("Task cancelled")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return f"Wrote {target.relative_to(self.workspace)}"
@@ -116,10 +131,8 @@ class ToolRegistry:
         dangerous = re.compile(r"(^|[;&|])(\s*)(rm\s+-rf|del\s+/s|format\s+|shutdown\s|git\s+reset\s+--hard|remove-item\s+-recurse)", re.IGNORECASE)
         if dangerous.search(command):
             raise PermissionDenied("dangerous command rejected")
-        if not self.approver(f"run command: {command}"):
+        if not self._approve_active(f"run command: {command}"):
             raise PermissionDenied("command execution requires explicit approval")
-        if self.cancel_event.is_set():
-            raise RuntimeError("Task cancelled")
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         # The command is a deliberately explicit, approval-gated tool.  The
         # dangerous-command denylist, workspace cwd, owned-process tracking and

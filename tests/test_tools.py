@@ -59,6 +59,38 @@ def test_cancel_during_approval_prevents_action(tmp_path: Path, monkeypatch, nam
     assert not (tmp_path / "new.txt").exists()
 
 
+@pytest.mark.parametrize("name,arguments", [
+    ("write_file", {"path": "new.txt", "content": "content"}),
+    ("run_command", {"command": "echo unexpected"}),
+])
+def test_deadline_during_approval_prevents_action(tmp_path: Path, monkeypatch, name, arguments):
+    registry = ToolRegistry(tmp_path)
+
+    def approve(_action):
+        registry.set_deadline(time.monotonic() - 1)
+        return True
+
+    registry.approver = approve
+    registry.set_deadline(time.monotonic() + 10)
+    monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *args, **kwargs: pytest.fail("command started after deadline"))
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        registry.call(name, arguments)
+    assert not (tmp_path / "new.txt").exists()
+
+
+def test_deadline_during_browser_approval_prevents_launch(tmp_path: Path, monkeypatch):
+    registry = ToolRegistry(tmp_path)
+    source = tmp_path / "browser"
+    (source / "tools").mkdir(parents=True)
+    (source / "tools" / "browser_use_cli.py").write_text("", encoding="utf-8")
+    registry.browser.source = source
+    registry.set_deadline(time.monotonic() + 10)
+    registry.approver = lambda _action: (registry.set_deadline(time.monotonic() - 1) or True)
+    monkeypatch.setattr("omnix.hermes_browser.subprocess.Popen", lambda *args, **kwargs: pytest.fail("browser started after deadline"))
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        registry.browser.execute("fixture")
+
+
 def test_dangerous_command_is_rejected(tmp_path: Path):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     assert "dangerous command rejected" in registry.call("run_command", {"command": "git reset --hard HEAD"})

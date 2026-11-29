@@ -224,6 +224,31 @@ jobs:
               $bitmap.Dispose()
             }
           }
+          # Capture each installed view when UI Automation exposes its button.
+          # A missing automation pattern is recorded, not treated as a visual pass.
+          foreach ($view in @('Council', 'Agents', 'Tasks', 'Workflows', 'Memory', 'Models', 'Tools & Skills', 'Integrations', 'Voice', 'Settings', 'Chat')) {
+            try {
+              $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+              $nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $view)
+              $buttonCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+              $condition = [System.Windows.Automation.AndCondition]::new($nameCondition, $buttonCondition)
+              $button = $windowElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+              if (-not $button) { throw 'Navigation button unavailable' }
+              $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+              $pattern.Invoke()
+              Start-Sleep -Milliseconds 600
+              $bitmap = [System.Drawing.Bitmap]::new($captureWidth, $captureHeight)
+              try {
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                $hdc = $graphics.GetHdc()
+                try { $captured = [OmnixWindowCapture]::PrintWindow($desktop.MainWindowHandle, $hdc, 2) } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+                if (-not $captured) { throw 'Window capture unavailable' }
+                $safeView = $view -replace '[^A-Za-z0-9]+', '-'
+                $bitmap.Save((Join-Path $env:RUNNER_TEMP "omnix-view-$safeView.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+                Write-Host "Installed view capture saved: $view (requires visual review)"
+              } finally { $bitmap.Dispose() }
+            } catch { Write-Host "Installed view capture unavailable: $view ($($_.Exception.GetType().Name))" }
+          }
           $ownedBackendIds = @($ownedBackend | ForEach-Object { [int]$_.ProcessId })
           function Test-ProcessDescendant([int]$processId, [int]$ancestorId) {
             if ($processId -eq $ancestorId) { return $true }
@@ -608,5 +633,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: omnix-window-capture-${{ github.sha }}
-          path: ${{ runner.temp }}/omnix-window.png
+          path: |
+            ${{ runner.temp }}/omnix-window.png
+            ${{ runner.temp }}/omnix-view-*.png
           if-no-files-found: warn

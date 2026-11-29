@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Connection status now ignores superseded or unmounted requests, preventing an older response from overwriting a newer status. The frontend build passes; a packaged reconnect race test remains pending.
 - Hosted installer `46322497017` passed for startup-marker head `9e85838`, unsigned SHA-256 `3257113B3E10600F0A4E11AC877E4B39FD80B6A4E20F11A891C204639A205B23`. In this single hosted sample, setup entered at 6 ms, window construction started at 7 ms and completed at 6,128 ms, with the frontend frame at 6,431 ms and warm frame at 950 ms. The markers start after process/token setup, do not measure input, and do not establish why WebView construction was slow.
 - Repeated status and approval polls now retain existing React state when their displayed values have not changed, and approval entries are shape-checked before comparison. The frontend production build passes; no measured CPU saving or installed interaction result is claimed yet.
 - The hosted Models capture now allows extra time for offline gateway discovery before taking the screenshot; a later-state capture remains to be reviewed.

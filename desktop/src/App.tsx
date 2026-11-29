@@ -154,6 +154,7 @@ export function App() {
     endpoint: "loopback",
     error: "Checking backend",
   });
+  const statusRequest = useRef(0);
   const [prompt, setPrompt] = useState("");
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
@@ -227,11 +228,14 @@ export function App() {
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
 
   async function refreshStatus() {
+    const request = ++statusRequest.current;
     try {
       const result = await invoke<BackendStatus>("backend_status");
       if (!result || typeof result.connected !== "boolean") throw new Error("Runtime status unavailable.");
+      if (request !== statusRequest.current) return;
       setStatus((current) => sameStatus(current, result) ? current : result);
     } catch (error) {
+      if (request !== statusRequest.current) return;
       const unavailable = {
         connected: false,
         endpoint: "loopback",
@@ -257,7 +261,7 @@ export function App() {
       if (!stopped) timer = window.setTimeout(refresh, 5000);
     };
     void refresh();
-    return () => { stopped = true; window.clearTimeout(timer); };
+    return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); };
   }, []);
   useEffect(() => {
     if (!sessionId || !status.connected || running) return;

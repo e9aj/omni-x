@@ -258,6 +258,8 @@ jobs:
               $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
               $pattern.Invoke()
               Start-Sleep -Milliseconds 600
+              # Gateway discovery may take several seconds on an offline runner.
+              if ($view -eq 'Models') { Start-Sleep -Seconds 5 }
               $bitmap = [System.Drawing.Bitmap]::new($captureWidth, $captureHeight)
               try {
                 $graphics = [System.Drawing.Graphics]::FromImage($bitmap)

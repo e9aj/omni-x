@@ -473,10 +473,20 @@ export function App() {
       ]);
     } catch (error) {
       const partial = streamTextRef.current;
+      let errorMessage = String(error);
+      try {
+        const failure: unknown = JSON.parse(errorMessage);
+        if (failure && typeof failure === "object" && "omnix_chat_error" in failure && "session_id" in failure &&
+            typeof failure.omnix_chat_error === "string" && typeof failure.session_id === "string" && failure.session_id) {
+          setSessionId(failure.session_id);
+          setSessionRestoreUnavailable(!rememberSession(failure.session_id));
+          errorMessage = failure.omnix_chat_error;
+        }
+      } catch { /* Ordinary backend and connection errors are plain text. */ }
       setMessages((items) => [
         ...items,
         ...(partial ? [{ role: "assistant" as const, content: `Partial response before interruption:\n\n${partial}` }] : []),
-        { role: "error", content: String(error) },
+        { role: "error", content: errorMessage },
       ]);
     } finally {
       polling = false;

@@ -468,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         if rejected:
             self._json(rejected[0], {"error": rejected[1]})
             return
+        session_ready = False
         try:
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
@@ -484,6 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             # loading; no Hermes process is started from the desktop shell.
             runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel)
             session_id = session_id or store.new_session(prompt[:80])
+            session_ready = True
             with self.server.state.lock:
                 if self.server.state.stream_id == stream_id:
                     self.server.state.stream_session_id = session_id
@@ -512,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             actual_provider = usage[-1]["provider"] if usage else settings.provider
             self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "tool_events": tool_events})
         except Exception as exc:
-            self._json(502, {"error": str(exc)})
+            self._json(502, {"error": str(exc), "session_id": session_id if session_ready else None})
         finally:
             with self.server.state.lock:
                 self.server.state.cancel_event = None

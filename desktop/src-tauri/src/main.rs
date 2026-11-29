@@ -118,12 +118,19 @@ fn request(
     let json_body = response.split("\r\n\r\n").nth(1).unwrap_or("");
     let value: Value = serde_json::from_str(json_body).map_err(|e| e.to_string())?;
     if !status.contains(" 200 ") {
-        return Err(value["error"]
-            .as_str()
-            .unwrap_or("backend request failed")
-            .to_string());
+        return Err(backend_error(path, &value));
     }
     Ok(value)
+}
+
+fn backend_error(path: &str, value: &Value) -> String {
+    let message = value["error"].as_str().unwrap_or("backend request failed");
+    if path == "/v1/chat" {
+        if let Some(session_id) = value["session_id"].as_str().filter(|id| !id.is_empty()) {
+            return json!({"omnix_chat_error": message, "session_id": session_id}).to_string();
+        }
+    }
+    message.to_string()
 }
 
 fn encode_query(value: &str) -> String {
@@ -1212,6 +1219,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{pid_is_in_ancestry, random_token, terminate_authenticated_orphan};
+
+    #[test]
+    fn chat_error_preserves_session_without_changing_other_errors() {
+        let value = serde_json::json!({"error": "fixture failure", "session_id": "session-1"});
+        let encoded = super::backend_error("/v1/chat", &value);
+        let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(parsed["omnix_chat_error"], "fixture failure");
+        assert_eq!(parsed["session_id"], "session-1");
+        assert_eq!(super::backend_error("/v1/tasks", &value), "fixture failure");
+    }
 
     #[test]
     fn backend_response_read_is_bounded_and_validates_utf8() {

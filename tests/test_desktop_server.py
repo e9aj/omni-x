@@ -274,7 +274,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
     headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
-    status = []
+    status, failures = [], []
 
     def chat():
         request = urllib.request.Request(base + "/v1/chat", data=json.dumps({"prompt": "fixture", "stream_id": "fail-1"}).encode(), headers=headers, method="POST")
@@ -282,6 +282,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
             urllib.request.urlopen(request, timeout=10)
         except urllib.error.HTTPError as exc:
             status.append(exc.code)
+            failures.append(json.loads(exc.read()))
 
     worker = threading.Thread(target=chat)
     worker.start()
@@ -293,6 +294,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
         release.set()
         worker.join(5)
         assert status == [502]
+        assert failures == [{"error": "fixture failure", "session_id": stream["session_id"]}]
         with urllib.request.urlopen(urllib.request.Request(base + "/v1/sessions/" + stream["session_id"], headers=headers), timeout=2) as response:
             messages = json.loads(response.read())["messages"]
         assert any(item["role"] == "user" and item["content"] == "fixture" for item in messages)

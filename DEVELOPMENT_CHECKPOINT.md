@@ -24,6 +24,7 @@ Updated: 2026-11-26
 ## Current open risks and verification gaps
 
 - High: the original packaged crash has not been reproduced or conclusively diagnosed. Shared SQLite locking, process-output bounds and shutdown fixes have targeted coverage, but broader packaged stress remains necessary.
+- High: command and legacy browser process-tree cleanup is not proven when the launched root exits before descendants; a task timeout test proves the command returns, not that every descendant has exited. Stop messages no longer claim verified tree termination.
 - High: installed loopback tests exercise Stop, shutdown and abrupt runtime death during stalled provider requests; live-provider cancellation remains unverified. Anthropic streaming has local fixture coverage only; live inference is unverified.
 - Medium: the optional browser adapter still depends on an inspected Hermes checkout. Native skill discovery no longer scans Hermes automatically.
 - Medium: cold first-frame markers on hosted Windows were about 7 seconds before the latest startup-overlap change, and input responsiveness has not been measured. Its installed result is pending.
@@ -32,6 +33,8 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Command cancellation now reports the standard task-cancelled result, allowing the runtime to record the correct cancelled state. Browser stop text no longer claims that an entire process tree was verified terminated. Mocked tool tests pass; the real hanging-command regression remains hosted-only for this continuation.
+- Hosted CI `46302747303` passed deadline-aware approvals on Windows and Linux. Hosted CI `46302890313` passed the real command-deadline return test on both platforms; it did not verify every descendant's exit. Security and installed-app checks for these later changes remain separate.
 - The task deadline now participates in the stop signal for running commands and legacy browser execution. Mocked stop/late-approval tests pass; a real command deadline test is gated to hosted CI, and real browser cleanup remains unverified. Browser shutdown and ordinary filesystem operations are not forcibly interrupted by this change; process-tree cleanup cannot be assumed if the OS reports a termination failure.
 - Desktop foreground and background task approval callbacks now receive the task deadline when supported. The approval manager ends its wait at that deadline and removes the pending request; older callback signatures remain supported. Thirteen focused local approval/deadline tests pass; hosted checks are pending. Already-running tools still have their own timeouts rather than the cumulative task deadline.
 - Approval-gated writes, commands and legacy browser actions now recheck the task deadline as well as cancellation after approval. Mocked regressions pass locally without starting a process; the Windows symlink test was skipped locally. This prevents a late approval starting these actions, but the deadline does not yet interrupt an approval wait or an already-running tool.

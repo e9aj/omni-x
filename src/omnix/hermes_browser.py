@@ -71,9 +71,9 @@ class HermesBrowserAdapter:
             if stopped and termination == "termination timed out":
                 return "Browser error: termination could not be verified"
             if stopped and self.cancel_event.is_set():
-                return "Browser cancelled; owned browser process tree terminated"
+                return "Browser cancelled; browser stop requested"
             if stopped:
-                return "Browser error: timeout; owned browser process tree terminated"
+                return "Browser error: timeout; browser stop requested"
             output = ("".join(outputs[0]) + "".join(outputs[1])).strip()
             return output[-20_000:] or "Browser completed without output"
         except (OSError, subprocess.SubprocessError) as exc:

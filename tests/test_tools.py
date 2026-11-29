@@ -160,4 +160,4 @@ def test_hanging_command_is_gracefully_then_hard_cancelled(tmp_path: Path):
     thread = threading.Thread(target=run)
     thread.start(); time.sleep(.3); cancel.set(); thread.join(8)
     assert not thread.is_alive()
-    assert "terminated" in result[0]
+    assert result == ["Task cancelled"]

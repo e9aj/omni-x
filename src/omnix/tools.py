@@ -178,7 +178,7 @@ class ToolRegistry:
             if stopped and termination == "termination timed out":
                 raise subprocess.SubprocessError("command termination could not be verified")
             if stopped and self.cancel_event.is_set():
-                raise RuntimeError("Task cancelled; owned command process tree terminated")
+                raise RuntimeError("Task cancelled")
             if stopped and self.deadline is not None and time.monotonic() >= self.deadline:
                 raise RuntimeError("Task timeout exceeded")
             if stopped:

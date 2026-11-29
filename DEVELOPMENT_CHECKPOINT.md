@@ -32,6 +32,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Restored a visible focus indicator around the chat composer and added forced-colour selection, focus and disabled-control styling. The frontend production build passes; installed Windows high-contrast visual verification remains open.
 - Added a hosted installed-app parent-death scenario: terminate the authenticated desktop-owned runtime while its loopback provider is stalled, observe the worker through a retained process handle, and check supervisor recovery. Workflow YAML and PowerShell parse locally; hosted execution is pending. The test uses isolated runner data and no external service.
 - Provider operations now share the runtime's absolute task deadline rather than resetting the timeout on each provider turn. Expired tasks do not start a worker; a hosted stalled-provider deadline test is pending. Targeted local Python tests passed with five real-process cases skipped. Existing custom routers without deadline support retain their previous behaviour.
 - Hosted CI `46300571017` and security `46300571030` passed for watchdog head `446f1ae`, including real parent-death worker cleanup on Windows and Linux. Packaged Windows run `46300571073` is pending.

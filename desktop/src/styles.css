@@ -82,6 +82,7 @@ button:disabled { cursor: not-allowed; }
 .message-role { color: #a9bcae; font: 600 10px "Segoe UI", sans-serif; }
 .message p { margin-bottom: 0; overflow-wrap: anywhere; }
 .composer { background: #18231b; border: 1px solid #3a5040; border-radius: 14px; padding: 8px; box-shadow: 0 12px 36px #0004; }
+.composer:focus-within { outline: 2px solid #b4df91; outline-offset: 3px; }
 .composer input { color: #f1f7ee; font: 14px "Segoe UI", sans-serif; padding: 12px; }
 .composer button { background: #b7df9f; color: #172318; border-radius: 9px; font-weight: 650; padding: 9px 19px; }
 .composer button:hover { background: #d0edbd; }
@@ -110,3 +111,8 @@ button:disabled { cursor: not-allowed; }
 .note-list { display: grid; gap: 6px; margin: 16px 0; }
 .note-list > span { display: flex; flex-wrap: wrap; align-items: center; }
 @media (max-width: 1050px) { .workspace { padding-inline: 26px; } .sidebar { width: 190px; flex-basis: 190px; } }
+@media (forced-colors: active) {
+  .composer:focus-within, :focus-visible { outline-color: Highlight; }
+  .nav-item.active, .workflow-node.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .panel button:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+}

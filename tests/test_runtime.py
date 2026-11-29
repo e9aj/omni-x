@@ -1,5 +1,6 @@
 from pathlib import Path
 import threading
+import time
 
 import pytest
 
@@ -22,14 +23,16 @@ def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_pa
     class FakeRouter:
         def __init__(self, *_args):
             pass
-        def complete(self, _messages, _tools, _record, *, requires_tools=False, cancel_event=None):
-            observed.append((requires_tools, cancel_event))
+        def complete(self, _messages, _tools, _record, *, requires_tools=False, cancel_event=None, deadline=None):
+            observed.append((requires_tools, cancel_event, deadline))
             return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
 
     monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
     runtime = AgentRuntime(Settings(), Store(tmp_path / "db.sqlite3"), tmp_path, cancel_event=cancel)
     assert runtime.run("Complete this task")[0] == "Done."
-    assert observed == [(True, cancel)]
+    assert len(observed) == 1
+    assert observed[0][:2] == (True, cancel)
+    assert observed[0][2] > time.monotonic()
 
 
 def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):

@@ -141,9 +141,15 @@ def test_already_cancelled_request_never_starts_worker(monkeypatch):
         execute_provider(Settings(provider="omniroute"), [], None, None, None, cancel)
 
 
+def test_expired_task_deadline_never_starts_worker(monkeypatch):
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("worker started"))
+    with pytest.raises(RuntimeError, match="Task timeout exceeded"):
+        execute_provider(Settings(provider="omniroute"), [], None, None, None, threading.Event(), deadline=time.monotonic() - 1)
+
+
 @requires_process
-@pytest.mark.parametrize(("after_partial", "streaming"), [(False, True), (False, False), (True, True)])
-def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("after_partial", "streaming", "expire"), [(False, True, False), (False, False, False), (True, True, False), (False, True, True)])
+def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming, expire, tmp_path, monkeypatch):
     accepted, release, partial = threading.Event(), threading.Event(), threading.Event()
 
     class ProviderHandler(BaseHTTPRequestHandler):
@@ -170,11 +176,12 @@ def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming
     result: list[str] = []
     settings = Settings(provider="omniroute", model="local-free", mode="FREE", free_models=["local-free"],
                         base_url=f"http://127.0.0.1:{server.server_port}/v1")
+    deadline = time.monotonic() + 8 if expire else None
 
     def run():
         try:
             execute_provider(settings, [{"role": "user", "content": "fixture"}], None, None,
-                             (lambda _text: partial.set()) if streaming else None, cancel)
+                             (lambda _text: partial.set()) if streaming else None, cancel, deadline=deadline)
             result.append("unexpected completion")
         except Exception as exc:
             result.append(str(exc))
@@ -186,11 +193,12 @@ def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming
         if after_partial:
             assert partial.wait(10)
         started = time.monotonic()
-        cancel.set()
-        thread.join(10)
+        if not expire:
+            cancel.set()
+        thread.join(12)
         assert not thread.is_alive()
-        assert result == ["Task cancelled"]
-        assert time.monotonic() - started < 10
+        assert result == ["Task timeout exceeded" if expire else "Task cancelled"]
+        assert time.monotonic() - started < (12 if expire else 10)
     finally:
         release.set()
         thread.join(10)

@@ -81,7 +81,7 @@ class AgentExecutionBackend:
                 on_event("Thinking")
             role_chars = {role: sum(len(str(item.get("content") or "")) for item in messages if item.get("role") == role) for role in ("system", "user", "assistant", "tool")}
             self.store.event(task_id, "prompt_metrics", json.dumps({**role_chars, "tool_schema_chars": len(json.dumps(self.tools.schemas(), sort_keys=True)), "message_count": len(messages), "estimated_prompt_tokens": math.ceil(sum(role_chars.values()) / 4)}, sort_keys=True))
-            options = {"requires_tools": True, "cancel_event": self.cancel_event}
+            options = {"requires_tools": True, "cancel_event": self.cancel_event, "deadline": deadline}
             if on_delta is not None:
                 on_delta("")  # Start a new provisional provider turn.
                 options["on_delta"] = on_delta

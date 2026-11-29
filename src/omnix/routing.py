@@ -61,11 +61,14 @@ class Router:
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  record=None, requires_tools: bool = False,
-                 parameters: dict[str, Any] | None = None, on_delta=None, cancel_event=None) -> tuple[dict[str, Any], Route]:
+                 parameters: dict[str, Any] | None = None, on_delta=None, cancel_event=None,
+                 deadline: float | None = None) -> tuple[dict[str, Any], Route]:
         errors = []
         for route in self.routes[:5]:
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Task cancelled")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
             if requires_tools and route.provider == "omniroute":
                 model_row = self.model_health_provider().get(route.model, {})
@@ -104,7 +107,7 @@ class Router:
                 selected_settings = self.settings.__class__(**route_settings)
                 if cancel_event is not None:
                     result = execute_provider(selected_settings, messages, tools, parameters,
-                                              emit if on_delta is not None else None, cancel_event)
+                                              emit if on_delta is not None else None, cancel_event, deadline=deadline)
                 else:
                     client = ModelClient(selected_settings)
                     if on_delta is not None:

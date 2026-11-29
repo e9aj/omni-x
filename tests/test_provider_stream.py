@@ -16,7 +16,7 @@ def event(value):
     return b"data: " + json.dumps(value).encode() + b"\n\n"
 
 
-def inline_provider(settings, messages, tools, parameters, on_delta, cancel_event):
+def inline_provider(settings, messages, tools, parameters, on_delta, cancel_event, *, deadline=None):
     client = ModelClient(settings)
     if on_delta is not None:
         return client.stream(messages, tools, parameters, on_delta, cancel_event)

@@ -82,7 +82,7 @@ def test_partial_stream_failure_is_not_retried_on_another_route(monkeypatch):
 def test_provider_cleanup_failure_is_not_retried(monkeypatch):
     from omnix.provider_process import ProviderCleanupError
     attempted = []
-    def fail(settings, *_args):
+    def fail(settings, *_args, **_kwargs):
         attempted.append(settings.model)
         raise ProviderCleanupError("Provider worker cleanup could not be verified")
     monkeypatch.setattr("omnix.routing.execute_provider", fail)
@@ -97,7 +97,7 @@ def test_provider_cleanup_failure_is_not_retried(monkeypatch):
 def test_cancelled_provider_failure_does_not_fall_back(monkeypatch):
     cancelled = threading.Event()
     attempted = []
-    def fail(settings, *_args):
+    def fail(settings, *_args, **_kwargs):
         attempted.append(settings.model)
         cancelled.set()
         raise ProviderError("interrupted")

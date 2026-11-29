@@ -72,10 +72,12 @@ def _stop_worker(process: subprocess.Popen) -> bool:
 
 
 def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
-                     parameters: dict[str, Any] | None, on_delta, cancel_event) -> dict[str, Any]:
+                     parameters: dict[str, Any] | None, on_delta, cancel_event, *, deadline: float | None = None) -> dict[str, Any]:
     """Run network I/O in an owned child so cancellation can stop blocked reads."""
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Task cancelled")
+    if deadline is not None and time.monotonic() >= deadline:
+        raise RuntimeError("Task timeout exceeded")
     try:
         core_fields = {field.name for field in fields(Settings)}
         core_settings = {key: value for key, value in asdict(settings).items() if key in core_fields}
@@ -151,13 +153,16 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
         writer_started = True
         reader.start()
         reader_started = True
-        deadline = time.monotonic() + timeout
+        worker_deadline = time.monotonic() + timeout
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Task cancelled")
             if writer_failed.is_set():
                 raise ProviderError("Provider worker could not receive the request")
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                raise RuntimeError("Task timeout exceeded")
+            if now >= worker_deadline:
                 raise ProviderError("Provider worker timed out")
             try:
                 event = events.get(timeout=0.1)

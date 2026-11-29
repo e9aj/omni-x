@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Added native startup markers for setup and WebView window construction to distinguish those phases from the frontend frame. Rust formatting and `cargo check` pass with the existing external target directory; a default OneDrive target failed with the known build-script output-path error, and `cargo test --lib` is inapplicable because this crate has no library target. Hosted phase measurements are pending; markers begin after initial process/token setup and do not measure input.
 - The Agents empty state now links directly to task creation when connected. Frontend build passes; installed interaction verification is pending.
 - Hosted CI `46304134941`, security `46304134812` and installer `46304134888` passed for partial-response head `8181238`. The unsigned installer SHA-256 was `AFAD3F80DF2003CE0BC4DD2D53DFBBF10B7D7BCC7FF45BB7CEAB2014209174E4`; cold frame 8,748 ms and warm 675 ms. The smoke did not exercise the partial-response UI.
 - Hosted installer `46303837806` passed for `ecf8995`, unsigned SHA-256 `B99F361E5AB3A0175A2DF699571DCAC0608E9DB0873D3EE37F572114940E5BAF`; cold frame 7,128 ms and warm 457 ms. Its backend `--help` comparison measured single-file 925–1,342 ms and directory-mode 181–208 ms across three alternating launches; this does not measure installed-app interactivity or establish a cold-start improvement.

@@ -1028,6 +1028,13 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
         .manage(state)
         .setup(|app| {
+            supervisor_log(&format!(
+                "setup entered elapsed_ms={}",
+                app.state::<BackendState>()
+                    .launched_at
+                    .elapsed()
+                    .as_millis()
+            ));
             let handle = app.handle().clone();
             // Render the shell immediately. Backend readiness is supervised in
             // the background so a slow database/provider cannot prevent the
@@ -1108,6 +1115,13 @@ fn main() {
             });
             // Start the backend while WebView2 initialises, using the same
             // configured window and capabilities as automatic creation.
+            supervisor_log(&format!(
+                "window build started elapsed_ms={}",
+                app.state::<BackendState>()
+                    .launched_at
+                    .elapsed()
+                    .as_millis()
+            ));
             let window_result = tauri::WebviewWindowBuilder::from_config(
                 app.handle(),
                 &app.config().app.windows[0],
@@ -1117,6 +1131,13 @@ fn main() {
                 shutdown_backend(&app.state::<BackendState>());
                 return Err(error.into());
             }
+            supervisor_log(&format!(
+                "window build completed elapsed_ms={}",
+                app.state::<BackendState>()
+                    .launched_at
+                    .elapsed()
+                    .as_millis()
+            ));
             Ok(())
         })
         .on_window_event(|window, event| {

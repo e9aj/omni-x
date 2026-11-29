@@ -15,6 +15,23 @@ def test_legacy_backend_import_remains_compatible():
     assert HermesExecutionBackend is AgentExecutionBackend
 
 
+def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_path: Path):
+    cancel = threading.Event()
+    observed = []
+
+    class FakeRouter:
+        def __init__(self, *_args):
+            pass
+        def complete(self, _messages, _tools, _record, *, requires_tools=False, cancel_event=None):
+            observed.append((requires_tools, cancel_event))
+            return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    runtime = AgentRuntime(Settings(), Store(tmp_path / "db.sqlite3"), tmp_path, cancel_event=cancel)
+    assert runtime.run("Complete this task")[0] == "Done."
+    assert observed == [(True, cancel)]
+
+
 def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     skill = tmp_path / "skills" / "specialist-review"

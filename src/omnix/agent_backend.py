@@ -14,6 +14,7 @@ scheduler, and delegated-worker services are embedded.
 from __future__ import annotations
 
 import json
+import inspect
 import math
 import time
 from typing import Any, Callable
@@ -80,21 +81,22 @@ class AgentExecutionBackend:
                 on_event("Thinking")
             role_chars = {role: sum(len(str(item.get("content") or "")) for item in messages if item.get("role") == role) for role in ("system", "user", "assistant", "tool")}
             self.store.event(task_id, "prompt_metrics", json.dumps({**role_chars, "tool_schema_chars": len(json.dumps(self.tools.schemas(), sort_keys=True)), "message_count": len(messages), "estimated_prompt_tokens": math.ceil(sum(role_chars.values()) / 4)}, sort_keys=True))
+            options = {"requires_tools": True, "cancel_event": self.cancel_event}
+            if on_delta is not None:
+                on_delta("")  # Start a new provisional provider turn.
+                options["on_delta"] = on_delta
+            schemas = self.tools.schemas()
+            recorder = lambda r, u, latency: self.record_usage(task_id, r, u, latency)
             try:
-                options = {"requires_tools": True}
-                if on_delta is not None:
-                    on_delta("")  # Start a new provisional provider turn.
-                    options.update(on_delta=on_delta, cancel_event=self.cancel_event)
-                response, route = self.router.complete(
-                    messages,
-                    self.tools.schemas(),
-                    lambda r, u, latency: self.record_usage(task_id, r, u, latency),
-                    **options,
-                )
-            except TypeError as exc:
-                if "requires_tools" not in str(exc):
-                    raise
-                response, route = self.router.complete(messages, self.tools.schemas(), lambda r, u, latency: self.record_usage(task_id, r, u, latency))
+                signature = inspect.signature(self.router.complete)
+                accepts_extra = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values())
+                supported = {key: value for key, value in options.items() if accepts_extra or key in signature.parameters}
+                signature.bind(messages, schemas, recorder, **supported)
+            except (TypeError, ValueError):
+                # Older embedders may provide the original three-argument seam.
+                response, route = self.router.complete(messages, schemas, recorder)
+            else:
+                response, route = self.router.complete(messages, schemas, recorder, **supported)
             if self.cancel_event.is_set():
                 raise RuntimeError("Task cancelled")
             if time.monotonic() > deadline:

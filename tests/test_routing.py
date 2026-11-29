@@ -2,6 +2,7 @@ from omnix.config import Settings
 from omnix.providers import ProviderError
 from omnix.routing import Router, Route
 import pytest
+import threading
 from types import SimpleNamespace
 
 
@@ -75,6 +76,37 @@ def test_partial_stream_failure_is_not_retried_on_another_route(monkeypatch):
     with pytest.raises(ProviderError, match="interrupted after partial output"):
         router.complete([], on_delta=received.append)
     assert received == ["partial"]
+    assert attempted == ["one-free"]
+
+
+def test_provider_cleanup_failure_is_not_retried(monkeypatch):
+    from omnix.provider_process import ProviderCleanupError
+    attempted = []
+    def fail(settings, *_args):
+        attempted.append(settings.model)
+        raise ProviderCleanupError("Provider worker cleanup could not be verified")
+    monkeypatch.setattr("omnix.routing.execute_provider", fail)
+    settings = Settings(provider="omniroute", mode="FREE", model="one-free", free_models=["one-free", "two-free"])
+    router = Router(settings)
+    router.routes = [Route("omniroute", "one-free"), Route("omniroute", "two-free")]
+    with pytest.raises(ProviderCleanupError):
+        router.complete([], cancel_event=threading.Event())
+    assert attempted == ["one-free"]
+
+
+def test_cancelled_provider_failure_does_not_fall_back(monkeypatch):
+    cancelled = threading.Event()
+    attempted = []
+    def fail(settings, *_args):
+        attempted.append(settings.model)
+        cancelled.set()
+        raise ProviderError("interrupted")
+    monkeypatch.setattr("omnix.routing.execute_provider", fail)
+    settings = Settings(provider="omniroute", mode="FREE", model="one-free", free_models=["one-free", "two-free"])
+    router = Router(settings)
+    router.routes = [Route("omniroute", "one-free"), Route("omniroute", "two-free")]
+    with pytest.raises(RuntimeError, match="Task cancelled"):
+        router.complete([], cancel_event=cancelled)
     assert attempted == ["one-free"]
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from .config import Settings
 from .providers import ModelClient, ProviderError, PROVIDERS
+from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 
 
@@ -100,11 +101,16 @@ class Router:
                 # to fallback providers whose credentials have different scope.
                 if route.provider != self.settings.provider:
                     route_settings["base_url"] = ""
-                client = ModelClient(self.settings.__class__(**route_settings))
-                if on_delta is not None:
-                    result = client.stream(messages, tools, parameters, emit, cancel_event)
+                selected_settings = self.settings.__class__(**route_settings)
+                if cancel_event is not None:
+                    result = execute_provider(selected_settings, messages, tools, parameters,
+                                              emit if on_delta is not None else None, cancel_event)
                 else:
-                    result = client.complete(messages, tools, parameters)
+                    client = ModelClient(selected_settings)
+                    if on_delta is not None:
+                        result = client.stream(messages, tools, parameters, emit, None)
+                    else:
+                        result = client.complete(messages, tools, parameters)
                 usage = result.get("usage", {})
                 latency_ms = (time.perf_counter() - started) * 1000
                 actual_model = result.get("model") if isinstance(result, dict) else None
@@ -114,7 +120,11 @@ class Router:
                 if record:
                     record(observed_route, usage, latency_ms)
                 return result, observed_route
+            except ProviderCleanupError:
+                raise
             except ProviderError as exc:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Task cancelled") from exc
                 if self.failure_recorder:
                     text = str(exc).lower()
                     category = "401" if "401" in text or "credential" in text else "429" if "429" in text or "rate limit" in text else "502" if "502" in text or "bad gateway" in text else "timeout" if "timeout" in text or "timed out" in text else "provider_error"

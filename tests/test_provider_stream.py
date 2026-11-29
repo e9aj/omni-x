@@ -16,6 +16,13 @@ def event(value):
     return b"data: " + json.dumps(value).encode() + b"\n\n"
 
 
+def inline_provider(settings, messages, tools, parameters, on_delta, cancel_event):
+    client = ModelClient(settings)
+    if on_delta is not None:
+        return client.stream(messages, tools, parameters, on_delta, cancel_event)
+    return client.complete(messages, tools, parameters)
+
+
 def test_stream_delivers_deltas_and_reassembles_tool_calls(monkeypatch):
     payload = (event({"model": "model-free", "choices": [{"index": 0, "delta": {"content": "Hello "}}]})
                + event({"choices": [{"index": 0, "delta": {"content": "world", "tool_calls": [{"index": 0, "id": "call-1", "function": {"name": "read_", "arguments": '{"path":'}}]}}]})
@@ -91,6 +98,7 @@ def test_anthropic_streamed_tool_call_runs_through_runtime(monkeypatch, tmp_path
         return io.BytesIO(streams.pop(0))
     monkeypatch.setattr("omnix.providers.get_secret", lambda _: True)
     monkeypatch.setattr("omnix.routing.get_secret", lambda _: True)
+    monkeypatch.setattr("omnix.routing.execute_provider", inline_provider)
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=open_stream))
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     settings = Settings(provider="anthropic", mode="SMART", allow_paid=True, model="fixture")
@@ -147,6 +155,7 @@ def test_streamed_tool_call_runs_through_native_runtime(monkeypatch, tmp_path):
         return io.BytesIO(streams.pop(0))
 
     monkeypatch.setattr("omnix.providers.get_secret", lambda _: None)
+    monkeypatch.setattr("omnix.routing.execute_provider", inline_provider)
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=open_stream))
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     settings = Settings(provider="omniroute", mode="FREE", model="local-free", free_models=["local-free"])

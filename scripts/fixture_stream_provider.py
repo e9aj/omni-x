@@ -3,11 +3,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path != "/status":
+            self.send_error(404)
+            return
+        payload = json.dumps({"accepted": self.server.accepted.is_set()}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         if self.path != "/v1/chat/completions" or length <= 0 or length > 1_000_000:
@@ -17,6 +29,10 @@ class Handler(BaseHTTPRequestHandler):
         if not payload.get("stream"):
             self.send_error(400)
             return
+        self.server.accepted.set()
+        if self.server.mode == "stall-headers":
+            time.sleep(60)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -25,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
             self.wfile.flush()
             if text == "fixture ":
-                time.sleep(5)
+                time.sleep(60 if self.server.mode == "stall-stream" else 5)
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
@@ -36,8 +52,13 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--mode", choices=("normal", "stall-headers", "stall-stream"), default="normal")
     args = parser.parse_args()
-    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.daemon_threads = True
+    server.mode = args.mode
+    server.accepted = threading.Event()
+    server.serve_forever()
 
 
 if __name__ == "__main__":

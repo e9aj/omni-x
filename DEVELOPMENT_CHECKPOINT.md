@@ -32,6 +32,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The execution loop now constructs tool schemas once per provider turn and uses that same snapshot for prompt metrics and routing. Runtime tests pass locally; no startup or inference speed improvement is claimed without measurement.
 - Approval polling and settings loading now discard responses after their effects have been cleaned up, avoiding stale updates during disconnect or unmount. The frontend production build passes; installed reconnection behaviour remains unverified.
 - Workspace text search now skips linked files and entries resolving outside the workspace, and stops after 200 matches. Focused local tests passed; the symlink test was skipped because local Windows symlink creation was unavailable, and hosted Linux verification is pending. This does not eliminate filesystem replacement races during a search.
 - Hosted Windows installer `46300571073` passed for `446f1ae`, including normal stalled-stream shutdown. The unsigned installer SHA-256 was `E68FC4C32DF567A6FBF047C982824B31FD1D4FE5EA01837D29965313819BB52F`; cold frame was 5,471 ms and warm frame 553 ms. This run did not test abrupt packaged parent death.

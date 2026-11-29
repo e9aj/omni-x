@@ -428,10 +428,16 @@ export function App() {
     streamTextRef.current = "";
     setStreamStatus("Starting");
     let polling = true;
+    let observedSession = sessionId;
     const poll = async () => {
       while (polling) {
         try {
-          const result = await invoke<{ text: string; status: string }>("backend_chat_stream", { streamId });
+          const result = await invoke<{ text: string; status: string; session_id?: string | null }>("backend_chat_stream", { streamId });
+          if (polling && typeof result?.session_id === "string" && result.session_id && result.session_id !== observedSession) {
+            observedSession = result.session_id;
+            setSessionId(result.session_id);
+            setSessionRestoreUnavailable(!rememberSession(result.session_id));
+          }
           if (polling && typeof result?.text === "string" && typeof result.status === "string" && (result.text || result.status)) {
             streamTextRef.current = result.text;
             setStreamText(result.text);

@@ -233,7 +233,12 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
         assert poll("other") == ""
         request = urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
-            assert json.loads(response.read())["status"] == "Thinking"
+            stream = json.loads(response.read())
+            assert stream["status"] == "Thinking"
+            assert stream["session_id"]
+        request = urllib.request.Request(base + "/v1/chat/stream?id=other", headers=headers)
+        with urllib.request.urlopen(request, timeout=2) as response:
+            assert json.loads(response.read())["session_id"] is None
         release.set()
         worker.join(3)
         assert result[0]["answer"] == "first second"
@@ -244,6 +249,59 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
         server.shutdown()
         server_thread.join(3)
         server.server_close()
+
+
+def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
+    sent, release = threading.Event(), threading.Event()
+
+    class FakeRuntime:
+        def __init__(self, _settings, store, *_args, **_kwargs):
+            self.store = store
+
+        def run(self, prompt, session_id, on_delta=None, on_event=None):
+            self.store.add_message(session_id, "user", prompt)
+            on_delta("partial")
+            sent.set()
+            assert release.wait(5)
+            raise RuntimeError("fixture failure")
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", FakeRuntime)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.state = DesktopState()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    status = []
+
+    def chat():
+        request = urllib.request.Request(base + "/v1/chat", data=json.dumps({"prompt": "fixture", "stream_id": "fail-1"}).encode(), headers=headers, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=10)
+        except urllib.error.HTTPError as exc:
+            status.append(exc.code)
+
+    worker = threading.Thread(target=chat)
+    worker.start()
+    try:
+        assert sent.wait(5)
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=fail-1", headers=headers), timeout=2) as response:
+            stream = json.loads(response.read())
+        assert stream["text"] == "partial" and stream["session_id"]
+        release.set()
+        worker.join(5)
+        assert status == [502]
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/sessions/" + stream["session_id"], headers=headers), timeout=2) as response:
+            messages = json.loads(response.read())["messages"]
+        assert any(item["role"] == "user" and item["content"] == "fixture" for item in messages)
+    finally:
+        release.set()
+        worker.join(5)
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_path):

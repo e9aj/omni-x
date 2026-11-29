@@ -37,6 +37,7 @@ class DesktopState:
         self.chat_finished = threading.Event()
         self.chat_finished.set()
         self.stream_id: str | None = None
+        self.stream_session_id: str | None = None
         self.stream_text = ""
         self.stream_status = ""
 
@@ -143,7 +144,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.state.lock:
                 text = self.server.state.stream_text if stream_id and stream_id == self.server.state.stream_id else ""
                 status = self.server.state.stream_status if stream_id and stream_id == self.server.state.stream_id else ""
-            self._json(200, {"text": text, "status": status})
+                session_id = self.server.state.stream_session_id if stream_id and stream_id == self.server.state.stream_id else None
+            self._json(200, {"text": text, "status": status, "session_id": session_id})
         elif self.path == "/v1/approvals":
             self._json(200, {"approvals": self.server.approvals.list()})
         elif self.path == "/v1/settings":
@@ -460,6 +462,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.cancel_event = cancel
                 self.server.state.chat_finished.clear()
                 self.server.state.stream_id = stream_id
+                self.server.state.stream_session_id = None
                 self.server.state.stream_text = ""
                 self.server.state.stream_status = "Starting"
         if rejected:
@@ -480,6 +483,10 @@ class Handler(BaseHTTPRequestHandler):
             # settings are migrated to the native runtime by configuration
             # loading; no Hermes process is started from the desktop shell.
             runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel)
+            session_id = session_id or store.new_session(prompt[:80])
+            with self.server.state.lock:
+                if self.server.state.stream_id == stream_id:
+                    self.server.state.stream_session_id = session_id
             def on_delta(text: str) -> None:
                 with self.server.state.lock:
                     if self.server.state.stream_id == stream_id:
@@ -510,6 +517,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.state.lock:
                 self.server.state.cancel_event = None
                 self.server.state.stream_id = None
+                self.server.state.stream_session_id = None
                 self.server.state.stream_text = ""
                 self.server.state.stream_status = ""
                 self.server.state.chat_finished.set()

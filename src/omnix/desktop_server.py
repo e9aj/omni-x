@@ -209,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"path": relative, "content": vault.read(relative)})
         elif self.path == "/v1/tasks":
             self._json(200, {"tasks": self.server.tasks.status()})
+        elif self.path == "/v1/sessions":
+            self._json(200, {"sessions": self._store().recent_sessions()})
         elif self.path == "/v1/skills":
             self._json(200, {"skills": [self.server.skill_payload(item) for item in self.server.skills.browse()]})
         elif self.path == "/v1/integrations":

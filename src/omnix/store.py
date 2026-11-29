@@ -294,6 +294,12 @@ class Store:
         return session_id
 
     @_locked
+    def recent_sessions(self, limit: int = 50) -> list[dict]:
+        limit = max(1, min(int(limit), 50))
+        rows = self.db.execute("SELECT id, title, updated FROM sessions ORDER BY updated DESC, id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+    @_locked
     def add_message(self, session_id: str, role: str, content: str) -> None:
         self.db.execute("INSERT INTO messages(session_id, role, content, created) VALUES (?, ?, ?, ?)", (session_id, role, content, time.time()))
         self.db.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time(), session_id))

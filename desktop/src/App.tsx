@@ -23,6 +23,7 @@ type ChatResult = {
   }>;
 };
 type Message = { role: "user" | "assistant" | "error"; content: string };
+type ChatSession = { id: string; title: string; updated: number };
 type Approval = { id: string; action: string; expires_at: number };
 type CouncilResult = {
   answer: string;
@@ -138,6 +139,11 @@ function rememberSession(id: string): boolean {
   catch { return false; }
 }
 
+function forgetSession(): boolean {
+  try { localStorage.removeItem("omnix-session-id"); return true; }
+  catch { return false; }
+}
+
 function sameStatus(a: BackendStatus, b: BackendStatus): boolean {
   return a.connected === b.connected && a.endpoint === b.endpoint && a.version === b.version && a.error === b.error;
 }
@@ -160,6 +166,10 @@ export function App() {
     savedSession,
   );
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
+  const [sessionLoadError, setSessionLoadError] = useState(false);
+  const [sessionRefresh, setSessionRefresh] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
@@ -267,6 +277,7 @@ export function App() {
   useEffect(() => {
     if (!sessionId || !status.connected || running) return;
     let current = true;
+    setSessionLoadError(false);
     void invoke<{ messages: Array<{ role: string; content: string }> }>(
       "backend_session",
       { sessionId },
@@ -278,9 +289,22 @@ export function App() {
           ) as Message[],
         );
       })
-      .catch(() => undefined);
+      .catch(() => { if (current) setSessionLoadError(true); });
     return () => { current = false; };
-  }, [sessionId, status.connected]);
+  }, [sessionId, status.connected, sessionRefresh]);
+  useEffect(() => {
+    if (section !== "Chat" || !status.connected || running) return;
+    let current = true;
+    setSessionsState("loading");
+    void invoke<{ sessions: ChatSession[] }>("backend_sessions")
+      .then((result) => {
+        const loaded = requireList<ChatSession>(result?.sessions, "conversations");
+        if (!loaded.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.updated === "number")) throw new Error("Could not load conversations.");
+        if (current) { setSessions(loaded); setSessionsState("ready"); }
+      })
+      .catch(() => { if (current) setSessionsState("error"); });
+    return () => { current = false; };
+  }, [section, status.connected, sessionId, running]);
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
@@ -407,6 +431,25 @@ export function App() {
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
   }, [section, status.connected]);
+
+  function newChat() {
+    if (runningRef.current) return;
+    setSessionId("");
+    setMessages([]);
+    setSessionLoadError(false);
+    setUsage(undefined);
+    setSessionRestoreUnavailable(!forgetSession());
+  }
+
+  function openSession(id: string) {
+    if (runningRef.current) return;
+    if (id === sessionId) { if (sessionLoadError) setSessionRefresh((value) => value + 1); return; }
+    setMessages([]);
+    setSessionLoadError(false);
+    setUsage(undefined);
+    setSessionId(id);
+    setSessionRestoreUnavailable(!rememberSession(id));
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -845,7 +888,7 @@ export function App() {
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
           <p className="offline-notice" role="status">
-            This session is available now, but it may not reopen automatically next time.
+            The current conversation may not reopen correctly next time.
           </p>
         )}
         {!status.connected && section !== "Chat" && (
@@ -857,7 +900,9 @@ export function App() {
           <p className="error-notice" role="alert">{modelsError}</p>
         )}
         {section === "Chat" ? (
+          <section className="chat-workspace">
           <section className="chat-panel">
+            {sessionLoadError && <p className="error-notice" role="alert">This conversation could not be loaded. Select it again to retry.</p>}
             <div className="message-list">
               {messages.length === 0 && (
                 <div className="empty-chat">
@@ -870,16 +915,6 @@ export function App() {
                       <button type="button" onClick={() => setSection("Workflows")}><strong>Workflows</strong><small>Arrange repeatable steps</small><span aria-hidden="true">→</span></button>
                       <button type="button" onClick={() => setSection("Memory")}><strong>Memory</strong><small>Explore your local notes</small><span aria-hidden="true">→</span></button>
                     </div>
-                  </div>
-                  <div className="chat-context" aria-label="Current runtime">
-                    <p className="context-title">Current runtime</p>
-                    <dl>
-                      <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
-                      <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
-                      <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
-                      <div><dt>Mode</dt><dd>{status.connected && routingMode ? routingMode : "Not loaded"}</dd></div>
-                    </dl>
-                    <button type="button" onClick={() => setSection("Models")}>View models <span aria-hidden="true">→</span></button>
                   </div>
                 </div>
               )}
@@ -920,6 +955,29 @@ export function App() {
                 {usage} · {routingMode} mode · {model}
               </p>
             )}
+          </section>
+          <aside className="session-rail" aria-label="Conversations">
+            <div className="session-heading"><h2>Conversations</h2><button type="button" disabled={running} onClick={newChat}>New chat</button></div>
+            {!status.connected ? <p className="session-note">Connect the local runtime to load conversations.</p> :
+              sessionsState === "loading" ? <p className="session-note">Loading conversations…</p> :
+              sessionsState === "error" ? <p className="session-note">Conversations could not be loaded.</p> :
+              sessions.length === 0 ? <p className="session-note">No conversations yet</p> : (
+                <div className="session-list">
+                  {sessions.map((item) => <button type="button" key={item.id} disabled={running} className={item.id === sessionId ? "session-item active" : "session-item"} aria-current={item.id === sessionId ? "true" : undefined} onClick={() => openSession(item.id)} title={item.title || "Untitled conversation"}>{item.title || "Untitled conversation"}</button>)}
+                  {sessions.length === 50 && <p className="session-note">Showing 50 recent conversations</p>}
+                </div>
+              )}
+            <div className="chat-context" aria-label="Current runtime">
+              <p className="context-title">Current runtime</p>
+              <dl>
+                <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
+                <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
+                <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
+                <div><dt>Mode</dt><dd>{status.connected && routingMode ? routingMode : "Not loaded"}</dd></div>
+              </dl>
+              <button type="button" onClick={() => setSection("Models")}>View models <span aria-hidden="true">→</span></button>
+            </div>
+          </aside>
           </section>
         ) : section === "Council" ? (
           <section className="panel panel-council">

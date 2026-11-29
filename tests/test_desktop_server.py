@@ -52,6 +52,35 @@ def test_desktop_server_requires_loopback_token(monkeypatch):
         thread.join(timeout=2)
 
 
+def test_recent_sessions_are_authenticated_bounded_and_do_not_expose_messages(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    store = Store()
+    for number in range(52):
+        session = store.new_session(f"Session {number}")
+    store.add_message(session, "user", "private fixture message")
+    store.db.close()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/v1/sessions"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(base, timeout=5)
+        assert denied.value.code == 401
+        request = urllib.request.Request(base, headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            sessions = json.loads(response.read())["sessions"]
+        assert len(sessions) == 50
+        assert sessions[0]["id"] == session
+        assert all(set(item) == {"id", "title", "updated"} for item in sessions)
+        assert "private fixture message" not in json.dumps(sessions)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

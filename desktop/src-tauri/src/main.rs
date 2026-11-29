@@ -98,7 +98,7 @@ fn request(
     .map_err(|e| e.to_string())?;
     let quick_request = matches!(
         path,
-        "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown"
+        "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown" | "/v1/sessions"
     ) || path.starts_with("/v1/chat/stream?")
         || path.starts_with("/v1/sessions/");
     stream
@@ -997,6 +997,16 @@ blocking_backend_command! {
 }
 
 #[tauri::command]
+async fn backend_sessions(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        request(&state, "GET", "/v1/sessions", None)
+    })
+    .await
+    .map_err(|error| format!("session list task failed: {error}"))?
+}
+
+#[tauri::command]
 async fn backend_session(session_id: String, app: AppHandle) -> Result<Value, String> {
     if session_id.trim().is_empty() || session_id.len() > 200 {
         return Err("session id is invalid".into());
@@ -1209,6 +1219,7 @@ fn main() {
             backend_workflow_schedule,
             backend_workflow_runs,
             backend_integration_action,
+            backend_sessions,
             backend_session,
             backend_set_content_preference
         ])

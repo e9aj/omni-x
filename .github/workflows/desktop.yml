@@ -423,6 +423,8 @@ jobs:
             $streamResult = Receive-Job -Job $streamJob -ErrorAction Stop
             if ($streamResult.answer -ne 'fixture response' -or -not $streamResult.session_id) { throw 'Packaged streaming chat returned an invalid result' }
             $liveSession = $streamResult.session_id
+            $recentSessions = Invoke-RestMethod -Uri "$base/v1/sessions" -Headers $headers -TimeoutSec 5
+            if (-not @($recentSessions.sessions | Where-Object { $_.id -eq $liveSession }).Count) { throw 'Completed chat was absent from the recent sessions list' }
             Write-Host "Fixture chat first partial observed (ms): $firstPartialMs; completion observed (ms): $($streamTimer.ElapsedMilliseconds) (includes job and polling overhead; fixture deliberately pauses)"
             Write-Host 'Packaged loopback streaming and final response passed'
           } finally {

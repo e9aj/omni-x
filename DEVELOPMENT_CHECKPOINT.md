@@ -24,7 +24,7 @@ Updated: 2026-11-26
 ## Current open risks and verification gaps
 
 - High: the original packaged crash has not been reproduced or conclusively diagnosed. Shared SQLite locking, process-output bounds and shutdown fixes have targeted coverage, but broader packaged stress remains necessary.
-- High: installed loopback tests exercise Stop and shutdown during stalled provider requests; source-level Windows/Linux tests cover parent death. Packaged parent-death cleanup and live-provider cancellation remain unverified. Anthropic streaming has local fixture coverage only; live inference is unverified.
+- High: installed loopback tests exercise Stop, shutdown and abrupt runtime death during stalled provider requests; live-provider cancellation remains unverified. Anthropic streaming has local fixture coverage only; live inference is unverified.
 - Medium: the optional browser adapter still depends on an inspected Hermes checkout. Native skill discovery no longer scans Hermes automatically.
 - Medium: cold first-frame markers on hosted Windows were about 7 seconds before the latest startup-overlap change, and input responsiveness has not been measured. Its installed result is pending.
 - Medium: packaged screen-by-screen visual, keyboard and accessibility review, splash capture, live provider, stalled cancellation, full process resource sampling and several user-interaction scenarios remain unverified. The installer is unsigned and is for development testing, not a production release.
@@ -32,6 +32,9 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Hosted installer `46301074106` passed for `46d0617`: the observed packaged provider worker exited after its authenticated owning runtime was killed, and the desktop recovered its backend. The unsigned installer SHA-256 was `735C493892B51C17E7DC2E925C55507C7C0FB3C7B8D230DBE56042FEC8AF82D6`; cold frame was 5,660 ms, warm 571 ms. This controlled fixture does not diagnose the historical hang or prove live-provider behaviour.
+- Hosted CI `46301318872` passed the workspace-search changes on Linux and Windows; the Linux symlink regression ran where symlink creation was available. Hosted CI `46301429095` passed the stale-response changes.
+- Hosted Windows installer `46300988726` passed for `669521c`. Its unsigned SHA-256 was `8A7D6022EC034762E93DA30D1C33CBDBFAD191F15F940D6C2C57CF4329A6EF1E`; cold frame was 7,194 ms and warm 555 ms. These frame markers do not measure input responsiveness.
 - The execution loop now constructs tool schemas once per provider turn and uses that same snapshot for prompt metrics and routing. Runtime tests pass locally; no startup or inference speed improvement is claimed without measurement.
 - Approval polling and settings loading now discard responses after their effects have been cleaned up, avoiding stale updates during disconnect or unmount. The frontend production build passes; installed reconnection behaviour remains unverified.
 - Workspace text search now skips linked files and entries resolving outside the workspace, and stops after 200 matches. Focused local tests passed; the symlink test was skipped because local Windows symlink creation was unavailable, and hosted Linux verification is pending. This does not eliminate filesystem replacement races during a search.

@@ -4,6 +4,11 @@ from __future__ import annotations
 import os
 import io
 import json
+import queue
+import select
+import signal
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -13,7 +18,8 @@ import pytest
 
 from omnix.config import Settings
 from omnix.provider_process import _worker_environment, execute_provider
-from omnix.provider_worker import worker_main
+from omnix.provider_worker import _watch_parent, worker_main
+from omnix.providers import ProviderError
 
 
 requires_process = pytest.mark.skipif(
@@ -29,8 +35,30 @@ def test_worker_environment_excludes_unrelated_values(monkeypatch):
     assert "OMNIX_IPC_TOKEN" not in {key.upper() for key in environment}
 
 
+def test_worker_rejects_invalid_parent_without_starting_watch():
+    with pytest.raises(ProviderError, match="parent is unavailable"):
+        _watch_parent(0, None)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process identity")
+def test_windows_process_identity_matches_owned_handle():
+    import ctypes
+    from ctypes import wintypes
+    from omnix.process_identity import current_windows_creation_time, windows_creation_time
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, os.getpid())
+    assert handle
+    try:
+        assert windows_creation_time(handle) == current_windows_creation_time()
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def test_worker_protocol_emits_stream_and_result_without_external_access(monkeypatch):
-    request = {"settings": asdict(Settings(provider="omniroute")), "messages": [], "tools": [], "stream": True}
+    request = {"parent_pid": 123, "settings": asdict(Settings(provider="omniroute")), "messages": [], "tools": [], "stream": True}
     stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
     stdout = io.StringIO()
     class FakeClient:
@@ -40,9 +68,12 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
             on_delta("partial")
             return {"choices": [{"message": {"content": "complete"}}]}
     monkeypatch.setattr("omnix.provider_worker.ModelClient", FakeClient)
+    observed_parents = []
+    monkeypatch.setattr("omnix.provider_worker._watch_parent", lambda pid, created: observed_parents.append((pid, created)))
     monkeypatch.setattr("sys.stdin", stdin)
     monkeypatch.setattr("sys.stdout", stdout)
     assert worker_main() == 0
+    assert observed_parents == [(123, None)]
     events = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert events[0] == {"type": "delta", "text": "partial"}
     assert events[1]["result"]["choices"][0]["message"]["content"] == "complete"
@@ -166,3 +197,108 @@ def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming
         server.shutdown()
         server.server_close()
         server_thread.join(5)
+
+
+@requires_process
+def test_worker_exits_when_owning_runtime_dies(tmp_path, monkeypatch):
+    if os.name != "nt" and not (hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")):
+        pytest.skip("safe process-handle cleanup is unavailable")
+    accepted, disconnected = threading.Event(), threading.Event()
+
+    class ProviderHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+            self.wfile.flush()
+            accepted.set()
+            self.connection.settimeout(15)
+            try:
+                while self.connection.recv(1024):
+                    pass
+                disconnected.set()
+            except (ConnectionResetError, BrokenPipeError):
+                disconnected.set()
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ProviderHandler)
+    server.daemon_threads = True
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    code = """
+import json, sys, threading
+import omnix.provider_process as boundary
+from omnix.config import Settings
+original = boundary.subprocess.Popen
+def capture(*args, **kwargs):
+    child = original(*args, **kwargs)
+    print(child.pid, flush=True)
+    return child
+boundary.subprocess.Popen = capture
+settings = Settings(**json.loads(sys.stdin.readline()))
+boundary.execute_provider(settings, [], None, None, lambda text: print('partial', flush=True), threading.Event())
+"""
+    wrapper = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                               start_new_session=(os.name != "nt"))
+    lines: queue.Queue[str] = queue.Queue()
+    def read_lines():
+        for line in wrapper.stdout:
+            lines.put(line.strip())
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
+    handle = None
+    try:
+        settings = Settings(provider="omniroute", model="local-free", mode="FREE", free_models=["local-free"],
+                            base_url=f"http://127.0.0.1:{server.server_port}/v1")
+        wrapper.stdin.write(json.dumps(asdict(settings)) + "\n")
+        wrapper.stdin.close()
+        worker_pid = int(lines.get(timeout=15))
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel.WaitForSingleObject.restype = wintypes.DWORD
+            kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenProcess(0x00100001, False, worker_pid)  # SYNCHRONIZE | PROCESS_TERMINATE
+            assert handle
+        else:
+            handle = os.pidfd_open(worker_pid)
+        assert accepted.wait(15)
+        assert lines.get(timeout=10) == "partial"
+        wrapper.kill()
+        wrapper.wait(timeout=10)
+        assert disconnected.wait(10)
+        if os.name == "nt":
+            assert kernel.WaitForSingleObject(handle, 10000) == 0
+        else:
+            assert select.select([handle], [], [], 10)[0]
+    finally:
+        if wrapper.poll() is None:
+            wrapper.kill()
+            wrapper.wait(timeout=10)
+        if handle is not None:
+            if os.name == "nt":
+                if kernel.WaitForSingleObject(handle, 0) == 0x102:
+                    kernel.TerminateProcess(handle, 1)
+                kernel.CloseHandle(handle)
+            else:
+                if not select.select([handle], [], [], 0)[0]:
+                    signal.pidfd_send_signal(handle, signal.SIGKILL)
+                os.close(handle)
+        server.shutdown()
+        server.server_close()
+        server_thread.join(5)
+        reader.join(2)

@@ -2,10 +2,47 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import threading
+import time
 
 from .config import Settings
 from .providers import ModelClient, ProviderError
+
+
+def _watch_parent(parent_pid: int, parent_created: int | None) -> None:
+    """Exit this worker if its owning runtime process disappears."""
+    if not isinstance(parent_pid, int) or parent_pid <= 0 or os.getppid() != parent_pid:
+        raise ProviderError("Provider worker parent is unavailable")
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        from .process_identity import windows_creation_time
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        handle = kernel.OpenProcess(0x00101000, False, parent_pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            raise ProviderError("Provider worker parent is unavailable")
+        try:
+            if not isinstance(parent_created, int) or windows_creation_time(handle) != parent_created:
+                raise ProviderError("Provider worker parent is unavailable")
+        except (OSError, ProviderError):
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel.CloseHandle(handle)
+            raise ProviderError("Provider worker parent is unavailable") from None
+        def watch() -> None:
+            kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
+            os._exit(1)
+    else:
+        def watch() -> None:
+            while os.getppid() == parent_pid:
+                time.sleep(0.2)
+            os._exit(1)
+    threading.Thread(target=watch, name="omnix-parent-watch", daemon=True).start()
 
 
 def worker_main() -> int:
@@ -19,6 +56,7 @@ def worker_main() -> int:
         if not raw.endswith(b"\n") or len(raw) > 16_000_000:
             raise ProviderError("Provider request exceeded size limit")
         request = json.loads(raw)
+        _watch_parent(request["parent_pid"], request.get("parent_created"))
         settings = Settings(**request["settings"])
         client = ModelClient(settings)
         if request.get("stream"):

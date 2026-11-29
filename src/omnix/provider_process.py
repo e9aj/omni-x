@@ -79,10 +79,15 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     try:
         core_fields = {field.name for field in fields(Settings)}
         core_settings = {key: value for key, value in asdict(settings).items() if key in core_fields}
-        payload = json.dumps({"settings": core_settings, "messages": messages, "tools": tools,
+        parent_created = None
+        if os.name == "nt":
+            from .process_identity import current_windows_creation_time
+            parent_created = current_windows_creation_time()
+        payload = json.dumps({"parent_pid": os.getpid(), "parent_created": parent_created,
+                              "settings": core_settings, "messages": messages, "tools": tools,
                               "parameters": parameters, "stream": on_delta is not None}, ensure_ascii=True).encode() + b"\n"
         timeout = max(1.0, float(settings.agent_execution_timeout_seconds))
-    except (TypeError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         raise ProviderError("Provider request is invalid") from exc
     if len(payload) > _MAX_MESSAGE:
         raise ProviderError("Provider request exceeded size limit")

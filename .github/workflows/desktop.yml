@@ -432,6 +432,61 @@ jobs:
               if (-not $fixture.HasExited) { Stop-Process -Id $fixture.Id -Force; Wait-Process -Id $fixture.Id -Timeout 10 -ErrorAction SilentlyContinue }
             }
           }
+          # Kill only the authenticated, desktop-owned runtime, leaving its provider
+          # child to exercise the packaged parent-death watchdog.
+          $deathFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u','scripts/fixture_stream_provider.py','--port','27468','--mode','stall-stream' -WindowStyle Hidden -PassThru
+          $deathJob = $null
+          try {
+            $fixtureReady = $false
+            for ($attempt = 0; $attempt -lt 50; $attempt++) {
+              if ($deathFixture.HasExited) { break }
+              try { Invoke-RestMethod -Uri 'http://127.0.0.1:27468/status' -TimeoutSec 1 | Out-Null; $fixtureReady = $true; break } catch { Start-Sleep -Milliseconds 100 }
+            }
+            if (-not $fixtureReady) { throw 'Parent-death fixture failed to start' }
+            $config.base_url = 'http://127.0.0.1:27468/v1'
+            $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding utf8
+            $deathJob = Start-Job -ArgumentList $base,$appToken -ScriptBlock {
+              param($endpoint, $token)
+              $jobHeaders = @{ Authorization = "Bearer $token"; Origin = 'tauri://localhost' }
+              try { Invoke-WebRequest -Method Post -Uri "$endpoint/v1/chat" -Headers $jobHeaders -ContentType 'application/json' -Body (@{ prompt = 'Local parent-death fixture'; stream_id = 'death-smoke' } | ConvertTo-Json) -TimeoutSec 40 -SkipHttpErrorCheck | Out-Null } catch { }
+            }
+            $accepted = $false
+            for ($attempt = 0; $attempt -lt 150; $attempt++) {
+              try { if ((Invoke-RestMethod -Uri 'http://127.0.0.1:27468/status' -TimeoutSec 1).accepted) { $accepted = $true; break } } catch { }
+              if ($deathJob.State -in @('Completed', 'Failed', 'Stopped')) { break }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not $accepted) { throw 'Parent-death fixture did not receive a provider request' }
+            if (-not (Test-ProcessDescendant ([int]$healthAfterRestart.pid) ([int]$restarted.ProcessId))) { throw 'Runtime is no longer owned by the desktop launcher' }
+            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $([int]$healthAfterRestart.pid)" | Where-Object { $_.Name -eq 'omnix-backend.exe' })
+            if ($children.Count -ne 1) { throw 'Expected one owned provider worker before parent death' }
+            $worker = [System.Diagnostics.Process]::GetProcessById([int]$children[0].ProcessId)
+            $workerHandle = $worker.Handle # Retain the process identity even if its PID is reused.
+            $runtime = [System.Diagnostics.Process]::GetProcessById([int]$healthAfterRestart.pid)
+            $runtime.Kill()
+            if (-not $runtime.WaitForExit(10000)) { throw 'Owned runtime did not terminate' }
+            if (-not $worker.WaitForExit(15000)) { throw 'Packaged provider worker survived parent death' }
+            Write-Host 'Packaged provider worker exited after owned runtime death'
+            $oldLauncher = [int]$restarted.ProcessId
+            $restarted = $null; $healthAfterRestart = $null
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              $candidate = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'omnix-backend.exe' -and $_.ParentProcessId -eq $desktop.Id -and [int]$_.ProcessId -ne $oldLauncher }
+              $replacement = @($candidate)[0]
+              if ($replacement) {
+                try {
+                  $candidateHealth = Invoke-RestMethod -Uri "$base/v1/health" -Headers $headers -TimeoutSec 2
+                  if ($candidateHealth.status -eq 'ok' -and (Test-ProcessDescendant ([int]$candidateHealth.pid) ([int]$replacement.ProcessId))) { $restarted = $replacement; $healthAfterRestart = $candidateHealth; break }
+                } catch { }
+              }
+            }
+            if (-not $restarted) { throw 'Desktop did not recover after runtime parent death' }
+            $ownedBackendIds += [int]$restarted.ProcessId
+            Write-Host 'Desktop recovered after packaged runtime death'
+          } finally {
+            if ($deathJob) { if ($deathJob.State -eq 'Running') { Stop-Job -Job $deathJob }; Remove-Job -Job $deathJob -Force }
+            if (-not $deathFixture.HasExited) { Stop-Process -Id $deathFixture.Id -Force; Wait-Process -Id $deathFixture.Id -Timeout 10 -ErrorAction SilentlyContinue }
+          }
           $desktop.CloseMainWindow() | Out-Null
           if (-not $desktop.WaitForExit(15000)) { $desktop.Kill(); throw 'OMNI-X did not shut down gracefully' }
           Write-Host "Application shutdown exit code: $($desktop.ExitCode)"

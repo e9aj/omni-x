@@ -40,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
     provider_auth.add_argument("action", choices=["connect", "status", "disconnect"])
     provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
+    federation = sub.add_parser("federation", help="inspect an explicitly approved local agent gateway")
+    federation.add_argument("kind", choices=["hermes", "openclaw"])
+    federation.add_argument("port", type=int)
     memory = sub.add_parser("memory", help="manage persistent memory")
     memory.add_argument("action", choices=["remember", "recall"])
     memory.add_argument("value", nargs="*")
@@ -65,6 +68,26 @@ def main(argv: list[str] | None = None) -> int:
     delegate.add_argument("prompt", nargs="+")
     sub.add_parser("worker", help="run the durable background worker host")
     args = parser.parse_args(argv)
+
+    if args.command == "federation":
+        if not sys.stdin.isatty():
+            parser.error("gateway discovery requires an interactive terminal")
+        if not 1 <= args.port <= 65535:
+            parser.error("gateway port must be between 1 and 65535")
+        from .federation_probe import FederationProbeError, discover_local_agents
+        print("The credential will be sent to the service listening on 127.0.0.1 at the specified port. Verify that you control that service.")
+        credential = getpass.getpass(f"Enter {args.kind} gateway credential: ")
+        try:
+            agents = discover_local_agents(kind=args.kind, port=args.port, credential=credential, approve=_approve)
+        except (ValueError, PermissionError, FederationProbeError) as exc:
+            print(f"omnix: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            credential = ""
+        print("Advertised model identifiers (discovery only; no task delegation):")
+        for agent in agents:
+            print(f"  {agent}")
+        return 0
 
     if args.command == "provider-auth":
         provider = PROVIDERS[args.provider]

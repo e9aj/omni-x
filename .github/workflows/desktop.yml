@@ -179,6 +179,8 @@ jobs:
             }
             if (-not $inputElement) { $automationStage = 'input-not-found'; throw 'Accessible chat input unavailable' }
             if (-not $inputElement.Current.IsEnabled) { $automationStage = 'input-disabled'; throw 'Chat input not enabled' }
+            $inputReadyMs = $launchTimer.ElapsedMilliseconds
+            Write-Host "Cold chat input readiness (ms): $inputReadyMs (window-to-accessible-enabled input)"
             $automationStage = 'value-pattern'
             $valuePattern = $inputElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
             $automationStage = 'set-value'

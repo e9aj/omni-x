@@ -385,6 +385,17 @@ def test_cancellation_is_persistent(tmp_path: Path):
     service.close()
 
 
+def test_cancelling_unknown_job_does_not_allocate_signal(tmp_path: Path):
+    store = Store(tmp_path / "unknown-cancel.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        assert not service.cancel("missing")
+        assert "missing" not in service._cancel
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_durable_worker_reclaims_queue_after_host_restart(tmp_path: Path):
     db = tmp_path / "worker.sqlite3"
     first = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "host-one")
@@ -551,6 +562,7 @@ def test_job_worker_closes_its_connection(monkeypatch, tmp_path: Path):
     monkeypatch.setattr("omnix.task_service.Store", TrackedStore)
     service._run(job)
     assert service.store.job(job)["state"] == "completed"
+    assert job not in service._cancel
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         opened[0].db.execute("SELECT 1")

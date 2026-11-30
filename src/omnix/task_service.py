@@ -151,7 +151,9 @@ class TaskService:
         return {"state": state, **payload}
 
     def cancel(self, job_id: str) -> bool:
-        self._cancel.setdefault(job_id, threading.Event()).set()
+        event = self._cancel.get(job_id)
+        if event:
+            event.set()
         cancelled = self.store.cancel_job(job_id)
         for ident in cancelled:
             self._cancel.setdefault(ident, threading.Event()).set()
@@ -296,9 +298,11 @@ class TaskService:
         db = Store(self.store.path)
         monitor_stop = threading.Event()
         monitor: threading.Thread | None = None
+        claimed = False
         try:
             if not db.claim_job(job_id):
                 return
+            claimed = True
             row = db.job(job_id) or {}; cancel = self._cancel.setdefault(job_id, threading.Event())
             def observe_cancellation() -> None:
                 while not monitor_stop.wait(0.25):
@@ -329,6 +333,8 @@ class TaskService:
             monitor_stop.set()
             if monitor:
                 monitor.join()
+            if claimed:
+                self._cancel.pop(job_id, None)
             db.db.close()
             with self._inflight_lock: self._inflight.discard(job_id)
 

@@ -180,16 +180,21 @@ jobs:
             if (-not $inputElement) { $automationStage = 'input-not-found'; throw 'Accessible chat input unavailable' }
             if (-not $inputElement.Current.IsEnabled) { $automationStage = 'input-disabled'; throw 'Chat input not enabled' }
             $inputReadyMs = $launchTimer.ElapsedMilliseconds
-            Write-Host "Cold chat input readiness (ms): $inputReadyMs (window-to-accessible-enabled input)"
+            Write-Host "Cold chat input readiness (ms): $inputReadyMs (process launch to accessible enabled input; includes earlier readiness checks)"
             $automationStage = 'value-pattern'
             $valuePattern = $inputElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
             $automationStage = 'set-value'
             $inputTimer = [System.Diagnostics.Stopwatch]::StartNew()
             $valuePattern.SetValue('local interaction probe')
             $automationStage = 'read-value'
-            if ($valuePattern.Current.Value -ne 'local interaction probe') { $automationStage = 'value-mismatch'; throw 'Input value did not round-trip' }
+            $roundTrip = $false
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+              if ($valuePattern.Current.Value -eq 'local interaction probe') { $roundTrip = $true; break }
+              Start-Sleep -Milliseconds 50
+            }
+            if (-not $roundTrip) { $automationStage = 'value-mismatch'; throw 'Input value did not round-trip within one second' }
             $inputTimer.Stop()
-            Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; not cold startup or physical typing)"
+            Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           $desktop.Refresh()
           $cpuStart = $desktop.TotalProcessorTime.TotalSeconds

@@ -88,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "connection-auth":
         from .remote_byom import RemoteModelError, bind, connection, disconnect
         from .a2a_discovery import AgentDiscoveryError, bind_credential, connection_for_binding
+        from .external_chat_agent import bind_credential as bind_chat_credential, connection_for_binding as chat_connection
         if not sys.stdin.isatty():
             parser.error("connection credential management requires an interactive terminal")
         store = Store()
@@ -99,12 +100,15 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             record = next((row for row in store.custom_connections() if row.get("id") == args.connection_id), None)
             is_agent = bool(record and record.get("kind") == "agent")
-            item = connection_for_binding(store, args.connection_id) if is_agent else connection(store, args.connection_id)
+            is_chat_agent = bool(is_agent and record.get("protocol") == "openai-compatible")
+            item = chat_connection(store, args.connection_id) if is_chat_agent else connection_for_binding(store, args.connection_id) if is_agent else connection(store, args.connection_id)
             if not _approve(f"Bind a credential to connection {item['name']} at {item['endpoint']}"):
                 return 1
             credential = _hidden_secret("Enter connection credential: ")
             try:
-                if is_agent:
+                if is_chat_agent:
+                    bind_chat_credential(store, args.connection_id, credential)
+                elif is_agent:
                     bind_credential(store, args.connection_id, credential)
                 else:
                     bind(store, args.connection_id, credential)

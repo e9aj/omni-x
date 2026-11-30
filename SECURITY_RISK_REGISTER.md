@@ -1,0 +1,17 @@
+# OMNI-X Security Risk Register
+
+Updated: 2026-11-30  
+Baseline: `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf`, `SECURITY.md`, `docs/security/`
+
+| ID | Severity | Risk | Current control | Residual risk / owner decision |
+|---|---|---|---|---|
+| RISK-001 | High | Packaged Windows crash root cause is not conclusively reproduced | Hosted lifecycle, recovery, shutdown and no-provider smoke coverage | Owner decision: accept further hosted stress work before release; current evidence is not release clearance. |
+| RISK-002 | High | A launched root process may leave descendants after abnormal exit | Bounded cancellation, worker ownership and cleanup tests | Requires OS-enforced process isolation/tree proof before claiming complete sandboxing. |
+| RISK-003 | High | Live provider streaming/cancellation is unverified | Local fixtures, bounded timeouts and cancellation state guards | Requires explicitly authorised provider test with spend limit. |
+| RISK-004 | Medium | Cold startup exceeds three-second target | Warm/cold markers and hosted packaging measurements | Measure input responsiveness and profile before selecting optimisation. |
+| RISK-005 | Medium | Optional browser path still has Hermes compatibility dependency | Hermes is opt-in and cannot override OMNI-X policy | Remove or isolate compatibility path only after replacement capability is verified. |
+| RISK-006 | Medium | Fallback secret store is development-only | Windows DPAPI and integrity checks | Production deployment requires platform keyring policy and owner review. |
+| RISK-007 | Medium | Prompt injection and memory poisoning are not eliminated | Approval gates, provenance and bounded local memory controls | Add deterministic Shield regression cases; do not claim complete defence. |
+| RISK-008 | Medium | Unsigned development installer | Hosted checksum and smoke workflow | Signing and release provenance require owner-authorised infrastructure. |
+
+No public upstream vulnerability is recorded here without primary evidence. See the threat model and security test plan for test scope.

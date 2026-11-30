@@ -1,0 +1,16 @@
+# OMNI-X Implementation Register
+
+Updated: 2026-11-30
+
+| ID | Priority | Implementation | Status | Security requirements | Evidence / commit | Limitation / next action |
+|---|---|---|---|---|---|---|
+| IMP-001 | P0 | TaskService ownership, worker lock and cancellation | Implemented | One scheduler authority; fail closed on ownership and cancellation races | Hosted Windows/Linux coverage through `6c18f09` | Orphan descendants after owner crash remain unproven. |
+| IMP-002 | P0 | Native detached CLI hand-off | Implemented | Isolated data directory; no credentials in hosted fixture | `7334a91`, hosted CI/security/Windows passed | Live provider and descendant termination not tested. |
+| IMP-003 | P0 | Provider streaming and activity events | Fixture-tested | Bounded events; cancellation and timeout paths; no secret event payloads | `2f424dc`, `362062f`, `d1c5710` | Live provider streaming remains unauthorised/unverified. |
+| IMP-004 | P0 | Windows packaged lifecycle | In progress | Authenticated loopback, clean install/uninstall, no signing claim | Current run `46444397575` | Awaiting current-head installer smoke and hash. |
+| IMP-005 | P1 | Monochrome compact desktop redesign | Implemented; packaged review pending | No new data transfer; disabled unsupported actions | `f19cd56` through `5b4ddde`; frontend build passes | Full accessibility and packaged visual review remain. |
+| IMP-006 | P1 | Workflow editor inspector and saved editing | Implemented | Shape-check definitions; preserve dependencies; no direct provider calls | `99e9362`, `5b4ddde`; workflow/task tests pass | Integration nodes remain visible but unavailable until backend support exists. |
+| IMP-007 | P1 | Brain, documents and memory governance | Partially implemented | Local bounded reads; explicit OCR and memory approval | Checkpoint history and focused tests | Semantic index is feature-hash based, not neural. |
+| IMP-008 | P1 | Skills/integration catalogues | Partially implemented | Reviewed metadata and explicit enablement | Hosted security workflow | External live accounts are not connected. |
+
+Statuses are evidence states, not product marketing claims. New items must include a test reference and rollback approach before being marked implemented.

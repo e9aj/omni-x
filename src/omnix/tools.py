@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .hermes_browser import HermesBrowserAdapter
+from .native_browser import inspect_html
 from .process_control import terminate_process_tree, wait_owned_process
 from .process_isolation import OwnedProcessJob
 
@@ -93,6 +94,7 @@ class ToolRegistry:
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
+        self.tools["inspect_local_html"] = self.inspect_local_html
         if os.name == "nt":
             self.tools.pop("run_command", None)
         self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self._stop_signal)
@@ -163,6 +165,11 @@ class ToolRegistry:
 
     def read_file(self, path: str) -> str:
         return self._inside(path).read_text(encoding="utf-8")[:100_000]
+
+    def inspect_local_html(self, path: str) -> str:
+        """Extract local HTML text without executing code or making requests."""
+        self._check_active()
+        return inspect_html(self._inside(path))
 
     def list_directory(self, path: str = ".") -> str:
         return json.dumps(sorted(p.name for p in self._inside(path).iterdir()))
@@ -279,6 +286,7 @@ class ToolRegistry:
 
 
 ToolRegistry.read_file.parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+ToolRegistry.inspect_local_html.parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
 ToolRegistry.list_directory.parameters = {"type": "object", "properties": {"path": {"type": "string"}}}
 ToolRegistry.search_text.parameters = {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}}, "required": ["pattern"]}
 ToolRegistry.write_file.parameters = {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}

@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Task-list refresh errors are now separate from task-action errors, so a successful background refresh does not erase a failed enqueue or cancellation message. Frontend build passes; the interaction still needs installed verification.
 - Queue-lock setup now closes its handle when lock acquisition raises; a focused failure-path test passes. No policy or dependency changed.
 - A temporary synthetic browser fixture confirmed Agents hides a root job, shows its delegated child, and updates that child from queued to completed without navigation; Tasks shows both. The fixture and preview server were removed. This verifies local UI behaviour only, not installed/runtime integration.
 - Tasks and Agents now refresh serially every two seconds while visible, avoid updating React state for unchanged rows, and reject malformed task records before rendering. Frontend build passes; connected polling, cancellation races and resource overhead still need installed verification. The polling remains local to the authenticated runtime.

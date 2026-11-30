@@ -214,6 +214,7 @@ export function App() {
   const [councilResult, setCouncilResult] = useState<CouncilResult>();
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string>();
+  const [tasksError, setTasksError] = useState<string>();
   const [modelsRefresh, setModelsRefresh] = useState(0);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [notes, setNotes] = useState<BrainNote[]>([]);
@@ -422,6 +423,8 @@ export function App() {
     if ((section !== "Tasks" && section !== "Agents") || !status.connected) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setModelsError(undefined);
+    setTasksError(undefined);
     setTasksLoading(true);
     const refresh = async () => {
       try {
@@ -429,10 +432,10 @@ export function App() {
         if (current) {
           const next = requireTasks(result?.tasks);
           setTasks((previous) => sameTasks(previous, next) ? previous : next);
-          setTasksLoaded(true); setModelsError(undefined);
+          setTasksLoaded(true); setTasksError(undefined);
         }
       } catch (error) {
-        if (current) setModelsError(String(error));
+        if (current) setTasksError(String(error));
       } finally {
         if (current) { setTasksLoading(false); timer = setTimeout(() => void refresh(), 2000); }
       }
@@ -783,6 +786,7 @@ export function App() {
       setTaskPrompt("");
       const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
       setTasks(requireTasks(result?.tasks));
+      setModelsError(undefined);
     } catch (error) {
       setModelsError(String(error));
     }
@@ -800,6 +804,7 @@ export function App() {
           item.id === id ? { ...item, state: "cancelled" } : item,
         ),
       );
+      setModelsError(undefined);
     } catch (error) {
       setModelsError(String(error));
     }
@@ -961,6 +966,9 @@ export function App() {
         )}
         {modelsError && section !== "Models" && (
           <p className="error-notice" role="alert">{modelsError}</p>
+        )}
+        {tasksError && (section === "Tasks" || section === "Agents") && (
+          <p className="error-notice" role="alert">Task list could not be refreshed. OMNI-X will retry.</p>
         )}
         {section === "Chat" ? (
           <section className="chat-workspace">
@@ -1371,7 +1379,7 @@ export function App() {
                 ? "Review delegated jobs among the 50 most recent tasks."
                 : "Queue and cancel background work."}
             </p>
-            {status.connected && tasksLoaded && !tasksLoading && !modelsError && (
+            {status.connected && tasksLoaded && !tasksLoading && !tasksError && (
               <div className="queue-summary" aria-label={section === "Agents" ? "Delegated jobs within 50 recent tasks" : "Recent task overview, up to 50 tasks"}>
                 <div><span>{section === "Agents" ? "Delegated in view" : "Recent tasks · up to 50"}</span><strong>{visibleTasks.length}</strong></div>
                 <div><span>Queued in view</span><strong>{visibleTasks.filter((task) => task.state === "queued").length}</strong></div>
@@ -1399,8 +1407,8 @@ export function App() {
                 <p className="muted">Loading tasks…</p>
               ) : visibleTasks.length === 0 ? (
                 <div>
-                  <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : section === "Agents" ? "No delegated jobs in the 50 most recent tasks." : "No tasks have been queued."}</p>
-                  {section === "Agents" && status.connected && !modelsError && <button onClick={() => setSection("Tasks")}>View task queue</button>}
+                  <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : tasksError ? "Tasks may be incomplete." : section === "Agents" ? "No delegated jobs in the 50 most recent tasks." : "No tasks have been queued."}</p>
+                  {section === "Agents" && status.connected && !tasksError && <button onClick={() => setSection("Tasks")}>View task queue</button>}
                 </div>
               ) : (
                 visibleTasks.map((task) => (

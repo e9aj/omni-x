@@ -81,3 +81,33 @@ def test_external_agent_workflow_requires_zero_retries_and_explicit_prompt(tmp_p
     finally:
         service.close()
         store.db.close()
+
+
+def test_failed_workflow_is_not_misreported_as_user_cancelled(tmp_path, monkeypatch):
+    store = Store(tmp_path / "failure.sqlite")
+    service = TaskService(Settings(), store=store)
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("synthetic failure")
+    monkeypatch.setattr("omnix.external_chat_agent.delegate_chat", fail)
+    ident = store.save_workflow("fixture", {"nodes": [{"id": "external", "action": "external_agent", "payload": {"connection_id": "fixture", "model": "agent", "prompt": "fixture"}}]})
+    user_cancel = threading.Event()
+    try:
+        with pytest.raises(Exception, match="step failed"):
+            service.run_workflow(ident, cancel=user_cancel)
+        assert not user_cancel.is_set()
+        assert store.workflow_runs(ident)[0]["state"] == "failed"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_workflow_terminal_state_cannot_overwrite_cancellation(tmp_path):
+    store = Store(tmp_path / "terminal.sqlite")
+    workflow = store.save_workflow("fixture", {"nodes": [{"id": "approval", "action": "approval"}]})
+    run_id = store.start_workflow_run(workflow)
+    try:
+        assert store.finish_workflow_run(run_id, "cancelled", error="cancelled by user")
+        assert not store.finish_workflow_run(run_id, "completed", result={"unexpected": True})
+        assert store.workflow_runs(workflow)[0]["state"] == "cancelled"
+    finally:
+        store.db.close()

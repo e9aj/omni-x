@@ -27,6 +27,19 @@ def _parse_schedule(value: str) -> tuple[str, float, float | None]:
     return parse_schedule(value)
 
 
+class _WorkflowStop:
+    """Combine caller cancellation with an internal sibling-stop signal."""
+    def __init__(self, caller: threading.Event):
+        self.caller = caller
+        self.internal = threading.Event()
+
+    def is_set(self) -> bool:
+        return self.caller.is_set() or self.internal.is_set()
+
+    def set(self) -> None:
+        self.internal.set()
+
+
 class TaskService:
     """One durable queue for schedules, background jobs and child agents."""
 
@@ -293,6 +306,7 @@ class TaskService:
             raise KeyError("workflow not found")
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = cancel or threading.Event()
+        stop = _WorkflowStop(cancel)
         def agent(payload: dict, event: threading.Event) -> str:
             runtime_store = Store(self.store.path)
             try:
@@ -314,12 +328,13 @@ class TaskService:
             return delegate_chat(self.store, payload["connection_id"], payload["model"], payload["prompt"], load_settings,
                                  lambda action: self._approve(action, event))
         runner = WorkflowRunner(agent=agent, integration=None, external_agent=external_agent,
-                                approve=lambda payload: self._approve(str(payload.get("action", "workflow approval")), cancel),
+                                approve=lambda payload: self._approve(str(payload.get("action", "workflow approval")), stop),
                                 audit=lambda event, detail: self.store.event("workflow:" + run_id, event, detail))
         try:
             steps = self._workflow_steps(definition["definition"])
-            result = runner.run(steps, cancel=cancel)
-            self.store.finish_workflow_run(run_id, "completed", result)
+            result = runner.run(steps, cancel=stop)
+            if not self.store.finish_workflow_run(run_id, "completed", result):
+                raise WorkflowError("workflow already reached a terminal state")
             return {"run_id": run_id, "state": "completed", "result": result}
         except Exception as exc:
             state = "cancelled" if cancel.is_set() else "failed"

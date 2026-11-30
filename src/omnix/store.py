@@ -304,12 +304,13 @@ class Store:
         return ident
 
     @_locked
-    def finish_workflow_run(self, run_id: str, state: str, result: dict | None = None, error: str | None = None) -> None:
+    def finish_workflow_run(self, run_id: str, state: str, result: dict | None = None, error: str | None = None) -> bool:
         if state not in {"completed", "failed", "cancelled"}:
             raise ValueError("workflow terminal state is invalid")
         with self._lock:
-            self.db.execute("UPDATE workflow_runs SET state=?, result_json=?, error=?, finished=? WHERE id=?", (state, json.dumps(result, sort_keys=True) if result is not None else None, error, time.time(), run_id))
+            changed = self.db.execute("UPDATE workflow_runs SET state=?, result_json=?, error=?, finished=? WHERE id=? AND state='running'", (state, json.dumps(result, sort_keys=True) if result is not None else None, error, time.time(), run_id)).rowcount == 1
             self.db.commit()
+            return changed
 
     @_locked
     def backup(self, destination: Path) -> Path:

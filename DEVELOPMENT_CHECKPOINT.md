@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The hosted Windows smoke now writes a synthetic Brain canvas and checks its viewport and node count after app relaunch. PowerShell parses locally; hosted execution is pending. This checks the packaged persistence endpoint, not visual pan/zoom interaction.
 - Memory canvas now restores its saved viewport, saves current pan and zoom, and clips transformed content to a fixed viewport. A temporary local mock verified loading, zooming, panning and the saved viewport payload; the fixture and preview server were removed. Frontend build passes. This reuses the existing canvas data structure without migration; installed interaction and unusual saved-coordinate cases remain unverified.
 - A temporary local mock verified Skills filtering by description and the no-match state; no skill was enabled or installed. The fixture and preview server were removed. Installed catalogue interaction remains unverified.
 - Hosted CI `46326918827`, security `46326918829` and installer `46326918810` passed for `004aa1b`, including conversation-list and interrupted-stream fixture checks. The unsigned installer SHA-256 was `81972B6E1929252ECAA26C6998B0DB3FD107C3CE0EACED8D465E937FD1EDD5A1`; cold frame was 7,561 ms, window construction completed at 6,920 ms and warm frame was 373 ms. The UI interaction checks for session selection remain local mock evidence, not installed-app proof.

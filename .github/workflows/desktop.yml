@@ -303,6 +303,8 @@ jobs:
           Invoke-RestMethod -Method Post -Uri "$base/v1/brain/notes" -Headers $headers -ContentType 'application/json' -Body $noteBody -TimeoutSec 10 | Out-Null
           $note = Invoke-RestMethod -Uri "$base/v1/brain/note?path=smoke%2Fnote.md" -Headers $headers -TimeoutSec 10
           if ($note.content -ne 'OMNI-X isolated smoke note') { throw 'Brain note readback failed' }
+          $canvasBody = @{ nodes = @(@{ id = 'smoke-node'; path = 'smoke/note.md'; x = 120; y = 80 }); edges = @(); viewport = @{ x = 40; y = -20; zoom = 1.2 } } | ConvertTo-Json -Depth 8
+          Invoke-RestMethod -Method Post -Uri "$base/v1/brain/canvas" -Headers $headers -ContentType 'application/json' -Body $canvasBody -TimeoutSec 10 | Out-Null
           $workflowBody = @{ name = 'Smoke approval'; definition = @{ nodes = @(@{ id = 'confirm'; action = 'approval' }) } } | ConvertTo-Json -Depth 8
           $workflow = Invoke-RestMethod -Method Post -Uri "$base/v1/workflows" -Headers $headers -ContentType 'application/json' -Body $workflowBody -TimeoutSec 10
           $workflowTimer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -569,9 +571,11 @@ jobs:
           if ($warmMarkers.Count -ge 2) { Write-Host "Warm frontend frame marker: $($warmMarkers[-1].Line) (does not measure input responsiveness)" } else { Write-Host 'Warm frontend frame marker unavailable' }
           $persistedNote = Invoke-RestMethod -Uri "$base/v1/brain/note?path=smoke%2Fnote.md" -Headers $headers -TimeoutSec 10
           if ($persistedNote.content -ne 'OMNI-X isolated smoke note') { throw 'Brain note did not persist across relaunch' }
+          $persistedCanvas = Invoke-RestMethod -Uri "$base/v1/brain/canvas" -Headers $headers -TimeoutSec 10
+          if ($persistedCanvas.viewport.x -ne 40 -or $persistedCanvas.viewport.y -ne -20 -or [double]$persistedCanvas.viewport.zoom -ne 1.2 -or @($persistedCanvas.nodes).Count -ne 1) { throw 'Brain canvas viewport did not persist across relaunch' }
           $persistedWorkflows = Invoke-RestMethod -Uri "$base/v1/workflows" -Headers $headers -TimeoutSec 10
           if (-not @($persistedWorkflows.workflows | Where-Object { $_.id -eq $workflow.workflow_id })) { throw 'Workflow did not persist across relaunch' }
-          Write-Host 'Brain note and workflow definition persisted across relaunch'
+          Write-Host 'Brain note, canvas viewport and workflow definition persisted across relaunch'
           if ($liveSession) {
             $persisted = Invoke-RestMethod -Uri "$base/v1/sessions/$liveSession" -Headers $headers -TimeoutSec 5
             if (@($persisted.messages).Count -lt 2) { throw 'Live conversation was not persisted in SQLite after desktop restart' }

@@ -205,6 +205,8 @@ export function App() {
   const [taskPrompt, setTaskPrompt] = useState("");
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [integrationQuery, setIntegrationQuery] = useState("");
   const [brainGraph, setBrainGraph] = useState<BrainGraph>({
     nodes: [],
     edges: [],
@@ -402,7 +404,7 @@ export function App() {
     if (section !== "Tools & Skills" || !status.connected) return;
     let current = true;
     void invoke<{ skills: SkillItem[] }>("backend_skills")
-      .then((result) => { if (current) { setSkills(requireList<SkillItem>(result?.skills, "skills")); setModelsError(undefined); } })
+      .then((result) => { if (current) { const items = requireList<SkillItem>(result?.skills, "skills"); if (!items.every((item) => item && typeof item.name === "string" && Array.isArray(item.permissions))) throw new Error("Could not load skills."); setSkills(items); setModelsError(undefined); } })
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
   }, [section, status.connected]);
@@ -410,7 +412,7 @@ export function App() {
     if (section !== "Integrations" || !status.connected) return;
     let current = true;
     void invoke<{ integrations: IntegrationItem[] }>("backend_integrations")
-      .then((result) => { if (current) { setIntegrations(requireList<IntegrationItem>(result?.integrations, "integrations")); setModelsError(undefined); } })
+      .then((result) => { if (current) { const items = requireList<IntegrationItem>(result?.integrations, "integrations"); if (!items.every((item) => item && typeof item.name === "string" && typeof item.kind === "string" && typeof item.interface === "string" && Array.isArray(item.credentials) && Array.isArray(item.permissions) && item.health && typeof item.health === "object")) throw new Error("Could not load integrations."); setIntegrations(items); setModelsError(undefined); } })
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
   }, [section, status.connected]);
@@ -839,6 +841,9 @@ export function App() {
       },
     ]);
   }
+
+  const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
+  const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
 
   return (
     <div className="app-shell">
@@ -1394,12 +1399,15 @@ export function App() {
               Skills are disabled by default. Review and install skills before
               enabling them here.
             </p>
+            {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (
               <p className="muted">
                 {!status.connected ? "Connect the local runtime to load skills." : modelsError ? "Skills may be incomplete." : "No reviewed skills are installed or discoverable."}
               </p>
+            ) : matchingSkills.length === 0 ? (
+              <p className="muted">No skills match this search.</p>
             ) : (
-              skills.map((skill) => (
+              matchingSkills.map((skill) => (
                 <article className="candidate" key={skill.name}>
                   <strong>{skill.name}</strong>
                   <span>
@@ -1435,10 +1443,13 @@ export function App() {
               Integrations are disabled by default. Review and enable each one
               explicitly; this screen does not connect services or reveal credentials.
             </p>
+            {integrations.length > 0 && <label className="catalogue-search">Search integrations<input value={integrationQuery} onChange={(event) => setIntegrationQuery(event.target.value)} placeholder="Name or category" /></label>}
             {integrations.length === 0 ? (
               <p className="muted">{!status.connected ? "Connect the local runtime to load integrations." : modelsError ? "Integrations may be incomplete." : "No catalogue entries available."}</p>
+            ) : matchingIntegrations.length === 0 ? (
+              <p className="muted">No integrations match this search.</p>
             ) : (
-              <div className="integration-list">{integrations.map((item) => (
+              <div className="integration-list">{matchingIntegrations.map((item) => (
                 <article className="candidate integration-card" key={item.name}>
                   <strong>{item.name}</strong>
                   <span>

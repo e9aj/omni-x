@@ -122,6 +122,8 @@ button:disabled { cursor: not-allowed; }
 .candidate strong { overflow-wrap: anywhere; }
 .integration-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .integration-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.catalogue-search { max-width: 480px; margin: 20px 0; }
+.panel > .catalogue-search > input { width: 100%; }
 .integration-list .integration-card { margin: 0; align-content: start; }
 .integration-card small { font-size: 12px; line-height: 1.5; }
 .integration-card > div { display: flex; flex-wrap: wrap; gap: 4px; }

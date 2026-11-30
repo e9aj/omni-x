@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- The conversation rail now offers an explicit retry if its list cannot be loaded. Frontend build passes; installed error-state interaction remains unverified.
 - Conversation selection now disables the composer until history loads and offers retry on failure. A synthetic delayed-response preview confirmed that New chat re-enables the composer and a late response does not overwrite it. The temporary fixture and preview server were removed; frontend build passes. Installed interaction verification is still pending.
 - A temporary local mock verified switching between two synthetic conversations and using New chat; the list remained available and the blank chat returned. The temporary fixture and preview server were removed. This did not access real provider data or exercise the installed backend; hosted verification remains pending.
 - Added a recent-conversations rail and non-destructive New chat action. An authenticated local endpoint returns at most 50 existing session IDs, titles and update times, without message bodies; the desktop bridge and UI retain the selected ID locally. No database migration or conversation deletion is involved. Focused tests verify authentication, the limit and omission of message bodies; frontend build and external-target `cargo check` pass. Installed session-list smoke and UI interaction/visual verification are pending. Session titles are derived from conversation prompts and are displayed locally in the rail.

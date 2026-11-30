@@ -75,6 +75,7 @@ button:disabled { cursor: not-allowed; }
 .session-item:hover, .session-item.active { color: #fff; background: #252525; border-color: #3b3b3b; }
 .session-item:disabled { opacity: .6; }
 .session-note { margin: 12px 0; color: #aaa; font-size: 12px; line-height: 1.5; }
+.session-note button { padding: 4px 8px; color: #eee; background: #292929; border: 1px solid #555; border-radius: 6px; font-size: 12px; }
 .chat-context { margin-top: 24px; padding: 16px; background: #1a1a1a; border: 1px solid #333; border-radius: 10px; }
 .context-title { margin: 0 0 16px; font-size: 14px; font-weight: 600; }
 .chat-context dl { margin: 0; }

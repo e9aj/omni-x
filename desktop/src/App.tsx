@@ -168,6 +168,7 @@ export function App() {
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
+  const [sessionsRefresh, setSessionsRefresh] = useState(0);
   const [sessionLoadError, setSessionLoadError] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionRefresh, setSessionRefresh] = useState(0);
@@ -308,7 +309,7 @@ export function App() {
       })
       .catch(() => { if (current) setSessionsState("error"); });
     return () => { current = false; };
-  }, [section, status.connected, sessionId, running]);
+  }, [section, status.connected, sessionId, running, sessionsRefresh]);
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
@@ -967,7 +968,7 @@ export function App() {
             <div className="session-heading"><h2>Conversations</h2><button type="button" disabled={running} onClick={newChat}>New chat</button></div>
             {!status.connected ? <p className="session-note">Connect the local runtime to load conversations.</p> :
               sessionsState === "loading" ? <p className="session-note">Loading conversations…</p> :
-              sessionsState === "error" ? <p className="session-note">Conversations could not be loaded.</p> :
+              sessionsState === "error" ? <div className="session-note">Conversations could not be loaded. <button type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry</button></div> :
               sessions.length === 0 ? <p className="session-note">No conversations yet</p> : (
                 <div className="session-list">
                   {sessions.map((item) => <button type="button" key={item.id} disabled={running} className={item.id === sessionId ? "session-item active" : "session-item"} aria-current={item.id === sessionId ? "true" : undefined} onClick={() => openSession(item.id)} title={item.title || "Untitled conversation"}>{item.title || "Untitled conversation"}</button>)}

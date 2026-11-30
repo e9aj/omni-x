@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- The hosted installer smoke now queues a synthetic task when the local gateway is absent, waits for its safe no-provider failure, and checks that a late cancellation reports false. Workflow YAML and PowerShell syntax parse locally; hosted execution is pending. This uses the isolated runner data directory and does not prove a live provider or actual descendant termination.
 - Added a hosted-only detached CLI hand-off test with an isolated temporary data directory and no provider credentials; it expects a safe no-provider failure after the worker runs, not foreground cancellation. Mocked CLI tests pass locally; the real-process case is skipped locally and awaits hosted CI.
 - Hosted CI `46353040533`, security `46353040417` and Windows installer `46353040436` passed for `926ae44`. The unsigned installer SHA-256 was `88480BE3508EC87A874AEBE7CE4FE4ACDDD25F5B98207D527B24918E3A5277E3`; cold frame 6,729 ms, window construction 6,561 ms and warm frame 460 ms. Loopback cancellation and Brain/canvas/workflow relaunch checks passed; this predates the latest cancellation and queue-timeout changes.
 - Worker-owned cancellation signals are released after the claimed job exits, and cancelling a nonexistent ID no longer allocates one. Focused task-service tests pass with the hosted-only subprocess case skipped. Signals for some cancelled jobs that never start can still remain in memory until the service exits.

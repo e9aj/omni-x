@@ -390,6 +390,18 @@ jobs:
             $healthAfterFailure = Invoke-RestMethod -Uri "$base/v1/health" -Headers $headers -TimeoutSec 5
             if ($healthAfterFailure.status -ne 'ok') { throw 'Backend did not remain responsive after no-provider chat' }
             Write-Host 'No-provider chat failure and subsequent backend health passed'
+            $queuedTask = Invoke-RestMethod -Method Post -Uri "$base/v1/tasks" -Headers $headers -ContentType 'application/json' -Body (@{ action = 'enqueue'; prompt = 'Local no-provider task fixture' } | ConvertTo-Json) -TimeoutSec 10
+            if (-not $queuedTask.task_id) { throw 'Packaged task did not return an ID' }
+            $terminalTask = $null
+            for ($attempt = 0; $attempt -lt 300; $attempt++) {
+              $taskReadback = Invoke-RestMethod -Uri "$base/v1/tasks/$($queuedTask.task_id)" -Headers $headers -TimeoutSec 5
+              if ($taskReadback.task.state -in @('failed', 'completed', 'cancelled')) { $terminalTask = $taskReadback.task; break }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not $terminalTask -or $terminalTask.state -ne 'failed') { throw 'No-provider packaged task did not fail safely' }
+            $lateCancel = Invoke-RestMethod -Method Post -Uri "$base/v1/tasks/$($queuedTask.task_id)" -Headers $headers -ContentType 'application/json' -Body (@{ action = 'cancel' } | ConvertTo-Json) -TimeoutSec 5
+            if ($lateCancel.cancelled -ne $false) { throw 'Completed task incorrectly reported cancellation' }
+            Write-Host 'Packaged no-provider task and late cancellation readback passed'
           }
           $fixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u','scripts/fixture_stream_provider.py','--port','27464' -WindowStyle Hidden -PassThru
           $streamJob = $null

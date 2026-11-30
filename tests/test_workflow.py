@@ -67,3 +67,30 @@ def test_parallel_steps_observe_same_completed_history():
         assert observations == {"fast": {}, "slow": {}}
     finally:
         runner.close()
+
+
+def test_parallel_steps_cannot_mutate_sibling_or_recorded_nested_results():
+    mutated = threading.Event()
+    observations = []
+
+    def agent(payload, cancel):
+        name = payload["name"]
+        if name == "source":
+            return {"items": ["original"]}
+        if name == "mutator":
+            payload["results"]["source"]["items"].append("changed")
+            mutated.set()
+        else:
+            assert mutated.wait(3)
+            observations.append(payload["results"]["source"]["items"][:])
+        return name
+
+    runner = WorkflowRunner(agent=agent, max_workers=2)
+    try:
+        result = runner.run([WorkflowStep("source", "agent", {"name": "source"}),
+                             WorkflowStep("mutator", "agent", {"name": "mutator"}, depends_on=("source",)),
+                             WorkflowStep("observer", "agent", {"name": "observer"}, depends_on=("source",))])
+        assert observations == [["original"]]
+        assert result["source"] == {"items": ["original"]}
+    finally:
+        runner.close()

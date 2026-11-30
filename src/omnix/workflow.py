@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -63,8 +64,11 @@ class WorkflowRunner:
             # A batch sees the same completed history. Passing the mutable
             # results dictionary made a sibling's output visible depending on
             # thread scheduling and could change conditions and provider input.
-            batch_results = dict(results)
-            futures = {self.pool.submit(self._run_step, step, batch_results, cancel): step for step in parallel}
+            try:
+                snapshots = {step.id: deepcopy(results) for step in parallel}
+            except Exception as exc:
+                raise WorkflowError("workflow results cannot be isolated") from exc
+            futures = {self.pool.submit(self._run_step, step, snapshots[step.id], cancel): step for step in parallel}
             for future, step in futures.items():
                 try:
                     results[step.id] = future.result(timeout=step.timeout_seconds * (step.retries + 1))

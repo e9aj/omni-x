@@ -299,3 +299,17 @@ def test_integrated_backend_executes_unseen_write_and_read_task(monkeypatch, tmp
     answer, _ = runtime.run("Create result.txt, read it back, and report the observed content.")
     assert (tmp_path / "result.txt").read_text(encoding="utf-8") == "verified"
     assert answer == "The result was written and read back as verified."
+
+
+def test_inherited_deny_policy_cannot_be_widened_by_specialist_allowlist(tmp_path):
+    store = Store(tmp_path / "deny.sqlite")
+    try:
+        for policy in ("deny", "unknown-policy"):
+            runtime = AgentRuntime(Settings(tool_policy=policy), store, tmp_path,
+                                   approver=lambda _: True, allowed_tools=["read_file", "write_file"],
+                                   delegate_handler=lambda **_: "unexpected")
+            assert runtime.tools.schemas() == []
+            assert "unknown tool" in runtime.tools.call("write_file", {"path": "denied.txt", "content": "fixture"})
+            assert not (tmp_path / "denied.txt").exists()
+    finally:
+        store.db.close()

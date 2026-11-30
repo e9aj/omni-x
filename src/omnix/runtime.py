@@ -61,6 +61,11 @@ class AgentRuntime:
             self.router.record_budget_usage = lambda usage: self.store.record_token_usage(request_budget_id, usage)
         self.cancel_event = cancel_event or threading.Event()
         self.tools = ToolRegistry(self.workspace, approver, self.cancel_event, delegate_handler)
+        # An inherited deny policy is a ceiling, not a suggestion to the
+        # model. Never let a specialist allowlist widen it. Unknown policies
+        # fail closed; "allow" still does not bypass tool-level approvals.
+        if settings.tool_policy not in {"ask", "allow"}:
+            self.tools.tools = {}
         if allowed_tools is not None:
             self.tools.tools = {name: tool for name, tool in self.tools.tools.items() if name in allowed_tools}
         self.max_steps = settings.max_steps

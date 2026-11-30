@@ -22,6 +22,19 @@ def test_local_html_inspection_rejects_oversized_input(tmp_path):
     assert "size limit" in ToolRegistry(tmp_path).call("inspect_local_html", {"path": "large.html"})
 
 
+def test_local_html_output_bound_includes_separators(tmp_path):
+    (tmp_path / "many.html").write_text("<b>x</b>" * 100_000, encoding="utf-8")
+    result = ToolRegistry(tmp_path).call("inspect_local_html", {"path": "many.html"})
+    assert len(result) <= 100_000
+
+
+def test_mismatched_closing_tag_does_not_reveal_template_content(tmp_path):
+    (tmp_path / "hidden.html").write_text("<template><style>hidden</template>still hidden</style>also hidden</template><p>visible</p>", encoding="utf-8")
+    result = ToolRegistry(tmp_path).call("inspect_local_html", {"path": "hidden.html"})
+    assert "still hidden" not in result and "also hidden" not in result
+    assert "visible" in result
+
+
 def test_windows_opened_document_handle_cannot_escape_workspace(tmp_path, monkeypatch):
     import os
     import pytest

@@ -14,26 +14,31 @@ MAX_TEXT_CHARS = 100_000
 class _VisibleText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.ignored_depth = 0
+        self.ignored_tags: list[str] = []
         self.parts: list[str] = []
         self.length = 0
 
     def handle_starttag(self, tag, attrs):
         if tag.lower() in {"script", "style", "template", "noscript"}:
-            self.ignored_depth += 1
+            self.ignored_tags.append(tag.lower())
 
     def handle_endtag(self, tag):
-        if tag.lower() in {"script", "style", "template", "noscript"} and self.ignored_depth:
-            self.ignored_depth -= 1
+        if self.ignored_tags and tag.lower() == self.ignored_tags[-1]:
+            self.ignored_tags.pop()
 
     def handle_data(self, data):
-        if self.ignored_depth or self.length >= MAX_TEXT_CHARS:
+        if self.ignored_tags or self.length >= MAX_TEXT_CHARS:
             return
         text = " ".join(data.split())
         if text:
-            text = text[:MAX_TEXT_CHARS - self.length]
-            self.parts.append(text)
-            self.length += len(text)
+            # Separators are part of the returned content and count towards the
+            # cap; otherwise many tiny tags can double the advertised bound.
+            separator = 1 if self.parts else 0
+            available = MAX_TEXT_CHARS - self.length - separator
+            if available > 0:
+                text = text[:available]
+                self.parts.append(text)
+                self.length += len(text) + separator
 
 
 def _windows_final_path(source) -> Path:

@@ -426,7 +426,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("invalid connection action")
                 body = self._body()
                 if parts[4] == "health" and body == {}:
-                    self._json(200, health(self.server.tasks.store, parts[3], self.server.approvals.request))
+                    item = next((row for row in self.server.tasks.store.custom_connections() if row["id"] == parts[3]), None)
+                    if item and item.get("endpoint", "").startswith("https://"):
+                        from .remote_byom import health as remote_health
+                        self._json(200, remote_health(self.server.tasks.store, parts[3], self.server.approvals.request))
+                    else:
+                        self._json(200, health(self.server.tasks.store, parts[3], self.server.approvals.request))
                 elif parts[4] == "execute" and set(body) == {"model", "prompt"}:
                     self._json(200, infer(self.server.tasks.store, parts[3], body["model"], body["prompt"], self.server.approvals.request))
                 else:

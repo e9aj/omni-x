@@ -53,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
     provider_auth.add_argument("action", choices=["connect", "status", "disconnect", "verify", "oauth"])
     provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
+    connection_auth = sub.add_parser("connection-auth", help="manage a scoped remote model credential locally")
+    connection_auth.add_argument("action", choices=["connect", "disconnect"])
+    connection_auth.add_argument("connection_id")
     federation = sub.add_parser("federation", help="inspect an explicitly approved local agent gateway")
     federation.add_argument("kind", choices=["hermes", "openclaw"])
     federation.add_argument("port", type=int)
@@ -81,6 +84,33 @@ def main(argv: list[str] | None = None) -> int:
     delegate.add_argument("prompt", nargs="+")
     sub.add_parser("worker", help="run the durable background worker host")
     args = parser.parse_args(argv)
+
+    if args.command == "connection-auth":
+        from .remote_byom import RemoteModelError, bind, connection, disconnect
+        if not sys.stdin.isatty():
+            parser.error("connection credential management requires an interactive terminal")
+        store = Store()
+        try:
+            if args.action == "disconnect":
+                if not _approve("Remove this connection's local credential (remote revocation is separate)"):
+                    return 1
+                print("Local credential removed." if disconnect(store, args.connection_id) else "No local credential found.")
+                return 0
+            item = connection(store, args.connection_id)
+            if not _approve(f"Bind a credential to connection {item['name']} at {item['endpoint']}"):
+                return 1
+            credential = _hidden_secret("Enter connection credential: ")
+            try:
+                bind(store, args.connection_id, credential)
+            finally:
+                credential = ""
+            print("Connection credential stored locally. Remote inference remains unavailable until billing can be enforced.")
+            return 0
+        except (ValueError, RuntimeError, PermissionError, RemoteModelError) as exc:
+            print(f"omnix: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            store.db.close()
 
     if args.command == "federation":
         if not sys.stdin.isatty():

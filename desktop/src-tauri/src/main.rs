@@ -743,6 +743,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_history_version(path: String, version: String) state {
+        request(&state, "GET", &format!("/v1/brain/history/version?path={}&version={}", encode_query(&path), encode_query(&version)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_from_session(
         session_id: String,
         path: String,
@@ -1275,6 +1281,7 @@ fn main() {
             backend_brain_save,
             backend_brain_attachments,
             backend_brain_history,
+            backend_brain_history_version,
             backend_brain_from_session,
             backend_brain_document,
             backend_tasks,

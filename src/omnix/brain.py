@@ -8,6 +8,7 @@ import uuid
 import re
 import base64
 import shutil
+import hashlib
 from pathlib import Path
 
 
@@ -63,7 +64,7 @@ class MarkdownVault:
         path = self._path(relative, allow_missing=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            history_path = self.history_root / f"{path.relative_to(self.root).as_posix().replace('/', '__')}.{uuid.uuid4().hex}.md"
+            history_path = self.history_root / f"{self._history_key(path)}.{uuid.uuid4().hex}.md"
             shutil.copy2(path, history_path)
         fd, temporary = tempfile.mkstemp(prefix=f".omnix-{uuid.uuid4().hex}-", suffix=".tmp", dir=path.parent)
         try:
@@ -79,9 +80,25 @@ class MarkdownVault:
 
     def history(self, relative: str) -> list[dict[str, object]]:
         path = self._path(relative)
-        prefix = f"{path.relative_to(self.root).as_posix().replace('/', '__')}."
-        return [{"path": item.name, "size": item.stat().st_size, "updated": item.stat().st_mtime}
-                for item in sorted(self.history_root.glob(prefix + "*.md"), key=lambda item: item.stat().st_mtime, reverse=True)[:100]]
+        prefix = self._history_key(path) + "."
+        legacy = path.relative_to(self.root).as_posix().replace('/', '__') + "."
+        entries = list(self.history_root.glob(prefix + "*.md")) + list(self.history_root.glob(legacy + "*.md"))
+        return [{"path": item.name, "size": item.stat().st_size, "updated": item.stat().st_mtime, "restorable": item.name.startswith(prefix)}
+                for item in sorted(entries, key=lambda item: item.stat().st_mtime, reverse=True)[:100] if not item.is_symlink() and item.resolve().parent == self.history_root]
+
+    def _history_key(self, path: Path) -> str:
+        return hashlib.sha256(path.relative_to(self.root).as_posix().encode("utf-8")).hexdigest()
+
+    def read_history(self, relative: str, version: str) -> str:
+        path = self._path(relative)
+        if not isinstance(version, str) or not re.fullmatch(re.escape(self._history_key(path)) + r"\.[0-9a-f]{32}\.md", version):
+            raise VaultError("history version does not belong to this note")
+        source = self.history_root / version
+        if source.is_symlink() or source.resolve().parent != self.history_root or not source.is_file():
+            raise VaultError("history version unavailable")
+        if source.stat().st_size > 5_000_000:
+            raise VaultError("history version exceeds the 5 MB read limit")
+        return source.read_text(encoding="utf-8")
 
     def search(self, query: str) -> list[dict[str, str]]:
         if not isinstance(query, str) or not query.strip() or len(query) > 200:

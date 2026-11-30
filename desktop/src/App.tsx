@@ -186,6 +186,7 @@ export function App() {
     error: "Checking backend",
   });
   const statusRequest = useRef(0);
+  const statusInFlight = useRef<Promise<boolean | undefined> | null>(null);
   const [prompt, setPrompt] = useState("");
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
@@ -225,6 +226,8 @@ export function App() {
   const [notes, setNotes] = useState<BrainNote[]>([]);
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
+  const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
+  const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const taskRevision = useRef(0);
@@ -299,13 +302,16 @@ export function App() {
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
 
-  async function refreshStatus() {
+  function refreshStatus(): Promise<boolean | undefined> {
+    if (statusInFlight.current) return statusInFlight.current;
     const request = ++statusRequest.current;
+    const work = (async () => {
     try {
       const result = await invoke<BackendStatus>("backend_status");
       if (!result || typeof result.connected !== "boolean") throw new Error("Runtime status unavailable.");
       if (request !== statusRequest.current) return;
       setStatus((current) => sameStatus(current, result) ? current : result);
+      return result.connected;
     } catch (error) {
       if (request !== statusRequest.current) return;
       const unavailable = {
@@ -314,7 +320,12 @@ export function App() {
         error: String(error),
       };
       setStatus((current) => sameStatus(current, unavailable) ? current : unavailable);
+      return false;
     }
+    })();
+    statusInFlight.current = work;
+    void work.finally(() => { if (statusInFlight.current === work) statusInFlight.current = null; });
+    return work;
   }
   useEffect(() => {
     // Let the branded first frame paint, then expose the workspace while the
@@ -328,9 +339,13 @@ export function App() {
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
+    let unavailablePolls = 0;
     const refresh = async () => {
-      await refreshStatus();
-      if (!stopped) timer = window.setTimeout(refresh, 5000);
+      const connected = await refreshStatus();
+      unavailablePolls = connected ? 0 : Math.min(unavailablePolls + 1, 20);
+      // During initial startup or recovery, detect readiness promptly. A
+      // longer outage backs off to the normal interval to limit idle work.
+      if (!stopped) timer = window.setTimeout(refresh, connected || unavailablePolls >= 20 ? 5000 : 500);
     };
     void refresh();
     return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); };
@@ -716,6 +731,8 @@ export function App() {
       });
       setSelectedNote(path);
       setNoteContent(result.content);
+      setNoteHistory([]);
+      setHistoryPreview(undefined);
     } catch (error) {
       setModelsError(String(error));
     }
@@ -1555,6 +1572,16 @@ export function App() {
                   rows={14}
                 />
                 <button disabled={!status.connected} onClick={() => void saveNote()}>Save note</button>
+                <button type="button" disabled={!status.connected} onClick={() => {
+                  const path = selectedNote;
+                  void invoke<{ history: Array<{ path: string; updated: number; restorable: boolean }> }>("backend_brain_history", { path }).then((result) => { if (path === selectedNote) { setNoteHistory(requireList(result.history, "note history")); setHistoryPreview(undefined); } }).catch((error) => setModelsError(String(error)));
+                }}>Load note history</button>
+                <p className="muted">Preview a version before loading it into the editor. Saving creates a snapshot of the current note. Older history with ambiguous filenames cannot be restored here.</p>
+                {noteHistory.map((entry) => <button type="button" key={entry.path} disabled={!status.connected || !entry.restorable} onClick={() => {
+                  const path = selectedNote;
+                  void invoke<{ content: string }>("backend_brain_history_version", { path, version: entry.path }).then((result) => setHistoryPreview({ note: path, version: entry.path, content: result.content })).catch((error) => setModelsError(String(error)));
+                }}>{new Date(entry.updated * 1000).toLocaleString()}{entry.restorable ? " · Preview" : " · Legacy version unavailable"}</button>)}
+                {historyPreview && historyPreview.note === selectedNote && <div><h3>History preview</h3><pre>{historyPreview.content}</pre><button type="button" onClick={() => { if (window.confirm("Replace the editor content with this version? Unsaved editor changes will be lost. The saved note will not change until you save.")) { setNoteContent(historyPreview.content); setHistoryPreview(undefined); } }}>Load into editor</button></div>}
               </>
             )}
           </section>

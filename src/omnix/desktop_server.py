@@ -179,6 +179,10 @@ class Handler(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/v1/brain/history":
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
             self._json(200, {"history": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).history(relative)})
+        elif urlsplit(self.path).path == "/v1/brain/history/version":
+            query = parse_qs(urlsplit(self.path).query)
+            vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+            self._json(200, {"content": vault.read_history(query.get("path", [""])[0], query.get("version", [""])[0])})
         elif urlsplit(self.path).path == "/v1/brain/document":
             from .document_intelligence import DocumentExtractor
             query = parse_qs(urlsplit(self.path).query)

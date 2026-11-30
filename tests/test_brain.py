@@ -71,6 +71,21 @@ def test_brain_note_history_is_portable_and_excludes_history_from_notes(tmp_path
     assert [item["path"] for item in vault.list_notes()] == ["note.md"]
 
 
+def test_history_preview_is_bound_to_note_and_preserves_current_version(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("nested/note.md", "first")
+    vault.write("nested/note.md", "second")
+    version = vault.history("nested/note.md")[0]["path"]
+    vault.write("nested__note.md", "other")
+    with pytest.raises(ValueError):
+        vault.read_history("nested__note.md", version)
+    assert vault.read_history("nested/note.md", version) == "first"
+    assert vault.read("nested/note.md") == "second"
+    vault.write("nested/note.md", vault.read_history("nested/note.md", version))
+    assert vault.read("nested/note.md") == "first"
+    assert any(vault.read_history("nested/note.md", entry["path"]) == "second" for entry in vault.history("nested/note.md"))
+
+
 def test_local_semantic_index_is_persistent_and_deterministic(tmp_path):
     vault = MarkdownVault(tmp_path / "brain")
     vault.write("python.md", "Python packaging and Windows installer")

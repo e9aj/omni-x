@@ -1,4 +1,5 @@
 from pathlib import Path
+import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from omnix.store import Store
@@ -93,3 +94,17 @@ def test_memory_suggestion_requires_explicit_approval(tmp_path: Path):
     assert store.recall("Neovim") == [{"key": "preferred_editor", "value": "Neovim"}]
     store.decide_memory_suggestion(ident, "deleted")
     assert store.memory_suggestions("deleted")[0]["id"] == ident
+
+
+def test_rejected_or_approved_suggestion_cannot_be_replayed(tmp_path: Path):
+    store = Store(tmp_path / "memory.sqlite3")
+    rejected = store.add_memory_suggestion("topic", "untrusted")
+    store.decide_memory_suggestion(rejected, "rejected")
+    with pytest.raises(ValueError, match="already been decided"):
+        store.decide_memory_suggestion(rejected, "approved")
+    assert store.recall("untrusted") == []
+    approved = store.add_memory_suggestion("topic", "reviewed")
+    store.decide_memory_suggestion(approved, "approved")
+    with pytest.raises(ValueError, match="already been decided"):
+        store.decide_memory_suggestion(approved, "approved", memory_value="changed")
+    assert store.recall("reviewed") == [{"key": "topic", "value": "reviewed"}]

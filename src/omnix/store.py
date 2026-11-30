@@ -139,6 +139,8 @@ class Store:
             row = self.db.execute("SELECT * FROM memory_suggestions WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise KeyError("memory suggestion not found")
+            if row["state"] != "pending" and state != "deleted":
+                raise ValueError("memory suggestion has already been decided")
             key = memory_key.strip() if isinstance(memory_key, str) and memory_key.strip() else row["memory_key"]
             value = memory_value.strip() if isinstance(memory_value, str) and memory_value.strip() else row["memory_value"]
             self.db.execute("UPDATE memory_suggestions SET memory_key=?, memory_value=?, state=?, updated=? WHERE id=?", (key[:200], value[:10_000], state, time.time(), ident))

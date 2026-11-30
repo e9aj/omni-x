@@ -1,8 +1,39 @@
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from omnix.federation_probe import FederationProbeError, discover_local_agents
+
+
+def test_authenticated_discovery_uses_only_approved_loopback_request():
+    seen = []
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            body = b'{"data":[{"id":"openclaw/default"}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *_args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        approvals = []
+        result = discover_local_agents(kind="openclaw", port=server.server_port,
+            credential="synthetic-gateway-key", approve=lambda action: approvals.append(action) or True)
+        assert result == ["openclaw/default"]
+        assert seen == [("/v1/models", "Bearer synthetic-gateway-key")]
+        assert len(approvals) == 1 and str(server.server_port) in approvals[0]
+        assert "synthetic-gateway-key" not in approvals[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 class Response:

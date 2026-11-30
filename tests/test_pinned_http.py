@@ -1,6 +1,7 @@
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -74,3 +75,41 @@ def test_transport_rejects_insecure_or_privileged_endpoints():
     for endpoint in ("http://example.com/", "https://127.0.0.1@evil.test/", "https://10.0.0.1/", "https://example.com/?token=x"):
         with pytest.raises((PermissionError, ValueError)):
             PinnedHTTP(endpoint, ("example.com", "evil.test", "10.0.0.1"))
+
+
+def test_transport_rejects_spoofed_authority_headers_before_dns(monkeypatch):
+    monkeypatch.setattr("omnix.pinned_http.socket.getaddrinfo", lambda *_a, **_k: pytest.fail("DNS queried"))
+    client = PinnedHTTP("https://example.com/", ("example.com",))
+    for headers in ({"Host": "other.test"}, {"Host ": "other.test"}, {"X-Test": "value\r\nHost: other.test"}):
+        with pytest.raises(ValueError, match="headers"):
+            client.request("GET", headers=headers)
+
+
+def test_slow_response_cannot_extend_request_indefinitely():
+    class SlowHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.04)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+        def log_message(self, *_args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = PinnedHTTP(f"http://127.0.0.1:{server.server_port}/", ("127.0.0.1",), timeout=0.25)
+        started = time.monotonic()
+        with pytest.raises(PinnedTransportError):
+            client.request("GET")
+        assert time.monotonic() - started < 1.5
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

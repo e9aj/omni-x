@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import threading
@@ -67,12 +68,26 @@ class PinnedHTTP:
         if method not in {"GET", "POST"} or not isinstance(body, bytes) or len(body) > 2_000_000 or isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 2_000_000:
             raise ValueError("invalid request")
         supplied = dict(headers or {})
-        if any(not isinstance(k, str) or not isinstance(v, str) or k.lower() in {"host", "connection", "content-length", "transfer-encoding", "proxy-authorization"} or any(c in k + v for c in "\r\n") for k, v in supplied.items()):
+        if any(not isinstance(k, str) or not isinstance(v, str) or re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", k) is None or k.lower() in {"host", "connection", "content-length", "transfer-encoding", "proxy-authorization"} or any(c in v for c in "\r\n") for k, v in supplied.items()):
             raise ValueError("invalid request headers")
         addresses = self._resolve()
         family, ip = addresses[0]
         sock = socket.socket(family, socket.SOCK_STREAM)
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        # Socket idle timeouts alone can be defeated by a slow stream of bytes.
+        # Interrupt the socket at a fixed deadline even during header/body reads.
+        # The system DNS resolver is outside this deadline and remains a known
+        # limitation of synchronous getaddrinfo.
+        expired = threading.Event()
+        def interrupt() -> None:
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        watchdog = threading.Timer(self.timeout, interrupt)
+        watchdog.daemon = True
+        watchdog.start()
         try:
             sock.settimeout(self.timeout)
             sock.connect((ip, self.port))
@@ -81,9 +96,13 @@ class PinnedHTTP:
             connection.sock = sock
             connection.request(method, self.path, body=body, headers={**supplied, "Connection": "close"})
             response = connection.getresponse()
+            if expired.is_set():
+                raise PinnedTransportError("endpoint request timed out")
             if 300 <= response.status < 400:
                 raise PinnedTransportError("redirects are not permitted")
             raw = response.read(max_bytes + 1)
+            if expired.is_set():
+                raise PinnedTransportError("endpoint request timed out")
             if len(raw) > max_bytes:
                 raise PinnedTransportError("response exceeds size limit")
             return response.status, raw
@@ -92,5 +111,6 @@ class PinnedHTTP:
         except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
             raise PinnedTransportError("endpoint request failed") from None
         finally:
+            watchdog.cancel()
             connection.close()
             sock.close()

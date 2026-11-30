@@ -169,6 +169,7 @@ export function App() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [sessionLoadError, setSessionLoadError] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [running, setRunning] = useState(false);
@@ -275,9 +276,11 @@ export function App() {
     return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); };
   }, []);
   useEffect(() => {
-    if (!sessionId || !status.connected || running) return;
+    if (!sessionId || !status.connected) { setSessionLoading(false); return; }
+    if (running) return;
     let current = true;
     setSessionLoadError(false);
+    setSessionLoading(true);
     void invoke<{ messages: Array<{ role: string; content: string }> }>(
       "backend_session",
       { sessionId },
@@ -289,7 +292,8 @@ export function App() {
           ) as Message[],
         );
       })
-      .catch(() => { if (current) setSessionLoadError(true); });
+      .catch(() => { if (current) setSessionLoadError(true); })
+      .finally(() => { if (current) setSessionLoading(false); });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh]);
   useEffect(() => {
@@ -437,6 +441,7 @@ export function App() {
     setSessionId("");
     setMessages([]);
     setSessionLoadError(false);
+    setSessionLoading(false);
     setUsage(undefined);
     setSessionRestoreUnavailable(!forgetSession());
   }
@@ -446,6 +451,7 @@ export function App() {
     if (id === sessionId) { if (sessionLoadError) setSessionRefresh((value) => value + 1); return; }
     setMessages([]);
     setSessionLoadError(false);
+    setSessionLoading(true);
     setUsage(undefined);
     setSessionId(id);
     setSessionRestoreUnavailable(!rememberSession(id));
@@ -454,7 +460,7 @@ export function App() {
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if (!text || running) return;
+    if (!text || running || sessionLoading || sessionLoadError) return;
     let streamId: string;
     try {
       streamId = typeof crypto.randomUUID === "function"
@@ -902,9 +908,10 @@ export function App() {
         {section === "Chat" ? (
           <section className="chat-workspace">
           <section className="chat-panel">
-            {sessionLoadError && <p className="error-notice" role="alert">This conversation could not be loaded. Select it again to retry.</p>}
+            {sessionLoadError && <div className="error-notice" role="alert">This conversation could not be loaded. <button type="button" disabled={!status.connected} onClick={() => setSessionRefresh((value) => value + 1)}>Retry</button></div>}
+            {sessionLoading && <p className="session-note" role="status">Loading conversation…</p>}
             <div className="message-list">
-              {messages.length === 0 && (
+              {messages.length === 0 && !sessionLoading && !sessionLoadError && (
                 <div className="empty-chat">
                   <div className="chat-intro">
                     <p className="eyebrow">Local agent workspace</p>
@@ -940,12 +947,12 @@ export function App() {
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="Ask OMNI-X anything…"
-                disabled={!status.connected || running}
+                disabled={!status.connected || running || sessionLoading || sessionLoadError}
               />
               <button
                 type={running ? "button" : "submit"}
                 onClick={running ? stop : undefined}
-                disabled={stopping || (!running && !status.connected)}
+                disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError))}
               >
                 {stopping ? "Stopping…" : running ? "Stop" : "Send"}
               </button>

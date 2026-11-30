@@ -50,6 +50,7 @@ button:disabled { cursor: not-allowed; }
 .connection { color: #bdbdbd; font-size: 12px; white-space: nowrap; }
 .offline-notice, .error-notice { margin: 16px 0 0; padding: 12px 16px; color: #ededed; background: #222; border: 1px solid #555; border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .error-notice { border-left: 3px solid #eee; }
+.error-notice button { margin-left: 8px; padding: 4px 8px; color: #eee; background: #333; border: 1px solid #666; border-radius: 6px; }
 .muted { color: #b0b0b0; line-height: 1.55; }
 
 .chat-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 256px; gap: 24px; max-width: 1440px; margin: 0 auto; }

@@ -48,6 +48,17 @@ def test_windows_opened_document_handle_cannot_escape_workspace(tmp_path, monkey
     assert "safe" not in result
 
 
+def test_windows_rejects_devices_and_alternate_streams_before_open(tmp_path, monkeypatch):
+    import os
+    from omnix.native_browser import inspect_html
+    if os.name != "nt":
+        pytest.skip("Windows path semantics")
+    monkeypatch.setattr("omnix.native_browser.os.open", lambda *args, **kwargs: pytest.fail("unsafe path opened"))
+    for name in ("CON", "nul.txt", "page.html:private"):
+        with pytest.raises(ValueError, match="device or alternate stream"):
+            inspect_html(tmp_path / name, tmp_path)
+
+
 def test_local_html_rejects_non_regular_file_without_blocking(tmp_path):
     import os
     if not hasattr(os, "mkfifo"):

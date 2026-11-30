@@ -92,6 +92,15 @@ def _open_posix_beneath(path: Path, workspace: Path) -> int:
 
 def inspect_html(path: Path, workspace: Path | None = None) -> str:
     """Extract bounded text from UTF-8 HTML without following external links."""
+    if os.name == "nt":
+        # Alternate data streams and DOS device aliases are not ordinary
+        # workspace documents. Reject before opening so a device such as CON
+        # cannot block the worker, and a hidden stream cannot bypass review.
+        reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+        for component in (path.parts[1:] if path.anchor else path.parts):
+            base = component.rstrip(" .").split(".", 1)[0].upper()
+            if ":" in component or base in reserved:
+                raise ValueError("HTML document path contains a device or alternate stream")
     # A FIFO can block indefinitely before the size limit is reached. On POSIX,
     # anchor traversal to an open workspace directory and reject symlinked
     # components; accept only regular files.

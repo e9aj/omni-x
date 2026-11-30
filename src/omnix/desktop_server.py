@@ -419,6 +419,18 @@ class Handler(BaseHTTPRequestHandler):
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/connections/") and self.path.endswith(("/health", "/execute")):
+                from .local_byom import health, infer
+                parts = self.path.split("/")
+                if len(parts) != 5:
+                    raise ValueError("invalid connection action")
+                body = self._body()
+                if parts[4] == "health" and body == {}:
+                    self._json(200, health(self.server.tasks.store, parts[3], self.server.approvals.request))
+                elif parts[4] == "execute" and set(body) == {"model", "prompt"}:
+                    self._json(200, infer(self.server.tasks.store, parts[3], body["model"], body["prompt"], self.server.approvals.request))
+                else:
+                    raise ValueError("invalid connection action")
             elif self.path.startswith("/v1/connections/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or self._body() != {"action": "revoke"}:

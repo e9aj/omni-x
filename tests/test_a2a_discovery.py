@@ -1,8 +1,14 @@
 import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
 from omnix import a2a_discovery as discovery
+from omnix.desktop_server import Handler
 
 
 IDENT = "a1b2-c3"
@@ -57,3 +63,42 @@ def test_reflected_credential_and_bad_permissions_fail_closed(monkeypatch):
         discovery.discover_agent_card(Store(permissions=[]), IDENT, lambda _: True, lambda _: pytest.fail("secret read"))
     with pytest.raises(discovery.AgentDiscoveryError, match="HTTPS"):
         discovery.discover_agent_card(Store(endpoint="http://127.0.0.1:8080/card"), IDENT, lambda _: True, lambda _: pytest.fail("secret read"))
+
+
+def test_binding_is_scoped_to_exact_record_and_rejects_other_kinds(monkeypatch):
+    recorded = {}
+    monkeypatch.setattr(discovery, "set_secret", lambda slot, value: recorded.__setitem__(slot, value))
+    store = Store()
+    discovery.bind_credential(store, IDENT, "fixture-token")
+    assert recorded[discovery._slot(store.record)] == "fixture-token"
+    store.record["endpoint"] = "https://other.example/card"
+    assert discovery._slot(store.record) not in recorded
+    with pytest.raises(discovery.AgentDiscoveryError):
+        discovery.bind_credential(Store(kind="model"), IDENT, "fixture-token")
+
+
+def test_agent_card_endpoint_requires_ipc_auth(monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "test-a2a-token")
+    called = []
+    def fake(store, ident, approve):
+        called.append((ident, approve("fixture")))
+        return {"name": "fixture", "task_delegation": "unavailable"}
+    monkeypatch.setattr(discovery, "discover_registered_agent", fake)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = SimpleNamespace(store=Store())
+    server.approvals = SimpleNamespace(request=lambda _: True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/connections/{IDENT}/agent-card"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=b"{}"), timeout=5)
+        assert denied.value.code == 401 and called == []
+        headers = {"Authorization": "Bearer test-a2a-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(url, data=b"{}", headers=headers), timeout=5) as response:
+            assert json.load(response)["task_delegation"] == "unavailable"
+        assert called == [(IDENT, True)]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

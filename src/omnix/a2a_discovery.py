@@ -10,6 +10,8 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from .pinned_http import PinnedHTTP, PinnedTransportError
+from .remote_byom import _slot
+from .secrets import get_secret, set_secret
 
 
 class AgentDiscoveryError(RuntimeError):
@@ -30,6 +32,27 @@ def _record(store, ident: str) -> dict:
     if record["auth"] == "bearer" and endpoint.scheme != "https":
         raise AgentDiscoveryError("A2A bearer credentials require HTTPS")
     return record
+
+
+def connection_for_binding(store, ident: str) -> dict:
+    """Resolve the exact active HTTPS Agent Card record for a bearer secret."""
+    record = _record(store, ident)
+    if record["auth"] != "bearer":
+        raise AgentDiscoveryError("A2A bearer authentication is required for credential binding")
+    return record
+
+
+def bind_credential(store, ident: str, credential: str) -> None:
+    record = connection_for_binding(store, ident)
+    if not isinstance(credential, str) or not 1 <= len(credential) <= 4096 or any(ord(c) < 33 or ord(c) > 126 for c in credential):
+        raise ValueError("invalid connection credential")
+    # The secret slot includes the connection ID, exact URL and auth scheme;
+    # a later endpoint change cannot cause this secret to follow it.
+    set_secret(_slot(record), credential)
+
+
+def discover_registered_agent(store, ident: str, approve) -> dict:
+    return discover_agent_card(store, ident, approve, lambda record: get_secret(_slot(record)))
 
 
 def discover_agent_card(store, ident: str, approve, credential_for) -> dict:

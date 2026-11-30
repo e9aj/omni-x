@@ -419,6 +419,12 @@ class Handler(BaseHTTPRequestHandler):
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/connections/") and self.path.endswith("/agent-card"):
+                from .a2a_discovery import discover_registered_agent
+                parts = self.path.split("/")
+                if len(parts) != 5 or self._body() != {}:
+                    raise ValueError("invalid connection action")
+                self._json(200, discover_registered_agent(self.server.tasks.store, parts[3], self.server.approvals.request))
             elif self.path.startswith("/v1/connections/") and self.path.endswith(("/health", "/execute")):
                 from .local_byom import health, infer
                 parts = self.path.split("/")

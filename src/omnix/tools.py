@@ -20,6 +20,16 @@ class PermissionDenied(RuntimeError):
     pass
 
 
+def _command_environment() -> dict[str, str]:
+    """Pass a minimal non-secret environment to approved shell commands."""
+    blocked_fragments = ("API_KEY", "TOKEN", "SECRET", "PASSWORD", "PRIVATE_KEY", "MASTER_KEY", "COOKIE")
+    return {
+        key: value for key, value in os.environ.items()
+        if not any(fragment in key.upper() for fragment in blocked_fragments)
+        and key.upper() not in {"OMNIX_IPC_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
+    }
+
+
 def call_with_optional_deadline(callback, *args, deadline=None):
     """Pass a deadline only to callbacks that explicitly accept it."""
     try:
@@ -158,7 +168,7 @@ class ToolRegistry:
         # The command is a deliberately explicit, approval-gated tool.  The
         # dangerous-command denylist, workspace cwd, owned-process tracking and
         # cancellation controls are applied before shell execution.
-        process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=os.environ.copy(), creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
+        process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=_command_environment(), creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
         job = OwnedProcessJob(process)
         with self._active_lock: self._active.add(process)
         try:

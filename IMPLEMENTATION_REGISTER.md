@@ -13,5 +13,6 @@ Updated: 2026-11-30
 | IMP-007 | P1 | Brain, documents and memory governance | Partially implemented | Local bounded reads; explicit OCR and memory approval | Checkpoint history and focused tests | Semantic index is feature-hash based, not neural. |
 | IMP-008 | P1 | Skills/integration catalogues | Partially implemented | Reviewed metadata and explicit enablement | Hosted security workflow | External live accounts are not connected. |
 | IMP-009 | P0 | Windows Job Object containment for approved commands | Implemented locally; hosted packaged proof pending | Kill-on-close descendant ownership; approval, workspace and timeout controls remain mandatory | `src/omnix/process_isolation.py`; focused tool/process tests pass | Windows runners that prohibit nested jobs may require an explicit isolation capability check; this is not a complete filesystem/network sandbox. |
+| IMP-010 | P0 | Secret-free environment for approved shell commands | Implemented | Credentials and session tokens are filtered before subprocess creation | `src/omnix/tools.py`, `tests/test_tools.py` | Commands needing explicit credentials must use a reviewed scoped integration instead of inherited process state. |
 
 Statuses are evidence states, not product marketing claims. New items must include a test reference and rollback approach before being marked implemented.

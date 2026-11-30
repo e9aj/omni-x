@@ -6,7 +6,7 @@ import time
 import sys
 import pytest
 
-from omnix.tools import PermissionDenied, ToolRegistry
+from omnix.tools import PermissionDenied, ToolRegistry, _command_environment
 
 
 def test_tools_are_workspace_scoped_and_writes_need_approval(tmp_path: Path):
@@ -108,6 +108,16 @@ def test_deadline_stops_an_active_command(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("omnix.tools.wait_owned_process", wait)
     with pytest.raises(RuntimeError, match="Task timeout exceeded"):
         registry.run_command("fixture")
+
+
+def test_command_environment_excludes_credentials(monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("SAFE_LOCALE", "en-GB")
+    environment = _command_environment()
+    assert "OMNIX_IPC_TOKEN" not in environment
+    assert "OPENAI_API_KEY" not in environment
+    assert environment["SAFE_LOCALE"] == "en-GB"
 
 
 def test_browser_reports_task_deadline_after_stop_signal(tmp_path: Path, monkeypatch):

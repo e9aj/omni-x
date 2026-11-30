@@ -34,6 +34,8 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- `6c2174b` restores approval refresh on the actual Tools & Skills screen; frontend build passes. `c4c5780` prevents replay of decided memory suggestions; store tests pass. `3735ddb` adds a tested in-memory request reservation primitive, but it is not integrated or durable and does not enforce shared token or cost limits. The swarm API and desktop controls remain unimplemented: next implement durable atomic reservation across worker processes and provider fallback attempts, define conservative limits and recovery, then expose and test the authenticated user journey. Do not describe the standalone primitive as a shared budget.
+
 - `e04898b` fixes Governor context handling to preserve complete tool exchanges and fail closed on oversized context; automatic compression remains unavailable. `b4ead94` disables the unsandboxed Hermes browser on Windows, pending verified isolation. `1d957da` adds bounded parallel specialist delegation to TaskService, preserving parent policy and cancellation; it is backend-only and lacks aggregate token/spend budgets and desktop/API wiring. Focused Governor, runtime, tool, browser and task tests pass with platform skips. Next: implement shared budget enforcement and authenticated API/desktop journey before claiming an end-to-end swarm.
 - `e612de6` adjusts the hosted input probe to allow a bounded delayed UI Automation value round-trip. The prior mismatch remains unexplained; await hosted evidence before attributing it to timing or claiming cold input responsiveness.
 

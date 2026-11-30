@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import textwrap
 from threading import Event
@@ -25,6 +26,7 @@ for line in sys.stdin:
 """
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_stdio_mcp_connects_discovers_and_executes_with_permission(tmp_path):
     events = []
     connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable,
@@ -46,6 +48,7 @@ def test_stdio_mcp_connects_discovers_and_executes_with_permission(tmp_path):
         connection.close()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_mcp_cancellation_is_bounded(tmp_path):
     slow_server = textwrap.dedent("""import json, sys, time
 for line in sys.stdin:
@@ -85,6 +88,7 @@ def test_mcp_rejects_unauthorised_executable_and_unallowlisted_http():
         connection._request("initialize", {})
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_mcp_rejects_schema_invalid_arguments():
     connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable,
                                args=("-u", "-c", SERVER), command_authorised=True)
@@ -95,3 +99,11 @@ def test_mcp_rejects_schema_invalid_arguments():
             connection.call_tool("read_note", {"path": 42})
     finally:
         connection.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows isolation boundary")
+def test_windows_mcp_executable_is_denied_even_when_authorised(monkeypatch):
+    monkeypatch.setattr("omnix.mcp_client.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("MCP executable launched"))
+    connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable, command_authorised=True)
+    with pytest.raises(PermissionError, match="pending verified isolation"):
+        connection.connect()

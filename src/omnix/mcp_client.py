@@ -70,6 +70,8 @@ class MCPConnection:
 
     def connect(self) -> dict[str, Any]:
         if self.transport == "stdio":
+            if os.name == "nt":
+                raise PermissionError("MCP executable launch is unavailable on Windows pending verified isolation")
             if not self.command_authorised:
                 raise PermissionError("MCP executable requires explicit authorisation")
             if self._process is not None and self._process.poll() is None:

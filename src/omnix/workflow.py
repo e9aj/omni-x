@@ -44,6 +44,16 @@ class WorkflowRunner:
         by_id = {step.id: step for step in steps}
         if any(step.action not in {"agent", "integration", "approval"} or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or any(dep not in by_id for dep in step.depends_on) for step in steps):
             raise WorkflowError("workflow step policy is invalid")
+        # Validate the entire graph before any approval or callback can cause
+        # side effects, including cycles disconnected from otherwise ready work.
+        validated: set[str] = set()
+        remaining = set(by_id)
+        while remaining:
+            ready_ids = {ident for ident in remaining if all(dep in validated for dep in by_id[ident].depends_on)}
+            if not ready_ids:
+                raise WorkflowError("workflow dependencies contain a cycle")
+            validated.update(ready_ids)
+            remaining.difference_update(ready_ids)
         results: dict[str, Any] = {}
         pending = set(by_id)
         while pending:

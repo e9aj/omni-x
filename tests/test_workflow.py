@@ -36,6 +36,18 @@ def test_workflow_denial_and_cycles_fail_closed():
         runner.close()
 
 
+def test_disconnected_cycle_is_rejected_before_any_action():
+    calls = []
+    runner = WorkflowRunner(agent=lambda payload, cancel: calls.append("executed"), approve=lambda payload: calls.append("approved") or True)
+    try:
+        with pytest.raises(WorkflowError, match="cycle"):
+            runner.run([WorkflowStep("ready", "agent"), WorkflowStep("approval", "approval"),
+                        WorkflowStep("a", "agent", depends_on=("b",)), WorkflowStep("b", "agent", depends_on=("a",))])
+        assert calls == []
+    finally:
+        runner.close()
+
+
 def test_workflow_cancellation_is_observed():
     cancel = threading.Event()
     cancel.set()

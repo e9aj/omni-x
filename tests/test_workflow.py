@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -80,6 +81,31 @@ def test_workflow_failure_sets_shared_cancellation():
             runner.run([WorkflowStep("failure", "agent")], cancel=cancel)
         assert cancel.is_set()
     finally:
+        runner.close()
+
+
+def test_parallel_failure_cancels_earlier_sibling_without_waiting_for_its_timeout():
+    started = threading.Event()
+    stopped = threading.Event()
+    cancel = threading.Event()
+    def agent(payload, event):
+        if payload["name"] == "slow":
+            started.set()
+            assert event.wait(3)
+            stopped.set()
+            return "cancelled"
+        assert started.wait(2)
+        raise ValueError("fixture failure")
+    runner = WorkflowRunner(agent=agent, max_workers=2)
+    try:
+        start = time.monotonic()
+        with pytest.raises(WorkflowError, match="step failed"):
+            runner.run([WorkflowStep("slow", "agent", {"name": "slow"}, timeout_seconds=2),
+                        WorkflowStep("failure", "agent", {"name": "failure"}, timeout_seconds=2)], cancel=cancel)
+        assert time.monotonic() - start < 1.5
+        assert cancel.is_set() and stopped.wait(1)
+    finally:
+        cancel.set()
         runner.close()
 
 

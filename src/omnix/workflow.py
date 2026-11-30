@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import threading
 import math
+import time
 from copy import deepcopy
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -99,19 +100,36 @@ class WorkflowRunner:
                 snapshots = {step.id: deepcopy(results) for step in parallel}
             except Exception as exc:
                 raise WorkflowError("workflow results cannot be isolated") from exc
-            futures = {self.pool.submit(self._run_step, step, snapshots[step.id], cancel): step for step in parallel}
-            for future, step in futures.items():
-                try:
-                    results[step.id] = future.result(timeout=step.timeout_seconds * (step.retries + 1))
-                    pending.remove(step.id)
-                except FutureTimeout as exc:
-                    cancel.set()
-                    raise WorkflowError(f"workflow step timed out: {step.id}") from exc
-                except Exception:
-                    cancel.set()
-                    for sibling in futures:
-                        sibling.cancel()
-                    raise
+            futures = {}
+            for step in parallel:
+                future = self.pool.submit(self._run_step, step, snapshots[step.id], cancel)
+                # The deadline includes queueing and all retries, rather than
+                # starting only when this future happens to be collected.
+                futures[future] = (step, time.monotonic() + step.timeout_seconds * (step.retries + 1))
+            outstanding = set(futures)
+            batch_results = {}
+            try:
+                while outstanding:
+                    if cancel.is_set():
+                        raise WorkflowError("workflow cancelled")
+                    now = time.monotonic()
+                    expired = [future for future in outstanding if not future.done() and now >= futures[future][1]]
+                    if expired:
+                        raise WorkflowError(f"workflow step timed out: {futures[expired[0]][0].id}")
+                    remaining = min(max(0.0, futures[future][1] - now) for future in outstanding)
+                    completed, _ = wait(outstanding, timeout=min(0.1, remaining), return_when=FIRST_COMPLETED)
+                    for future in completed:
+                        step, _ = futures[future]
+                        batch_results[step.id] = future.result()
+                        outstanding.remove(future)
+            except Exception:
+                cancel.set()
+                for sibling in outstanding:
+                    sibling.cancel()
+                raise
+            for step in parallel:
+                results[step.id] = batch_results[step.id]
+                pending.remove(step.id)
         self._record("completed", str(len(results)))
         return results
 

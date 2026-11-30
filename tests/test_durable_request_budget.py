@@ -65,11 +65,13 @@ def test_recovery_never_replays_budgeted_parent_or_queued_child(tmp_path):
     parent = store.create_job('parent', policy=policy)
     assert store.claim_job(parent)
     child = store.create_job('child', parent_job_id=parent, policy=policy, delegation_role='reviewer')
+    unstarted = store.create_job('not yet started', policy=policy)
     ordinary = store.create_job('ordinary')
     assert store.claim_job(ordinary)
     assert store.recover_orphaned_jobs() == 1
     assert store.job(parent)['state'] == 'failed'
     assert store.job(child)['state'] == 'failed'
+    assert store.job(unstarted)['state'] == 'queued'
     assert store.job(ordinary)['state'] == 'queued'
     assert store.delegations(parent)[0]['state'] == 'failed'
     store.db.close()

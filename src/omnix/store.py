@@ -268,12 +268,12 @@ class Store:
         now = time.time()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            rows = self.db.execute("SELECT id,policy_json FROM jobs WHERE state IN ('queued','running')").fetchall()
+            rows = self.db.execute("SELECT id,parent_job_id,state,policy_json FROM jobs WHERE state IN ('queued','running')").fetchall()
             budgeted = []
             for row in rows:
                 try:
                     policy = json.loads(row['policy_json'] or '{}')
-                    if not isinstance(policy, dict) or policy.get('request_budget_id'):
+                    if not isinstance(policy, dict) or (policy.get('request_budget_id') and (row['state'] == 'running' or row['parent_job_id'])):
                         budgeted.append(row['id'])
                 except (TypeError, ValueError):
                     budgeted.append(row['id'])  # malformed policy fails closed

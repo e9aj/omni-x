@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -10,6 +11,25 @@ from omnix.config import Settings
 from omnix.desktop_server import Handler
 from omnix.store import Store
 from omnix.task_service import TaskService
+
+
+def test_swarm_runs_as_durable_parent_and_returns_ordered_results(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    service = TaskService(Settings(), store=store)
+    service._delegate_for_job = lambda parent, cancel, prompt, role: json.dumps({"child_job_id": prompt, "role": role, "result": prompt})
+    try:
+        ident = service.start_swarm([{"role": "analyst", "prompt": "first"}, {"role": "reviewer", "prompt": "second"}], 5)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = service.status(ident)
+            if row["state"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.05)
+        assert row["state"] == "completed", row.get("error")
+        assert [child["result"] for child in json.loads(row["result"])["children"]] == ["first", "second"]
+    finally:
+        service.close()
+        store.db.close()
 
 
 def test_swarm_persists_free_policy_and_shared_request_budget(tmp_path):

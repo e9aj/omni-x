@@ -121,7 +121,7 @@ type WorkflowNode = {
   x: number;
   y: number;
   depends_on: string[];
-  payload?: { prompt?: string; action?: string };
+  payload?: { prompt?: string; action?: string; connection_id?: string; model?: string };
 };
 type WorkflowItem = {
   id: string;
@@ -1015,7 +1015,7 @@ export function App() {
     } catch (error) { if (revision === workflowRevision.current) setModelsError(String(error)); }
   }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
-    const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration"))
+    const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration" || node.action === "external_agent"))
       .map((node, index) => ({
         id: node.id,
         action: node.action,
@@ -1074,7 +1074,7 @@ export function App() {
   const selectedStep = workflowNodes.find((node) => node.id === selectedWorkflowNode);
   const selectedStepIndex = workflowNodes.findIndex((node) => node.id === selectedWorkflowNode);
   const workflowReady = Boolean(workflowName.trim()) && workflowNodes.length > 0 && workflowNodes.every((node) =>
-    node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : false);
+    node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : false);
 
   return (
     <div className="app-shell">
@@ -1447,6 +1447,7 @@ export function App() {
                     }
                   >
                     <option value="agent">Agent</option>
+                    <option value="external_agent">External agent</option>
                     <option value="integration" disabled>Integration unavailable</option>
                     <option value="approval">Approval</option>
                   </select>
@@ -1455,6 +1456,11 @@ export function App() {
             </div>
             {selectedStep && <aside className="workflow-inspector" aria-label="Selected step settings">
               <h3>{selectedStep.id}</h3>
+              {selectedStep.action === "external_agent" && <>
+                <p className="muted">Sends only the instruction below. The external runtime controls its tools, spending and cancellation; each execution requires approval. Prior step outputs are not sent automatically.</p>
+                <label>Connection ID<input value={selectedStep.payload?.connection_id ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, connection_id: value } } : item)); }} /></label>
+                <label>Agent model<input value={selectedStep.payload?.model ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, model: value } } : item)); }} /></label>
+              </>}
               <label>{selectedStep.action === "approval" ? "Approval request" : "Agent instruction"}
                 <textarea rows={5} maxLength={100000} value={selectedStep.action === "approval" ? selectedStep.payload?.action ?? "" : selectedStep.payload?.prompt ?? ""}
                   onChange={(event) => {

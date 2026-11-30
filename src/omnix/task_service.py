@@ -421,3 +421,32 @@ class TaskService:
         self.cancel(child)
         raise TimeoutError(f"delegated child {child} timed out")
 
+    def delegate_parallel(self, parent_job_id: str, cancel: threading.Event, tasks: list[dict[str, str]]) -> dict:
+        """Run at most three existing, policy-inheriting delegations concurrently.
+
+        Results are returned in request order; no child output is represented as
+        verified synthesis. The existing shared delegation semaphore, parent
+        state checks, cancellation and depth limits remain authoritative.
+        """
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
+            raise ValueError("one to three specialist tasks are required")
+        for item in tasks:
+            if not isinstance(item, dict) or set(item) - {"prompt", "role"}:
+                raise ValueError("invalid specialist task")
+            if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
+                raise ValueError("specialist prompt must contain 1 to 10000 characters")
+            if not isinstance(item.get("role", "specialist"), str) or not 1 <= len(item.get("role", "specialist")) <= 100:
+                raise ValueError("specialist role must contain 1 to 100 characters")
+        if cancel.is_set() or self._stop.is_set():
+            raise RuntimeError("Task cancelled")
+        def execute(item: dict[str, str]) -> dict:
+            try:
+                return {"state": "completed", **json.loads(self._delegate_for_job(parent_job_id, cancel, item["prompt"], item.get("role", "specialist")))}
+            except Exception:
+                # Details remain in the durable child job; do not expose arbitrary
+                # exception text from a provider in the aggregate response.
+                return {"state": "cancelled" if cancel.is_set() else "failed", "role": item.get("role", "specialist")}
+        with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="omnix-swarm") as pool:
+            results = list(pool.map(execute, tasks))
+        return {"state": "cancelled" if cancel.is_set() else "completed" if all(item["state"] == "completed" for item in results) else "failed", "children": results}
+

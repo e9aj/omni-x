@@ -79,6 +79,40 @@ def test_delegated_children_are_isolated_and_aggregate_status(tmp_path: Path):
     service.close()
 
 
+def test_delegation_is_persisted_before_worker_starts(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "atomic-delegation.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    parent = store.create_job("parent")
+    observed = []
+
+    def inspect_on_start():
+        observed.extend(store.delegations(parent))
+
+    monkeypatch.setattr(service, "start", inspect_on_start)
+    try:
+        child, = service.delegate(parent, [{"role": "researcher", "prompt": "work"}])
+        assert [(row["child_job_id"], row["role"]) for row in observed] == [(child, "researcher")]
+        assert store.job(child)["state"] == "queued"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_delegation_insert_failure_rolls_back_job(tmp_path: Path):
+    store = Store(tmp_path / "rollback-delegation.sqlite3")
+    try:
+        parent = store.create_job("parent")
+        with store._lock:
+            store.db.execute("CREATE TRIGGER reject_delegation BEFORE INSERT ON delegations BEGIN SELECT RAISE(ABORT, 'fixture failure'); END")
+            store.db.commit()
+        with pytest.raises(sqlite3.IntegrityError, match="fixture failure"):
+            store.create_job("child", parent_job_id=parent, delegation_role="researcher")
+        assert [row["id"] for row in store.jobs()] == [parent]
+        assert store.delegations(parent) == []
+    finally:
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

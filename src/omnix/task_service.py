@@ -75,22 +75,22 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
-    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None) -> str:
+    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
         policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
         if parent_job_id:
             parent = self.store.job(parent_job_id)
             if parent and parent.get("policy_json"):
                 policy = json.loads(parent["policy_json"])
-        ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy)
+        ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role)
         self.start(); self._wake.set(); return ident
 
     def delegate(self, parent_job_id: str, tasks: list[dict[str, str]]) -> list[str]:
         """Create isolated child jobs; all execute through the same OMNI-X runtime."""
         children = []
         for item in tasks:
-            child = self.enqueue(item["prompt"], parent_job_id=parent_job_id)
-            self.store.create_delegation(parent_job_id, child, item.get("role", "generalist")); children.append(child)
+            child = self.enqueue(item["prompt"], parent_job_id=parent_job_id, delegation_role=item.get("role", "generalist"))
+            children.append(child)
         return children
 
     def aggregate(self, parent_job_id: str) -> dict:
@@ -292,8 +292,7 @@ class TaskService:
         if cancel.is_set():
             raise RuntimeError("Task cancelled")
         child_budget = max(30.0, float(getattr(self.settings, "child_task_timeout_seconds", self.settings.request_timeout_seconds * 2)))
-        child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget)
-        self.store.create_delegation(parent_job_id, child, role)
+        child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role)
         # Parent waiting and child execution have independent bounded budgets.
         deadline = time.monotonic() + max(30.0, float(getattr(self.settings, "parent_orchestration_timeout_seconds", self.settings.request_timeout_seconds * 3)))
         while time.monotonic() < deadline:

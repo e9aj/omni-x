@@ -245,10 +245,16 @@ class Store:
             self.db.execute("UPDATE schedules SET next_run_at=?, last_run_at=?, missed_runs=missed_runs+?, enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END, updated=? WHERE id=?", (next_run_at, last_run_at, missed, next_run_at, time.time(), schedule_id)); self.db.commit()
 
     @_locked
-    def create_job(self, prompt: str, schedule_id: str | None = None, parent_job_id: str | None = None, deadline: float | None = None, policy: dict | None = None) -> str:
+    def create_job(self, prompt: str, schedule_id: str | None = None, parent_job_id: str | None = None, deadline: float | None = None, policy: dict | None = None, delegation_role: str | None = None) -> str:
         with self._lock:
             ident = str(uuid.uuid4()); now = time.time()
-            self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json) VALUES (?,?,?,?,?,'queued',NULL,NULL,0,?,?,NULL,NULL,?,?)", (ident, schedule_id, parent_job_id, None, prompt, deadline, now, now, json.dumps(policy or {}, sort_keys=True))); self.db.commit(); return ident
+            if delegation_role is not None and not parent_job_id:
+                raise ValueError("delegation requires a parent job")
+            with self.db:
+                self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json) VALUES (?,?,?,?,?,'queued',NULL,NULL,0,?,?,NULL,NULL,?,?)", (ident, schedule_id, parent_job_id, None, prompt, deadline, now, now, json.dumps(policy or {}, sort_keys=True)))
+                if delegation_role is not None:
+                    self.db.execute("INSERT INTO delegations VALUES (?,?,?,?,?,?,?,?,?)", (str(uuid.uuid4()), parent_job_id, ident, delegation_role, 'running', None, None, now, now))
+            return ident
 
     @_locked
     def job(self, job_id: str) -> dict | None:

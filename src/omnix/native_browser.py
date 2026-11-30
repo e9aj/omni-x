@@ -74,6 +74,36 @@ class _Outline(_VisibleText):
             self.label += data[:1200 - len(self.label)]
 
 
+class _Forms(_VisibleText):
+    """Describe local form structure without returning values or endpoints."""
+
+    def __init__(self):
+        super().__init__()
+        self.forms: list[dict] = []
+        self.current: dict | None = None
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        tag = tag.lower()
+        if self.ignored_tags:
+            return
+        if tag == "form" and self.current is None and len(self.forms) < 50:
+            self.current = {"controls": []}
+            self.forms.append(self.current)
+        elif self.current is not None and tag in {"input", "select", "textarea", "button"}:
+            controls = self.current["controls"]
+            if len(controls) < 100:
+                attributes = dict(attrs)
+                input_type = str(attributes.get("type") or "text").lower() if tag == "input" else tag
+                allowed = {"text", "email", "password", "number", "checkbox", "radio", "submit", "reset", "button", "file", "date", "search", "tel", "url", "hidden"}
+                controls.append({"type": input_type if tag != "input" or input_type in allowed else "other", "required": "required" in attributes, "disabled": "disabled" in attributes})
+
+    def handle_endtag(self, tag):
+        if not self.ignored_tags and tag.lower() == "form":
+            self.current = None
+        super().handle_endtag(tag)
+
+
 def _windows_final_path(source) -> Path:
     """Resolve the path of the opened Windows handle, not a pathname checked earlier."""
     import ctypes
@@ -168,3 +198,11 @@ def inspect_html_outline(path: Path, workspace: Path | None = None) -> str:
     parser.feed(_read_html(path, workspace))
     parser.close()
     return json.dumps({"items": parser.items}, ensure_ascii=False)
+
+
+def inspect_html_forms(path: Path, workspace: Path | None = None) -> str:
+    """Describe form control types without values, names or action URLs."""
+    parser = _Forms()
+    parser.feed(_read_html(path, workspace))
+    parser.close()
+    return json.dumps({"forms": parser.forms})

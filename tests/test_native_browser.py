@@ -17,6 +17,30 @@ def test_local_html_inspection_is_non_executing_and_workspace_scoped(tmp_path, m
     assert "outside" in registry.call("inspect_local_html", {"path": "../outside.html"})
 
 
+def test_local_form_inspection_never_returns_values_or_destinations(tmp_path, monkeypatch):
+    import json
+    import socket
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: pytest.fail("network access"))
+    (tmp_path / "form.html").write_text(
+        '<form action="https://example.invalid/secret"><input name="private-name" value="private-value" required>'
+        '<input type="password" disabled><textarea>private-text</textarea><button>Send</button></form>'
+        '<template><form><input></form></template>', encoding="utf-8")
+    result = ToolRegistry(tmp_path).call("inspect_local_html_forms", {"path": "form.html"})
+    forms = json.loads(result)["forms"]
+    assert len(forms) == 1
+    assert [item["type"] for item in forms[0]["controls"]] == ["text", "password", "textarea", "button"]
+    assert forms[0]["controls"][0]["required"] and forms[0]["controls"][1]["disabled"]
+    assert "private" not in result and "example.invalid" not in result
+
+
+def test_local_form_inspection_bounds_forms_and_controls(tmp_path):
+    import json
+    (tmp_path / "forms.html").write_text(("<form>" + "<input>" * 110 + "</form>") * 60, encoding="utf-8")
+    forms = json.loads(ToolRegistry(tmp_path).call("inspect_local_html_forms", {"path": "forms.html"}))["forms"]
+    assert len(forms) == 50
+    assert all(len(form["controls"]) == 100 for form in forms)
+
+
 def test_local_outline_returns_bounded_labels_without_destinations_or_hidden_text(tmp_path, monkeypatch):
     import json
     import socket

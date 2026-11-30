@@ -2,7 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
@@ -98,6 +98,30 @@ def test_agent_card_endpoint_requires_ipc_auth(monkeypatch):
         with urllib.request.urlopen(urllib.request.Request(url, data=b"{}", headers=headers), timeout=5) as response:
             assert json.load(response)["task_delegation"] == "unavailable"
         assert called == [(IDENT, True)]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_card_discovery_end_to_end():
+    class CardHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/.well-known/agent-card.json"
+            payload = json.dumps({"name": "Local fixture", "protocolVersion": "0.3.0", "url": "https://not-followed.invalid", "skills": [{"id": "summarise"}], "capabilities": {"streaming": False}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        def log_message(self, *_args): pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CardHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    store = Store(endpoint=f"http://127.0.0.1:{server.server_port}/.well-known/agent-card.json", auth="none")
+    try:
+        summary = discovery.discover_registered_agent(store, IDENT, lambda _: True)
+        assert summary["name"] == "Local fixture" and summary["skills"] == ["summarise"]
+        assert summary["task_delegation"] == "unavailable"
     finally:
         server.shutdown()
         server.server_close()

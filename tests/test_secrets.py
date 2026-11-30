@@ -47,6 +47,22 @@ def test_concurrent_secret_updates_preserve_all_records(tmp_path: Path, monkeypa
     assert [secrets.get_secret(f"KEY_{i}") for i in range(8)] == [f"value-{i}" for i in range(8)]
 
 
+def test_concurrent_secret_updates_and_reads(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
+    monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
+    secrets.set_secret("BASE", "initial")
+    def operation(index):
+        if index % 2:
+            secrets.set_secret(f"KEY_{index}", "fixture")
+        else:
+            assert secrets.has_secret("BASE")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(operation, range(24)))
+    assert all(secrets.has_secret(f"KEY_{index}") for index in range(1, 24, 2))
+
+
 def test_failed_atomic_replace_preserves_previous_records(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

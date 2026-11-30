@@ -7,6 +7,7 @@ import json
 import os
 import secrets as secure_random
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +16,7 @@ from .config import data_dir
 from .worker_lock import WorkerLock
 
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
+_secret_thread_lock = threading.Lock()
 
 
 def _secret_path() -> Path:
@@ -27,16 +29,17 @@ def _is_windows() -> bool:
 
 @contextmanager
 def _secret_write_lock(path: Path):
-    lock = WorkerLock(path)
-    try:
-        deadline = time.monotonic() + 5
-        while not lock.acquire():
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Secret store is busy")
-            time.sleep(0.05)
-        yield
-    finally:
-        lock.close()
+    with _secret_thread_lock:
+        lock = WorkerLock(path)
+        try:
+            deadline = time.monotonic() + 5
+            while not lock.acquire():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Secret store is busy")
+                time.sleep(0.05)
+            yield
+        finally:
+            lock.close()
 
 
 def _write_records(path: Path, data: dict) -> None:
@@ -50,7 +53,15 @@ def _write_records(path: Path, data: dict) -> None:
             os.fsync(stream.fileno())
         if os.name != "nt":
             os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

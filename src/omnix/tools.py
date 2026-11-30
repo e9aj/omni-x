@@ -169,7 +169,7 @@ class ToolRegistry:
     def inspect_local_html(self, path: str) -> str:
         """Extract local HTML text without executing code or making requests."""
         self._check_active()
-        return inspect_html(self._inside(path))
+        return inspect_html(self._inside(path), self.workspace)
 
     def list_directory(self, path: str = ".") -> str:
         return json.dumps(sorted(p.name for p in self._inside(path).iterdir()))

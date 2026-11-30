@@ -120,6 +120,18 @@ def test_command_environment_excludes_credentials(monkeypatch):
     assert environment["SAFE_LOCALE"] == "en-GB"
 
 
+@pytest.mark.parametrize("command", [
+    "python -c \"print('password=secret')\"",
+    "echo %OPENAI_API_KEY%",
+    "echo $ACCESS_TOKEN",
+])
+def test_secret_references_are_rejected_before_process_launch(tmp_path: Path, command: str, monkeypatch):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("secret-bearing command launched"))
+    with pytest.raises(PermissionDenied, match="secret references"):
+        registry.run_command(command)
+
+
 def test_browser_reports_task_deadline_after_stop_signal(tmp_path: Path, monkeypatch):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     registry.set_deadline(time.monotonic() + 10)

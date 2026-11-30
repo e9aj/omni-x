@@ -30,6 +30,15 @@ def _command_environment() -> dict[str, str]:
     }
 
 
+def _contains_secret_reference(command: str) -> bool:
+    """Reject common secret references before they reach process arguments."""
+    patterns = (
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|private[_-]?key)\s*=",
+        r"(?i)(?:%|\$\{?)(?:[A-Z0-9_]*(?:API[_-]?KEY|TOKEN|PASSWORD|SECRET|PRIVATE[_-]?KEY))[\}]?",
+    )
+    return any(re.search(pattern, command) for pattern in patterns)
+
+
 def call_with_optional_deadline(callback, *args, deadline=None):
     """Pass a deadline only to callbacks that explicitly accept it."""
     try:
@@ -160,6 +169,10 @@ class ToolRegistry:
 
     def run_command(self, command: str) -> str:
         dangerous = re.compile(r"(^|[;&|])(\s*)(rm\s+-rf|del\s+/s|format\s+|shutdown\s|git\s+reset\s+--hard|remove-item\s+-recurse)", re.IGNORECASE)
+        if len(command) > 8_000:
+            raise PermissionDenied("command is too long")
+        if _contains_secret_reference(command):
+            raise PermissionDenied("secret references are not allowed in commands")
         if dangerous.search(command):
             raise PermissionDenied("dangerous command rejected")
         if not self._approve_active(f"run command: {command}"):
@@ -168,7 +181,7 @@ class ToolRegistry:
         # The command is a deliberately explicit, approval-gated tool.  The
         # dangerous-command denylist, workspace cwd, owned-process tracking and
         # cancellation controls are applied before shell execution.
-        process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=_command_environment(), creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
+        process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=_command_environment(), close_fds=True, creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
         job = OwnedProcessJob(process)
         with self._active_lock: self._active.add(process)
         try:

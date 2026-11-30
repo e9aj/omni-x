@@ -43,3 +43,15 @@ def test_legacy_set_key_rejects_secret_argument(monkeypatch):
     monkeypatch.setattr(cli.getpass, 'getpass', lambda _: pytest.fail('prompt opened'))
     with pytest.raises(SystemExit):
         cli.main(['config', 'set-key', 'OPENAI_API_KEY', 'synthetic-credential'])
+
+
+def test_disconnect_is_provider_scoped_and_reports_environment_fallback(monkeypatch, capsys):
+    removed = []
+    monkeypatch.setattr(cli, 'delete_secret', lambda name: removed.append(name) or True)
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-credential')
+    assert cli.main(['provider-auth', 'disconnect', 'openai']) == 0
+    assert removed == ['OPENAI_API_KEY']
+    output = capsys.readouterr().out
+    assert 'environment credential is still available' in output
+    assert 'revoke the key with the provider separately' in output
+    assert 'synthetic-credential' not in output

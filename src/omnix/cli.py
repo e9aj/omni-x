@@ -14,7 +14,7 @@ from .config import Settings, load_settings, save_settings
 from .providers import PROVIDERS, ProviderError
 from .runtime import AgentRuntime
 from .secrets import set_secret
-from .secrets import get_secret
+from .secrets import get_secret, delete_secret
 from .discovery import discover_omniroute, choose_free_model
 from .store import Store
 from .task_service import TaskService
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     config.add_argument("name", nargs="?")
     config.add_argument("value", nargs="?")
     provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
-    provider_auth.add_argument("action", choices=["connect", "status"])
+    provider_auth.add_argument("action", choices=["connect", "status", "disconnect"])
     provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
     memory = sub.add_parser("memory", help="manage persistent memory")
     memory.add_argument("action", choices=["remember", "recall"])
@@ -71,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "status":
             available = bool(get_secret(provider.key_name) or os.environ.get(provider.key_name))
             print(f"{provider.name}: {'credential available' if available else 'not configured'} (credential has not been verified)")
+        elif args.action == "disconnect":
+            removed = delete_secret(provider.key_name)
+            print(f"{provider.name}: {'local credential removed' if removed else 'no local credential found'}; revoke the key with the provider separately")
+            if os.environ.get(provider.key_name):
+                print("An environment credential is still available to this process; remove it separately to stop its use.")
         else:
             if not sys.stdin.isatty():
                 parser.error("provider connection requires an interactive terminal for hidden credential entry")

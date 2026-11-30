@@ -111,3 +111,20 @@ def get_secret(name: str) -> str | None:
 
 def has_secret(name: str) -> bool:
     return get_secret(name) is not None
+
+
+def delete_secret(name: str) -> bool:
+    """Remove a named local credential record without decrypting other records."""
+    if not name:
+        raise ValueError("secret name is required")
+    path = _secret_path()
+    if not path.exists():
+        return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if name not in data:
+        return False
+    del data[name]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o600)
+    return True

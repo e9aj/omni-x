@@ -107,6 +107,10 @@ type VoiceCapabilities = {
   wake_word: boolean;
   remote_upload: boolean;
 };
+const voiceCapabilityLabels: Record<keyof VoiceCapabilities, string> = {
+  audio_devices: "Audio devices", local_stt: "Speech to text", local_tts: "Text to speech",
+  remote_upload: "Remote upload", wake_word: "Wake word",
+};
 type WorkflowNode = {
   id: string;
   action: string;
@@ -428,11 +432,12 @@ export function App() {
   useEffect(() => {
     if (section !== "Voice" || !status.connected) return;
     let current = true;
+    setVoiceCapabilities(undefined);
     void invoke<{ capabilities: VoiceCapabilities }>(
       "backend_voice_capabilities",
     )
-      .then((result) => { if (current) { if (!result?.capabilities || typeof result.capabilities !== "object" || Array.isArray(result.capabilities)) throw new Error("Could not load voice capabilities."); setVoiceCapabilities(result.capabilities); setModelsError(undefined); } })
-      .catch((error) => { if (current) setModelsError(String(error)); });
+      .then((result) => { if (current) { if (!result?.capabilities || typeof result.capabilities !== "object" || Array.isArray(result.capabilities) || Object.keys(voiceCapabilityLabels).some((key) => typeof result.capabilities[key as keyof VoiceCapabilities] !== "boolean")) throw new Error("Could not load voice capabilities."); setVoiceCapabilities(result.capabilities); setModelsError(undefined); } })
+      .catch((error) => { if (current) { setVoiceCapabilities(undefined); setModelsError(String(error)); } });
     return () => { current = false; };
   }, [section, status.connected]);
   useEffect(() => {
@@ -1132,10 +1137,10 @@ export function App() {
             </p>
             {voiceCapabilities ? (
               <div className="capability-list">
-                {Object.entries(voiceCapabilities).map(([name, available]) => (
+                {(Object.keys(voiceCapabilityLabels) as Array<keyof VoiceCapabilities>).map((name) => (
                   <article className="candidate" key={name}>
-                    <strong>{name.replaceAll("_", " ")}</strong>
-                    <span>{available ? "available" : "unavailable"}</span>
+                    <strong>{voiceCapabilityLabels[name]}</strong>
+                    <span>{voiceCapabilities[name] ? "available" : "unavailable"}</span>
                   </article>
                 ))}
               </div>
@@ -1148,12 +1153,12 @@ export function App() {
             <p className="muted">Choose a WAV file in the workspace and an existing local Whisper model directory. No model is downloaded.</p>
             <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="audio/recording.wav" /></label>
             <label>Local Whisper model directory<input value={voiceModel} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
-            <button disabled={!status.connected || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            <button disabled={!status.connected || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
             </section>
             <section>
             <h3>Speech and voice notes</h3>
             <label>Transcription or text to speak<textarea value={voiceText} onChange={(event) => setVoiceText(event.target.value)} rows={4} /></label>
-            <button disabled={!status.connected || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
+            <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
             {voiceDevices.map((device) => <small key={device}>{device}</small>)}
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>
             </section>

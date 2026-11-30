@@ -160,6 +160,46 @@ def test_late_worker_result_does_not_reverse_child_cancellation(tmp_path: Path):
         store.db.close()
 
 
+@pytest.mark.parametrize("child_finished", [False, True])
+def test_aggregate_does_not_revive_cancelled_parent(tmp_path: Path, child_finished):
+    store = Store(tmp_path / "cancelled-parent.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        parent = store.create_job("parent")
+        child = store.create_job("child", parent_job_id=parent, delegation_role="researcher")
+        if child_finished:
+            assert store.claim_job(child)
+            assert store.finish_running_job(child, "completed", result="done")
+        service.cancel(parent)
+        assert service.aggregate(parent)["state"] == "cancelled"
+        assert store.job(parent)["state"] == "cancelled"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_parent_cancellation_during_aggregation_wins(tmp_path: Path, monkeypatch):
+    store = Store(tmp_path / "aggregate-race.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        parent = store.create_job("parent")
+        child = store.create_job("child", parent_job_id=parent, delegation_role="researcher")
+        assert store.claim_job(child)
+        assert store.finish_running_job(child, "completed", result="done")
+        finish = store.finish_job
+
+        def cancel_before_finish(*args, **kwargs):
+            store.cancel_job(parent)
+            return finish(*args, **kwargs)
+
+        monkeypatch.setattr(store, "finish_job", cancel_before_finish)
+        assert service.aggregate(parent)["state"] == "cancelled"
+        assert store.job(parent)["state"] == "cancelled"
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

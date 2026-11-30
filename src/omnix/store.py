@@ -273,9 +273,9 @@ class Store:
             cur = self.db.execute("UPDATE jobs SET state='running', attempts=attempts+1, started=?, updated=? WHERE id=? AND state='queued'", (time.time(), time.time(), job_id)); self.db.commit(); return cur.rowcount == 1
 
     @_locked
-    def finish_job(self, job_id: str, state: str, result: str | None = None, error: str | None = None) -> None:
+    def finish_job(self, job_id: str, state: str, result: str | None = None, error: str | None = None) -> bool:
         with self._lock:
-            now = time.time(); self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=?", (state, result, error, now, now, job_id)); self.db.commit()
+            now = time.time(); changed = self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=? AND state != 'cancelled'", (state, result, error, now, now, job_id)).rowcount; self.db.commit(); return bool(changed)
 
     @_locked
     def cancel_job(self, job_id: str) -> None:

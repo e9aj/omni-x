@@ -33,6 +33,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Parent aggregation no longer replaces an already-cancelled job with a completed or failed result. Task-service tests pass (24), including cancellation before aggregation and at the final database update. The state records a cancellation request, not verified termination of every descendant; hosted checks remain pending.
 - Voice labels now say when local software is detected rather than implying a microphone or engine has been proven operational. Frontend build passes; real audio hardware and packaged controls remain unverified.
 
 - Hosted CI `46349536913`, security `46349536868` and installer `46349536903` passed for `b01bce5`. Unsigned installer SHA-256: `9DE6126A4D2B2CA4DD2A7B3D2052E14C7D5A46CDE26944B5A37B9C4144AFF741`; cold frame 7,641 ms, window construction 7,441 ms, warm frame 1,680 ms. Capture `15346360178` shows the connected Settings summary and all five Voice capabilities in one row. It also showed recording enabled without the required audio component; Voice actions now require their reported local capability, and capability labels use plain language. Frontend build passes; revised packaged controls and actual audio remain unverified.

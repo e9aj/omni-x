@@ -98,12 +98,21 @@ class TaskService:
         rows = self.store.delegations(parent_job_id)
         if not rows:
             raise ValueError("parent has no delegated children")
+        parent = self.store.job(parent_job_id)
+        if not parent:
+            raise ValueError("parent job not found")
+        if parent["state"] == "cancelled":
+            return {"state": "cancelled", "children": rows}
         if any(row["state"] in {"running"} for row in rows):
             return {"state": "running", "children": rows}
         failed = [row for row in rows if row["state"] != "completed"]
         state = "failed" if failed else "completed"
         payload = {"children": [{"role": row["role"], "state": row["state"], "result": row["result"], "error": row["error"]} for row in rows]}
-        self.store.finish_job(parent_job_id, state, result=json.dumps(payload, sort_keys=True), error=("child failure" if failed else None))
+        if not self.store.finish_job(parent_job_id, state, result=json.dumps(payload, sort_keys=True), error=("child failure" if failed else None)):
+            parent = self.store.job(parent_job_id)
+            if not parent:
+                raise ValueError("parent job not found")
+            return {"state": parent["state"], **payload}
         return {"state": state, **payload}
 
     def cancel(self, job_id: str) -> None:

@@ -131,6 +131,35 @@ def test_cancelled_delegation_cannot_be_overwritten_by_late_completion(tmp_path:
         store.db.close()
 
 
+def test_late_worker_result_does_not_reverse_child_cancellation(tmp_path: Path):
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def execute(_prompt, _session):
+        started.set()
+        assert release.wait(5)
+        finished.set()
+        return "late result"
+
+    store = Store(tmp_path / "cancel-running-child.sqlite3")
+    service = TaskService(Settings(), store, tmp_path, executor=execute)
+    parent = store.create_job("parent")
+    try:
+        child, = service.delegate(parent, [{"role": "researcher", "prompt": "work"}])
+        assert started.wait(5)
+        service.cancel(child)
+        release.set()
+        assert finished.wait(5)
+        service.close()
+        assert store.job(child)["state"] == "cancelled"
+        delegation, = store.delegations(parent)
+        assert delegation["state"] == "cancelled"
+        assert delegation["result"] is None
+    finally:
+        release.set()
+        service.close()
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

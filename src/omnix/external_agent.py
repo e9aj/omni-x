@@ -22,7 +22,7 @@ class DelegationError(RuntimeError):
 
 def _require_paid_authorisation(settings_for) -> None:
     settings = settings_for()
-    if settings.mode == "FREE" or not settings.allow_paid:
+    if settings.mode not in {"SMART", "PERFORMANCE"} or settings.allow_paid is not True:
         raise DelegationError("external delegation requires paid usage to be explicitly enabled; remote spending cannot be enforced")
 
 

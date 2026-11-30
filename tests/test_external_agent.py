@@ -45,6 +45,8 @@ def test_delegation_requires_nonfree_policy_and_explicit_approval(monkeypatch):
     store = Store()
     with pytest.raises(DelegationError, match="paid usage"):
         delegate(store, "a-1", "https://agent.example/rpc", "fixture", lambda: SimpleNamespace(mode="FREE", allow_paid=True), lambda _: True)
+    with pytest.raises(DelegationError, match="paid usage"):
+        delegate(store, "a-1", "https://agent.example/rpc", "fixture", lambda: SimpleNamespace(mode="invalid", allow_paid=True), lambda _: True)
     with pytest.raises(DelegationError, match="denied"):
         delegate(store, "a-1", "https://agent.example/rpc", "fixture", lambda: SimpleNamespace(mode="SMART", allow_paid=True), lambda _: False)
     assert sent == [] and store.events == []

@@ -666,6 +666,43 @@ jobs:
             if ($connect.AsyncWaitHandle.WaitOne(1000) -and $socket.Connected) { throw 'Backend port remained open after rapid close' }
           } finally { $socket.Dispose() }
           Write-Host 'Rapid-close backend cleanup passed'
+          $launchSamples = @()
+          for ($launchNumber = 1; $launchNumber -le 10; $launchNumber++) {
+            $repeatError = Join-Path $env:TEMP "omnix-repeat-$launchNumber.err.log"
+            $repeatOutput = Join-Path $env:TEMP "omnix-repeat-$launchNumber.out.log"
+            Remove-Item -LiteralPath $repeatError,$repeatOutput -Force -ErrorAction SilentlyContinue
+            $previousAppToken = $env:OMNIX_IPC_TOKEN
+            $env:OMNIX_IPC_TOKEN = $appToken
+            $repeatTimer = [System.Diagnostics.Stopwatch]::StartNew()
+            try { $repeatDesktop = Start-Process -FilePath $app.FullName -PassThru -RedirectStandardError $repeatError -RedirectStandardOutput $repeatOutput } finally { if ($null -eq $previousAppToken) { Remove-Item Env:OMNIX_IPC_TOKEN -ErrorAction SilentlyContinue } else { $env:OMNIX_IPC_TOKEN = $previousAppToken } }
+            $repeatWindow = $false
+            for ($attempt = 0; $attempt -lt 120; $attempt++) {
+              $repeatDesktop.Refresh()
+              if ($repeatDesktop.HasExited) { break }
+              if ($repeatDesktop.MainWindowHandle -ne 0) { $repeatWindow = $true; break }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not $repeatWindow -or $repeatDesktop.HasExited) { throw "Repeated launch $launchNumber did not create a window" }
+            $repeatHeaders = @{ Authorization = "Bearer $appToken"; Origin = 'tauri://localhost' }
+            $repeatReady = $false
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              try { $repeatHealth = Invoke-RestMethod -Uri "$base/v1/health" -Headers $repeatHeaders -TimeoutSec 2; if ($repeatHealth.status -eq 'ok') { $repeatReady = $true; break } } catch { }
+              if ($repeatDesktop.HasExited) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if (-not $repeatReady) { throw "Repeated launch $launchNumber did not reach authenticated readiness" }
+            $repeatDesktop.CloseMainWindow() | Out-Null
+            if (-not $repeatDesktop.WaitForExit(20000)) { $repeatDesktop.Kill(); throw "Repeated launch $launchNumber did not shut down" }
+            $repeatBackend = @()
+            for ($attempt = 0; $attempt -lt 40; $attempt++) {
+              $repeatBackend = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'omnix-backend.exe' -and $_.ParentProcessId -eq $repeatDesktop.Id })
+              if (-not $repeatBackend) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($repeatBackend) { throw "Repeated launch $launchNumber left an owned backend" }
+            $launchSamples += $repeatTimer.ElapsedMilliseconds
+          }
+          Write-Host "Ten consecutive packaged launches passed; readiness ms=$($launchSamples -join ',')"
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Upload Windows development installer

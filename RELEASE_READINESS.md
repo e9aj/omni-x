@@ -12,6 +12,7 @@ Not ready for public release. The branch is suitable for continued development t
 - Desktop production build: passed.
 - Hosted CI/security: passed for `5b4ddde`.
 - Hosted Windows installer for `5b4ddde`: run `46444397575` passed build, install/launch smoke and window capture. Artifact SHA-256 is `d2d8cb7b63cf15379b3733b99b5d0e32a3b52e7cfb58af8e2be68c305c3927aa`; it remains unsigned development output. This workflow does not provide ten consecutive launches.
+- The Windows workflow now includes ten consecutive packaged launch/readiness/shutdown cycles. The loop is committed but current-head evidence is pending; no pass is claimed until the hosted run completes.
 - Earlier hosted Windows runs validated installation, launch, authenticated health, recovery and uninstall on preceding commits; those results are not silently attributed to the current head.
 
 ## Release blockers

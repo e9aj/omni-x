@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- CLI schedule and delegation creation now use the same queue-only detached-worker hand-off as background jobs; failed launches report the queued IDs. Mocked CLI and task-service tests pass, with hosted-only subprocess coverage skipped locally. The detached worker still denies tool approvals by default; real detached scheduling and delegation need hosted end-to-end verification.
 - Mocked CLI regressions pass for successful detached-worker hand-off and launch failure reporting; no local subprocess was started by these tests. A real detached CLI hand-off remains unverified.
 - CLI background submission now queues without starting a short-lived foreground worker before handing off to the detached host. A failed host launch reports the queued job ID for recovery. Focused task/runtime tests pass with the hosted-only process test skipped; a real detached CLI hand-off is still unverified. No new permissions or schema changes were added.
 - Initial recovery takes the queue lock only briefly; an idle desktop service releases it so another host can run queued jobs. A service reacquires the lock and checks recovery again when its worker starts. Focused tests pass, including an idle-service hand-off; hosted verification is pending.

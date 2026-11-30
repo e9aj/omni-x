@@ -212,14 +212,27 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command in {"schedule", "background", "delegate"}:
         service = TaskService(load_settings(), workspace=os.getcwd(), approver=_approve)
+        def launch_worker(queued: str) -> bool:
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            try:
+                subprocess.Popen([sys.executable, "-m", "omnix.cli", "worker"], creationflags=flags, close_fds=True)
+                return True
+            except OSError:
+                print(f"{queued} is queued, but the worker could not start.", file=sys.stderr)
+                return False
         try:
             if args.command == "delegate":
-                child_ids = service.delegate(args.parent_job_id, [{"role": "specialist", "prompt": value} for value in args.prompt])
+                child_ids = service.delegate(args.parent_job_id, [{"role": "specialist", "prompt": value} for value in args.prompt], start_worker=False)
+                if not launch_worker("Children " + ", ".join(child_ids)):
+                    return 1
                 print("Children: " + ", ".join(child_ids))
             elif args.command == "schedule" and args.action == "add":
                 if not args.prompt or not args.when:
                     parser.error("schedule add requires PROMPT and ISO_TIMESTAMP or INTERVAL")
-                print(f"Scheduled: {service.schedule(args.prompt, args.when)}")
+                schedule_id = service.schedule(args.prompt, args.when, start_worker=False)
+                if not launch_worker(f"Schedule {schedule_id}"):
+                    return 1
+                print(f"Scheduled: {schedule_id}")
             elif args.command == "schedule":
                 with service.store._lock:
                     rows = service.store.db.execute("SELECT id,prompt,schedule,next_run_at,enabled,missed_runs FROM schedules ORDER BY next_run_at").fetchall()
@@ -231,11 +244,7 @@ def main(argv: list[str] | None = None) -> int:
                 # The detached worker owns execution. Starting a foreground
                 # worker here races service.close(), which cancels live jobs.
                 job_id = service.enqueue(args.value, start_worker=False)
-                flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-                try:
-                    subprocess.Popen([sys.executable, "-m", "omnix.cli", "worker"], creationflags=flags, close_fds=True)
-                except OSError:
-                    print(f"Job {job_id} is queued, but the worker could not start.", file=sys.stderr)
+                if not launch_worker(f"Job {job_id}"):
                     return 1
                 print(f"Job: {job_id}")
             elif args.action == "list":

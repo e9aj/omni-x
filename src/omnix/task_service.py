@@ -89,10 +89,12 @@ class TaskService:
             return bool(call_with_optional_deadline(self.cancellable_approver, action, cancel, deadline=deadline)) and not cancel.is_set()
         return bool(self.approver and call_with_optional_deadline(self.approver, action, deadline=deadline)) and not cancel.is_set()
 
-    def schedule(self, prompt: str, schedule: str) -> str:
+    def schedule(self, prompt: str, schedule: str, *, start_worker: bool = True) -> str:
         kind, first, _ = _parse_schedule(schedule)
         ident = self.store.create_schedule(prompt, schedule, kind, first)
-        self.start(); self._wake.set(); return ident
+        if start_worker:
+            self.start(); self._wake.set()
+        return ident
 
     def schedule_workflow(self, workflow_id: str, schedule: str) -> str:
         if not any(item["id"] == workflow_id for item in self.store.workflows()):
@@ -113,11 +115,11 @@ class TaskService:
             self.start(); self._wake.set()
         return ident
 
-    def delegate(self, parent_job_id: str, tasks: list[dict[str, str]]) -> list[str]:
+    def delegate(self, parent_job_id: str, tasks: list[dict[str, str]], *, start_worker: bool = True) -> list[str]:
         """Create isolated child jobs; all execute through the same OMNI-X runtime."""
         children = []
         for item in tasks:
-            child = self.enqueue(item["prompt"], parent_job_id=parent_job_id, delegation_role=item.get("role", "generalist"))
+            child = self.enqueue(item["prompt"], parent_job_id=parent_job_id, delegation_role=item.get("role", "generalist"), start_worker=start_worker)
             children.append(child)
         return children
 

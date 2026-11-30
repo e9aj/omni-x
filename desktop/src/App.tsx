@@ -834,13 +834,16 @@ export function App() {
   }
   async function refreshWorkforce() {
     const result = await invoke<{ workforce: Workforce[] }>("backend_workforce");
-    setWorkforce(requireList<Workforce>(result?.workforce, "workforce"));
+    const teams = requireList<Workforce>(result?.workforce, "workforce");
+    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
+    setWorkforce(teams);
   }
   async function saveWorkforce() {
     try {
       await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
-      await refreshWorkforce();
       setWorkforceName("");
+      try { await refreshWorkforce(); }
+      catch { setModelsError("Team saved, but the team list could not be refreshed. Use Load saved teams to retry."); }
     } catch (error) { setModelsError(String(error)); }
   }
   async function cancelTask(id: string) {

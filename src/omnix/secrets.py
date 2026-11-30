@@ -14,9 +14,15 @@ from pathlib import Path
 from .config import data_dir
 from .worker_lock import WorkerLock
 
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
 
 def _secret_path() -> Path:
     return data_dir() / "secrets.json"
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
 
 
 @contextmanager
@@ -61,7 +67,7 @@ def _dpapi_protect(value: bytes) -> bytes | None:
 
     source = (ctypes.c_ubyte * len(value)).from_buffer_copy(value)
     output = Blob()
-    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(Blob(len(value), source)), None, None, None, None, 0, ctypes.byref(output)):
+    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(Blob(len(value), source)), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(output)):
         return None
     try:
         return ctypes.string_at(output.pbData, output.cbData)
@@ -80,7 +86,7 @@ def _dpapi_unprotect(value: bytes) -> bytes | None:
 
     source = (ctypes.c_ubyte * len(value)).from_buffer_copy(value)
     output = Blob()
-    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(Blob(len(value), source)), None, None, None, None, 0, ctypes.byref(output)):
+    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(Blob(len(value), source)), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(output)):
         return None
     try:
         return ctypes.string_at(output.pbData, output.cbData)
@@ -110,6 +116,8 @@ def set_secret(name: str, value: str) -> None:
     protected = _dpapi_protect(payload)
     record = {"kind": "dpapi", "value": base64.b64encode(protected).decode()} if protected else None
     if record is None:
+        if _is_windows():
+            raise RuntimeError("Windows DPAPI could not protect the secret")
         nonce = secure_random.token_bytes(16)
         key = _fallback_key()
         ciphertext = _xor_stream(payload, key, nonce)
@@ -134,6 +142,8 @@ def get_secret(name: str) -> str | None:
         if raw is None:
             raise RuntimeError("Windows DPAPI could not decrypt the secret")
         return raw.decode()
+    if record["kind"] != "fallback":
+        raise RuntimeError("Unsupported secret record format")
     nonce = base64.b64decode(record["nonce"])
     ciphertext = base64.b64decode(record["value"])
     key = _fallback_key()

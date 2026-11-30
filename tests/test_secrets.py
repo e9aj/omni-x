@@ -1,10 +1,13 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+import os
+import pytest
 
 from omnix import secrets
 
 
 def test_fallback_secret_round_trip(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
     monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
@@ -14,6 +17,7 @@ def test_fallback_secret_round_trip(tmp_path: Path, monkeypatch):
 
 
 def test_delete_secret_preserves_other_records(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
     monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
@@ -26,6 +30,7 @@ def test_delete_secret_preserves_other_records(tmp_path: Path, monkeypatch):
 
 
 def test_concurrent_secret_updates_preserve_all_records(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
     monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
@@ -35,6 +40,7 @@ def test_concurrent_secret_updates_preserve_all_records(tmp_path: Path, monkeypa
 
 
 def test_failed_atomic_replace_preserves_previous_records(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
     monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
@@ -46,3 +52,22 @@ def test_failed_atomic_replace_preserves_previous_records(tmp_path: Path, monkey
     with pytest.raises(OSError, match="synthetic failure"):
         secrets.set_secret("TWO", "second")
     assert secrets.get_secret("ONE") == "first"
+
+
+def test_windows_dpapi_failure_does_not_fall_back_or_change_store(tmp_path: Path, monkeypatch):
+    import pytest
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-master")
+    monkeypatch.setattr(secrets, "_is_windows", lambda: True)
+    monkeypatch.setattr(secrets, "_dpapi_protect", lambda _value: None)
+    with pytest.raises(RuntimeError, match="DPAPI could not protect"):
+        secrets.set_secret("TEST_KEY", "synthetic-value")
+    assert not (tmp_path / "secrets.json").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows DPAPI")
+def test_windows_dpapi_round_trip_with_synthetic_credential(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    secrets.set_secret("TEST_KEY", "synthetic-credential")
+    assert secrets.get_secret("TEST_KEY") == "synthetic-credential"
+    assert "synthetic-credential" not in (tmp_path / "secrets.json").read_text(encoding="utf-8")

@@ -680,6 +680,7 @@ def test_desktop_tasks_use_existing_task_service_and_cancel(monkeypatch, tmp_pat
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
+    monkeypatch.setattr(server.tasks, "start", lambda: None)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -690,6 +691,9 @@ def test_desktop_tasks_use_existing_task_service_and_cancel(monkeypatch, tmp_pat
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/tasks/{task_id}", data=json.dumps({"action": "cancel"}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read())["cancelled"] is True
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/tasks/{task_id}", data=json.dumps({"action": "cancel"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            assert json.loads(response.read())["cancelled"] is False
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/tasks", headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
             tasks = json.loads(response.read())["tasks"]

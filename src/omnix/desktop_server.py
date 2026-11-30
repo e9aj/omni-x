@@ -423,8 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                 task_id = self.path.rsplit("/", 1)[-1]
                 if self._body().get("action") != "cancel":
                     raise ValueError("task action must be cancel")
-                self.server.tasks.cancel(task_id)
-                self._json(200, {"task_id": task_id, "cancelled": True})
+                cancelled = self.server.tasks.cancel(task_id)
+                self._json(200, {"task_id": task_id, "cancelled": cancelled})
             elif self.path.startswith("/v1/skills/"):
                 name = self.path.rsplit("/", 1)[-1]
                 body = self._body()

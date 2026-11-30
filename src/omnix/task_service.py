@@ -150,11 +150,13 @@ class TaskService:
             return {"state": parent["state"], **payload}
         return {"state": state, **payload}
 
-    def cancel(self, job_id: str) -> None:
+    def cancel(self, job_id: str) -> bool:
         self._cancel.setdefault(job_id, threading.Event()).set()
-        for ident in self.store.cancel_job(job_id):
+        cancelled = self.store.cancel_job(job_id)
+        for ident in cancelled:
             self._cancel.setdefault(ident, threading.Event()).set()
         self._wake.set()
+        return job_id in cancelled
 
     def status(self, job_id: str | None = None) -> dict | list[dict] | None:
         return self.store.job(job_id) if job_id else self.store.jobs()

@@ -254,7 +254,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(service.status(args.value))
             else:
                 if not args.value: parser.error("background cancel requires JOB_ID")
-                service.cancel(args.value); print(f"Cancelled: {args.value}")
+                if service.cancel(args.value):
+                    print(f"Cancellation requested: {args.value}")
+                else:
+                    print(f"Job is not active or was not found: {args.value}", file=sys.stderr)
+                    return 1
         finally:
             service.close()
         return 0

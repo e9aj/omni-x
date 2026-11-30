@@ -222,6 +222,7 @@ export function App() {
   const [noteContent, setNoteContent] = useState("");
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const taskRevision = useRef(0);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
@@ -427,15 +428,16 @@ export function App() {
     setTasksError(undefined);
     setTasksLoading(true);
     const refresh = async () => {
+      const revision = taskRevision.current;
       try {
         const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
-        if (current) {
+        if (current && revision === taskRevision.current) {
           const next = requireTasks(result?.tasks);
           setTasks((previous) => sameTasks(previous, next) ? previous : next);
           setTasksLoaded(true); setTasksError(undefined);
         }
       } catch (error) {
-        if (current) setTasksError(String(error));
+        if (current && revision === taskRevision.current) setTasksError(String(error));
       } finally {
         if (current) { setTasksLoading(false); timer = setTimeout(() => void refresh(), 2000); }
       }
@@ -783,9 +785,10 @@ export function App() {
         taskId: null,
         schedule: null,
       });
+      const revision = ++taskRevision.current;
       setTaskPrompt("");
       const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
-      setTasks(requireTasks(result?.tasks));
+      if (revision === taskRevision.current) setTasks(requireTasks(result?.tasks));
       setModelsError(undefined);
     } catch (error) {
       setModelsError(String(error));
@@ -799,11 +802,9 @@ export function App() {
         prompt: null,
         schedule: null,
       });
-      setTasks((items) =>
-        items.map((item) =>
-          item.id === id ? { ...item, state: "cancelled" } : item,
-        ),
-      );
+      const revision = ++taskRevision.current;
+      const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
+      if (revision === taskRevision.current) setTasks(requireTasks(result?.tasks));
       setModelsError(undefined);
     } catch (error) {
       setModelsError(String(error));
@@ -1421,7 +1422,7 @@ export function App() {
                         Cancel
                       </button>
                     ) : (
-                      <small>{task.result || task.error || "completed"}</small>
+                      <small>{task.result || task.error || (task.state === "completed" ? "Completed" : task.state === "cancelled" ? "Cancellation requested" : task.state)}</small>
                     )}
                   </article>
                 ))

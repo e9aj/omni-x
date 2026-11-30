@@ -1,6 +1,15 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import asdict
+
 import pytest
 
 from omnix import cli
+from omnix.config import Settings
+from omnix.store import Store
 
 
 @pytest.mark.parametrize("launch_fails", [False, True])
@@ -53,3 +62,30 @@ def test_cli_hands_schedules_and_delegations_to_worker(monkeypatch, command):
     args = ["schedule", "add", "fixture", "every 1h"] if command == "schedule" else ["delegate", "parent", "fixture"]
     assert cli.main(args) == 0
     assert calls == [False, "launched"]
+
+
+@pytest.mark.skipif(os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test runs in hosted CI")
+def test_detached_cli_handoff_runs_without_foreground_cancellation(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    settings = Settings(provider="openai", mode="FREE", allow_paid=False, retry_limit=0, max_steps=1)
+    (data / "config.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
+    allowed = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    env.update({"OMNIX_DATA_DIR": str(data), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "APPDATA": str(tmp_path)})
+    result = subprocess.run([sys.executable, "-m", "omnix.cli", "background", "run", "fixture"],
+                            env=env, capture_output=True, text=True, timeout=30, check=True)
+    job = result.stdout.strip().split("Job: ")[-1].strip()
+    assert job and len(job) < 80
+    store = Store(data / "omnix.sqlite3")
+    try:
+        deadline = time.monotonic() + 20
+        row = store.job(job)
+        while row and row["state"] in {"queued", "running"} and time.monotonic() < deadline:
+            time.sleep(0.1)
+            row = store.job(job)
+        # No credentials or paid route are supplied; the worker must run and
+        # fail safely rather than being cancelled by the foreground CLI.
+        assert row and row["state"] == "failed"
+    finally:
+        store.db.close()

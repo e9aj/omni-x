@@ -299,7 +299,6 @@ class TaskService:
             raise KeyError("workflow not found")
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = cancel or threading.Event()
-        steps = self._workflow_steps(definition["definition"])
         def agent(payload: dict, event: threading.Event) -> str:
             runtime_store = Store(self.store.path)
             try:
@@ -312,6 +311,7 @@ class TaskService:
                                 approve=lambda payload: self._approve(str(payload.get("action", "workflow approval")), cancel),
                                 audit=lambda event, detail: self.store.event("workflow:" + run_id, event, detail))
         try:
+            steps = self._workflow_steps(definition["definition"])
             result = runner.run(steps, cancel=cancel)
             self.store.finish_workflow_run(run_id, "completed", result)
             return {"run_id": run_id, "state": "completed", "result": result}

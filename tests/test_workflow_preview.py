@@ -42,3 +42,17 @@ def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp
         thread.join(timeout=3)
         service.close()
         store.db.close()
+
+
+def test_malformed_saved_workflow_marks_run_failed(tmp_path):
+    store = Store(tmp_path / "malformed.sqlite")
+    service = TaskService(Settings(), store=store)
+    ident = store.save_workflow("fixture", {"nodes": [{"id": "broken", "depends_on": "bad"}]})
+    try:
+        with pytest.raises(ValueError, match="dependencies"):
+            service.run_workflow(ident)
+        runs = store.workflow_runs(ident)
+        assert len(runs) == 1 and runs[0]["state"] == "failed"
+    finally:
+        service.close()
+        store.db.close()

@@ -59,7 +59,8 @@ type TaskItem = {
   updated: number;
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
-type Workforce = { id: string; name: string; tasks: Array<{ role: string; prompt: string }>; shared_context: string };
+type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[] };
+type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string };
 type SkillItem = {
   name: string;
   path: string;
@@ -229,7 +230,7 @@ export function App() {
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
-  const [swarmTasks, setSwarmTasks] = useState([{ role: "Researcher", prompt: "" }, { role: "Reviewer", prompt: "" }]);
+  const [swarmTasks, setSwarmTasks] = useState<Specialist[]>([{ role: "Researcher", prompt: "" }, { role: "Reviewer", prompt: "" }]);
   const [swarmLimit, setSwarmLimit] = useState(6);
   const [swarmTokenLimit, setSwarmTokenLimit] = useState(100000);
   const [swarmContext, setSwarmContext] = useState("");
@@ -816,7 +817,7 @@ export function App() {
     if (swarmSubmitting || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())) return;
     setSwarmSubmitting(true);
     try {
-      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim() })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext });
+      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), allowed_tools: item.allowed_tools ?? [] })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext });
       try {
         const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
         setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
@@ -1516,6 +1517,8 @@ export function App() {
               {swarmTasks.map((item, index) => <div key={index}>
                 <label>Role {index + 1}<input maxLength={100} value={item.role} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, role: value } : entry)); }} /></label>
                 <label>Assignment {index + 1}<textarea maxLength={10000} rows={2} value={item.prompt} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, prompt: value } : entry)); }} /></label>
+                <label>Free OmniRoute model (optional)<input maxLength={200} value={item.model ?? ""} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, model: value || undefined } : entry)); }} /></label>
+                <fieldset><legend>Allowed tools</legend>{["read_file", "list_directory", "search_text", "write_file"].map((tool) => <label key={tool}><input type="checkbox" checked={(item.allowed_tools ?? []).includes(tool)} onChange={(event) => { const checked = event.target.checked; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, allowed_tools: checked ? [...(entry.allowed_tools ?? []), tool] : (entry.allowed_tools ?? []).filter((name) => name !== tool) } : entry)); }} /> {tool}</label>)}</fieldset>
                 {swarmTasks.length > 1 && <button type="button" onClick={() => setSwarmTasks((items) => items.filter((_, i) => i !== index))}>Remove specialist</button>}
               </div>)}
               <button type="button" disabled={swarmTasks.length >= 3} onClick={() => setSwarmTasks((items) => [...items, { role: "Specialist", prompt: "" }])}>Add specialist</button>

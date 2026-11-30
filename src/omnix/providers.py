@@ -85,6 +85,14 @@ class ModelClient:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
+        # Provider credentials must not follow a user-supplied endpoint to a
+        # different origin. OmniRoute is an explicitly configured gateway with
+        # its own credential; direct providers use their canonical origin.
+        if settings.base_url and self.provider.name != "omniroute" and self.provider.kind != "anthropic":
+            configured = urlparse(_validate_http_url(settings.base_url))
+            canonical = urlparse(self.provider.base_url)
+            if (configured.scheme.lower(), configured.hostname, configured.port) != (canonical.scheme.lower(), canonical.hostname, canonical.port):
+                raise ProviderError("custom provider endpoint must use the provider's official origin")
         self.api_key = get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name)
         if not self.api_key and self.provider.name != "omniroute":
             raise ProviderError(f"No credential configured for {self.provider.name}; use 'omnix config set-key {self.provider.key_name}'")

@@ -12,6 +12,7 @@ from omnix.config import Settings
 from omnix.desktop_server import Handler
 from omnix.store import Store
 from omnix.task_service import TaskService
+from omnix.runtime import AgentRuntime
 
 
 def test_workforce_migration_preserves_legacy_backup(tmp_path):
@@ -58,7 +59,7 @@ def test_workforce_persists_and_validates(tmp_path):
 def test_swarm_runs_as_durable_parent_and_returns_ordered_results(tmp_path):
     store = Store(tmp_path / "state.sqlite")
     service = TaskService(Settings(), store=store)
-    service._delegate_for_job = lambda parent, cancel, prompt, role: json.dumps({"child_job_id": prompt, "role": role, "result": prompt})
+    service._delegate_for_job = lambda parent, cancel, prompt, role, **kwargs: json.dumps({"child_job_id": prompt, "role": role, "result": prompt})
     try:
         ident = service.start_swarm([{"role": "analyst", "prompt": "first"}, {"role": "reviewer", "prompt": "second"}], 5)
         deadline = time.monotonic() + 5
@@ -93,6 +94,35 @@ def test_swarm_persists_free_policy_and_shared_request_budget(tmp_path):
             service.start_swarm([{"role": "", "prompt": "fixture"}], 4)
     finally:
         service.close()
+        store.db.close()
+
+
+def test_specialist_policy_rejects_unverified_model_and_unsafe_tools(tmp_path):
+    store = Store(tmp_path / "policy.sqlite")
+    service = TaskService(Settings(provider="omniroute", free_models=["fixture-free"]), store=store)
+    service.start = lambda: None
+    try:
+        with pytest.raises(ValueError, match="configured free"):
+            service.start_swarm([{"role": "analyst", "prompt": "fixture", "model": "unknown"}], 2)
+        with pytest.raises(ValueError, match="tool permissions"):
+            service.start_swarm([{"role": "analyst", "prompt": "fixture", "allowed_tools": ["delegate_task"]}], 2)
+        ident = service.start_swarm([{"role": "analyst", "prompt": "fixture", "model": "fixture-free", "allowed_tools": ["read_file"]}], 2)
+        task = json.loads(service.status(ident)["policy_json"])["swarm_tasks"][0]
+        assert task["model"] == "fixture-free" and task["allowed_tools"] == ["read_file"]
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_specialist_tools_and_model_are_enforced_at_runtime(tmp_path):
+    store = Store(tmp_path / "runtime-policy.sqlite")
+    try:
+        settings = Settings(provider="omniroute", model="fixture-free", mode="FREE", free_models=["fixture-free", "other-free"])
+        runtime = AgentRuntime(settings, store, tmp_path, allowed_tools=["read_file"], strict_model=True, delegate_handler=lambda **kwargs: "unexpected")
+        assert set(runtime.tools.tools) == {"read_file"}
+        assert "unknown tool" in runtime.tools.call("delegate_task", {"prompt": "fixture"})
+        assert [(route.provider, route.model) for route in runtime.router.routes] == [("omniroute", "fixture-free")]
+    finally:
         store.db.close()
 
 

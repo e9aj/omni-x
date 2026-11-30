@@ -10,7 +10,7 @@ def test_parallel_delegation_runs_concurrently_and_preserves_order():
     service = object.__new__(TaskService)
     service._stop = threading.Event()
     barrier = threading.Barrier(2, timeout=3)
-    def delegate(parent, cancel, prompt, role):
+    def delegate(parent, cancel, prompt, role, **kwargs):
         barrier.wait()
         return json.dumps({"child_job_id": prompt, "role": role, "result": prompt})
     service._delegate_for_job = delegate

@@ -108,13 +108,18 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
-    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False, start_worker: bool = True) -> str:
+    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False, start_worker: bool = True, specialist_policy: dict | None = None) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
         policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
         if parent_job_id:
             parent = self.store.job(parent_job_id)
             if parent and parent.get("policy_json"):
                 policy = json.loads(parent["policy_json"])
+        if specialist_policy is not None:
+            if not parent_job_id or "swarm_tasks" not in policy:
+                raise ValueError("specialist policy requires a swarm parent")
+            policy.update(specialist_policy)
+            policy.pop("swarm_tasks", None)
         ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role, require_running_parent=require_running_parent)
         if start_worker:
             self.start(); self._wake.set()
@@ -133,12 +138,18 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"role", "prompt"}:
+            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
             if not isinstance(item.get("role"), str) or not item["role"].strip() or len(item["role"]) > 100:
                 raise ValueError("specialist role must contain 1 to 100 characters")
+            model = item.get("model")
+            if model is not None and (not isinstance(model, str) or not model.strip() or len(model) > 200):
+                raise ValueError("invalid specialist model")
+            tools = item.get("allowed_tools")
+            if tools is not None and (not isinstance(tools, list) or len(tools) > 4 or any(not isinstance(tool, str) or tool not in {"read_file", "list_directory", "search_text", "write_file"} for tool in tools) or len(set(tools)) != len(tools)):
+                raise ValueError("invalid specialist tool permissions")
         if not isinstance(shared_context, str) or len(shared_context) > 4000:
             raise ValueError("shared context must be at most 4000 characters")
         if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > 10000 for item in tasks):
@@ -148,11 +159,17 @@ class TaskService:
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("workforce name must contain 1 to 100 characters")
         self._validate_specialists(tasks, shared_context)
+        for item in tasks:
+            if item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+                raise ValueError("specialist model must be a configured free OmniRoute model")
         return self.store.save_workforce(name.strip(), tasks, shared_context)
 
     def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "") -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         self._validate_specialists(tasks, shared_context)
+        for item in tasks:
+            if item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+                raise ValueError("specialist model must be a configured free OmniRoute model")
         if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
             raise ValueError("request limit must be between 1 and 100")
         if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 1 <= token_limit <= 10_000_000:
@@ -397,6 +414,10 @@ class TaskService:
                   "allow_paid": policy.get("allow_paid", self.settings.allow_paid),
                   "max_cost_usd": policy.get("max_cost_usd", self.settings.max_cost_usd),
                   "tool_policy": policy.get("tool_policy", self.settings.tool_policy)}
+        if policy.get("specialist_model"):
+            if self.settings.provider != "omniroute" or policy["specialist_model"] not in self.settings.free_models:
+                raise RuntimeError("Selected specialist model is no longer authorised")
+            values["model"] = policy["specialist_model"]
         return Settings(**{**self.settings.__dict__, **values})
 
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
@@ -415,9 +436,11 @@ class TaskService:
             runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
+                                   allowed_tools=policy.get("specialist_tools"),
+                                   strict_model=bool(policy.get("specialist_model")),
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
             result, session_id = runtime.run(row["prompt"], row.get("session_id"))
-            if row.get("parent_job_id"):
+            if row.get("parent_job_id") and policy.get("specialist_tools") != []:
                 with runtime_store._lock:
                     tool_events = runtime_store.db.execute("SELECT 1 FROM events WHERE task_id=? AND kind='tool_result' LIMIT 1", (runtime.last_task_id,)).fetchone()
                 if not tool_events:
@@ -426,7 +449,7 @@ class TaskService:
         finally:
             runtime_store.db.close()
 
-    def _delegate_for_job(self, parent_job_id: str, cancel: threading.Event, prompt: str, role: str = "specialist") -> str:
+    def _delegate_for_job(self, parent_job_id: str, cancel: threading.Event, prompt: str, role: str = "specialist", specialist_policy: dict | None = None) -> str:
         if cancel.is_set() or self._stop.is_set():
             raise RuntimeError("Task cancelled")
         # Bound nesting and execute children independently of waiting pool
@@ -445,7 +468,7 @@ class TaskService:
         if not self._delegation_slots.acquire(blocking=False):
             raise RuntimeError("Delegation capacity reached")
         try:
-            child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role, require_running_parent=True)
+            child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role, require_running_parent=True, specialist_policy=specialist_policy)
         except Exception:
             self._delegation_slots.release()
             raise
@@ -495,7 +518,7 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"prompt", "role"}:
+            if not isinstance(item, dict) or set(item) - {"prompt", "role", "model", "allowed_tools"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -505,7 +528,8 @@ class TaskService:
             raise RuntimeError("Task cancelled")
         def execute(item: dict[str, str]) -> dict:
             try:
-                return {"state": "completed", **json.loads(self._delegate_for_job(parent_job_id, cancel, item["prompt"], item.get("role", "specialist")))}
+                policy = {"specialist_tools": item.get("allowed_tools", []), "specialist_model": item.get("model")}
+                return {"state": "completed", **json.loads(self._delegate_for_job(parent_job_id, cancel, item["prompt"], item.get("role", "specialist"), specialist_policy=policy))}
             except Exception:
                 # Details remain in the durable child job; do not expose arbitrary
                 # exception text from a provider in the aggregate response.

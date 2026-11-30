@@ -37,7 +37,7 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False):
         self.settings = settings
         self.store = store or Store()
         self.workspace = Path(workspace or Path.cwd()).resolve()
@@ -47,6 +47,12 @@ class AgentRuntime:
             # Preserve the small Router seam used by embedders and tests written
             # against the original one-argument constructor.
             self.router = Router(settings)
+        if strict_model:
+            if not hasattr(self.router, "routes"):
+                raise RuntimeError("Router does not support restricted model selection")
+            self.router.routes = [route for route in self.router.routes if route.provider == settings.provider and route.model == settings.model]
+            if not self.router.routes:
+                raise RuntimeError("Selected specialist model is unavailable")
         if request_budget_id is not None:
             if not hasattr(self.router, "reserve_attempt"):
                 raise RuntimeError("Router does not support shared request budgets")
@@ -55,6 +61,8 @@ class AgentRuntime:
             self.router.record_budget_usage = lambda usage: self.store.record_token_usage(request_budget_id, usage)
         self.cancel_event = cancel_event or threading.Event()
         self.tools = ToolRegistry(self.workspace, approver, self.cancel_event, delegate_handler)
+        if allowed_tools is not None:
+            self.tools.tools = {name: tool for name, tool in self.tools.tools.items() if name in allowed_tools}
         self.max_steps = settings.max_steps
         self.timeout_seconds = getattr(settings, "agent_execution_timeout_seconds", settings.request_timeout_seconds * max(1, settings.max_steps))
 

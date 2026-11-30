@@ -419,6 +419,13 @@ class Handler(BaseHTTPRequestHandler):
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/connections/") and self.path.endswith("/delegate"):
+                from .external_agent import delegate
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or set(body) != {"task_url", "prompt"}:
+                    raise ValueError("invalid connection action")
+                self._json(200, delegate(self.server.tasks.store, parts[3], body["task_url"], body["prompt"], load_settings, self.server.approvals.request))
             elif self.path.startswith("/v1/connections/") and self.path.endswith("/agent-card"):
                 from .a2a_discovery import discover_registered_agent
                 parts = self.path.split("/")
@@ -439,7 +446,14 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self._json(200, health(self.server.tasks.store, parts[3], self.server.approvals.request))
                 elif parts[4] == "execute" and set(body) == {"model", "prompt"}:
-                    self._json(200, infer(self.server.tasks.store, parts[3], body["model"], body["prompt"], self.server.approvals.request))
+                    item = next((row for row in self.server.tasks.store.custom_connections() if row["id"] == parts[3]), None)
+                    if item and item.get("endpoint", "").startswith("https://"):
+                        from .remote_byom import infer as remote_infer
+                        store = self.server.tasks.store
+                        self._json(200, remote_infer(store, parts[3], body["model"], body["prompt"], self.server.approvals.request,
+                                                     load_settings, lambda event, detail: store.record_integration_event("connection:" + parts[3], event, detail)))
+                    else:
+                        self._json(200, infer(self.server.tasks.store, parts[3], body["model"], body["prompt"], self.server.approvals.request))
                 else:
                     raise ValueError("invalid connection action")
             elif self.path.startswith("/v1/connections/"):

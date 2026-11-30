@@ -891,6 +891,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_agent_delegate(id: String, task_url: String, prompt: String) state {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Err("invalid connection identifier".into()); }
+        request(&state, "POST", &format!("/v1/connections/{id}/delegate"), Some(json!({"task_url": task_url, "prompt": prompt})))
+    }
+}
+
+blocking_backend_command! {
     backend_voice_capabilities() state {
         request(&state, "GET", "/v1/voice/capabilities", None)
     }
@@ -1277,6 +1284,7 @@ fn main() {
             backend_connection_save,
             backend_connection_revoke,
             backend_connection_request,
+            backend_agent_delegate,
             backend_voice_capabilities,
             backend_voice_devices,
             backend_voice_transcribe,

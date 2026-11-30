@@ -61,7 +61,7 @@ type TaskItem = {
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[] };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string };
-type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; permissions: string[]; revoked: boolean; status: string };
+type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
 type SkillItem = {
   name: string;
   path: string;
@@ -248,9 +248,11 @@ export function App() {
   const [connectionProtocol, setConnectionProtocol] = useState("openai-compatible");
   const [connectionAuth, setConnectionAuth] = useState("none");
   const [connectionBilling, setConnectionBilling] = useState("unknown");
+  const [connectionPolicy, setConnectionPolicy] = useState("strict-free");
   const [connectionPermissions, setConnectionPermissions] = useState<string[]>([]);
   const [connectionModel, setConnectionModel] = useState("");
   const [connectionPrompt, setConnectionPrompt] = useState("");
+  const [agentTaskUrl, setAgentTaskUrl] = useState("");
   const [connectionResult, setConnectionResult] = useState<Record<string, string>>({});
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
@@ -909,7 +911,7 @@ export function App() {
   async function saveConnection(event: FormEvent) {
     event.preventDefault();
     try {
-      await invoke("backend_connection_save", { connection: { name: connectionName.trim(), endpoint: connectionEndpoint.trim(), kind: connectionKind, protocol: connectionProtocol, auth: connectionAuth, billing: connectionBilling, permissions: connectionPermissions } });
+      await invoke("backend_connection_save", { connection: { name: connectionName.trim(), endpoint: connectionEndpoint.trim(), kind: connectionKind, protocol: connectionProtocol, auth: connectionAuth, billing: connectionBilling, execution_policy: connectionPolicy, permissions: connectionPermissions } });
       setConnectionName(""); setConnectionEndpoint("");
       try { await refreshConnections(); } catch { setModelsError("Connection saved, but the list could not be refreshed."); }
     } catch (error) { setModelsError(String(error)); }
@@ -919,6 +921,15 @@ export function App() {
     setConnectionBusy(true);
     try {
       const result = await invoke<unknown>("backend_connection_request", { id, action, model: action === "execute" ? connectionModel.trim() : null, prompt: action === "execute" ? connectionPrompt.trim() : null });
+      setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
+    } catch (error) { setModelsError(String(error)); }
+    finally { setConnectionBusy(false); }
+  }
+  async function delegateConnection(id: string) {
+    if (connectionBusy) return;
+    setConnectionBusy(true);
+    try {
+      const result = await invoke<unknown>("backend_agent_delegate", { id, taskUrl: agentTaskUrl.trim(), prompt: connectionPrompt.trim() });
       setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
     } catch (error) { setModelsError(String(error)); }
     finally { setConnectionBusy(false); }
@@ -1702,15 +1713,19 @@ export function App() {
               <label>Protocol<select value={connectionProtocol} onChange={(event) => setConnectionProtocol(event.target.value)}>{["openai-compatible", "mcp", "a2a", "rest", "webhook"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label>Authentication type<select value={connectionAuth} onChange={(event) => setConnectionAuth(event.target.value)}>{["none", "bearer", "api-key", "oauth2"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label>Billing description (unverified)<select value={connectionBilling} onChange={(event) => setConnectionBilling(event.target.value)}>{["unknown", "free", "subscription", "api"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-              <fieldset><legend>Requested permissions</legend>{["discover", "inference"].map((permission) => <label key={permission}><input type="checkbox" checked={connectionPermissions.includes(permission)} onChange={(event) => { const checked = event.target.checked; setConnectionPermissions((items) => checked ? [...items, permission] : items.filter((item) => item !== permission)); }} /> {permission}</label>)}</fieldset>
+              <label>Execution policy<select value={connectionPolicy} onChange={(event) => setConnectionPolicy(event.target.value)}><option value="strict-free">Strict Free (default)</option><option value="discovery-only">Discovery Only</option><option value="managed">Managed model</option><option value="external-delegation">External Delegation</option></select></label>
+              <p className="muted">Managed and external execution may incur remote charges. Remote agents control their own tools, security and cancellation. Each request requires approval; OMNI-X cannot guarantee remote limits.</p>
+              <fieldset><legend>Requested permissions</legend>{["discover", "inference", "delegate"].map((permission) => <label key={permission}><input type="checkbox" checked={connectionPermissions.includes(permission)} onChange={(event) => { const checked = event.target.checked; setConnectionPermissions((items) => checked ? [...items, permission] : items.filter((item) => item !== permission)); }} /> {permission}</label>)}</fieldset>
               <button disabled={!status.connected || !connectionName.trim() || !connectionEndpoint.trim()}>Save connection details</button>
             </form>
             <button type="button" disabled={!status.connected} onClick={() => void refreshConnections().catch((error) => setModelsError(String(error)))}>Load custom connections</button>
-            <label>Model for local test<input maxLength={200} value={connectionModel} onChange={(event) => setConnectionModel(event.target.value)} /></label>
-            <label>Prompt for local test<textarea maxLength={8000} rows={3} value={connectionPrompt} onChange={(event) => setConnectionPrompt(event.target.value)} /></label>
+            <label>Model<input maxLength={200} value={connectionModel} onChange={(event) => setConnectionModel(event.target.value)} /></label>
+            <label>Prompt to send<textarea maxLength={8000} rows={3} value={connectionPrompt} onChange={(event) => setConnectionPrompt(event.target.value)} /></label>
+            <label>A2A task endpoint (same HTTPS origin as Agent Card)<input value={agentTaskUrl} onChange={(event) => setAgentTaskUrl(event.target.value)} /></label>
+            <p className="muted">External delegation sends your prompt to another runtime. Its tools, costs and cancellation cannot be enforced by OMNI-X. Non-FREE mode, paid-use settings and individual approval are required.</p>
             <p className="muted">Local OpenAI-compatible tests require approval in Tools &amp; Skills. A local service may forward requests or charge elsewhere; its free label is not verified. No tools are sent.</p>
-            <p className="muted">For supported HTTPS discovery, bind a credential using <code>omnix connection-auth connect &lt;connection-id&gt;</code>. Remote inference and agent delegation remain unavailable when their spending or authority cannot be verified.</p>
-            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Connection ID: {item.id} · billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Discover models</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "agent-card")}>Discover agent card</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run local test</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
+            <p className="muted">For supported HTTPS connections, bind a credential using <code>omnix connection-auth connect &lt;connection-id&gt;</code>. Managed inference and external delegation require non-FREE mode, paid-use settings and individual approval. Remote spending and cancellation cannot be enforced by OMNI-X.</p>
+            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Connection ID: {item.id} · policy: {item.execution_policy ?? "strict-free"} · billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Discover models</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "agent-card")}>Discover agent card</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run model</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !item.permissions.includes("delegate") || !agentTaskUrl.trim() || !connectionPrompt.trim()} onClick={() => void delegateConnection(item.id)}>Delegate task</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
             <p className="eyebrow">
               Disabled by default
             </p>

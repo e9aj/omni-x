@@ -1553,7 +1553,7 @@ export function App() {
                       <button disabled={!status.connected} onClick={() => void invoke<SwarmDetails>("backend_swarm_status", { id: task.id }).then((details) => setSwarmDetails((items) => ({ ...items, [task.id]: details }))).catch((error) => setModelsError(String(error)))}>Refresh group</button>
                       {swarmDetails[task.id]?.children.map((child) => <div key={child.child_job_id}><strong>{child.role} · {child.state}</strong>{child.result && <p>{child.result}</p>}{child.error && <small>{child.error}</small>}</div>)}
                     </>}
-                    {section === "Agents" && <small>Parent job: {task.parent_job_id}</small>}
+                    {section === "Agents" && task.parent_job_id && <small>Parent job: {task.parent_job_id}</small>}
                     {task.state === "queued" || task.state === "running" ? (
                       <button disabled={!status.connected} onClick={() => void cancelTask(task.id)}>
                         Cancel

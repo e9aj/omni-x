@@ -794,6 +794,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce() state { request(&state, "GET", "/v1/workforce", None) }
+}
+
+blocking_backend_command! {
+    backend_workforce_save(name: String, tasks: Vec<Value>, shared_context: String) state {
+        request(&state, "POST", "/v1/workforce", Some(json!({"name": name, "tasks": tasks, "shared_context": shared_context})))
+    }
+}
+
+blocking_backend_command! {
     backend_task_action(
         action: String,
         task_id: Option<String>,
@@ -1219,6 +1229,8 @@ fn main() {
             backend_tasks,
             backend_swarm_start,
             backend_swarm_status,
+            backend_workforce,
+            backend_workforce_save,
             backend_task_action,
             backend_skills,
             backend_skill_action,

@@ -59,6 +59,7 @@ type TaskItem = {
   updated: number;
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
+type Workforce = { id: string; name: string; tasks: Array<{ role: string; prompt: string }>; shared_context: string };
 type SkillItem = {
   name: string;
   path: string;
@@ -233,6 +234,8 @@ export function App() {
   const [swarmTokenLimit, setSwarmTokenLimit] = useState(100000);
   const [swarmContext, setSwarmContext] = useState("");
   const [swarmSubmitting, setSwarmSubmitting] = useState(false);
+  const [workforceName, setWorkforceName] = useState("");
+  const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -814,14 +817,30 @@ export function App() {
     setSwarmSubmitting(true);
     try {
       const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim() })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext });
-      const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
-      setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
+      try {
+        const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
+        setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
+      } catch {
+        // The group has already been queued; a failed status read must not
+        // present the operation as failed and invite a duplicate submission.
+      }
       const revision = ++taskRevision.current;
       const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
       if (revision === taskRevision.current) setTasks(requireTasks(result?.tasks));
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSwarmSubmitting(false); }
+  }
+  async function refreshWorkforce() {
+    const result = await invoke<{ workforce: Workforce[] }>("backend_workforce");
+    setWorkforce(requireList<Workforce>(result?.workforce, "workforce"));
+  }
+  async function saveWorkforce() {
+    try {
+      await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
+      await refreshWorkforce();
+      setWorkforceName("");
+    } catch (error) { setModelsError(String(error)); }
   }
   async function cancelTask(id: string) {
     try {
@@ -1504,6 +1523,10 @@ export function App() {
               <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
               <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
               <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
+              <label>Save this team<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
+              <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce()}>Save team</button>
+              <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>
+              {workforce.map((team) => <button key={team.id} type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); }}>{team.name} · {team.tasks.length} specialists</button>)}
             </form>}
             <div className="note-list">
               {status.connected && tasksLoading ? (

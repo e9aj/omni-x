@@ -381,6 +381,41 @@ def test_native_runtime_executes_delegated_child(monkeypatch, tmp_path: Path):
     service.close()
 
 
+def test_one_worker_can_run_a_waiting_parents_child(tmp_path: Path):
+    store = Store(tmp_path / "one-worker-delegation.sqlite3")
+    service = TaskService(Settings(), store, tmp_path, max_workers=1)
+
+    def run_fixture(row, cancel, job_id):
+        if row["parent_job_id"]:
+            return "child result", None
+        return service._delegate_for_job(job_id, cancel, "child"), None
+
+    service._run_omnix_job = run_fixture
+    try:
+        parent = service.enqueue("parent")
+        result = wait_for(service, parent, "completed", timeout=8)
+        assert "child result" in result["result"]
+        delegation, = store.delegations(parent)
+        assert delegation["state"] == "completed"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_delegation_depth_is_bounded(tmp_path: Path):
+    store = Store(tmp_path / "delegation-depth.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        parent = store.create_job("root")
+        for _ in range(4):
+            parent = store.create_job("child", parent_job_id=parent, delegation_role="specialist")
+        with pytest.raises(RuntimeError, match="depth limit"):
+            service._delegate_for_job(parent, threading.Event(), "too deep")
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_native_background_job_uses_same_runtime(monkeypatch, tmp_path: Path):
     service = TaskService(Settings(), Store(tmp_path / "native-job.sqlite3"), tmp_path, max_workers=1)
     service._run_omnix_job = lambda row, cancel, job_id: ("native result", None)

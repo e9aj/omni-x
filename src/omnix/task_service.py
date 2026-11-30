@@ -44,6 +44,9 @@ class TaskService:
         self._workflow_cancel: dict[str, threading.Event] = {}
         self._inflight: set[str] = set()
         self._inflight_lock = threading.Lock()
+        self._child_threads: set[threading.Thread] = set()
+        self._child_threads_lock = threading.Lock()
+        self._delegation_slots = threading.BoundedSemaphore(max(1, max_workers * 3))
         self._start_lock = threading.Lock()
         self._worker_lock = WorkerLock(self.store.path)
         self._recovered = False
@@ -67,6 +70,13 @@ class TaskService:
             event.set()
         if self._thread: self._thread.join(timeout=5)
         self._pool.shutdown(wait=True, cancel_futures=True)
+        while True:
+            with self._child_threads_lock:
+                children = list(self._child_threads)
+            if not children:
+                break
+            for child in children:
+                child.join()
         # Never hand the queue to a new owner while this poller might still run.
         if not self._thread or not self._thread.is_alive():
             self._worker_lock.close()
@@ -335,12 +345,51 @@ class TaskService:
             runtime_store.db.close()
 
     def _delegate_for_job(self, parent_job_id: str, cancel: threading.Event, prompt: str, role: str = "specialist") -> str:
-        if cancel.is_set():
+        if cancel.is_set() or self._stop.is_set():
             raise RuntimeError("Task cancelled")
+        # Bound nesting and execute children independently of waiting pool
+        # workers, so a saturated pool cannot deadlock its own delegation.
+        seen: set[str] = set()
+        ancestor = parent_job_id
+        while ancestor:
+            if ancestor in seen or len(seen) >= 4:
+                raise RuntimeError("Delegation depth limit reached")
+            seen.add(ancestor)
+            parent = self.store.job(ancestor)
+            if not parent:
+                raise RuntimeError("Delegation parent not found")
+            ancestor = parent.get("parent_job_id")
         child_budget = max(30.0, float(getattr(self.settings, "child_task_timeout_seconds", self.settings.request_timeout_seconds * 2)))
-        child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role, require_running_parent=True)
-        # Parent waiting and child execution have independent bounded budgets.
+        if not self._delegation_slots.acquire(blocking=False):
+            raise RuntimeError("Delegation capacity reached")
+        try:
+            child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role, require_running_parent=True)
+        except Exception:
+            self._delegation_slots.release()
+            raise
         deadline = time.monotonic() + max(30.0, float(getattr(self.settings, "parent_orchestration_timeout_seconds", self.settings.request_timeout_seconds * 3)))
+        # A concurrent queue poller may also see the child; claim_job permits
+        # only one of the two to execute it. Track the helper through shutdown
+        # so queue ownership is not released while it is still running.
+        def run_child() -> None:
+            try:
+                self._run(child)
+            finally:
+                with self._child_threads_lock:
+                    self._child_threads.discard(threading.current_thread())
+                self._delegation_slots.release()
+        thread = threading.Thread(target=run_child, name="omnix-delegated-child", daemon=True)
+        try:
+            with self._child_threads_lock:
+                self._child_threads.add(thread)
+                thread.start()
+        except RuntimeError:
+            with self._child_threads_lock:
+                self._child_threads.discard(thread)
+            self._delegation_slots.release()
+            self.cancel(child)
+            raise
+        # Parent waiting and child execution have independent bounded budgets.
         while time.monotonic() < deadline:
             if cancel.is_set():
                 self.cancel(child); raise RuntimeError("Task cancelled")

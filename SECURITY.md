@@ -13,7 +13,7 @@ in `docs/security/`.
 - Secrets are never included in provider errors, task events, or source control.
 - Provider HTTP response bodies are not copied into returned errors or provider-health records, provider requests reject redirects, and provider URLs reject embedded user information, queries and fragments.
 - Relative and absolute tool paths must remain inside the configured workspace.
-- File writes and command execution require an approval callback; dangerous command patterns are rejected before approval.
+- File writes require an approval callback. Windows command and legacy Hermes browser execution are unavailable pending verified OS-enforced isolation; on other platforms command execution remains approval-gated and is not a sandbox.
 - Tool calls are schema-checked and malformed JSON fails the task instead of executing.
 - Tasks have bounded steps and timeouts and can be cancelled.
 - Skills are read as instructions only; OMNI-X does not automatically execute code discovered in a skill or repository.
@@ -35,6 +35,6 @@ in `docs/security/`.
 - Prompt-injection detection, network egress restrictions, TruffleHog integration, and sandboxed subprocess execution remain roadmap work. Dependency auditing, secret scanning, Rust auditing and SBOM generation are enforced in the hosted security workflow.
 - Live Hermes tool calling and delegated execution remain experimental when the
   selected free provider emits no executable function call.
-- Never run untrusted repository code through `run_command` without reviewing it and approving the operation.
+- No platform currently provides a verified filesystem and network sandbox for untrusted command or browser code.
 
 Report vulnerabilities privately to the repository owner rather than opening a public issue with exploit details.

@@ -48,6 +48,8 @@ def test_approved_write(tmp_path: Path):
     ("run_command", {"command": "echo unexpected"}),
 ])
 def test_cancel_during_approval_prevents_action(tmp_path: Path, monkeypatch, name, arguments):
+    if os.name == "nt" and name == "run_command":
+        pytest.skip("Windows command execution is disabled pending isolation")
     cancel = threading.Event()
 
     def approve(_action):
@@ -66,6 +68,8 @@ def test_cancel_during_approval_prevents_action(tmp_path: Path, monkeypatch, nam
     ("run_command", {"command": "echo unexpected"}),
 ])
 def test_deadline_during_approval_prevents_action(tmp_path: Path, monkeypatch, name, arguments):
+    if os.name == "nt" and name == "run_command":
+        pytest.skip("Windows command execution is disabled pending isolation")
     registry = ToolRegistry(tmp_path)
 
     def approve(_action):
@@ -80,6 +84,7 @@ def test_deadline_during_approval_prevents_action(tmp_path: Path, monkeypatch, n
     assert not (tmp_path / "new.txt").exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows browser execution is disabled pending isolation")
 def test_deadline_during_browser_approval_prevents_launch(tmp_path: Path, monkeypatch):
     registry = ToolRegistry(tmp_path)
     source = tmp_path / "browser"
@@ -93,6 +98,7 @@ def test_deadline_during_browser_approval_prevents_launch(tmp_path: Path, monkey
         registry.browser.execute("fixture")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 def test_deadline_stops_an_active_command(tmp_path: Path, monkeypatch):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     registry.set_deadline(time.monotonic() + 10)
@@ -123,6 +129,7 @@ def test_command_environment_excludes_credentials(monkeypatch):
     assert isolated["APPDATA"].endswith("isolated-profile\\AppData\\Roaming") or isolated["APPDATA"].endswith("isolated-profile/AppData/Roaming")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 @pytest.mark.parametrize("command", [
     "python -c \"print('password=secret')\"",
     "echo %OPENAI_API_KEY%",
@@ -135,6 +142,7 @@ def test_secret_references_are_rejected_before_process_launch(tmp_path: Path, co
         registry.run_command(command)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 @pytest.mark.parametrize("command", ["curl https://example.com", "Invoke-WebRequest https://example.com", "ssh user@example.com"])
 def test_network_commands_are_rejected(tmp_path: Path, command: str, monkeypatch):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
@@ -157,7 +165,7 @@ def test_browser_reports_task_deadline_after_stop_signal(tmp_path: Path, monkeyp
         registry.browser_exec("fixture")
 
 
-@pytest.mark.skipif(os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test runs in hosted CI")
+@pytest.mark.skipif(os.name == "nt" or os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test requires enabled command execution in hosted CI")
 def test_real_command_stops_at_task_deadline(tmp_path: Path):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     registry.set_deadline(time.monotonic() + 1)
@@ -167,11 +175,13 @@ def test_real_command_stops_at_task_deadline(tmp_path: Path):
     assert time.monotonic() - started < 12
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 def test_dangerous_command_is_rejected(tmp_path: Path):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     assert "dangerous command rejected" in registry.call("run_command", {"command": "git reset --hard HEAD"})
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 def test_verbose_command_output_is_bounded(tmp_path: Path):
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     result = registry.run_command(f'"{sys.executable}" -c "import sys; sys.stdout.write(\'x\' * 2000000); sys.stderr.write(\'done\')"')
@@ -179,6 +189,7 @@ def test_verbose_command_output_is_bounded(tmp_path: Path):
     assert result.endswith("done")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows command execution is disabled pending isolation")
 def test_hanging_command_is_gracefully_then_hard_cancelled(tmp_path: Path):
     cancel = threading.Event()
     registry = ToolRegistry(tmp_path, approver=lambda _: True, cancel_event=cancel)
@@ -194,3 +205,13 @@ def test_hanging_command_is_gracefully_then_hard_cancelled(tmp_path: Path):
     thread.start(); time.sleep(.3); cancel.set(); thread.join(8)
     assert not thread.is_alive()
     assert result == ["Task cancelled"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-specific fail-closed boundary")
+def test_windows_command_execution_is_unavailable_even_with_approval(tmp_path: Path, monkeypatch):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("command launched"))
+    assert "run_command" not in registry.tools
+    assert "unknown tool" in registry.call("run_command", {"command": "arbitrary executable"})
+    with pytest.raises(PermissionDenied, match="sandbox isolation"):
+        registry.run_command("arbitrary executable")

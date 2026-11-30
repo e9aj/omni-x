@@ -30,7 +30,7 @@ class HermesBrowserAdapter:
 
     @property
     def available(self) -> bool:
-        return bool(self.source and (self.source / "tools" / "browser_use_cli.py").exists())
+        return bool(os.name != "nt" and self.source and (self.source / "tools" / "browser_use_cli.py").exists())
 
     def execute(self, code: str, timeout_s: int = 120) -> str:
         if not self.available:

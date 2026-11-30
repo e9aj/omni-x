@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import io
+import os
 import pytest
 from types import SimpleNamespace
 
@@ -51,6 +52,7 @@ def test_hermes_session_memory_adapters_preserve_sqlite(tmp_path: Path):
     store.db.close()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows browser execution is disabled pending isolation")
 def test_hermes_browser_adapter_requires_omnix_approval(tmp_path: Path):
     source = tmp_path / "hermes"
     (source / "tools").mkdir(parents=True)
@@ -59,6 +61,7 @@ def test_hermes_browser_adapter_requires_omnix_approval(tmp_path: Path):
     assert "denied" in adapter.execute("open('https://example.com')").lower()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows browser execution is disabled pending isolation")
 def test_browser_code_is_delivered_over_stdin_not_command_line(tmp_path: Path, monkeypatch):
     source = tmp_path / "hermes"
     (source / "tools").mkdir(parents=True)
@@ -77,6 +80,7 @@ def test_browser_code_is_delivered_over_stdin_not_command_line(tmp_path: Path, m
     assert all("private fixture code" not in arg for arg in calls[0])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows browser execution is disabled pending isolation")
 def test_browser_rejects_oversized_code_without_launch(tmp_path: Path, monkeypatch):
     source = tmp_path / "hermes"
     (source / "tools").mkdir(parents=True)
@@ -86,6 +90,7 @@ def test_browser_rejects_oversized_code_without_launch(tmp_path: Path, monkeypat
     assert "size limit" in adapter.execute("x" * 100_001)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows browser execution is disabled pending isolation")
 def test_hermes_browser_drains_verbose_child_output(tmp_path: Path, monkeypatch):
     source = tmp_path / "hermes"
     (source / "tools").mkdir(parents=True)
@@ -100,3 +105,16 @@ def test_hermes_browser_drains_verbose_child_output(tmp_path: Path, monkeypatch)
     assert "timeout" not in result.lower()
     assert len(result) <= 20_000
     assert "e" in result
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-specific fail-closed boundary")
+def test_windows_browser_cannot_launch_even_with_approval(tmp_path: Path, monkeypatch):
+    source = tmp_path / "hermes"
+    (source / "tools").mkdir(parents=True)
+    (source / "tools" / "browser_use_cli.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr("omnix.hermes_browser.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("browser launched"))
+    monkeypatch.setattr("omnix.hermes_browser.subprocess.run", lambda *_args, **_kwargs: pytest.fail("browser shutdown launched"))
+    adapter = HermesBrowserAdapter(source=source, approver=lambda _: True)
+    assert not adapter.available
+    assert "unavailable" in adapter.execute("fixture").lower()
+    assert "unavailable" in adapter.shutdown().lower()

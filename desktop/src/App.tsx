@@ -15,6 +15,7 @@ type ChatResult = {
   allow_paid: boolean;
   provider?: string;
   model?: string;
+  activity?: unknown;
   usage?: Array<{
     provider: string;
     model: string;
@@ -22,7 +23,7 @@ type ChatResult = {
     output_tokens: number;
   }>;
 };
-type Message = { role: "user" | "assistant" | "error"; content: string };
+type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
 type ChatSession = { id: string; title: string; updated: number };
 type Approval = { id: string; action: string; expires_at: number };
 type CouncilResult = {
@@ -534,7 +535,7 @@ export function App() {
       );
       setMessages((items) => [
         ...items,
-        { role: "assistant", content: result.answer },
+        { role: "assistant", content: result.answer, activity: Array.isArray(result.activity) ? result.activity.filter((event): event is string => typeof event === "string").slice(-50) : [] },
       ]);
     } catch (error) {
       const partial = streamTextRef.current;
@@ -951,6 +952,7 @@ export function App() {
                 >
                   <span className="message-role">{message.role}</span>
                   <p>{message.content}</p>
+                  {message.activity && message.activity.length > 0 && <details className="stream-activity"><summary>Activity ({message.activity.length})</summary><ol>{message.activity.map((event, eventIndex) => <li key={eventIndex}>{event}</li>)}</ol></details>}
                 </article>
               ))}
               {running && (

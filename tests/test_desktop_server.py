@@ -280,6 +280,7 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
         release.set()
         worker.join(3)
         assert result[0]["answer"] == "first second"
+        assert result[0]["activity"] == stream["events"]
         assert poll("abc-123") == ""
         with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers), timeout=2) as response:
             assert json.loads(response.read())["events"] == []

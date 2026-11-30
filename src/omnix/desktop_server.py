@@ -519,7 +519,9 @@ class Handler(BaseHTTPRequestHandler):
                     tool_events = [dict(row) for row in store.db.execute("SELECT kind, detail, created FROM events WHERE task_id=? AND kind LIKE 'tool_%' ORDER BY id", (task_id,)).fetchall()]
             actual_model = usage[-1]["model"] if usage else settings.model
             actual_provider = usage[-1]["provider"] if usage else settings.provider
-            self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "tool_events": tool_events})
+            with self.server.state.lock:
+                activity = list(self.server.state.stream_events) if stream_id and self.server.state.stream_id == stream_id else []
+            self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "tool_events": tool_events, "activity": activity})
         except Exception as exc:
             self._json(502, {"error": str(exc), "session_id": session_id if session_ready else None})
         finally:

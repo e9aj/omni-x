@@ -5,6 +5,8 @@ import inspect
 import os
 import subprocess
 import re
+import shutil
+import tempfile
 import threading
 import time
 from collections import deque
@@ -20,14 +22,37 @@ class PermissionDenied(RuntimeError):
     pass
 
 
-def _command_environment() -> dict[str, str]:
+def _command_environment(profile_dir: str | None = None) -> dict[str, str]:
     """Pass a minimal non-secret environment to approved shell commands."""
     blocked_fragments = ("API_KEY", "TOKEN", "SECRET", "PASSWORD", "PRIVATE_KEY", "MASTER_KEY", "COOKIE")
-    return {
+    environment = {
         key: value for key, value in os.environ.items()
         if not any(fragment in key.upper() for fragment in blocked_fragments)
         and key.upper() not in {"OMNIX_IPC_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
     }
+    if profile_dir:
+        profile = os.path.abspath(profile_dir)
+        # Keep libraries that consult conventional profile variables inside a
+        # disposable directory. This complements, but does not replace, an OS
+        # sandbox or restricted token.
+        environment.update({
+            "HOME": profile,
+            "USERPROFILE": profile,
+            "APPDATA": os.path.join(profile, "AppData", "Roaming"),
+            "LOCALAPPDATA": os.path.join(profile, "AppData", "Local"),
+            "XDG_CONFIG_HOME": os.path.join(profile, "config"),
+            "XDG_DATA_HOME": os.path.join(profile, "data"),
+            "XDG_CACHE_HOME": os.path.join(profile, "cache"),
+        })
+    return environment
+
+
+def _contains_network_command(command: str) -> bool:
+    """Deny common direct network utilities from the shell capability."""
+    return bool(re.search(
+        r"(?i)(^|[\s;&|])(curl|wget|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil\s+-urlcache|ssh|scp|sftp|ftp|telnet|nc|netcat)(?:\.exe)?(?:[\s;&|]|$)",
+        command,
+    ))
 
 
 def _contains_secret_reference(command: str) -> bool:
@@ -173,6 +198,8 @@ class ToolRegistry:
             raise PermissionDenied("command is too long")
         if _contains_secret_reference(command):
             raise PermissionDenied("secret references are not allowed in commands")
+        if _contains_network_command(command):
+            raise PermissionDenied("network commands are unavailable in the shell capability")
         if dangerous.search(command):
             raise PermissionDenied("dangerous command rejected")
         if not self._approve_active(f"run command: {command}"):
@@ -181,9 +208,14 @@ class ToolRegistry:
         # The command is a deliberately explicit, approval-gated tool.  The
         # dangerous-command denylist, workspace cwd, owned-process tracking and
         # cancellation controls are applied before shell execution.
-        process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=_command_environment(), close_fds=True, creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
-        job = OwnedProcessJob(process)
-        with self._active_lock: self._active.add(process)
+        profile_dir = tempfile.mkdtemp(prefix="omnix-command-profile-")
+        try:
+            process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=_command_environment(profile_dir), close_fds=True, creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
+            job = OwnedProcessJob(process)
+            with self._active_lock: self._active.add(process)
+        except Exception:
+            shutil.rmtree(profile_dir, ignore_errors=True)
+            raise
         try:
             # Drain both pipes while the process runs. Waiting for exit before
             # reading can deadlock when a child fills the OS pipe buffer.
@@ -212,6 +244,7 @@ class ToolRegistry:
         finally:
             job.close()
             with self._active_lock: self._active.discard(process)
+            shutil.rmtree(profile_dir, ignore_errors=True)
 
     def cancel_active_processes(self) -> None:
         with self._active_lock:

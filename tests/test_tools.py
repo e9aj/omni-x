@@ -118,6 +118,9 @@ def test_command_environment_excludes_credentials(monkeypatch):
     assert "OMNIX_IPC_TOKEN" not in environment
     assert "OPENAI_API_KEY" not in environment
     assert environment["SAFE_LOCALE"] == "en-GB"
+    isolated = _command_environment("C:/isolated-profile")
+    assert isolated["USERPROFILE"].endswith("isolated-profile")
+    assert isolated["APPDATA"].endswith("isolated-profile\\AppData\\Roaming") or isolated["APPDATA"].endswith("isolated-profile/AppData/Roaming")
 
 
 @pytest.mark.parametrize("command", [
@@ -129,6 +132,14 @@ def test_secret_references_are_rejected_before_process_launch(tmp_path: Path, co
     registry = ToolRegistry(tmp_path, approver=lambda _: True)
     monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("secret-bearing command launched"))
     with pytest.raises(PermissionDenied, match="secret references"):
+        registry.run_command(command)
+
+
+@pytest.mark.parametrize("command", ["curl https://example.com", "Invoke-WebRequest https://example.com", "ssh user@example.com"])
+def test_network_commands_are_rejected(tmp_path: Path, command: str, monkeypatch):
+    registry = ToolRegistry(tmp_path, approver=lambda _: True)
+    monkeypatch.setattr("omnix.tools.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("network command launched"))
+    with pytest.raises(PermissionDenied, match="network commands"):
         registry.run_command(command)
 
 

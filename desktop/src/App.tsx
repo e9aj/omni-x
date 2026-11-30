@@ -862,6 +862,7 @@ export function App() {
 
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
   const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
+  const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id)) : tasks;
 
   return (
     <div className="app-shell">
@@ -1335,14 +1336,14 @@ export function App() {
             <h2>{section}</h2>
             <p className="muted">
               {section === "Agents"
-                ? "Review agent activity and delegated work from the shared task queue."
+                ? "Review delegated jobs among the 50 most recent tasks."
                 : "Queue and cancel background work."}
             </p>
             {status.connected && tasksLoaded && !tasksLoading && !modelsError && (
-              <div className="queue-summary" aria-label="Recent task overview, up to 50 tasks">
-                <div><span>Recent tasks · up to 50</span><strong>{tasks.length}</strong></div>
-                <div><span>Queued in view</span><strong>{tasks.filter((task) => task.state === "queued").length}</strong></div>
-                <div><span>Running in view</span><strong>{tasks.filter((task) => task.state === "running").length}</strong></div>
+              <div className="queue-summary" aria-label={section === "Agents" ? "Delegated jobs within 50 recent tasks" : "Recent task overview, up to 50 tasks"}>
+                <div><span>{section === "Agents" ? "Delegated in view" : "Recent tasks · up to 50"}</span><strong>{visibleTasks.length}</strong></div>
+                <div><span>Queued in view</span><strong>{visibleTasks.filter((task) => task.state === "queued").length}</strong></div>
+                <div><span>Running in view</span><strong>{visibleTasks.filter((task) => task.state === "running").length}</strong></div>
               </div>
             )}
             {section === "Tasks" && (
@@ -1364,16 +1365,17 @@ export function App() {
             <div className="note-list">
               {status.connected && tasksLoading ? (
                 <p className="muted">Loading tasks…</p>
-              ) : tasks.length === 0 ? (
+              ) : visibleTasks.length === 0 ? (
                 <div>
-                  <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : "No tasks have been queued."}</p>
-                  {section === "Agents" && status.connected && !modelsError && <button onClick={() => setSection("Tasks")}>Queue a task</button>}
+                  <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : modelsError ? "Tasks may be incomplete." : section === "Agents" ? "No delegated jobs in the 50 most recent tasks." : "No tasks have been queued."}</p>
+                  {section === "Agents" && status.connected && !modelsError && <button onClick={() => setSection("Tasks")}>View task queue</button>}
                 </div>
               ) : (
-                tasks.map((task) => (
+                visibleTasks.map((task) => (
                   <article className="candidate" key={task.id}>
                     <strong>{task.state}</strong>
                     <span>{task.prompt}</span>
+                    {section === "Agents" && <small>Parent job: {task.parent_job_id}</small>}
                     {task.state === "queued" || task.state === "running" ? (
                       <button disabled={!status.connected} onClick={() => void cancelTask(task.id)}>
                         Cancel

@@ -164,7 +164,9 @@ def _read_html(path: Path, workspace: Path | None = None) -> str:
         # Alternate data streams and DOS device aliases are not ordinary
         # workspace documents. Reject before opening so a device such as CON
         # cannot block the worker, and a hidden stream cannot bypass review.
-        reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+        # Win32 also recognises the ISO-8859-1 superscript digits as COM/LPT
+        # device suffixes, and CONIN$/CONOUT$ as console device names.
+        reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³")}
         for component in (path.parts[1:] if path.anchor else path.parts):
             base = component.rstrip(" .").split(".", 1)[0].upper()
             if ":" in component or base in reserved:

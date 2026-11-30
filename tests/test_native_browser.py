@@ -108,7 +108,7 @@ def test_windows_rejects_devices_and_alternate_streams_before_open(tmp_path, mon
     if os.name != "nt":
         pytest.skip("Windows path semantics")
     monkeypatch.setattr("omnix.native_browser.os.open", lambda *args, **kwargs: pytest.fail("unsafe path opened"))
-    for name in ("CON", "nul.txt", "page.html:private"):
+    for name in ("CON", "nul.txt", "page.html:private", "COM¹.html", "lpt²", "CONIN$", "conout$"):
         with pytest.raises(ValueError, match="device or alternate stream"):
             inspect_html(tmp_path / name, tmp_path)
 

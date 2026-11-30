@@ -34,6 +34,8 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Tasks and Agents now refresh serially every two seconds while visible, avoid updating React state for unchanged rows, and reject malformed task records before rendering. Frontend build passes; connected polling, cancellation races and resource overhead still need installed verification. The polling remains local to the authenticated runtime.
+- Hosted CI `46351417572`, security `46351417604` and installer `46351417524` passed for `cb9c2f0`, including separate-process queue-lock coverage and packaged loopback/relaunch smoke. The unsigned installer SHA-256 was `C474DBBE1520B4B901B44EEFD499327F9266104FFAAC793CB5DEEDCC55A55D5B`; cold frame 8,165 ms, window construction 7,911 ms and warm frame 712 ms. Capture `15346332881` confirms unavailable Voice actions are disabled and Agents shows its scoped empty state; neither proves actual audio or populated delegated-job interaction.
 - A focused task-service test confirms that queue ownership remains held during shutdown until an active delegated helper exits, and that a second service runs queued work only after hand-off. The test passes locally; hosted verification remains pending.
 - CLI schedule and delegation creation now use the same queue-only detached-worker hand-off as background jobs; failed launches report the queued IDs. Mocked CLI and task-service tests pass, with hosted-only subprocess coverage skipped locally. The detached worker still denies tool approvals by default; real detached scheduling and delegation need hosted end-to-end verification.
 - Mocked CLI regressions pass for successful detached-worker hand-off and launch failure reporting; no local subprocess was started by these tests. A real detached CLI hand-off remains unverified.

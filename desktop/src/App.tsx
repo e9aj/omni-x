@@ -134,6 +134,12 @@ function requireList<T>(value: unknown, label: string): T[] {
   return value as T[];
 }
 
+function requireTasks(value: unknown): TaskItem[] {
+  const items = requireList<TaskItem>(value, "tasks");
+  if (!items.every((item) => item && typeof item.id === "string" && typeof item.prompt === "string" && typeof item.state === "string" && (item.result == null || typeof item.result === "string") && (item.error == null || typeof item.error === "string") && (item.parent_job_id == null || typeof item.parent_job_id === "string"))) throw new Error("Could not load tasks.");
+  return items;
+}
+
 function savedSession(): string {
   try { return localStorage.getItem("omnix-session-id") ?? ""; }
   catch { return ""; }
@@ -156,6 +162,15 @@ function sameStatus(a: BackendStatus, b: BackendStatus): boolean {
 function sameApprovals(a: Approval[], b: Approval[]): boolean {
   return a.length === b.length && a.every((item, index) =>
     item.id === b[index].id && item.action === b[index].action && item.expires_at === b[index].expires_at);
+}
+
+function sameTasks(a: TaskItem[], b: TaskItem[]): boolean {
+  return a.length === b.length && a.every((task, index) => {
+    const other = b[index];
+    return task.id === other.id && task.prompt === other.prompt && task.state === other.state &&
+      task.result === other.result && task.error === other.error && task.parent_job_id === other.parent_job_id &&
+      task.created === other.created && task.updated === other.updated;
+  });
 }
 
 export function App() {
@@ -406,12 +421,24 @@ export function App() {
   useEffect(() => {
     if ((section !== "Tasks" && section !== "Agents") || !status.connected) return;
     let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setTasksLoading(true);
-    void invoke<{ tasks: TaskItem[] }>("backend_tasks")
-      .then((result) => { if (current) { setTasks(requireList<TaskItem>(result?.tasks, "tasks")); setTasksLoaded(true); setModelsError(undefined); } })
-      .catch((error) => { if (current) setModelsError(String(error)); })
-      .finally(() => { if (current) setTasksLoading(false); });
-    return () => { current = false; };
+    const refresh = async () => {
+      try {
+        const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
+        if (current) {
+          const next = requireTasks(result?.tasks);
+          setTasks((previous) => sameTasks(previous, next) ? previous : next);
+          setTasksLoaded(true); setModelsError(undefined);
+        }
+      } catch (error) {
+        if (current) setModelsError(String(error));
+      } finally {
+        if (current) { setTasksLoading(false); timer = setTimeout(() => void refresh(), 2000); }
+      }
+    };
+    void refresh();
+    return () => { current = false; if (timer) clearTimeout(timer); };
   }, [section, status.connected]);
   useEffect(() => {
     if (section !== "Tools & Skills" || !status.connected) return;
@@ -755,7 +782,7 @@ export function App() {
       });
       setTaskPrompt("");
       const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
-      setTasks(result.tasks);
+      setTasks(requireTasks(result?.tasks));
     } catch (error) {
       setModelsError(String(error));
     }

@@ -235,6 +235,35 @@ def test_runtime_delegation_cannot_start_after_parent_cancellation(tmp_path: Pat
         store.db.close()
 
 
+def test_worker_observes_cancellation_from_another_store(tmp_path: Path):
+    started, observed = threading.Event(), threading.Event()
+    path = tmp_path / "external-cancel.sqlite3"
+    store = Store(path)
+    service = TaskService(Settings(), store, tmp_path)
+
+    def run_fixture(_row, cancel, _job_id):
+        started.set()
+        if cancel.wait(5):
+            observed.set()
+        return "late result", None
+
+    service._run_omnix_job = run_fixture
+    try:
+        job = service.enqueue("fixture")
+        assert started.wait(5)
+        other = Store(path)
+        try:
+            other.cancel_job(job)
+        finally:
+            other.db.close()
+        assert observed.wait(5)
+        service.close()
+        assert store.job(job)["state"] == "cancelled"
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

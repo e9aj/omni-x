@@ -6,6 +6,7 @@ The service does not open an external scheduler or agent-owned store.
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 import uuid
@@ -249,10 +250,23 @@ class TaskService:
     def _run(self, job_id: str) -> None:
         # Multiple pollers may see a row; the atomic claim ensures one owner.
         db = Store(self.store.path)
+        monitor_stop = threading.Event()
+        monitor: threading.Thread | None = None
         try:
             if not db.claim_job(job_id):
                 return
             row = db.job(job_id) or {}; cancel = self._cancel.setdefault(job_id, threading.Event())
+            def observe_cancellation() -> None:
+                while not monitor_stop.wait(0.25):
+                    try:
+                        current = db.job(job_id)
+                    except sqlite3.Error:
+                        continue
+                    if current and current["state"] == "cancelled":
+                        cancel.set()
+                        return
+            monitor = threading.Thread(target=observe_cancellation, name="omnix-job-cancel", daemon=True)
+            monitor.start()
             if self._stop.is_set():
                 cancel.set()
             try:
@@ -268,6 +282,9 @@ class TaskService:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 db.finish_running_job(job_id, state, error=str(exc))
         finally:
+            monitor_stop.set()
+            if monitor:
+                monitor.join()
             db.db.close()
             with self._inflight_lock: self._inflight.discard(job_id)
 

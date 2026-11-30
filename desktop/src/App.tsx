@@ -339,6 +339,10 @@ export function App() {
     return () => { current = false; };
   }, [section, status.connected, sessionId, running, sessionsRefresh]);
   useEffect(() => {
+    if (section !== "Settings" || !status.connected) {
+      setApprovalsState("loading");
+      return;
+    }
     let stopped = false;
     let timer: number | undefined;
     async function refresh() {
@@ -354,11 +358,11 @@ export function App() {
       } catch {
         if (!stopped) setApprovalsState("error");
       }
-      if (!stopped) timer = window.setTimeout(refresh, 1000);
+      if (!stopped) timer = window.setTimeout(refresh, 2000);
     }
     void refresh();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, []);
+  }, [section, status.connected]);
   useEffect(() => {
     if (!status.connected) return;
     let current = true;

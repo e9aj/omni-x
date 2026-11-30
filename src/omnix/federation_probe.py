@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import unicodedata
 from collections.abc import Callable
 
 
@@ -46,7 +47,7 @@ def discover_local_agents(*, kind: str, port: int, credential: str, approve: Cal
         for row in rows:
             ident = row.get("id") if isinstance(row, dict) else None
             if (not isinstance(ident, str) or not 1 <= len(ident) <= 200
-                    or any(ord(c) < 32 or ord(c) == 127 for c in ident)
+                    or any(unicodedata.category(c).startswith("C") or unicodedata.category(c) in {"Zl", "Zp"} for c in ident)
                     or credential in ident):
                 raise FederationProbeError("invalid gateway discovery response")
             identifiers.append(ident)

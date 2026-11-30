@@ -70,3 +70,15 @@ def test_discovery_never_returns_a_reflected_gateway_credential(monkeypatch):
     with pytest.raises(FederationProbeError, match="invalid gateway discovery response") as error:
         discover_local_agents(kind="openclaw", port=18789, credential="fixture-secret", approve=lambda _: True)
     assert "fixture-secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("identifier", ["agent\u202eevil", "agent\u0085other", "agent\u2028other", "agent\x1b[31m"])
+def test_discovery_rejects_terminal_and_direction_controls(monkeypatch, identifier):
+    class Connection:
+        def __init__(self, *args, **kwargs): pass
+        def request(self, *args, **kwargs): pass
+        def getresponse(self): return Response(json.dumps({"data": [{"id": identifier}]}).encode())
+        def close(self): pass
+    monkeypatch.setattr("omnix.federation_probe.http.client.HTTPConnection", Connection)
+    with pytest.raises(FederationProbeError, match="invalid gateway discovery response"):
+        discover_local_agents(kind="openclaw", port=18789, credential="fixture-secret", approve=lambda _: True)

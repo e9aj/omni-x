@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnix import local_byom
 from omnix.local_byom import LocalModelError, health, infer
 from omnix.desktop_server import Handler
 from omnix.store import Store
@@ -77,6 +79,26 @@ def test_revoke_during_approval_and_unadvertised_model_fail_closed(local_model):
     assert Fixture.calls == []
 
 
+@pytest.mark.parametrize("overrides", [
+    {"endpoint": "https://example.com/v1"},
+    {"endpoint": "http://127.0.0.1:1234/other"},
+    {"auth": "bearer"},
+    {"billing": "api"},
+    {"permissions": ["discover"]},
+    {"kind": "agent"},
+])
+def test_unsupported_connections_never_send_prompt(tmp_path, overrides):
+    store = Store(tmp_path / "state.sqlite")
+    metadata = {"kind": "model", "protocol": "openai-compatible", "endpoint": "http://127.0.0.1:1234/v1", "auth": "none", "billing": "free", "permissions": ["discover", "inference"]}
+    metadata.update(overrides)
+    ident = store.save_connection("fixture", metadata)
+    try:
+        with pytest.raises(LocalModelError):
+            infer(store, ident, "fixture-model", "fixture", lambda _: pytest.fail("unexpected approval"))
+    finally:
+        store.db.close()
+
+
 def test_authenticated_desktop_endpoint_executes_approved_local_model(local_model, monkeypatch):
     store, ident = local_model
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-test-token")
@@ -94,6 +116,37 @@ def test_authenticated_desktop_endpoint_executes_approved_local_model(local_mode
         headers = {"Authorization": "Bearer synthetic-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=10) as response:
             assert json.load(response)["answer"] == "fixture answer"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_model_deadline_interrupts_slow_drip(monkeypatch):
+    class Drip(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(50):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Drip)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(local_byom, "_REQUEST_DEADLINE_SECONDS", 0.3)
+    started = time.monotonic()
+    try:
+        with pytest.raises(LocalModelError):
+            local_byom._request(server.server_port, "GET", "/v1/models")
+        assert time.monotonic() - started < 2
     finally:
         server.shutdown()
         server.server_close()

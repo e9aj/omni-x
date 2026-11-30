@@ -9,11 +9,17 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import socket
+import threading
+import time
 from urllib.parse import urlsplit
 
 
 class LocalModelError(RuntimeError):
     pass
+
+
+_REQUEST_DEADLINE_SECONDS = 5.0
 
 
 def _connection(store, ident: str, permission: str) -> tuple[dict, int]:
@@ -37,14 +43,33 @@ def _connection(store, ident: str, permission: str) -> tuple[dict, int]:
 
 
 def _request(port: int, method: str, path: str, payload: dict | None = None) -> dict:
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_REQUEST_DEADLINE_SECONDS)
+    timer = None
+    started = time.monotonic()
     try:
+        connection.connect()
+        sock = connection.sock
+        if sock is None:
+            raise LocalModelError("local model request failed")
+        def interrupt() -> None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        remaining = _REQUEST_DEADLINE_SECONDS - (time.monotonic() - started)
+        if remaining <= 0:
+            raise LocalModelError("local model request timed out")
+        timer = threading.Timer(remaining, interrupt)
+        timer.daemon = True
+        timer.start()
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         connection.request(method, path, body=body, headers={"Accept": "application/json", "Content-Type": "application/json", "Connection": "close"})
         response = connection.getresponse()
         if response.status != 200:
             raise LocalModelError("local model request failed")
         raw = response.read(1_000_001)
+        if time.monotonic() - started >= _REQUEST_DEADLINE_SECONDS:
+            raise LocalModelError("local model request timed out")
         if len(raw) > 1_000_000:
             raise LocalModelError("local model response exceeded limit")
         result = json.loads(raw)
@@ -56,6 +81,8 @@ def _request(port: int, method: str, path: str, payload: dict | None = None) -> 
     except (OSError, http.client.HTTPException, ValueError, UnicodeError):
         raise LocalModelError("local model request failed") from None
     finally:
+        if timer is not None:
+            timer.cancel()
         connection.close()
 
 

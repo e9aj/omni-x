@@ -59,6 +59,21 @@ def test_workflow_cancellation_is_observed():
         runner.close()
 
 
+def test_cancellation_during_approval_prevents_ready_action():
+    cancel = threading.Event()
+    calls = []
+    def approve(_payload):
+        cancel.set()
+        return True
+    runner = WorkflowRunner(agent=lambda payload, event: calls.append("action"), approve=approve)
+    try:
+        with pytest.raises(WorkflowError, match="cancelled"):
+            runner.run([WorkflowStep("approval", "approval"), WorkflowStep("action", "agent")], cancel=cancel)
+        assert calls == []
+    finally:
+        runner.close()
+
+
 def test_parallel_steps_observe_same_completed_history():
     first_finished = threading.Event()
     observations = {}

@@ -66,9 +66,15 @@ class WorkflowRunner:
             parallel = [step for step in ready if step.action != "approval"]
             approvals = [step for step in ready if step.action == "approval"]
             for step in approvals:
+                if cancel and cancel.is_set():
+                    self._record("cancelled", "workflow")
+                    raise WorkflowError("workflow cancelled")
                 if self.approve is None or not self.approve(step.payload):
                     self._record("step_denied", step.id)
                     raise PermissionError(f"workflow approval denied: {step.id}")
+                if cancel and cancel.is_set():
+                    self._record("cancelled", "workflow")
+                    raise WorkflowError("workflow cancelled")
                 results[step.id] = {"approved": True}
                 pending.remove(step.id)
             # A batch sees the same completed history. Passing the mutable

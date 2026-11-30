@@ -79,6 +79,22 @@ def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_pa
     assert runtime.tools.deadline == observed[0][2]
 
 
+def test_toolless_specialist_does_not_require_tool_capable_model(monkeypatch, tmp_path: Path):
+    observed = []
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, _messages, schemas, _record, *, requires_tools=False, **_kwargs):
+            observed.append((schemas, requires_tools))
+            return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "toolless.sqlite")
+    try:
+        assert AgentRuntime(Settings(), store, tmp_path, allowed_tools=[]).run("Summarise this task")[0] == "Done."
+        assert observed == [([], False)]
+    finally:
+        store.db.close()
+
+
 def test_interrupted_stream_persists_labelled_partial_in_session(monkeypatch, tmp_path: Path):
     class FakeRouter:
         def __init__(self, *_args):

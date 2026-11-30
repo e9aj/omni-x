@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -11,6 +12,28 @@ from omnix.config import Settings
 from omnix.desktop_server import Handler
 from omnix.store import Store
 from omnix.task_service import TaskService
+
+
+def test_workforce_migration_preserves_legacy_backup(tmp_path):
+    path = tmp_path / 'legacy.sqlite'
+    db = sqlite3.connect(path)
+    db.execute('CREATE TABLE legacy (value TEXT)')
+    db.execute("INSERT INTO legacy VALUES ('preserved')")
+    db.execute('CREATE TABLE request_budgets (id TEXT)')
+    db.execute('CREATE TABLE token_budgets (id TEXT)')
+    db.commit()
+    db.close()
+    store = Store(path)
+    store.db.close()
+    backups = list(tmp_path.glob('legacy.sqlite.pre-request-budget-*.bak'))
+    assert len(backups) == 1
+    backup = sqlite3.connect(backups[0])
+    try:
+        assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        assert backup.execute('SELECT value FROM legacy').fetchone()[0] == 'preserved'
+        assert backup.execute("SELECT 1 FROM sqlite_master WHERE name='workforce'").fetchone() is None
+    finally:
+        backup.close()
 
 
 def test_workforce_persists_and_validates(tmp_path):

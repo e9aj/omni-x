@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
     provider_auth.add_argument("action", choices=["connect", "status", "disconnect", "verify", "oauth"])
     provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
-    connection_auth = sub.add_parser("connection-auth", help="manage a scoped remote model credential locally")
+    connection_auth = sub.add_parser("connection-auth", help="manage a scoped connection credential locally")
     connection_auth.add_argument("action", choices=["connect", "disconnect"])
     connection_auth.add_argument("connection_id")
     federation = sub.add_parser("federation", help="inspect an explicitly approved local agent gateway")
@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "connection-auth":
         from .remote_byom import RemoteModelError, bind, connection, disconnect
+        from .a2a_discovery import AgentDiscoveryError, bind_credential, connection_for_binding
         if not sys.stdin.isatty():
             parser.error("connection credential management requires an interactive terminal")
         store = Store()
@@ -96,17 +97,22 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 print("Local credential removed." if disconnect(store, args.connection_id) else "No local credential found.")
                 return 0
-            item = connection(store, args.connection_id)
+            record = next((row for row in store.custom_connections() if row.get("id") == args.connection_id), None)
+            is_agent = bool(record and record.get("kind") == "agent")
+            item = connection_for_binding(store, args.connection_id) if is_agent else connection(store, args.connection_id)
             if not _approve(f"Bind a credential to connection {item['name']} at {item['endpoint']}"):
                 return 1
             credential = _hidden_secret("Enter connection credential: ")
             try:
-                bind(store, args.connection_id, credential)
+                if is_agent:
+                    bind_credential(store, args.connection_id, credential)
+                else:
+                    bind(store, args.connection_id, credential)
             finally:
                 credential = ""
-            print("Connection credential stored locally. Remote inference remains unavailable until billing can be enforced.")
+            print("Connection credential stored locally. Remote task execution and inference remain unavailable until policy and billing can be enforced.")
             return 0
-        except (ValueError, RuntimeError, PermissionError, RemoteModelError) as exc:
+        except (ValueError, RuntimeError, PermissionError, RemoteModelError, AgentDiscoveryError) as exc:
             print(f"omnix: {exc}", file=sys.stderr)
             return 1
         finally:

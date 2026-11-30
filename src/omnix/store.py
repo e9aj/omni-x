@@ -102,7 +102,7 @@ class Store:
     @_locked
     def custom_connections(self) -> list[dict]:
         rows = self.db.execute('SELECT * FROM custom_connections ORDER BY created DESC LIMIT 100').fetchall()
-        return [{'id': row['id'], 'name': row['name'], **json.loads(row['metadata_json']), 'revoked': bool(row['revoked']), 'created': row['created'], 'status': 'metadata-only'} for row in rows]
+        return [{'id': row['id'], 'name': row['name'], 'execution_policy': 'strict-free', **json.loads(row['metadata_json']), 'revoked': bool(row['revoked']), 'created': row['created'], 'status': 'metadata-only'} for row in rows]
 
     @_locked
     def revoke_connection(self, ident: str) -> bool:

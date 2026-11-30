@@ -32,6 +32,25 @@ def test_metadata_validation_rejects_unknown_fields_and_permissions():
     assert validate_connection(declaration(endpoint="https://example.com/v1"))[0] == "Local model"
 
 
+def test_connection_policy_defaults_and_compatibility(tmp_path):
+    _, metadata = validate_connection(declaration())
+    assert metadata["execution_policy"] == "strict-free"
+    for policy in ("strict-free", "managed", "discovery-only"):
+        assert validate_connection(declaration(execution_policy=policy))[1]["execution_policy"] == policy
+    assert validate_connection(declaration(kind="agent", execution_policy="external-delegation"))[1]["execution_policy"] == "external-delegation"
+    for changes in ({"execution_policy": "external-delegation"}, {"kind": "agent", "execution_policy": "managed"}, {"execution_policy": "invalid"}, {"execution_policy": None}):
+        with pytest.raises(ValueError):
+            validate_connection(declaration(**changes))
+    store = Store(tmp_path / "legacy.sqlite")
+    try:
+        legacy = dict(metadata)
+        legacy.pop("execution_policy")
+        ident = store.save_connection("Legacy", legacy)
+        assert next(row for row in store.custom_connections() if row["id"] == ident)["execution_policy"] == "strict-free"
+    finally:
+        store.db.close()
+
+
 def test_existing_database_is_backed_up_before_connection_migration(tmp_path):
     path = tmp_path / "legacy.sqlite"
     db = sqlite3.connect(path)

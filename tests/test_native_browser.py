@@ -17,6 +17,22 @@ def test_local_html_inspection_is_non_executing_and_workspace_scoped(tmp_path, m
     assert "outside" in registry.call("inspect_local_html", {"path": "../outside.html"})
 
 
+def test_local_outline_returns_bounded_labels_without_destinations_or_hidden_text(tmp_path, monkeypatch):
+    import json
+    import socket
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: pytest.fail("network access"))
+    (tmp_path / "outline.html").write_text(
+        '<h1>Guide <em>start</em></h1><template><a href="private">hidden</a></template>'
+        '<a href="https://example.invalid/?token=secret">Open guide</a>' + '<h2>x</h2>' * 210,
+        encoding="utf-8")
+    result = ToolRegistry(tmp_path).call("inspect_local_html_outline", {"path": "outline.html"})
+    items = json.loads(result)["items"]
+    assert items[:2] == [{"type": "heading", "label": "Guide start", "level": 1}, {"type": "link", "label": "Open guide"}]
+    assert len(items) == 200
+    assert "secret" not in result and "hidden" not in result and "example.invalid" not in result
+    assert "outside" in ToolRegistry(tmp_path).call("inspect_local_html_outline", {"path": "../outside.html"})
+
+
 def test_local_html_inspection_rejects_oversized_input(tmp_path):
     (tmp_path / "large.html").write_bytes(b"x" * 1_000_001)
     assert "size limit" in ToolRegistry(tmp_path).call("inspect_local_html", {"path": "large.html"})

@@ -5,6 +5,7 @@ execution, form submission, resource loading or access to browser profiles.
 """
 from html.parser import HTMLParser
 from pathlib import Path
+import json
 import os
 import stat
 
@@ -40,6 +41,37 @@ class _VisibleText(HTMLParser):
                 text = text[:available]
                 self.parts.append(text)
                 self.length += len(text) + separator
+
+
+class _Outline(_VisibleText):
+    """Collect bounded document labels; never fetch or return link destinations."""
+
+    def __init__(self):
+        super().__init__()
+        self.items = []
+        self.active = None
+        self.label = ""
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        tag = tag.lower()
+        if not self.ignored_tags and self.active is None and tag in {"h1", "h2", "h3", "h4", "h5", "h6", "a"}:
+            self.active = tag
+            self.label = ""
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if not self.ignored_tags and self.active == tag:
+            label = " ".join(self.label.split())[:300]
+            if label and len(self.items) < 200:
+                self.items.append({"type": "link" if tag == "a" else "heading", "label": label, **({"level": int(tag[1])} if tag != "a" else {})})
+            self.active = None
+            self.label = ""
+        super().handle_endtag(tag)
+
+    def handle_data(self, data):
+        if not self.ignored_tags and self.active is not None and len(self.label) < 1200:
+            self.label += data[:1200 - len(self.label)]
 
 
 def _windows_final_path(source) -> Path:
@@ -90,8 +122,8 @@ def _open_posix_beneath(path: Path, workspace: Path) -> int:
         os.close(directory)
 
 
-def inspect_html(path: Path, workspace: Path | None = None) -> str:
-    """Extract bounded text from UTF-8 HTML without following external links."""
+def _read_html(path: Path, workspace: Path | None = None) -> str:
+    """Read bounded HTML through the existing workspace boundary."""
     if os.name == "nt":
         # Alternate data streams and DOS device aliases are not ordinary
         # workspace documents. Reject before opening so a device such as CON
@@ -119,7 +151,20 @@ def inspect_html(path: Path, workspace: Path | None = None) -> str:
         raw = source.read(MAX_DOCUMENT_BYTES + 1)
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise ValueError("HTML document exceeds size limit")
+    return raw.decode("utf-8")
+
+
+def inspect_html(path: Path, workspace: Path | None = None) -> str:
+    """Extract bounded text from UTF-8 HTML without following external links."""
     parser = _VisibleText()
-    parser.feed(raw.decode("utf-8"))
+    parser.feed(_read_html(path, workspace))
     parser.close()
     return "\n".join(parser.parts) or "No text found."
+
+
+def inspect_html_outline(path: Path, workspace: Path | None = None) -> str:
+    """Return local heading and link labels without exposing destinations."""
+    parser = _Outline()
+    parser.feed(_read_html(path, workspace))
+    parser.close()
+    return json.dumps({"items": parser.items}, ensure_ascii=False)

@@ -8,6 +8,7 @@ import pytest
 
 from omnix.mcp_client import MCPConnection
 from omnix.pinned_http import PinnedHTTP, PinnedTransportError
+import omnix.pinned_http as pinned_http
 
 
 def test_loopback_mcp_real_http_round_trip():
@@ -44,6 +45,39 @@ def test_dns_rebinding_and_mixed_private_answers_fail_closed(monkeypatch):
     answers[:] = ["93.184.216.34", "127.0.0.1"]
     with pytest.raises(PermissionError, match="prohibited"):
         transport._resolve()
+
+
+def test_stalled_dns_times_out_and_limits_concurrent_workers(monkeypatch):
+    release = threading.Event()
+    entered = threading.Event()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(pinned_http, "_resolver_slots", slots)
+    def stalled(*_args, **_kwargs):
+        entered.set()
+        release.wait(3)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 443))]
+    monkeypatch.setattr(pinned_http.socket, "getaddrinfo", stalled)
+    client = PinnedHTTP("https://example.com/mcp", ("example.com",), timeout=0.1)
+    started = time.monotonic()
+    try:
+        with pytest.raises(PinnedTransportError, match="timed out"):
+            client._resolve()
+        assert entered.is_set()
+        assert time.monotonic() - started < 1.0
+        with pytest.raises(PinnedTransportError, match="busy"):
+            client._resolve()
+        # A late private answer must not become the pinned address set.
+        assert client._addresses is None
+    finally:
+        release.set()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if slots.acquire(blocking=False):
+            slots.release()
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("resolver worker did not release its slot")
 
 
 def test_tls_uses_pinned_address_and_original_hostname(monkeypatch):

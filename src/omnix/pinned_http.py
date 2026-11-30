@@ -14,6 +14,41 @@ class PinnedTransportError(RuntimeError):
     """A request failed without exposing headers or response content."""
 
 
+# getaddrinfo is a blocking OS call and cannot reliably be interrupted. A
+# bounded number of daemon workers avoids both indefinite caller waits and
+# unbounded thread creation if the operating-system resolver is stuck. Slots
+# remain occupied until the underlying call really finishes.
+_resolver_slots = threading.BoundedSemaphore(4)
+
+
+def _bounded_getaddrinfo(host: str, port: int, timeout: float):
+    if not _resolver_slots.acquire(blocking=False):
+        raise PinnedTransportError("endpoint resolver busy")
+    done = threading.Event()
+    result: list = []
+    errors: list[BaseException] = []
+
+    def resolve() -> None:
+        try:
+            result.append(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            _resolver_slots.release()
+            done.set()
+
+    try:
+        threading.Thread(target=resolve, name="omnix-dns", daemon=True).start()
+    except Exception:
+        _resolver_slots.release()
+        raise PinnedTransportError("endpoint resolution failed") from None
+    if not done.wait(timeout):
+        raise PinnedTransportError("endpoint resolution timed out")
+    if errors:
+        raise PinnedTransportError("endpoint resolution failed") from None
+    return result[0]
+
+
 class PinnedHTTP:
     """Pin a validated address set per instance; authenticate TLS for the hostname."""
 
@@ -45,7 +80,7 @@ class PinnedHTTP:
 
     def _resolve(self) -> tuple[tuple[int, str], ...]:
         try:
-            rows = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+            rows = _bounded_getaddrinfo(self.host, self.port, self.timeout)
             addresses = tuple(sorted({(row[0], str(ipaddress.ip_address(row[4][0]))) for row in rows if row[0] in (socket.AF_INET, socket.AF_INET6)}))
         except (OSError, ValueError) as exc:
             raise PinnedTransportError("endpoint resolution failed") from exc
@@ -76,8 +111,8 @@ class PinnedHTTP:
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         # Socket idle timeouts alone can be defeated by a slow stream of bytes.
         # Interrupt the socket at a fixed deadline even during header/body reads.
-        # The system DNS resolver is outside this deadline and remains a known
-        # limitation of synchronous getaddrinfo.
+        # DNS has its own bounded wait; the underlying OS resolver may remain
+        # active after timeout, with a fixed cap on outstanding lookups.
         expired = threading.Event()
         def interrupt() -> None:
             expired.set()

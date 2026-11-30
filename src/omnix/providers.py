@@ -40,6 +40,13 @@ class ProviderError(RuntimeError):
     pass
 
 
+def _anthropic_usage(usage: Any) -> dict[str, Any]:
+    """Preserve missing usage rather than reporting fabricated zero counts."""
+    if not isinstance(usage, dict):
+        return {}
+    return {target: usage[source] for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")) if source in usage}
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -235,7 +242,7 @@ class ModelClient:
         text = "".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
         calls = [{"id": part.get("id", ""), "type": "function", "function": {"name": part["name"], "arguments": json.dumps(part.get("input", {}))}} for part in result.get("content", []) if part.get("type") == "tool_use"]
         usage = result.get("usage", {})
-        return {"choices": [{"message": {"role": "assistant", "content": text, "tool_calls": calls}}], "usage": {"prompt_tokens": usage.get("input_tokens", 0), "completion_tokens": usage.get("output_tokens", 0)}}
+        return {"choices": [{"message": {"role": "assistant", "content": text, "tool_calls": calls}}], "usage": _anthropic_usage(usage)}
 
     def _anthropic_stream(self, messages, tools, parameters, on_delta, cancel_event):
         if cancel_event is not None and cancel_event.is_set():
@@ -311,7 +318,7 @@ class ModelClient:
             raise ProviderError("Provider stream failed or timed out") from exc
         if not done:
             raise ProviderError("Provider stream ended before completion")
-        return {"model": model, "choices": [{"message": {"role": "assistant", "content": "".join(chunks), "tool_calls": [calls[i] for i in sorted(calls)]}}], "usage": {"prompt_tokens": usage.get("input_tokens", 0), "completion_tokens": usage.get("output_tokens", 0)}}
+        return {"model": model, "choices": [{"message": {"role": "assistant", "content": "".join(chunks), "tool_calls": [calls[i] for i in sorted(calls)]}}], "usage": _anthropic_usage(usage)}
 
     def _post(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         return self._request_json(url, headers, body)

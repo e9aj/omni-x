@@ -106,7 +106,7 @@ class Router:
                     raise ProviderError('Shared token allowance requires a bounded output limit')
                 # UTF-8 payload bytes conservatively estimate input units; this
                 # is an admission allowance, not a provider tokenizer guarantee.
-                payload_bytes = len(json.dumps({'messages': messages, 'tools': tools or [], 'parameters': parameters}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+                payload_bytes = len(json.dumps({'model': route.model, 'provider': route.provider, 'stream': on_delta is not None, 'messages': messages, 'tools': tools or [], 'parameters': parameters}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
                 if not self.reserve_tokens(payload_bytes + output_limit):
                     raise ProviderError('Shared estimated token allowance exhausted or unavailable')
             started = time.perf_counter()
@@ -146,8 +146,12 @@ class Router:
                     record(observed_route, usage, latency_ms)
                 return result, observed_route
             except ProviderCleanupError:
+                if self.record_budget_usage is not None:
+                    self.record_budget_usage({})
                 raise
             except ProviderError as exc:
+                if self.record_budget_usage is not None:
+                    self.record_budget_usage({})
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("Task cancelled") from exc
                 if self.failure_recorder:

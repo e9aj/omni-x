@@ -85,6 +85,14 @@ def test_anthropic_stream_rejects_truncated_response(monkeypatch):
         ModelClient(Settings(provider="anthropic")).stream([])
 
 
+def test_anthropic_missing_usage_is_not_reported_as_zero(monkeypatch):
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _: True)
+    payload = event({"type": "message_start", "message": {"usage": {"input_tokens": 8}}}) + event({"type": "message_stop"})
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(payload)))
+    result = ModelClient(Settings(provider="anthropic")).stream([])
+    assert result["usage"] == {"prompt_tokens": 8}
+
+
 def test_anthropic_streamed_tool_call_runs_through_runtime(monkeypatch, tmp_path):
     (tmp_path / "note.txt").write_text("local fixture content", encoding="utf-8")
     tool_stream = (event({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "call-1", "name": "read_file", "input": {}}})

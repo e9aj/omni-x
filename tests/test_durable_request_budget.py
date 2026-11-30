@@ -43,6 +43,25 @@ def test_each_fallback_consumes_a_reservation(tmp_path, monkeypatch):
     store.db.close()
 
 
+def test_failed_provider_attempt_records_missing_usage(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite3')
+    store.create_request_budget('swarm', 1)
+    store.create_token_budget('swarm', 10000)
+    class Client:
+        def __init__(self, _settings): pass
+        def complete(self, *_args): raise ProviderError('fixture failure')
+    monkeypatch.setattr('omnix.routing.ModelClient', Client)
+    router = Router(Settings(provider='omniroute', mode='FREE', model='one-free', free_models=['one-free']))
+    router.routes = [Route('omniroute', 'one-free')]
+    router.reserve_attempt = lambda: store.reserve_request_budget('swarm')
+    router.reserve_tokens = lambda amount: store.reserve_token_budget('swarm', amount)
+    router.record_budget_usage = lambda usage: store.record_token_usage('swarm', usage)
+    with pytest.raises(ProviderError):
+        router.complete([], parameters={'max_tokens': 100})
+    assert store.token_budget('swarm')['unreported'] == 1
+    store.db.close()
+
+
 def test_reservations_are_atomic_across_independent_connections(tmp_path):
     path = tmp_path / 'db.sqlite3'
     store = Store(path)

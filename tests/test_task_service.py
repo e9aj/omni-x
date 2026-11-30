@@ -105,6 +105,18 @@ def test_second_service_does_not_recover_live_workers(tmp_path: Path):
             second.close()
 
 
+def test_idle_service_does_not_block_another_worker(tmp_path: Path):
+    path = tmp_path / "idle-owner.sqlite3"
+    idle = TaskService(Settings(), Store(path), tmp_path)
+    worker = TaskService(Settings(), Store(path), tmp_path, executor=lambda *_: "done")
+    try:
+        job = worker.enqueue("fixture")
+        assert wait_for(worker, job, "completed")["result"] == "done"
+    finally:
+        worker.close()
+        idle.close()
+
+
 def test_delegated_children_are_isolated_and_aggregate_status(tmp_path: Path):
     db = tmp_path / "delegation.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: prompt.upper(), max_workers=2)

@@ -53,10 +53,11 @@ class TaskService:
         if self._worker_lock.acquire():
             try:
                 self.store.recover_orphaned_jobs()
-                self._recovered = True
-            except Exception:
+            finally:
                 self._worker_lock.close()
-                raise
+            # An idle service must not prevent another host from running the
+            # queue. Reacquire and recheck recovery when this service starts.
+            self._worker_lock = WorkerLock(self.store.path)
 
     def start(self) -> None:
         with self._start_lock:

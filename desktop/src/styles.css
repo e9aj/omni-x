@@ -144,6 +144,12 @@ button:disabled { cursor: not-allowed; }
 .workflow-canvas { position: relative; min-height: 360px; margin: 20px 0; overflow: auto; border: 1px solid #383838; border-radius: 10px; background-color: #161616; background-image: linear-gradient(#252525 1px, transparent 1px), linear-gradient(90deg, #252525 1px, transparent 1px); background-size: 40px 40px; }
 .canvas-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .canvas-toolbar span { color: #aaa; font-size: 12px; }
+.workflow-workbench { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(220px, .65fr); gap: 20px; align-items: start; }
+.workflow-workbench .workflow-canvas { min-width: 0; }
+.workflow-inspector { min-width: 0; margin: 20px 0; padding: 16px; border: 1px solid #383838; border-radius: 10px; background: #191919; }
+.workflow-inspector h3 { margin-top: 0; }
+.workflow-inspector label { display: block; margin: 14px 0; color: #c3c3c3; font-size: 13px; }
+.workflow-inspector textarea, .workflow-inspector select { display: block; width: 100%; margin-top: 6px; }
 .workflow-node { position: absolute; width: 150px; min-height: 74px; margin: 0; padding: 10px; background: #292929; cursor: grab; user-select: none; }
 .workflow-node:active { cursor: grabbing; }
 .workflow-node.active { outline: 2px solid #eee; }

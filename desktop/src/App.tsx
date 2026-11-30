@@ -117,6 +117,7 @@ type WorkflowNode = {
   x: number;
   y: number;
   depends_on: string[];
+  payload?: { prompt?: string; action?: string };
 };
 type WorkflowItem = {
   id: string;
@@ -263,6 +264,8 @@ export function App() {
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
     { id: "step-1", action: "agent", x: 40, y: 40, depends_on: [] },
   ]);
+  const [selectedWorkflowNode, setSelectedWorkflowNode] = useState("step-1");
+  const workflowSequence = useRef(1);
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
 
   async function refreshStatus() {
@@ -886,21 +889,27 @@ export function App() {
     catch (error) { setModelsError(String(error)); }
   }
   function addWorkflowNode() {
+    const id = `step-${++workflowSequence.current}`;
     setWorkflowNodes((items) => [
       ...items,
       {
-        id: `step-${items.length + 1}`,
+        id,
         action: "agent",
         x: 40 + (items.length % 3) * 180,
         y: 40 + Math.floor(items.length / 3) * 110,
         depends_on: items.length ? [items[items.length - 1].id] : [],
       },
     ]);
+    setSelectedWorkflowNode(id);
   }
 
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
   const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id)) : tasks;
+  const selectedStep = workflowNodes.find((node) => node.id === selectedWorkflowNode);
+  const selectedStepIndex = workflowNodes.findIndex((node) => node.id === selectedWorkflowNode);
+  const workflowReady = Boolean(workflowName.trim()) && workflowNodes.length > 0 && workflowNodes.every((node) =>
+    node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : false);
 
   return (
     <div className="app-shell">
@@ -1216,17 +1225,21 @@ export function App() {
               />
             </label>
             <div className="canvas-toolbar">
-              <div><button onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected} onClick={() => void saveWorkflow()}>Save workflow</button></div>
-              <span>Drag a step or use the arrow keys to move it</span>
+              <div><button disabled={workflowNodes.length >= 100} onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow()}>Save workflow</button></div>
+              <span>Select a step to edit it; drag or use arrow keys to move it</span>
             </div>
+            {!workflowReady && <p className="muted">Give the workflow a name and provide an instruction for each step before saving.</p>}
+            <div className="workflow-workbench">
             <div className="workflow-canvas">
               {workflowNodes.map((node) => (
                 <article
-                  className="candidate workflow-node"
+                  className={`candidate workflow-node${selectedWorkflowNode === node.id ? " active" : ""}`}
                   draggable
                   tabIndex={0}
                   aria-label={`${node.id}, use arrow keys to move`}
                   key={node.id}
+                  onClick={() => setSelectedWorkflowNode(node.id)}
+                  onFocus={() => setSelectedWorkflowNode(node.id)}
                   style={{ left: node.x, top: node.y }}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return;
@@ -1268,11 +1281,36 @@ export function App() {
                     }
                   >
                     <option value="agent">Agent</option>
-                    <option value="integration">Integration</option>
+                    <option value="integration" disabled>Integration unavailable</option>
                     <option value="approval">Approval</option>
                   </select>
                 </article>
               ))}
+            </div>
+            {selectedStep && <aside className="workflow-inspector" aria-label="Selected step settings">
+              <h3>{selectedStep.id}</h3>
+              <label>{selectedStep.action === "approval" ? "Approval request" : "Agent instruction"}
+                <textarea rows={5} maxLength={100000} value={selectedStep.action === "approval" ? selectedStep.payload?.action ?? "" : selectedStep.payload?.prompt ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, [item.action === "approval" ? "action" : "prompt"]: value } } : item));
+                  }} />
+              </label>
+              <label>Run after
+                <select value={selectedStep.depends_on[0] ?? ""} onChange={(event) => {
+                  const prerequisite = event.target.value;
+                  setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, depends_on: prerequisite ? [prerequisite] : [] } : item));
+                }}>
+                  <option value="">No prerequisite</option>
+                  {workflowNodes.slice(0, selectedStepIndex).map((node) => <option key={node.id} value={node.id}>{node.id}</option>)}
+                </select>
+              </label>
+              <button disabled={workflowNodes.length === 1} onClick={() => {
+                const remaining = workflowNodes.filter((node) => node.id !== selectedStep.id);
+                setWorkflowNodes(remaining.map((node) => ({ ...node, depends_on: node.depends_on.filter((id) => id !== selectedStep.id) })));
+                setSelectedWorkflowNode(remaining[0]?.id ?? "");
+              }}>Remove step</button>
+            </aside>}
             </div>
             <h3>Saved workflows</h3>
             {workflows.map((workflow) => (

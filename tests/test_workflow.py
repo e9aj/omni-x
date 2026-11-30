@@ -45,3 +45,25 @@ def test_workflow_cancellation_is_observed():
             runner.run([WorkflowStep("a", "agent")], cancel=cancel)
     finally:
         runner.close()
+
+
+def test_parallel_steps_observe_same_completed_history():
+    first_finished = threading.Event()
+    observations = {}
+
+    def agent(payload, cancel):
+        if payload["name"] == "slow":
+            assert first_finished.wait(3)
+        observations[payload["name"]] = payload["results"]
+        if payload["name"] == "fast":
+            first_finished.set()
+        return payload["name"]
+
+    runner = WorkflowRunner(agent=agent, max_workers=2)
+    try:
+        result = runner.run([WorkflowStep("fast", "agent", {"name": "fast"}),
+                             WorkflowStep("slow", "agent", {"name": "slow"})])
+        assert result == {"fast": "fast", "slow": "slow"}
+        assert observations == {"fast": {}, "slow": {}}
+    finally:
+        runner.close()

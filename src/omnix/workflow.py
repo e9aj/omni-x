@@ -60,7 +60,11 @@ class WorkflowRunner:
                     raise PermissionError(f"workflow approval denied: {step.id}")
                 results[step.id] = {"approved": True}
                 pending.remove(step.id)
-            futures = {self.pool.submit(self._run_step, step, results, cancel): step for step in parallel}
+            # A batch sees the same completed history. Passing the mutable
+            # results dictionary made a sibling's output visible depending on
+            # thread scheduling and could change conditions and provider input.
+            batch_results = dict(results)
+            futures = {self.pool.submit(self._run_step, step, batch_results, cancel): step for step in parallel}
             for future, step in futures.items():
                 try:
                     results[step.id] = future.result(timeout=step.timeout_seconds * (step.retries + 1))

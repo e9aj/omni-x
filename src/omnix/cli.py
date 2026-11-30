@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
                     bind(store, args.connection_id, credential)
             finally:
                 credential = ""
-            print("Connection credential stored locally. Remote task execution and inference remain unavailable until policy and billing can be enforced.")
+            print("Connection credential stored locally. Remote execution requires an eligible connection policy and explicit approval; remote spending and actions cannot be guaranteed by OMNI-X.")
             return 0
         except (ValueError, RuntimeError, PermissionError, RemoteModelError, AgentDiscoveryError) as exc:
             print(f"omnix: {exc}", file=sys.stderr)

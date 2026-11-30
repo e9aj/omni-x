@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- A focused task-service test confirms that queue ownership remains held during shutdown until an active delegated helper exits, and that a second service runs queued work only after hand-off. The test passes locally; hosted verification remains pending.
 - CLI schedule and delegation creation now use the same queue-only detached-worker hand-off as background jobs; failed launches report the queued IDs. Mocked CLI and task-service tests pass, with hosted-only subprocess coverage skipped locally. The detached worker still denies tool approvals by default; real detached scheduling and delegation need hosted end-to-end verification.
 - Mocked CLI regressions pass for successful detached-worker hand-off and launch failure reporting; no local subprocess was started by these tests. A real detached CLI hand-off remains unverified.
 - CLI background submission now queues without starting a short-lived foreground worker before handing off to the detached host. A failed host launch reports the queued job ID for recovery. Focused task/runtime tests pass with the hosted-only process test skipped; a real detached CLI hand-off is still unverified. No new permissions or schema changes were added.

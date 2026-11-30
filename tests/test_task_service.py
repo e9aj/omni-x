@@ -461,6 +461,43 @@ def test_one_worker_can_run_a_waiting_parents_child(tmp_path: Path):
         store.db.close()
 
 
+def test_shutdown_keeps_queue_lock_until_delegated_helper_exits(tmp_path: Path):
+    path = tmp_path / "shutdown-helper.sqlite3"
+    started, release, second_started = threading.Event(), threading.Event(), threading.Event()
+    first = TaskService(Settings(), Store(path), tmp_path, max_workers=1)
+
+    def run_fixture(row, cancel, job_id):
+        if row["parent_job_id"]:
+            started.set()
+            assert release.wait(8)
+            return "child result", None
+        return first._delegate_for_job(job_id, cancel, "child"), None
+
+    first._run_omnix_job = run_fixture
+    second = None
+    closer = None
+    try:
+        first.enqueue("parent")
+        assert started.wait(5)
+        second = TaskService(Settings(), Store(path), tmp_path,
+                             executor=lambda *_: second_started.set() or "done")
+        other = second.enqueue("other")
+        closer = threading.Thread(target=first.close)
+        closer.start()
+        assert not second_started.wait(0.5)
+        release.set()
+        closer.join(8)
+        assert not closer.is_alive()
+        assert wait_for(second, other, "completed")["result"] == "done"
+    finally:
+        release.set()
+        if closer:
+            closer.join(8)
+        first.close()
+        if second:
+            second.close()
+
+
 def test_delegation_depth_is_bounded(tmp_path: Path):
     store = Store(tmp_path / "delegation-depth.sqlite3")
     service = TaskService(Settings(), store, tmp_path)

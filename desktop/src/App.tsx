@@ -384,6 +384,13 @@ export function App() {
         setNotes(loadedNotes);
         setBrainGraph(graphResult);
         setBrainCanvas(canvas);
+        if (canvas.viewport && Number.isFinite(canvas.viewport.x) && Number.isFinite(canvas.viewport.y) && Number.isFinite(canvas.viewport.zoom)) {
+          setCanvasPan({ x: canvas.viewport.x, y: canvas.viewport.y });
+          setCanvasZoom(Math.max(0.5, Math.min(2, canvas.viewport.zoom)));
+        } else {
+          setCanvasPan({ x: 0, y: 0 });
+          setCanvasZoom(1);
+        }
         setMemorySuggestions(loadedSuggestions.filter((item) => item.state === "pending"));
         setModelsError(undefined);
       })
@@ -655,7 +662,7 @@ export function App() {
   }
   async function saveCanvas() {
     try {
-      await invoke("backend_brain_save_canvas", { canvas: brainCanvas });
+      await invoke("backend_brain_save_canvas", { canvas: { ...brainCanvas, viewport: { x: canvasPan.x, y: canvasPan.y, zoom: canvasZoom } } });
     } catch (error) {
       setModelsError(String(error));
     }
@@ -1280,6 +1287,7 @@ export function App() {
             <h3>Infinite canvas</h3>
             <p className="muted">Select two notes to connect them. Drag cards or use arrow keys to move them.</p>
             <div className="memory-toolbar"><button onClick={() => setCanvasZoom((value) => Math.min(2, value + 0.1))}>Zoom in</button><button onClick={() => setCanvasZoom((value) => Math.max(0.5, value - 0.1))}>Zoom out</button><button onClick={() => moveCanvas(-80, 0)}>Pan left</button><button onClick={() => moveCanvas(80, 0)}>Pan right</button><button onClick={() => moveCanvas(0, -80)}>Pan up</button><button onClick={() => moveCanvas(0, 80)}>Pan down</button><button disabled={!status.connected} onClick={() => void saveCanvas()}>Save layout</button></div>
+            <div className="canvas-viewport">
             <div className="workflow-canvas" style={{ transform: `translate(${canvasPan.x}px, ${canvasPan.y}px) scale(${canvasZoom})`, transformOrigin: "top left" }}>
               <svg className="canvas-links" aria-hidden="true">{brainCanvas.edges.map((edge) => { const source = brainCanvas.nodes.find((node) => node.path === edge.source); const target = brainCanvas.nodes.find((node) => node.path === edge.target); return source && target ? <line key={`${edge.source}-${edge.target}`} x1={source.x + 60} y1={source.y + 30} x2={target.x + 60} y2={target.y + 30} /> : null; })}</svg>
               {brainCanvas.nodes.map((node) => <article className={`candidate workflow-node${canvasSelected === node.path ? " active" : ""}`} draggable role="button" tabIndex={0} aria-label={`${node.path}, press Enter to connect or use arrow keys to move`} key={node.id} style={{ left: node.x, top: node.y }} onClick={() => connectCanvasNode(node.path)} onKeyDown={(event) => {
@@ -1290,6 +1298,7 @@ export function App() {
                 event.preventDefault();
                 setBrainCanvas((canvas) => ({ ...canvas, nodes: canvas.nodes.map((item) => item.id === node.id ? { ...item, x: Math.max(0, item.x + move[0]), y: Math.max(0, item.y + move[1]) } : item) }));
               }} onDragEnd={(event) => { const rect = event.currentTarget.parentElement?.getBoundingClientRect(); if (rect) setBrainCanvas((canvas) => ({ ...canvas, nodes: canvas.nodes.map((item) => item.id === node.id ? { ...item, x: Math.max(0, (event.clientX - rect.left) / canvasZoom - 60), y: Math.max(0, (event.clientY - rect.top) / canvasZoom - 30) } : item) })); }}><strong>{node.path}</strong></article>)}
+            </div>
             </div>
             </div>
             </div>

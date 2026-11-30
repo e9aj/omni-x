@@ -156,6 +156,8 @@ button:disabled { cursor: not-allowed; }
 .memory-graph h3 { margin-top: 0; }
 .memory-graph > .muted { font-size: 13px; }
 .memory-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
+.canvas-viewport { height: 360px; margin: 20px 0; overflow: hidden; border: 1px solid #383838; border-radius: 10px; }
+.canvas-viewport .workflow-canvas { min-height: 360px; margin: 0; border: 0; border-radius: 0; }
 .capability-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 20px 0; }
 .capability-list .candidate { display: grid; align-content: start; gap: 4px; margin: 0; padding: 12px; }
 .voice-workbench { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }

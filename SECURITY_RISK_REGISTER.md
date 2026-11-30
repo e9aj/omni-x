@@ -13,5 +13,6 @@ Baseline: `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf`, `SECU
 | RISK-006 | Medium | Fallback secret store is development-only | Windows DPAPI and integrity checks | Production deployment requires platform keyring policy and owner review. |
 | RISK-007 | Medium | Prompt injection and memory poisoning are not eliminated | Approval gates, provenance and bounded local memory controls | Add deterministic Shield regression cases; do not claim complete defence. |
 | RISK-008 | Medium | Unsigned development installer | Hosted checksum and smoke workflow | Signing and release provenance require owner-authorised infrastructure. |
+| RISK-009 | High | Windows process containment may be unavailable when the host forbids nested Job Objects | Approved command execution now attaches a kill-on-close Job Object and fails closed when native assignment fails | Must verify on the packaged target and document the host capability; no complete sandbox claim until filesystem/network isolation is added. |
 
 No public upstream vulnerability is recorded here without primary evidence. See the threat model and security test plan for test scope.

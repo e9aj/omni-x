@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from .hermes_browser import HermesBrowserAdapter
 from .process_control import terminate_process_tree, wait_owned_process
+from .process_isolation import OwnedProcessJob
 
 
 class PermissionDenied(RuntimeError):
@@ -158,6 +159,7 @@ class ToolRegistry:
         # dangerous-command denylist, workspace cwd, owned-process tracking and
         # cancellation controls are applied before shell execution.
         process = subprocess.Popen(command, cwd=self.workspace, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=os.environ.copy(), creationflags=flags, start_new_session=(os.name != "nt"))  # nosec B602
+        job = OwnedProcessJob(process)
         with self._active_lock: self._active.add(process)
         try:
             # Drain both pipes while the process runs. Waiting for exit before
@@ -185,6 +187,7 @@ class ToolRegistry:
                 raise subprocess.TimeoutExpired(command, 120)
             return ("".join(output[0]) + "".join(output[1]))[-20_000:]
         finally:
+            job.close()
             with self._active_lock: self._active.discard(process)
 
     def cancel_active_processes(self) -> None:

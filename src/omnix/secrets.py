@@ -6,13 +6,48 @@ import hmac
 import json
 import os
 import secrets as secure_random
+import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .config import data_dir
+from .worker_lock import WorkerLock
 
 
 def _secret_path() -> Path:
     return data_dir() / "secrets.json"
+
+
+@contextmanager
+def _secret_write_lock(path: Path):
+    lock = WorkerLock(path)
+    try:
+        deadline = time.monotonic() + 5
+        while not lock.acquire():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Secret store is busy")
+            time.sleep(0.05)
+        yield
+    finally:
+        lock.close()
+
+
+def _write_records(path: Path, data: dict) -> None:
+    """Replace a complete encrypted record set without exposing partial JSON."""
+    fd, temporary = tempfile.mkstemp(prefix=".omnix-secrets-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name != "nt":
+            os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _dpapi_protect(value: bytes) -> bytes | None:
@@ -81,11 +116,10 @@ def set_secret(name: str, value: str) -> None:
         tag = hashlib.sha256(key + nonce + ciphertext).digest()
         record = {"kind": "fallback", "nonce": base64.b64encode(nonce).decode(), "value": base64.b64encode(ciphertext).decode(), "tag": base64.b64encode(tag).decode()}
     path = _secret_path()
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    data[name] = record
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o600)
+    with _secret_write_lock(path):
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data[name] = record
+        _write_records(path, data)
 
 
 def get_secret(name: str) -> str | None:
@@ -118,13 +152,12 @@ def delete_secret(name: str) -> bool:
     if not name:
         raise ValueError("secret name is required")
     path = _secret_path()
-    if not path.exists():
-        return False
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if name not in data:
-        return False
-    del data[name]
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o600)
-    return True
+    with _secret_write_lock(path):
+        if not path.exists():
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if name not in data:
+            return False
+        del data[name]
+        _write_records(path, data)
+        return True

@@ -850,6 +850,14 @@ export function App() {
       catch { setModelsError("Team saved, but the team list could not be refreshed. Use Load saved teams to retry."); }
     } catch (error) { setModelsError(String(error)); }
   }
+  async function deleteWorkforce(team: Workforce) {
+    if (!window.confirm(`Delete the saved team “${team.name}”? Existing tasks and history will be kept.`)) return;
+    try {
+      const result = await invoke<{ deleted: boolean }>("backend_workforce_delete", { id: team.id });
+      if (!result.deleted) throw new Error("Team was not found. Refresh the saved teams list.");
+      setWorkforce((items) => items.filter((item) => item.id !== team.id));
+    } catch (error) { setModelsError(String(error)); }
+  }
   async function cancelTask(id: string) {
     try {
       await invoke("backend_task_action", {
@@ -1544,7 +1552,7 @@ export function App() {
               <label>Save this team<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
               <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce()}>Save team</button>
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>
-              {workforce.map((team) => <button key={team.id} type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); }}>{team.name} · {team.tasks.length} specialists</button>)}
+              {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
             </form>}
             <div className="note-list">
               {status.connected && tasksLoading ? (

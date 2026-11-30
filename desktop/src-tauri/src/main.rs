@@ -804,6 +804,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_delete(id: String) state {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
+        request(&state, "POST", &format!("/v1/workforce/{id}"), Some(json!({"action": "delete"})))
+    }
+}
+
+blocking_backend_command! {
     backend_task_action(
         action: String,
         task_id: Option<String>,
@@ -1238,6 +1245,7 @@ fn main() {
             backend_swarm_status,
             backend_workforce,
             backend_workforce_save,
+            backend_workforce_delete,
             backend_task_action,
             backend_skills,
             backend_skill_action,

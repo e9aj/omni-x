@@ -211,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json(200, {"path": relative, "content": vault.read(relative)})
         elif self.path == "/v1/workforce":
-            self._json(200, {"workforce": self._store().workforce()})
+            self._json(200, {"workforce": self.server.tasks.store.workforce()})
         elif self.path.startswith("/v1/swarms/"):
             try:
                 self._json(200, self.server.tasks.swarm_status(self.path.rsplit("/", 1)[-1]))
@@ -416,6 +416,11 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 ident = self.server.tasks.save_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", ""))
                 self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/workforce/"):
+                ident = self.path.rsplit("/", 1)[-1]
+                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or self._body().get("action") != "delete":
+                    raise ValueError("invalid workforce action")
+                self._json(200, {"deleted": self.server.tasks.store.delete_workforce(ident)})
             elif self.path == "/v1/swarms":
                 body = self._body()
                 task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""))

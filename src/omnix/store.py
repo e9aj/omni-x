@@ -102,6 +102,11 @@ class Store:
         return [{'id': row['id'], 'name': row['name'], **json.loads(row['definition_json'])} for row in self.db.execute('SELECT * FROM workforce ORDER BY created DESC LIMIT 100')]
 
     @_locked
+    def delete_workforce(self, ident: str) -> bool:
+        with self.db:
+            return self.db.execute('DELETE FROM workforce WHERE id=?', (ident,)).rowcount == 1
+
+    @_locked
     def create_request_budget(self, ident: str, limit: int) -> None:
         if not isinstance(ident, str) or not ident or len(ident) > 128 or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError('invalid request budget')

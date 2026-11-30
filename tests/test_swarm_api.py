@@ -172,3 +172,32 @@ def test_swarm_endpoint_requires_token_and_validates_input(monkeypatch, tmp_path
         thread.join(timeout=2)
         server.tasks.close()
         server.tasks.store.db.close()
+
+
+def test_workforce_deletion_requires_auth_and_preserves_other_teams(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "test-workforce-token")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = TaskService(Settings(), store=Store(tmp_path / "state.sqlite"))
+    first = server.tasks.save_workforce("First", [{"role": "analyst", "prompt": "one"}], "")
+    second = server.tasks.save_workforce("Second", [{"role": "reviewer", "prompt": "two"}], "")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/workforce/{first}"
+    data = json.dumps({"action": "delete"}).encode()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=5)
+        assert denied.value.code == 401
+        assert len(server.tasks.store.workforce()) == 2
+        headers = {"Authorization": "Bearer test-workforce-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
+            assert json.load(response)["deleted"] is True
+        assert [item["id"] for item in server.tasks.store.workforce()] == [second]
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
+            assert json.load(response)["deleted"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        server.tasks.close()
+        server.tasks.store.db.close()

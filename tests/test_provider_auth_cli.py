@@ -1,6 +1,19 @@
 import pytest
+import warnings
+import getpass
 
 from omnix import cli
+
+
+def test_connect_fails_closed_when_terminal_echo_cannot_be_disabled(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
+    def unsafe_prompt(_prompt):
+        warnings.warn('echo unavailable', getpass.GetPassWarning)
+        return 'synthetic-credential'
+    monkeypatch.setattr(cli.getpass, 'getpass', unsafe_prompt)
+    monkeypatch.setattr(cli, 'set_secret', lambda *_: pytest.fail('credential stored'))
+    with pytest.raises(SystemExit):
+        cli.main(['provider-auth', 'connect', 'openai'])
 
 
 def test_connect_uses_provider_scoped_key_and_hidden_prompt(monkeypatch, capsys):

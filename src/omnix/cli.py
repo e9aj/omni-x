@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import subprocess
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
@@ -23,6 +24,18 @@ from .task_service import TaskService
 def _approve(question: str) -> bool:
     answer = input(f"OMNI-X approval required: {question} [y/N] ").strip().lower()
     return answer in {"y", "yes"}
+
+
+def _hidden_secret(prompt: str) -> str:
+    """Fail closed if the terminal cannot suppress credential echo."""
+    if not sys.stdin.isatty():
+        raise RuntimeError("credential entry requires an interactive terminal")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(prompt)
+    except getpass.GetPassWarning as exc:
+        raise RuntimeError("credential entry unavailable: terminal echo cannot be disabled") from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("gateway port must be between 1 and 65535")
         from .federation_probe import FederationProbeError, discover_local_agents
         print("The credential will be sent to the service listening on 127.0.0.1 at the specified port. Verify that you control that service.")
-        credential = getpass.getpass(f"Enter {args.kind} gateway credential: ")
+        try:
+            credential = _hidden_secret(f"Enter {args.kind} gateway credential: ")
+        except RuntimeError as exc:
+            parser.error(str(exc))
         try:
             agents = discover_local_agents(kind=args.kind, port=args.port, credential=credential, approve=_approve)
         except (ValueError, PermissionError, FederationProbeError) as exc:
@@ -104,7 +120,10 @@ def main(argv: list[str] | None = None) -> int:
             if not sys.stdin.isatty():
                 parser.error("provider connection requires an interactive terminal for hidden credential entry")
             print("API credentials authorise API access, which may be billed separately from a chat subscription.")
-            secret = getpass.getpass(f"Enter {provider.name} API key: ")
+            try:
+                secret = _hidden_secret(f"Enter {provider.name} API key: ")
+            except RuntimeError as exc:
+                parser.error(str(exc))
             if not secret or len(secret) > 8192 or any(char in secret for char in "\r\n\x00"):
                 parser.error("API key must be a non-empty single line of at most 8192 characters")
             set_secret(provider.key_name, secret)
@@ -175,7 +194,11 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("config set-key requires a secret name")
             if args.value is not None:
                 parser.error("do not pass a secret as a command argument; use the secure prompt")
-            set_secret(name, getpass.getpass(f"Enter {name}: "))
+            try:
+                secret = _hidden_secret(f"Enter {name}: ")
+            except RuntimeError as exc:
+                parser.error(str(exc))
+            set_secret(name, secret)
             print(f"Stored {name} securely")
         return 0
     if args.command == "memory":

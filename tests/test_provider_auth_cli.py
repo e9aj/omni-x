@@ -1,0 +1,45 @@
+import pytest
+
+from omnix import cli
+
+
+def test_connect_uses_provider_scoped_key_and_hidden_prompt(monkeypatch, capsys):
+    stored = []
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
+    monkeypatch.setattr(cli.getpass, 'getpass', lambda _: 'synthetic-credential')
+    monkeypatch.setattr(cli, 'set_secret', lambda name, value: stored.append((name, value)))
+    assert cli.main(['provider-auth', 'connect', 'anthropic']) == 0
+    assert stored == [('ANTHROPIC_API_KEY', 'synthetic-credential')]
+    output = capsys.readouterr().out
+    assert 'synthetic-credential' not in output
+    assert 'billed separately' in output and 'not been verified' in output
+
+
+def test_status_never_displays_credential(monkeypatch, capsys):
+    monkeypatch.setattr(cli, 'get_secret', lambda _: 'synthetic-credential')
+    assert cli.main(['provider-auth', 'status', 'openai']) == 0
+    output = capsys.readouterr().out
+    assert 'credential available' in output and 'not been verified' in output
+    assert 'synthetic-credential' not in output
+
+
+def test_provider_connect_rejects_multiline_or_empty_keys(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
+    monkeypatch.setattr(cli.getpass, 'getpass', lambda _: 'invalid\ncredential')
+    monkeypatch.setattr(cli, 'set_secret', lambda *_: pytest.fail('invalid credential stored'))
+    with pytest.raises(SystemExit):
+        cli.main(['provider-auth', 'connect', 'openai'])
+
+
+def test_connect_rejects_noninteractive_entry(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: False)
+    monkeypatch.setattr(cli.getpass, 'getpass', lambda _: pytest.fail('prompt opened'))
+    with pytest.raises(SystemExit):
+        cli.main(['provider-auth', 'connect', 'openai'])
+
+
+def test_legacy_set_key_rejects_secret_argument(monkeypatch):
+    monkeypatch.setattr(cli, 'load_settings', lambda: cli.Settings())
+    monkeypatch.setattr(cli.getpass, 'getpass', lambda _: pytest.fail('prompt opened'))
+    with pytest.raises(SystemExit):
+        cli.main(['config', 'set-key', 'OPENAI_API_KEY', 'synthetic-credential'])

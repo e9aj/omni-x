@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     config.add_argument("action", choices=["show", "set", "set-key"])
     config.add_argument("name", nargs="?")
     config.add_argument("value", nargs="?")
+    provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
+    provider_auth.add_argument("action", choices=["connect", "status"])
+    provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
     memory = sub.add_parser("memory", help="manage persistent memory")
     memory.add_argument("action", choices=["remember", "recall"])
     memory.add_argument("value", nargs="*")
@@ -62,6 +65,22 @@ def main(argv: list[str] | None = None) -> int:
     delegate.add_argument("prompt", nargs="+")
     sub.add_parser("worker", help="run the durable background worker host")
     args = parser.parse_args(argv)
+
+    if args.command == "provider-auth":
+        provider = PROVIDERS[args.provider]
+        if args.action == "status":
+            available = bool(get_secret(provider.key_name) or os.environ.get(provider.key_name))
+            print(f"{provider.name}: {'credential available' if available else 'not configured'} (credential has not been verified)")
+        else:
+            if not sys.stdin.isatty():
+                parser.error("provider connection requires an interactive terminal for hidden credential entry")
+            print("API credentials authorise API access, which may be billed separately from a chat subscription.")
+            secret = getpass.getpass(f"Enter {provider.name} API key: ")
+            if not secret or len(secret) > 8192 or any(char in secret for char in "\r\n\x00"):
+                parser.error("API key must be a non-empty single line of at most 8192 characters")
+            set_secret(provider.key_name, secret)
+            print(f"Stored {provider.name} API credential locally; connection has not been verified")
+        return 0
 
     if args.command == "onboard":
         settings = replace(load_settings(), mode="FREE", provider="omniroute")
@@ -125,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             name = args.name or ""
             if not name:
                 parser.error("config set-key requires a secret name")
+            if args.value is not None:
+                parser.error("do not pass a secret as a command argument; use the secure prompt")
             set_secret(name, getpass.getpass(f"Enter {name}: "))
             print(f"Stored {name} securely")
         return 0

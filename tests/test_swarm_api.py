@@ -46,7 +46,27 @@ def test_swarm_persists_free_policy_and_shared_request_budget(tmp_path):
         with pytest.raises(ValueError):
             service.start_swarm([{"role": "reviewer", "prompt": "fixture"}], True)
         with pytest.raises(ValueError):
+            service.start_swarm([{"role": "reviewer", "prompt": "fixture"}], 4, 0)
+        with pytest.raises(ValueError):
             service.start_swarm([{"role": "", "prompt": "fixture"}], 4)
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_shared_context_is_bounded_and_copied_into_each_assignment(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    service = TaskService(Settings(), store=store)
+    service.start = lambda: None
+    try:
+        ident = service.start_swarm([{"role": "analyst", "prompt": "Inspect"}, {"role": "reviewer", "prompt": "Review"}], 4, 9000, "Common facts")
+        status = service.swarm_status(ident)
+        tasks = json.loads(status["job"]["policy_json"])["swarm_tasks"]
+        assert all("Common facts" in item["prompt"] for item in tasks)
+        assert tasks[0]["prompt"].endswith("Inspect") and tasks[1]["prompt"].endswith("Review")
+        assert status["token_budget"]["limit_count"] == 9000
+        with pytest.raises(ValueError):
+            service.start_swarm([{"role": "analyst", "prompt": "x" * 10000}], 4, 9000, "context")
     finally:
         service.close()
         store.db.close()

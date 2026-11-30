@@ -128,7 +128,7 @@ class TaskService:
             children.append(child)
         return children
 
-    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int) -> str:
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "") -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
@@ -141,8 +141,17 @@ class TaskService:
                 raise ValueError("specialist role must contain 1 to 100 characters")
         if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
             raise ValueError("request limit must be between 1 and 100")
+        if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 1 <= token_limit <= 10_000_000:
+            raise ValueError("token allowance must be between 1 and 10000000")
+        if not isinstance(shared_context, str) or len(shared_context) > 4000:
+            raise ValueError("shared context must be at most 4000 characters")
+        if shared_context.strip():
+            tasks = [{**item, "prompt": f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}"} for item in tasks]
+            if any(len(item["prompt"]) > 10000 for item in tasks):
+                raise ValueError("shared context and assignment exceed 10000 characters")
         budget_id = str(uuid.uuid4())
         self.store.create_request_budget(budget_id, request_limit)
+        self.store.create_token_budget(budget_id, token_limit)
         policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": self.settings.tool_policy,
                   "request_budget_id": budget_id, "swarm_tasks": tasks}
         job_id = self.store.create_job("Specialist group", policy=policy)
@@ -157,6 +166,7 @@ class TaskService:
         if not policy.get("swarm_tasks") or not policy.get("request_budget_id"):
             raise ValueError("swarm not found")
         return {"job": job, "budget": self.store.request_budget(policy["request_budget_id"]),
+                "token_budget": self.store.token_budget(policy["request_budget_id"]),
                 "children": self.store.delegations(job_id)}
 
     def aggregate(self, parent_job_id: str) -> dict:

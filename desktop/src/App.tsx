@@ -872,6 +872,29 @@ export function App() {
       setModelsError(String(error));
     }
   }
+  function loadWorkflowDefinition(workflow: WorkflowItem) {
+    const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration"))
+      .map((node, index) => ({
+        id: node.id,
+        action: node.action,
+        x: Number.isFinite(node.x) ? node.x : 40 + (index % 3) * 180,
+        y: Number.isFinite(node.y) ? node.y : 40 + Math.floor(index / 3) * 110,
+        depends_on: Array.isArray(node.depends_on) ? node.depends_on.filter((id): id is string => typeof id === "string") : [],
+        payload: node.payload,
+      }));
+    if (nodes.length === 0) {
+      setModelsError("This workflow has no editable steps.");
+      return;
+    }
+    setWorkflowName(workflow.name);
+    setWorkflowNodes(nodes);
+    setSelectedWorkflowNode(nodes[0].id);
+    const highest = nodes.reduce((max, node) => {
+      const match = /^step-(\d+)$/.exec(node.id);
+      return match ? Math.max(max, Number(match[1])) : max;
+    }, 0);
+    workflowSequence.current = Math.max(workflowSequence.current, highest);
+  }
   async function runWorkflow(id: string) {
     try { await invoke("backend_workflow_run", { id }); const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); setWorkflowRuns((items) => ({ ...items, [id]: result.runs })); }
     catch (error) { setModelsError(String(error)); }
@@ -1317,7 +1340,7 @@ export function App() {
               <article className="candidate" key={workflow.id}>
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
-                <button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
+                <button onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
                 {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected} onClick={() => void cancelWorkflow(run.id, workflow.id)}>Stop</button>}</span>)}
               </article>
             ))}

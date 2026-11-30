@@ -32,6 +32,7 @@ class DocumentExtractor:
     def extract(self, path: str) -> dict[str, object]:
         candidate = self._path(path)
         suffix = candidate.suffix.lower()
+        truncated = False
         if suffix in {".txt", ".md"}:
             text = candidate.read_text(encoding="utf-8")
             pages = 1
@@ -52,14 +53,30 @@ class DocumentExtractor:
                 pages = len(reader.pages)
                 if pages > 1000:
                     raise DocumentError("PDF exceeds the 1000-page limit")
-                text = "\n\n".join((page.extract_text() or "")[:1_000_000] for page in reader.pages)
+                # Bound the accumulated result before joining it. Joining all
+                # 1,000 page slices could otherwise allocate almost 1 GB
+                # before the final 10 MB response limit was applied.
+                chunks = []
+                remaining = 10_000_000
+                for page in reader.pages:
+                    if remaining <= 0:
+                        truncated = True
+                        break
+                    page_text = page.extract_text() or ""
+                    separator = "\n\n" if chunks else ""
+                    available = max(0, remaining - len(separator))
+                    clipped = page_text[:min(1_000_000, available)]
+                    chunks.append(separator + clipped)
+                    remaining -= len(separator) + len(clipped)
+                    truncated = truncated or len(page_text) > len(clipped)
+                text = "".join(chunks)
             except DocumentError:
                 raise
             except Exception as exc:
                 raise DocumentError("PDF extraction failed") from exc
         if self.audit:
             self.audit("document_extracted", candidate.suffix.lower())
-        return {"path": path, "type": suffix[1:], "pages": pages, "text": text[:10_000_000], "characters": len(text)}
+        return {"path": path, "type": suffix[1:], "pages": pages, "text": text[:10_000_000], "characters": len(text), "truncated": truncated or len(text) > 10_000_000}
 
     def _ocr(self, path: Path) -> str:
         try:

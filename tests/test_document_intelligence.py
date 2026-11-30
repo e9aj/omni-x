@@ -29,6 +29,24 @@ def test_pdf_extraction_uses_local_pypdf(tmp_path: Path):
     assert result["pages"] == 1
 
 
+def test_pdf_stops_accumulating_when_response_limit_reached(tmp_path: Path, monkeypatch):
+    import pypdf
+    calls = []
+    class Page:
+        def extract_text(self):
+            calls.append(1)
+            return "x" * 1_000_000
+    class Reader:
+        def __init__(self, *_args, **_kwargs):
+            self.pages = [Page() for _ in range(30)]
+    monkeypatch.setattr(pypdf, "PdfReader", Reader)
+    (tmp_path / "many.pdf").write_bytes(b"fixture")
+    result = DocumentExtractor(tmp_path).extract("many.pdf")
+    assert len(result["text"]) <= 10_000_000
+    assert result["truncated"] is True
+    assert len(calls) < 30
+
+
 def test_docx_archive_limits_reject_zip_bomb_shape(tmp_path: Path):
     with ZipFile(tmp_path / "large.docx", "w", ZIP_DEFLATED) as archive:
         archive.writestr("word/document.xml", "x" * 10_000_001)

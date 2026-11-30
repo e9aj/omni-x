@@ -280,7 +280,22 @@ class Store:
     @_locked
     def cancel_job(self, job_id: str) -> None:
         with self._lock:
-            self.db.execute("UPDATE jobs SET state='cancelled', error='cancelled by user', finished=?, updated=? WHERE id=? AND state IN ('queued','running')", (time.time(), time.time(), job_id)); self.db.commit()
+            now = time.time()
+            with self.db:
+                changed = self.db.execute("UPDATE jobs SET state='cancelled', error='cancelled by user', finished=?, updated=? WHERE id=? AND state IN ('queued','running')", (now, now, job_id)).rowcount
+                if changed:
+                    self.db.execute("UPDATE delegations SET state='cancelled', result=NULL, error='cancelled by user', updated=? WHERE child_job_id=?", (now, job_id))
+
+    @_locked
+    def finish_running_job(self, job_id: str, state: str, result: str | None = None, error: str | None = None) -> bool:
+        """Settle a claimed job and its delegation together, unless already cancelled."""
+        with self._lock:
+            now = time.time()
+            with self.db:
+                changed = self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=? AND state='running'", (state, result, error, now, now, job_id)).rowcount
+                if changed:
+                    self.db.execute("UPDATE delegations SET state=?, result=?, error=?, updated=? WHERE child_job_id=?", (state, result, error, now, job_id))
+            return bool(changed)
 
     @_locked
     def create_delegation(self, parent_job_id: str, child_job_id: str, role: str) -> str:

@@ -113,6 +113,24 @@ def test_delegation_insert_failure_rolls_back_job(tmp_path: Path):
         store.db.close()
 
 
+@pytest.mark.parametrize("claimed", [False, True])
+def test_cancelled_delegation_cannot_be_overwritten_by_late_completion(tmp_path: Path, claimed):
+    store = Store(tmp_path / "cancel-delegation.sqlite3")
+    try:
+        parent = store.create_job("parent")
+        child = store.create_job("child", parent_job_id=parent, delegation_role="researcher")
+        if claimed:
+            assert store.claim_job(child)
+        store.cancel_job(child)
+        assert not store.finish_running_job(child, "completed", result="late result")
+        assert store.job(child)["state"] == "cancelled"
+        delegation, = store.delegations(parent)
+        assert delegation["state"] == "cancelled"
+        assert delegation["result"] is None
+    finally:
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

@@ -251,15 +251,10 @@ class TaskService:
                     result = self._executor(row["prompt"], session_id)
                 else:
                     result, session_id = self._run_omnix_job(row, cancel, job_id)
-                if row.get("parent_job_id"):
-                    self._settle_child(db, row["parent_job_id"], job_id, "completed", result, None)
-                # Settle the delegation before exposing the child as completed.
-                db.finish_job(job_id, "completed", result=result)
+                db.finish_running_job(job_id, "completed", result=result)
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
-                if row.get("parent_job_id"):
-                    self._settle_child(db, row["parent_job_id"], job_id, state, None, str(exc))
-                db.finish_job(job_id, state, error=str(exc))
+                db.finish_running_job(job_id, state, error=str(exc))
         finally:
             db.db.close()
             with self._inflight_lock: self._inflight.discard(job_id)
@@ -307,8 +302,4 @@ class TaskService:
             time.sleep(.1)
         self.cancel(child)
         raise TimeoutError(f"delegated child {child} timed out")
-
-    def _settle_child(self, db: Store, parent: str, child: str, state: str, result: str | None, error: str | None) -> None:
-        with db._lock:
-            db.db.execute("UPDATE delegations SET state=?, result=?, error=?, updated=? WHERE parent_job_id=? AND child_job_id=?", (state, result, error, time.time(), parent, child)); db.db.commit()
 

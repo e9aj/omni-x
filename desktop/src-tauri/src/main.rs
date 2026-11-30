@@ -884,8 +884,9 @@ blocking_backend_command! {
 
 blocking_backend_command! {
     backend_connection_request(id: String, action: String, model: Option<String>, prompt: Option<String>) state {
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["health", "execute"].contains(&action.as_str()) { return Err("invalid connection request".into()); }
-        request(&state, "POST", &format!("/v1/connections/{id}/{action}"), Some(json!({"model": model, "prompt": prompt})))
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["health", "execute", "agent-card"].contains(&action.as_str()) { return Err("invalid connection request".into()); }
+        let body = if action == "health" || action == "agent-card" { json!({}) } else { json!({"model": model, "prompt": prompt}) };
+        request(&state, "POST", &format!("/v1/connections/{id}/{action}"), Some(body))
     }
 }
 

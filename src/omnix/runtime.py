@@ -14,6 +14,7 @@ from .tools import ToolRegistry
 from .skills_manager import SkillsManager
 from .hermes_bridge import TOOL_CALL_CONTRACT
 from .agent_backend import AgentExecutionBackend
+from .governor import UsageGovernor
 
 
 SYSTEM = "You are OMNI-X, a careful autonomous agent. Use tools only when useful. Never claim an action succeeded unless the tool result proves it. Ask for approval before sensitive actions. Keep answers concise and explain limitations. When a task asks for a specialist, invoke the supplied delegate_task function immediately; do not merely narrate that you will delegate. Use the supplied function tools; if the provider cannot emit standard tool calls, follow this text tool-call contract: " + TOOL_CALL_CONTRACT + " Never invent a tool result."
@@ -85,6 +86,7 @@ class AgentRuntime:
                 pseudo_tool_calls=self._pseudo_tool_calls,
                 record_usage=self._record_usage,
                 record_tool_result=lambda route, success: self._record_tool_result(self.settings, route, success),
+                governor=UsageGovernor(self.settings.context_token_budget, self.settings.output_token_budget),
             )
             return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=track_delta if on_delta else None, on_event=on_event), session_id
         except Exception as exc:

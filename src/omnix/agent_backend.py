@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from .hermes_bridge import extract_tool_calls
 from .optimize import compress_terminal_output
+from .governor import UsageGovernor
 
 
 class AgentExecutionBackend:
@@ -39,6 +40,7 @@ class AgentExecutionBackend:
         pseudo_tool_calls: Callable[[str], list[dict[str, Any]]],
         record_usage: Callable[[str, Any, dict[str, Any], float], None],
         record_tool_result: Callable[[Any, bool], None] | None = None,
+        governor: UsageGovernor | None = None,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -49,6 +51,7 @@ class AgentExecutionBackend:
         self.pseudo_tool_calls = pseudo_tool_calls
         self.record_usage = record_usage
         self.record_tool_result = record_tool_result
+        self.governor = governor or UsageGovernor()
 
     def execute(
         self,
@@ -83,9 +86,11 @@ class AgentExecutionBackend:
             if on_event:
                 on_event("Thinking")
             schemas = self.tools.schemas()
+            decision = self.governor.prepare(messages)
+            messages = decision.messages
             role_chars = {role: sum(len(str(item.get("content") or "")) for item in messages if item.get("role") == role) for role in ("system", "user", "assistant", "tool")}
             self.store.event(task_id, "prompt_metrics", json.dumps({**role_chars, "tool_schema_chars": len(json.dumps(schemas, sort_keys=True)), "message_count": len(messages), "estimated_prompt_tokens": math.ceil(sum(role_chars.values()) / 4)}, sort_keys=True))
-            options = {"requires_tools": True, "cancel_event": self.cancel_event, "deadline": deadline}
+            options = {"requires_tools": True, "cancel_event": self.cancel_event, "deadline": deadline, "parameters": {"max_tokens": decision.max_output_tokens}}
             if on_delta is not None:
                 on_delta("")  # Start a new provisional provider turn.
                 options["on_delta"] = on_delta

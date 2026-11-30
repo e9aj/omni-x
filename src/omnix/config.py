@@ -39,6 +39,8 @@ class Settings:
     retry_limit: int = 2
     free_models: list[str] = field(default_factory=list)
     content_preference: str = "creative"
+    context_token_budget: int = 12_000
+    output_token_budget: int = 2_048
 
 
 def config_path() -> Path:

@@ -27,6 +27,21 @@ class UsageGovernor:
         if not isinstance(messages, list):
             raise ValueError("messages must be a list")
         ordered = [dict(item) for item in messages if isinstance(item, dict)]
+        # Repeated tool outputs are common when a bounded workflow retries an
+        # identical read. Keep the newest occurrence while preserving the
+        # chronological order and every system/user/assistant instruction.
+        latest = len(ordered) - 1
+        seen_tool_results: set[tuple[str, str]] = set()
+        compacted: list[dict[str, Any]] = []
+        for index in range(len(ordered) - 1, -1, -1):
+            item = ordered[index]
+            if item.get("role") == "tool" and index != latest:
+                identity = (str(item.get("name") or ""), str(item.get("content") or ""))
+                if identity in seen_tool_results:
+                    continue
+                seen_tool_results.add(identity)
+            compacted.append(item)
+        ordered = list(reversed(compacted))
         system_messages = [item for item in ordered if item.get("role") == "system"]
         latest = ordered[-1] if ordered and ordered[-1].get("role") != "system" else None
         mandatory = system_messages + ([latest] if latest else [])

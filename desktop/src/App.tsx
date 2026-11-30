@@ -1521,6 +1521,9 @@ export function App() {
           <section className="panel panel-settings">
             <p className="eyebrow">Content preferences</p>
             <h2>OMNI-X preferences</h2>
+            <div className="settings-workbench">
+            <section>
+            <h3>Response style</h3>
             <label>
               Content style{" "}
               <select
@@ -1540,9 +1543,19 @@ export function App() {
               never changes terminal, browser, filesystem or provider
               permissions.
             </p>
-            <p className="muted">
-              {status.connected && provider ? `Provider: ${provider} · Model: ${model} · ${routingMode} mode` : "Provider details are unavailable."}
-            </p>
+            </section>
+            <section className="chat-context settings-runtime" aria-label="Runtime configuration">
+              <h3 className="context-title">Runtime configuration</h3>
+              <dl>
+                <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
+                <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
+                <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
+                <div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div>
+              </dl>
+              <button onClick={() => setSection("Models")}>Configure models</button>
+              <button onClick={() => setSection("Tools & Skills")}>Manage tools and skills</button>
+            </section>
+            </div>
           </section>
         ) : (
           <section className="panel">

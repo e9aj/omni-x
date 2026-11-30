@@ -128,6 +128,37 @@ class TaskService:
             children.append(child)
         return children
 
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int) -> str:
+        """Queue a free-mode specialist group with one shared provider-attempt allowance."""
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
+            raise ValueError("one to three specialist tasks are required")
+        for item in tasks:
+            if not isinstance(item, dict) or set(item) - {"role", "prompt"}:
+                raise ValueError("invalid specialist task")
+            if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
+                raise ValueError("specialist prompt must contain 1 to 10000 characters")
+            if not isinstance(item.get("role"), str) or not item["role"].strip() or len(item["role"]) > 100:
+                raise ValueError("specialist role must contain 1 to 100 characters")
+        if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
+            raise ValueError("request limit must be between 1 and 100")
+        budget_id = str(uuid.uuid4())
+        self.store.create_request_budget(budget_id, request_limit)
+        policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": self.settings.tool_policy,
+                  "request_budget_id": budget_id, "swarm_tasks": tasks}
+        job_id = self.store.create_job("Specialist group", policy=policy)
+        self.start(); self._wake.set()
+        return job_id
+
+    def swarm_status(self, job_id: str) -> dict:
+        job = self.store.job(job_id)
+        if not job or job.get("parent_job_id"):
+            raise ValueError("swarm not found")
+        policy = json.loads(job.get("policy_json") or "{}")
+        if not policy.get("swarm_tasks") or not policy.get("request_budget_id"):
+            raise ValueError("swarm not found")
+        return {"job": job, "budget": self.store.request_budget(policy["request_budget_id"]),
+                "children": self.store.delegations(job_id)}
+
     def aggregate(self, parent_job_id: str) -> dict:
         """Commit a parent result only after every child reaches a terminal state."""
         rows = self.store.delegations(parent_job_id)
@@ -347,10 +378,21 @@ class TaskService:
         return Settings(**{**self.settings.__dict__, **values})
 
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
+        policy = json.loads(row.get("policy_json") or "{}")
+        if not row.get("parent_job_id") and policy.get("swarm_tasks"):
+            if not policy.get("request_budget_id"):
+                raise RuntimeError("swarm request budget unavailable")
+            result = self.delegate_parallel(job_id, cancel, policy["swarm_tasks"])
+            if result["state"] == "cancelled":
+                raise RuntimeError("Task cancelled")
+            if result["state"] != "completed":
+                raise RuntimeError("one or more specialist tasks failed")
+            return json.dumps(result, sort_keys=True), None
         runtime_store = Store(self.store.path)
         try:
             runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
+                                   request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
             result, session_id = runtime.run(row["prompt"], row.get("session_id"))
             if row.get("parent_job_id"):

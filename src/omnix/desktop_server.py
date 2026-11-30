@@ -210,6 +210,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"path": relative, "backlinks": vault.backlinks(relative)})
             else:
                 self._json(200, {"path": relative, "content": vault.read(relative)})
+        elif self.path.startswith("/v1/swarms/"):
+            try:
+                self._json(200, self.server.tasks.swarm_status(self.path.rsplit("/", 1)[-1]))
+            except ValueError:
+                self._json(404, {"error": "swarm not found"})
         elif self.path == "/v1/tasks":
             self._json(200, {"tasks": self.server.tasks.status()})
         elif self.path == "/v1/sessions":
@@ -403,6 +408,10 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = self.path.split("/")[3]
                 self.server.tasks.cancel_workflow(run_id)
                 self._json(200, {"run_id": run_id, "state": "cancelled"})
+            elif self.path == "/v1/swarms":
+                body = self._body()
+                task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"))
+                self._json(200, {"task_id": task_id})
             elif self.path == "/v1/tasks":
                 body = self._body()
                 action = body.get("action", "enqueue")

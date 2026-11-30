@@ -141,7 +141,7 @@ class TaskService:
                 raise ValueError("specialist role must contain 1 to 100 characters")
         if not isinstance(shared_context, str) or len(shared_context) > 4000:
             raise ValueError("shared context must be at most 4000 characters")
-        if any(len(item['prompt']) + len(shared_context) + 60 > 10000 for item in tasks):
+        if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > 10000 for item in tasks):
             raise ValueError("shared context and assignment exceed 10000 characters")
 
     def save_workforce(self, name, tasks, shared_context=""):

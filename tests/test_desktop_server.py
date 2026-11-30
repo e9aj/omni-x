@@ -434,6 +434,17 @@ def test_desktop_approval_is_explicit_scoped_and_time_limited():
     server.server_close()
 
 
+def test_desktop_integration_registry_reuses_task_store(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    try:
+        assert server.integrations.store is server.tasks.store
+        assert server.integrations.list()
+    finally:
+        server.server_close()
+        server.tasks.store.db.close()
+
+
 def test_task_deadline_ends_approval_wait_and_removes_request():
     from omnix.desktop_server import ApprovalManager
     manager = ApprovalManager()

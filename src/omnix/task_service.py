@@ -257,6 +257,41 @@ class TaskService:
         finally:
             self._workflow_cancel.pop(run_id, None)
 
+    @staticmethod
+    def _workflow_steps(definition: dict) -> list[WorkflowStep]:
+        steps = []
+        nodes = definition.get("nodes")
+        if not isinstance(nodes, list) or len(nodes) > 100:
+            raise ValueError("workflow nodes are invalid")
+        for item in nodes:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                raise WorkflowError("workflow node is invalid")
+            if not item["id"] or len(item["id"]) > 100 or not isinstance(item.get("payload", {}), dict):
+                raise ValueError("workflow node is invalid")
+            if not isinstance(item.get("action", "agent"), str):
+                raise ValueError("workflow action is invalid")
+            dependencies = item.get("depends_on", [])
+            if not isinstance(dependencies, list) or any(not isinstance(dep, str) for dep in dependencies):
+                raise ValueError("workflow dependencies are invalid")
+            payload = dict(item.get("payload") or {})
+            if item.get("action") == "agent":
+                payload.setdefault("prompt", item.get("prompt", item["id"]))
+            try:
+                retries = int(item.get("retries", 0))
+                timeout = float(item.get("timeout_seconds", 30))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("workflow step policy is invalid") from exc
+            steps.append(WorkflowStep(id=item["id"], action=item.get("action", "agent"), payload=payload,
+                                      depends_on=tuple(dependencies), retries=retries, timeout_seconds=timeout))
+        return steps
+
+    def preview_workflow(self, definition: dict) -> dict:
+        if not isinstance(definition, dict):
+            raise ValueError("workflow definition is invalid")
+        steps = self._workflow_steps(definition)
+        stages = WorkflowRunner.plan(steps)
+        return {"stages": stages, "unavailable_actions": sorted({step.action for step in steps if step.action == "integration"})}
+
     def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None) -> dict:
         definitions = {item["id"]: item for item in self.store.workflows()}
         definition = definitions.get(workflow_id)
@@ -264,16 +299,7 @@ class TaskService:
             raise KeyError("workflow not found")
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = cancel or threading.Event()
-        steps = []
-        for item in definition["definition"].get("nodes", []):
-            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                raise WorkflowError("workflow node is invalid")
-            payload = dict(item.get("payload") or {})
-            if item.get("action") == "agent":
-                payload.setdefault("prompt", item.get("prompt", item["id"]))
-            steps.append(WorkflowStep(id=item["id"], action=item.get("action", "agent"), payload=payload,
-                                      depends_on=tuple(item.get("depends_on") or ()), retries=int(item.get("retries", 0)),
-                                      timeout_seconds=float(item.get("timeout_seconds", 30))))
+        steps = self._workflow_steps(definition["definition"])
         def agent(payload: dict, event: threading.Event) -> str:
             runtime_store = Store(self.store.path)
             try:

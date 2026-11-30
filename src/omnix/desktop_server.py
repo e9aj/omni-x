@@ -387,6 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                 content = "# Conversation note\n\n" + "\n\n".join(f"## {item['role'].title()}\n{item['content']}" for item in messages)
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(relative, content)})
+            elif self.path == "/v1/workflows/preview":
+                self._json(200, self.server.tasks.preview_workflow(self._body().get("definition")))
             elif self.path == "/v1/workflows":
                 body = self._body()
                 name, definition = body.get("name"), body.get("definition")

@@ -922,6 +922,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workflow_preview(definition: Value) state {
+        if !definition.is_object() { return Err("workflow definition is invalid".into()); }
+        request(&state, "POST", "/v1/workflows/preview", Some(json!({"definition": definition})))
+    }
+}
+
+blocking_backend_command! {
     backend_workflow_save(
         name: String,
         definition: Value,
@@ -1241,6 +1248,7 @@ fn main() {
             backend_voice_record,
             backend_voice_speak,
             backend_workflows,
+            backend_workflow_preview,
             backend_workflow_save,
             backend_workflow_run,
             backend_workflow_cancel,

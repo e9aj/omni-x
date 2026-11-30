@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import math
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
@@ -38,24 +39,33 @@ class WorkflowRunner:
         if self.audit:
             self.audit(event, detail[:500])
 
-    def run(self, steps: list[WorkflowStep], *, cancel: threading.Event | None = None) -> dict[str, Any]:
-        if cancel is None:
-            cancel = threading.Event()
+    @staticmethod
+    def plan(steps: list[WorkflowStep]) -> list[list[str]]:
+        """Validate and return dependency stages without executing callbacks."""
         if not steps or len(steps) > 100 or len({step.id for step in steps}) != len(steps):
             raise WorkflowError("workflow steps are invalid")
         by_id = {step.id: step for step in steps}
-        if any(step.action not in {"agent", "integration", "approval"} or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or any(dep not in by_id for dep in step.depends_on) for step in steps):
+        if any(step.action not in {"agent", "integration", "approval"} or not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or any(dep not in by_id for dep in step.depends_on) for step in steps):
             raise WorkflowError("workflow step policy is invalid")
         # Validate the entire graph before any approval or callback can cause
         # side effects, including cycles disconnected from otherwise ready work.
         validated: set[str] = set()
         remaining = set(by_id)
+        stages = []
         while remaining:
             ready_ids = {ident for ident in remaining if all(dep in validated for dep in by_id[ident].depends_on)}
             if not ready_ids:
                 raise WorkflowError("workflow dependencies contain a cycle")
+            stages.append([step.id for step in steps if step.id in ready_ids])
             validated.update(ready_ids)
             remaining.difference_update(ready_ids)
+        return stages
+
+    def run(self, steps: list[WorkflowStep], *, cancel: threading.Event | None = None) -> dict[str, Any]:
+        if cancel is None:
+            cancel = threading.Event()
+        self.plan(steps)
+        by_id = {step.id: step for step in steps}
         results: dict[str, Any] = {}
         pending = set(by_id)
         while pending:

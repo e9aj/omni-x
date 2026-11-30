@@ -278,6 +278,10 @@ export function App() {
   const [selectedWorkflowNode, setSelectedWorkflowNode] = useState("step-1");
   const workflowSequence = useRef(1);
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
+  const [workflowPreview, setWorkflowPreview] = useState<{ stages: string[][]; unavailable_actions: string[] }>();
+  const workflowRevision = useRef(0);
+
+  useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
 
   async function refreshStatus() {
     const request = ++statusRequest.current;
@@ -921,6 +925,13 @@ export function App() {
       setModelsError(String(error));
     }
   }
+  async function previewWorkflow() {
+    const revision = workflowRevision.current;
+    try {
+      const preview = await invoke<{ stages: string[][]; unavailable_actions: string[] }>("backend_workflow_preview", { definition: { nodes: workflowNodes } });
+      if (revision === workflowRevision.current) setWorkflowPreview(preview);
+    } catch (error) { if (revision === workflowRevision.current) setModelsError(String(error)); }
+  }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
     const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration"))
       .map((node, index) => ({
@@ -1297,10 +1308,11 @@ export function App() {
               />
             </label>
             <div className="canvas-toolbar">
-              <div><button disabled={workflowNodes.length >= 100} onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow()}>Save workflow</button></div>
+              <div><button disabled={workflowNodes.length >= 100} onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected} onClick={() => void previewWorkflow()}>Preview order</button><button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow()}>Save workflow</button></div>
               <span>Select a step to edit it; drag or use arrow keys to move it</span>
             </div>
             {!workflowReady && <p className="muted">Give the workflow a name and provide an instruction for each step before saving.</p>}
+            {workflowPreview && <div role="status"><p>Dependency preview only; no actions or approvals were run.</p><ol>{workflowPreview.stages.map((stage, index) => <li key={index}>{stage.join(", ")}</li>)}</ol>{workflowPreview.unavailable_actions.length > 0 && <p>Unavailable actions: {workflowPreview.unavailable_actions.join(", ")}</p>}</div>}
             <div className="workflow-workbench">
             <div className="workflow-canvas">
               {workflowNodes.map((node) => (

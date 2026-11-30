@@ -39,6 +39,8 @@ class WorkflowRunner:
             self.audit(event, detail[:500])
 
     def run(self, steps: list[WorkflowStep], *, cancel: threading.Event | None = None) -> dict[str, Any]:
+        if cancel is None:
+            cancel = threading.Event()
         if not steps or len(steps) > 100 or len({step.id for step in steps}) != len(steps):
             raise WorkflowError("workflow steps are invalid")
         by_id = {step.id: step for step in steps}
@@ -60,7 +62,10 @@ class WorkflowRunner:
             if cancel and cancel.is_set():
                 self._record("cancelled", "workflow")
                 raise WorkflowError("workflow cancelled")
-            ready = [by_id[item] for item in pending if all(dep in results for dep in by_id[item].depends_on)]
+            # Preserve the authored step order for approval prompts and result
+            # collection. Set iteration varies between processes and could
+            # otherwise present approvals in an unpredictable order.
+            ready = [step for step in steps if step.id in pending and all(dep in results for dep in step.depends_on)]
             if not ready:
                 raise WorkflowError("workflow dependencies contain a cycle")
             parallel = [step for step in ready if step.action != "approval"]
@@ -90,9 +95,13 @@ class WorkflowRunner:
                     results[step.id] = future.result(timeout=step.timeout_seconds * (step.retries + 1))
                     pending.remove(step.id)
                 except FutureTimeout as exc:
-                    if cancel:
-                        cancel.set()
+                    cancel.set()
                     raise WorkflowError(f"workflow step timed out: {step.id}") from exc
+                except Exception:
+                    cancel.set()
+                    for sibling in futures:
+                        sibling.cancel()
+                    raise
         self._record("completed", str(len(results)))
         return results
 

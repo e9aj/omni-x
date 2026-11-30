@@ -36,6 +36,17 @@ def test_workflow_denial_and_cycles_fail_closed():
         runner.close()
 
 
+def test_ready_approvals_follow_authored_order():
+    seen = []
+    runner = WorkflowRunner(approve=lambda payload: seen.append(payload["name"]) or True)
+    try:
+        runner.run([WorkflowStep("z", "approval", {"name": "first"}),
+                    WorkflowStep("a", "approval", {"name": "second"})])
+        assert seen == ["first", "second"]
+    finally:
+        runner.close()
+
+
 def test_disconnected_cycle_is_rejected_before_any_action():
     calls = []
     runner = WorkflowRunner(agent=lambda payload, cancel: calls.append("executed"), approve=lambda payload: calls.append("approved") or True)
@@ -55,6 +66,19 @@ def test_workflow_cancellation_is_observed():
     try:
         with pytest.raises(WorkflowError, match="cancelled"):
             runner.run([WorkflowStep("a", "agent")], cancel=cancel)
+    finally:
+        runner.close()
+
+
+def test_workflow_failure_sets_shared_cancellation():
+    cancel = threading.Event()
+    def fail(_payload, _cancel):
+        raise ValueError("fixture")
+    runner = WorkflowRunner(agent=fail)
+    try:
+        with pytest.raises(WorkflowError, match="step failed"):
+            runner.run([WorkflowStep("failure", "agent")], cancel=cancel)
+        assert cancel.is_set()
     finally:
         runner.close()
 

@@ -176,8 +176,6 @@ button:disabled { cursor: not-allowed; }
   .workspace { padding-inline: 24px; }
   .chat-workspace { grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; }
   .session-rail { padding-left: 16px; }
-  .memory-layout { grid-template-columns: 1fr; }
-  .voice-workbench { grid-template-columns: 1fr; }
 }
 @media (forced-colors: active) {
   .composer:focus-within, :focus-visible { outline-color: Highlight; }

@@ -1,5 +1,8 @@
 import time
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import pytest
 from pathlib import Path
@@ -292,6 +295,33 @@ def test_worker_observes_cancellation_from_another_store(tmp_path: Path):
         finally:
             other.db.close()
         assert observed.wait(5)
+        service.close()
+        assert store.job(job)["state"] == "cancelled"
+    finally:
+        service.close()
+        store.db.close()
+
+
+@pytest.mark.skipif(os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test runs in hosted CI")
+def test_worker_observes_cancellation_from_another_process(tmp_path: Path):
+    started, observed = threading.Event(), threading.Event()
+    path = tmp_path / "process-cancel.sqlite3"
+    store = Store(path)
+    service = TaskService(Settings(), store, tmp_path)
+
+    def run_fixture(_row, cancel, _job_id):
+        started.set()
+        if cancel.wait(10):
+            observed.set()
+        return "late result", None
+
+    service._run_omnix_job = run_fixture
+    try:
+        job = service.enqueue("fixture")
+        assert started.wait(5)
+        code = "from pathlib import Path; from omnix.store import Store; import sys; s=Store(Path(sys.argv[1])); s.cancel_job(sys.argv[2]); s.db.close()"
+        subprocess.run([sys.executable, "-c", code, str(path), job], check=True, timeout=15)
+        assert observed.wait(10)
         service.close()
         assert store.job(job)["state"] == "cancelled"
     finally:

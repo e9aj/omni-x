@@ -339,7 +339,7 @@ export function App() {
     return () => { current = false; };
   }, [section, status.connected, sessionId, running, sessionsRefresh]);
   useEffect(() => {
-    if (section !== "Settings" || !status.connected) {
+    if (section !== "Tools & Skills" || !status.connected) {
       setApprovalsState("loading");
       return;
     }

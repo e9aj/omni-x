@@ -63,8 +63,43 @@ def test_persistent_one_shot_schedule_and_restart_recovery(tmp_path: Path):
         recovered.store.db.execute("UPDATE jobs SET state='running' WHERE id=?", (orphan,)); recovered.store.db.commit()
     recovered.close()
     after = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "recovered")
-    assert after.store.job(orphan)["state"] == "queued"
+    after.start()
+    assert wait_for(after, orphan, "completed")["result"] == "recovered"
     after.close()
+
+
+def test_second_service_does_not_recover_live_workers(tmp_path: Path):
+    path = tmp_path / "owned-queue.sqlite3"
+    started, release, second_started = threading.Event(), threading.Event(), threading.Event()
+
+    def first_executor(_prompt, _session):
+        started.set()
+        assert release.wait(5)
+        return "first"
+
+    def second_executor(_prompt, _session):
+        second_started.set()
+        return "second"
+
+    first = TaskService(Settings(), Store(path), tmp_path, executor=first_executor)
+    second = None
+    try:
+        job = first.enqueue("first job")
+        assert started.wait(5)
+        second = TaskService(Settings(), Store(path), tmp_path, executor=second_executor)
+        second.start()
+        assert not second_started.wait(0.5)
+        assert second.store.job(job)["state"] == "running"
+        release.set()
+        assert wait_for(first, job, "completed")["result"] == "first"
+        first.close()
+        other = second.enqueue("second job")
+        assert wait_for(second, other, "completed")["result"] == "second"
+    finally:
+        release.set()
+        first.close()
+        if second:
+            second.close()
 
 
 def test_delegated_children_are_isolated_and_aggregate_status(tmp_path: Path):

@@ -20,6 +20,7 @@ from .runtime import AgentRuntime
 from .store import Store
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .tools import call_with_optional_deadline
+from .worker_lock import WorkerLock
 
 
 def _parse_schedule(value: str) -> tuple[str, float, float | None]:
@@ -43,12 +44,22 @@ class TaskService:
         self._workflow_cancel: dict[str, threading.Event] = {}
         self._inflight: set[str] = set()
         self._inflight_lock = threading.Lock()
-        self.store.recover_orphaned_jobs()
+        self._start_lock = threading.Lock()
+        self._worker_lock = WorkerLock(self.store.path)
+        self._recovered = False
+        if self._worker_lock.acquire():
+            try:
+                self.store.recover_orphaned_jobs()
+                self._recovered = True
+            except Exception:
+                self._worker_lock.close()
+                raise
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive(): return
-        self._thread = threading.Thread(target=self._loop, name="omnix-task-service", daemon=True)
-        self._thread.start()
+        with self._start_lock:
+            if self._thread and self._thread.is_alive(): return
+            self._thread = threading.Thread(target=self._loop, name="omnix-task-service", daemon=True)
+            self._thread.start()
 
     def close(self) -> None:
         self._stop.set(); self._wake.set()
@@ -56,6 +67,9 @@ class TaskService:
             event.set()
         if self._thread: self._thread.join(timeout=5)
         self._pool.shutdown(wait=True, cancel_futures=True)
+        # Never hand the queue to a new owner while this poller might still run.
+        if not self._thread or not self._thread.is_alive():
+            self._worker_lock.close()
 
     def _approve(self, action: str, cancel: threading.Event, deadline: float | None = None) -> bool:
         if cancel.is_set():
@@ -211,6 +225,14 @@ class TaskService:
             self.close()
 
     def _loop(self) -> None:
+        while not self._stop.is_set() and not self._worker_lock.acquire():
+            self._stop.wait(0.25)
+        if self._stop.is_set():
+            return
+        # Only the exclusive queue owner may recover a previous owner's jobs.
+        if not self._recovered:
+            self.store.recover_orphaned_jobs()
+            self._recovered = True
         while not self._stop.is_set():
             now = time.time()
             for row in self.store.due_schedules(now):

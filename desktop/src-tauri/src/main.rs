@@ -781,6 +781,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_swarm_start(tasks: Vec<Value>, request_limit: u32) state {
+        request(&state, "POST", "/v1/swarms", Some(json!({"tasks": tasks, "request_limit": request_limit})))
+    }
+}
+
+blocking_backend_command! {
+    backend_swarm_status(id: String) state {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Err("invalid swarm identifier".into()); }
+        request(&state, "GET", &format!("/v1/swarms/{id}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_task_action(
         action: String,
         task_id: Option<String>,
@@ -1204,6 +1217,8 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_tasks,
+            backend_swarm_start,
+            backend_swarm_status,
             backend_task_action,
             backend_skills,
             backend_skill_action,

@@ -14,6 +14,7 @@ scheduler, and delegated-worker services are embedded.
 from __future__ import annotations
 
 import json
+import hashlib
 import inspect
 import math
 import time
@@ -69,7 +70,7 @@ class AgentExecutionBackend:
         if hasattr(self.tools, "set_deadline"):
             self.tools.set_deadline(deadline)
         saw_tool_result = False
-        saw_tool_error = False
+        unresolved_tool_errors: set[bytes] = set()
         saw_assistant_turn = False
 
         for step in range(self.max_steps):
@@ -124,7 +125,7 @@ class AgentExecutionBackend:
                 # that narrated an intended action without emitting a call gets
                 # one bounded continuation; no task-specific prompt matching is
                 # used and no action is claimed without tool evidence.
-                if self._needs_continuation(text, saw_tool_result, step) or (saw_tool_error and step < self.max_steps - 1):
+                if self._needs_continuation(text, saw_tool_result, step) or (unresolved_tool_errors and step < self.max_steps - 1):
                     messages.append({"role": "assistant", "content": text})
                     messages.append({
                         "role": "user",
@@ -136,7 +137,7 @@ class AgentExecutionBackend:
                     })
                     self.store.event(task_id, "tool_call_retry", "provider returned narrative without an executable call")
                     continue
-                if saw_tool_error:
+                if unresolved_tool_errors:
                     raise RuntimeError("Agent stopped after a tool error without verified recovery")
                 self.store.update_task(task_id, "completed")
                 self.store.event(task_id, "verified", "final model turn returned after execution loop")
@@ -161,7 +162,14 @@ class AgentExecutionBackend:
                     on_event("Running tool: " + str(name)[:100])
                 raw_result = self.tools.call(name, args)
                 saw_tool_result = True
-                saw_tool_error = saw_tool_error or raw_result.startswith("Tool error:")
+                # Only the same operation succeeding can clear its failure;
+                # unrelated successful calls must not imply recovery. Keep a
+                # digest rather than another copy of potentially private args.
+                fingerprint = hashlib.sha256(json.dumps([name, args], sort_keys=True, ensure_ascii=True).encode("utf-8")).digest()
+                if raw_result.startswith("Tool error:"):
+                    unresolved_tool_errors.add(fingerprint)
+                else:
+                    unresolved_tool_errors.discard(fingerprint)
                 if self.record_tool_result:
                     self.record_tool_result(route, not raw_result.startswith("Tool error:"))
                 result = raw_result if route.provider == "omniroute" else compress_terminal_output(raw_result)

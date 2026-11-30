@@ -16,6 +16,49 @@ def test_legacy_backend_import_remains_compatible():
     assert HermesExecutionBackend is AgentExecutionBackend
 
 
+@pytest.mark.parametrize("retry_path, succeeds", [("note.txt", True), ("other.txt", False)])
+def test_tool_failure_requires_successful_matching_retry(tmp_path: Path, retry_path, succeeds):
+    from omnix.agent_backend import AgentExecutionBackend
+
+    class Router:
+        def __init__(self):
+            self.turn = 0
+
+        def complete(self, *_args, **_kwargs):
+            self.turn += 1
+            if self.turn <= 2:
+                path = "note.txt" if self.turn == 1 else retry_path
+                message = {"tool_calls": [{"id": str(self.turn), "function": {
+                    "name": "read_file", "arguments": '{"path":"' + path + '"}'}}]}
+            else:
+                message = {"content": "Done."}
+            return {"choices": [{"message": message}]}, type("Route", (), {"provider": "test"})()
+
+    class Tools:
+        def schemas(self):
+            return []
+
+        def call(self, _name, args):
+            if args["path"] == "note.txt" and not hasattr(self, "failed"):
+                self.failed = True
+                return "Tool error: temporary failure"
+            return "read succeeded"
+
+    class StoreStub:
+        def event(self, *_args): pass
+        def add_message(self, *_args): pass
+        def update_task(self, *_args): pass
+
+    backend = AgentExecutionBackend(router=Router(), tools=Tools(), store=StoreStub(),
+        max_steps=4, cancel_event=threading.Event(), timeout_seconds=5,
+        pseudo_tool_calls=lambda _text: [], record_usage=lambda *_args: None)
+    if succeeds:
+        assert backend.execute(task_id="task", session_id="session", messages=[]) == "Done."
+    else:
+        with pytest.raises(RuntimeError, match="without verified recovery"):
+            backend.execute(task_id="task", session_id="session", messages=[])
+
+
 def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_path: Path):
     cancel = threading.Event()
     observed = []

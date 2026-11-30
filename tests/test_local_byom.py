@@ -1,10 +1,14 @@
 import json
 import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
 from omnix.local_byom import LocalModelError, health, infer
+from omnix.desktop_server import Handler
 from omnix.store import Store
 
 
@@ -71,3 +75,26 @@ def test_revoke_during_approval_and_unadvertised_model_fail_closed(local_model):
     with pytest.raises(LocalModelError, match="revoked"):
         infer(store, ident, "fixture-model", "fixture", revoke)
     assert Fixture.calls == []
+
+
+def test_authenticated_desktop_endpoint_executes_approved_local_model(local_model, monkeypatch):
+    store, ident = local_model
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-test-token")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = SimpleNamespace(store=store)
+    server.approvals = SimpleNamespace(request=lambda _action: True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/connections/{ident}/execute"
+    data = json.dumps({"model": "fixture-model", "prompt": "fixture"}).encode()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=5)
+        assert denied.value.code == 401 and Fixture.calls == []
+        headers = {"Authorization": "Bearer synthetic-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=10) as response:
+            assert json.load(response)["answer"] == "fixture answer"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

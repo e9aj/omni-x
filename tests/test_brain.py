@@ -22,6 +22,26 @@ def test_vault_rejects_escape_and_non_markdown(tmp_path):
         vault.write("unsafe.txt", "no")
 
 
+def test_search_shows_match_context_beyond_start_of_note(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("long.md", "x" * 600 + " important evidence " + "y" * 600)
+    assert "important evidence" in vault.search("important evidence")[0]["snippet"]
+
+
+def test_listing_excludes_links_outside_vault_and_into_history(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    outside = tmp_path / "outside.md"
+    outside.write_text("private", encoding="utf-8")
+    archived = vault.history_root / "archived.md"
+    archived.write_text("historical", encoding="utf-8")
+    try:
+        (vault.root / "outside.md").symlink_to(outside)
+        (vault.root / "history-link.md").symlink_to(archived)
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    assert vault.list_notes() == []
+
+
 def test_brain_graph_backlinks_and_document_inspection(tmp_path):
     vault = MarkdownVault(tmp_path / "brain")
     vault.write("alpha.md", "# Alpha\nLinks to [[beta]].")

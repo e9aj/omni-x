@@ -43,8 +43,12 @@ class MarkdownVault:
     def list_notes(self) -> list[dict[str, object]]:
         notes = []
         for path in self.root.rglob("*.md"):
-            if path.is_file() and self.history_root not in path.parents:
-                notes.append({"path": path.relative_to(self.root).as_posix(), "size": path.stat().st_size, "updated": path.stat().st_mtime})
+            resolved = path.resolve()
+            if not resolved.is_relative_to(self.root) or resolved.is_relative_to(self.history_root):
+                continue
+            if path.is_file():
+                metadata = path.stat()
+                notes.append({"path": path.relative_to(self.root).as_posix(), "size": metadata.st_size, "updated": metadata.st_mtime})
         return sorted(notes, key=lambda item: str(item["path"]))[:1000]
 
     def read(self, relative: str) -> str:
@@ -87,8 +91,10 @@ class MarkdownVault:
         for item in self.list_notes():
             path = str(item["path"])
             content = self.read(path)
-            if needle in content.casefold() or needle in path.casefold():
-                results.append({"path": path, "snippet": content[:300]})
+            position = content.casefold().find(needle)
+            if position >= 0 or needle in path.casefold():
+                start = max(0, position - 100) if position >= 0 else 0
+                results.append({"path": path, "snippet": content[start:start + 300]})
         return results[:100]
 
     def graph(self) -> dict[str, list[dict[str, str]]]:

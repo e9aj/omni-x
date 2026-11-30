@@ -61,6 +61,7 @@ type TaskItem = {
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[] };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string };
+type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; permissions: string[]; revoked: boolean; status: string };
 type SkillItem = {
   name: string;
   path: string;
@@ -240,6 +241,13 @@ export function App() {
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
+  const [connections, setConnections] = useState<CustomConnection[]>([]);
+  const [connectionName, setConnectionName] = useState("");
+  const [connectionEndpoint, setConnectionEndpoint] = useState("");
+  const [connectionKind, setConnectionKind] = useState("model");
+  const [connectionProtocol, setConnectionProtocol] = useState("openai-compatible");
+  const [connectionAuth, setConnectionAuth] = useState("none");
+  const [connectionBilling, setConnectionBilling] = useState("unknown");
   const [skillQuery, setSkillQuery] = useState("");
   const [integrationQuery, setIntegrationQuery] = useState("");
   const [brainGraph, setBrainGraph] = useState<BrainGraph>({
@@ -886,6 +894,20 @@ export function App() {
     } catch (error) {
       setModelsError(String(error));
     }
+  }
+  async function refreshConnections() {
+    const result = await invoke<{ connections: CustomConnection[] }>("backend_connections");
+    const items = requireList<CustomConnection>(result?.connections, "connections");
+    if (!items.every((item) => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.endpoint === "string" && typeof item.revoked === "boolean")) throw new Error("Could not load connections.");
+    setConnections(items);
+  }
+  async function saveConnection(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await invoke("backend_connection_save", { connection: { name: connectionName.trim(), endpoint: connectionEndpoint.trim(), kind: connectionKind, protocol: connectionProtocol, auth: connectionAuth, billing: connectionBilling, permissions: [] } });
+      setConnectionName(""); setConnectionEndpoint("");
+      try { await refreshConnections(); } catch { setModelsError("Connection saved, but the list could not be refreshed."); }
+    } catch (error) { setModelsError(String(error)); }
   }
   async function setIntegration(
     name: string,
@@ -1657,6 +1679,19 @@ export function App() {
           </section>
         ) : section === "Integrations" ? (
           <section className="panel panel-integrations">
+            <h2>Custom connections</h2>
+            <p className="muted">Register connection details for review. Registration stores metadata only: it does not connect, store credentials, verify billing, grant permissions or enable execution. Do not put credentials in the endpoint path.</p>
+            <form className="council-form" onSubmit={saveConnection}>
+              <label>Name<input maxLength={100} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} /></label>
+              <label>Endpoint<input value={connectionEndpoint} onChange={(event) => setConnectionEndpoint(event.target.value)} placeholder="https://example.com" /></label>
+              <label>Type<select value={connectionKind} onChange={(event) => setConnectionKind(event.target.value)}><option value="model">Model</option><option value="agent">Agent</option></select></label>
+              <label>Protocol<select value={connectionProtocol} onChange={(event) => setConnectionProtocol(event.target.value)}>{["openai-compatible", "mcp", "a2a", "rest", "webhook"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <label>Authentication type<select value={connectionAuth} onChange={(event) => setConnectionAuth(event.target.value)}>{["none", "bearer", "api-key", "oauth2"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <label>Billing description (unverified)<select value={connectionBilling} onChange={(event) => setConnectionBilling(event.target.value)}>{["unknown", "free", "subscription", "api"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <button disabled={!status.connected || !connectionName.trim() || !connectionEndpoint.trim()}>Save connection details</button>
+            </form>
+            <button type="button" disabled={!status.connected} onClick={() => void refreshConnections().catch((error) => setModelsError(String(error)))}>Load custom connections</button>
+            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "metadata only"}</span><small>Billing: {item.billing} (unverified)</small>{!item.revoked && <button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button>}</article>)}
             <p className="eyebrow">
               Disabled by default
             </p>

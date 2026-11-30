@@ -868,6 +868,21 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_connections() state { request(&state, "GET", "/v1/connections", None) }
+}
+
+blocking_backend_command! {
+    backend_connection_save(connection: Value) state { request(&state, "POST", "/v1/connections", Some(connection)) }
+}
+
+blocking_backend_command! {
+    backend_connection_revoke(id: String) state {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Err("invalid connection identifier".into()); }
+        request(&state, "POST", &format!("/v1/connections/{id}"), Some(json!({"action": "revoke"})))
+    }
+}
+
+blocking_backend_command! {
     backend_voice_capabilities() state {
         request(&state, "GET", "/v1/voice/capabilities", None)
     }
@@ -1250,6 +1265,9 @@ fn main() {
             backend_skills,
             backend_skill_action,
             backend_integrations,
+            backend_connections,
+            backend_connection_save,
+            backend_connection_revoke,
             backend_voice_capabilities,
             backend_voice_devices,
             backend_voice_transcribe,

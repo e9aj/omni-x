@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import uuid
 from urllib.parse import urlsplit
 
 from .pinned_http import PinnedHTTP, PinnedTransportError
@@ -131,12 +132,22 @@ def infer(store, ident: str, model: str, prompt: str, approve, settings_for_requ
     headers["Authorization" if item["auth"] == "bearer" else "X-API-Key"] = ("Bearer " if item["auth"] == "bearer" else "") + credential
     try:
         transport = PinnedHTTP(endpoint.rstrip("/") + "/chat/completions", (urlsplit(endpoint).hostname,), timeout=15)
-        if connection(store, ident, "inference") != item:
-            raise RemoteModelError("connection changed after approval")
-        check_settings()
-        # An unavailable audit trail must prevent dispatch. Do not record the
-        # prompt, response, model or credential in audit details.
-        audit("remote_model_approved", "managed tool-free request; requested output maximum 256")
+    except (PinnedTransportError, PermissionError, ValueError, UnicodeError, TypeError):
+        raise RemoteModelError("remote model request could not be prepared") from None
+    if connection(store, ident, "inference") != item:
+        raise RemoteModelError("connection changed after approval")
+    check_settings()
+    # A durable pre-dispatch audit is required; payload and credentials never
+    # appear in audit entries. Correlate outcomes with a random request ID.
+    attempt_id = uuid.uuid4().hex
+    try:
+        audit("remote_model_approved", f"request={attempt_id}; managed tool-free; requested output maximum 256")
+    except Exception:
+        raise RemoteModelError("Audit unavailable; remote request was not sent") from None
+    if connection(store, ident, "inference") != item:
+        raise RemoteModelError("connection changed after approval")
+    check_settings()
+    try:
         payload = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 256, "stream": False}, ensure_ascii=False).encode("utf-8")
         status, raw = transport.request("POST", body=payload, headers=headers, max_bytes=1_000_000)
         if status != 200:
@@ -152,9 +163,15 @@ def infer(store, ident: str, model: str, prompt: str, approve, settings_for_requ
             usage = None
         else:
             usage = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens") if type(usage.get(key)) is int and 0 <= usage[key] <= 1_000_000_000}
-        return {"answer": answer, "model": model, "usage": usage,
-                "notice": "Remote usage and spending are not independently enforced; cancellation cannot recall a dispatched request."}
-    except RemoteModelError:
-        raise
-    except (PinnedTransportError, PermissionError, ValueError, UnicodeError, TypeError):
-        raise RemoteModelError("remote model request failed") from None
+    except Exception:
+        try:
+            audit("remote_model_outcome_uncertain", f"request={attempt_id}; remote request may have executed")
+        except Exception:
+            raise RemoteModelError("Remote request may have executed and its outcome could not be audited; do not retry automatically") from None
+        raise RemoteModelError("Remote request may have executed; outcome is uncertain. Do not retry automatically") from None
+    try:
+        audit("remote_model_completed", f"request={attempt_id}; provider response accepted")
+    except Exception:
+        raise RemoteModelError("Remote request completed but its outcome could not be audited; do not retry automatically") from None
+    return {"answer": answer, "model": model, "usage": usage,
+            "notice": "Remote usage and spending are not independently enforced; cancellation cannot recall a dispatched request."}

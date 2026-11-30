@@ -91,11 +91,18 @@ def test_managed_inference_scopes_credential_and_audits_before_dispatch(monkeypa
             return 200, json.dumps({"choices": [{"message": {"content": "fixture answer"}}], "usage": {"prompt_tokens": 4, "completion_tokens": 2}}).encode()
     monkeypatch.setattr(remote_byom, "PinnedHTTP", Transport)
     prompts = []
+    events = []
+    def audit(event, detail):
+        calls.append("audit")
+        events.append((event, detail))
     result = remote_byom.infer(store, store.row["id"], "model", "private fixture", lambda action: prompts.append(action) or True,
-                                lambda: settings, lambda event, detail: calls.append("audit"))
+                                lambda: settings, audit)
     assert result["answer"] == "fixture answer" and result["usage"]["prompt_tokens"] == 4
     assert "private fixture" not in prompts[0] and "cannot enforce" in prompts[0]
     assert "synthetic-secret" not in str(result)
+    assert [event for event, _ in events] == ["remote_model_approved", "remote_model_completed"]
+    assert events[0][1].split(";")[0] == events[1][1].split(";")[0]
+    assert "private fixture" not in str(events) and "synthetic-secret" not in str(events)
 
 
 def test_managed_inference_rechecks_global_policy_and_requires_audit(monkeypatch):
@@ -117,7 +124,7 @@ def test_managed_inference_rechecks_global_policy_and_requires_audit(monkeypatch
     monkeypatch.setattr(remote_byom, "PinnedHTTP", Transport)
     def fail_audit(*_args):
         raise OSError("audit unavailable")
-    with pytest.raises(OSError, match="audit unavailable"):
+    with pytest.raises(remote_byom.RemoteModelError, match="Audit unavailable; remote request was not sent"):
         remote_byom.infer(store, store.row["id"], "model", "fixture", lambda _: True, lambda: settings, fail_audit)
 
 
@@ -131,3 +138,60 @@ def test_managed_inference_revoked_during_approval_never_reads_credential(monkey
         return True
     with pytest.raises(remote_byom.RemoteModelError, match="revoked"):
         remote_byom.infer(store, store.row["id"], "model", "fixture", revoke, lambda: settings, lambda *_: None)
+
+
+def test_managed_inference_audits_uncertain_outcome_without_secrets(monkeypatch):
+    store = Store()
+    store.row.update(execution_policy="managed", permissions=["inference"])
+    settings = SimpleNamespace(mode="SMART", allow_paid=True, max_cost_usd=1.0)
+    monkeypatch.setattr(remote_byom, "get_secret", lambda _: "synthetic-secret")
+    class Transport:
+        def __init__(self, *_args, **_kwargs): pass
+        def request(self, *_args, **_kwargs): raise remote_byom.PinnedTransportError("fixture")
+    monkeypatch.setattr(remote_byom, "PinnedHTTP", Transport)
+    events = []
+    with pytest.raises(remote_byom.RemoteModelError, match="may have executed.*Do not retry"):
+        remote_byom.infer(store, store.row["id"], "model", "private fixture", lambda _: True, lambda: settings,
+                          lambda event, detail: events.append((event, detail)))
+    assert [event for event, _ in events] == ["remote_model_approved", "remote_model_outcome_uncertain"]
+    assert events[0][1].split(";")[0] == events[1][1].split(";")[0]
+    assert "private fixture" not in str(events) and "synthetic-secret" not in str(events)
+
+
+def test_managed_inference_reports_audit_failure_after_dispatch(monkeypatch):
+    store = Store()
+    store.row.update(execution_policy="managed", permissions=["inference"])
+    settings = SimpleNamespace(mode="SMART", allow_paid=True, max_cost_usd=1.0)
+    monkeypatch.setattr(remote_byom, "get_secret", lambda _: "synthetic-secret")
+    class Transport:
+        def __init__(self, *_args, **_kwargs): pass
+        def request(self, *_args, **_kwargs):
+            return 200, b'{"choices":[{"message":{"content":"done"}}]}'
+    monkeypatch.setattr(remote_byom, "PinnedHTTP", Transport)
+    def audit(event, _detail):
+        if event == "remote_model_completed":
+            raise OSError("private filesystem error")
+    with pytest.raises(remote_byom.RemoteModelError, match="completed.*could not be audited.*do not retry") as failure:
+        remote_byom.infer(store, store.row["id"], "model", "fixture", lambda _: True, lambda: settings, audit)
+    assert "private filesystem error" not in str(failure.value)
+
+
+def test_managed_inference_persists_correlated_outcome(tmp_path, monkeypatch):
+    from omnix.store import Store as SQLiteStore
+    store = SQLiteStore(tmp_path / "state.sqlite")
+    ident = store.save_connection("fixture", {"kind": "model", "protocol": "openai-compatible", "endpoint": "https://models.example/v1", "auth": "bearer", "billing": "api", "permissions": ["inference"], "execution_policy": "managed"})
+    monkeypatch.setattr(remote_byom, "get_secret", lambda _: "synthetic-secret")
+    class Transport:
+        def __init__(self, *_args, **_kwargs): pass
+        def request(self, *_args, **_kwargs): return 200, b'{"choices":[{"message":{"content":"done"}}]}'
+    monkeypatch.setattr(remote_byom, "PinnedHTTP", Transport)
+    try:
+        settings = SimpleNamespace(mode="SMART", allow_paid=True, max_cost_usd=1.0)
+        remote_byom.infer(store, ident, "model", "private fixture", lambda _: True, lambda: settings,
+                          lambda event, detail: store.record_integration_event("connection:" + ident, event, detail))
+        events = store.integration_events("connection:" + ident)
+        assert [event["event"] for event in events] == ["remote_model_approved", "remote_model_completed"]
+        assert events[0]["detail"].split(";")[0] == events[1]["detail"].split(";")[0]
+        assert "private fixture" not in str(events) and "synthetic-secret" not in str(events)
+    finally:
+        store.db.close()

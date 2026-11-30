@@ -117,6 +117,24 @@ def test_idle_service_does_not_block_another_worker(tmp_path: Path):
         idle.close()
 
 
+def test_failed_queue_lock_acquisition_closes_handle(tmp_path: Path, monkeypatch):
+    closed = []
+
+    class FailedLock:
+        def __init__(self, _path): pass
+        def acquire(self): raise OSError("fixture lock failure")
+        def close(self): closed.append(True)
+
+    store = Store(tmp_path / "failed-lock.sqlite3")
+    monkeypatch.setattr("omnix.task_service.WorkerLock", FailedLock)
+    try:
+        with pytest.raises(OSError, match="fixture lock failure"):
+            TaskService(Settings(), store, tmp_path)
+        assert closed == [True]
+    finally:
+        store.db.close()
+
+
 def test_queue_only_handoff_does_not_start_foreground_worker(tmp_path: Path, monkeypatch):
     path = tmp_path / "handoff.sqlite3"
     foreground = TaskService(Settings(), Store(path), tmp_path)

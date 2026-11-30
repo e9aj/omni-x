@@ -50,7 +50,12 @@ class TaskService:
         self._start_lock = threading.Lock()
         self._worker_lock = WorkerLock(self.store.path)
         self._recovered = False
-        if self._worker_lock.acquire():
+        try:
+            acquired = self._worker_lock.acquire()
+        except Exception:
+            self._worker_lock.close()
+            raise
+        if acquired:
             try:
                 self.store.recover_orphaned_jobs()
             finally:

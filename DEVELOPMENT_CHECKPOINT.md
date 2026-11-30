@@ -34,6 +34,8 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Queue-lock setup now closes its handle when lock acquisition raises; a focused failure-path test passes. No policy or dependency changed.
+- A temporary synthetic browser fixture confirmed Agents hides a root job, shows its delegated child, and updates that child from queued to completed without navigation; Tasks shows both. The fixture and preview server were removed. This verifies local UI behaviour only, not installed/runtime integration.
 - Tasks and Agents now refresh serially every two seconds while visible, avoid updating React state for unchanged rows, and reject malformed task records before rendering. Frontend build passes; connected polling, cancellation races and resource overhead still need installed verification. The polling remains local to the authenticated runtime.
 - Hosted CI `46351417572`, security `46351417604` and installer `46351417524` passed for `cb9c2f0`, including separate-process queue-lock coverage and packaged loopback/relaunch smoke. The unsigned installer SHA-256 was `C474DBBE1520B4B901B44EEFD499327F9266104FFAAC793CB5DEEDCC55A55D5B`; cold frame 8,165 ms, window construction 7,911 ms and warm frame 712 ms. Capture `15346332881` confirms unavailable Voice actions are disabled and Agents shows its scoped empty state; neither proves actual audio or populated delegated-job interaction.
 - A focused task-service test confirms that queue ownership remains held during shutdown until an active delegated helper exits, and that a second service runs queued work only after hand-off. The test passes locally; hosted verification remains pending.

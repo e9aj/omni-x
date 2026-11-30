@@ -51,6 +51,8 @@ class AgentRuntime:
             if not hasattr(self.router, "reserve_attempt"):
                 raise RuntimeError("Router does not support shared request budgets")
             self.router.reserve_attempt = lambda: self.store.reserve_request_budget(request_budget_id)
+            self.router.reserve_tokens = lambda amount: self.store.reserve_token_budget(request_budget_id, amount)
+            self.router.record_budget_usage = lambda usage: self.store.record_token_usage(request_budget_id, usage)
         self.cancel_event = cancel_event or threading.Event()
         self.tools = ToolRegistry(self.workspace, approver, self.cancel_event, delegate_handler)
         self.max_steps = settings.max_steps

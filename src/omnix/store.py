@@ -42,7 +42,8 @@ class Store:
             # restore-to-new-path procedure rather than replacing a live DB.
             has_existing = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
             has_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_budgets'").fetchone()
-            if has_existing and not has_budget:
+            has_token_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='token_budgets'").fetchone()
+            if has_existing and (not has_budget or not has_token_budget):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -54,6 +55,7 @@ class Store:
                 finally:
                     target.close()
             self.db.execute("CREATE TABLE IF NOT EXISTS request_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0 AND used <= limit_count), created REAL NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS token_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), reserved INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, unreported INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL)")
             self.db.commit()
             self.db.executescript("""
             CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
@@ -104,6 +106,34 @@ class Store:
     @_locked
     def request_budget(self, ident: str) -> dict | None:
         row = self.db.execute('SELECT id,limit_count,used,created FROM request_budgets WHERE id=?', (ident,)).fetchone()
+        return dict(row) if row else None
+
+    @_locked
+    def create_token_budget(self, ident: str, limit: int) -> None:
+        if not isinstance(ident, str) or not ident or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10_000_000:
+            raise ValueError('invalid token allowance')
+        with self.db:
+            self.db.execute('INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)', (ident, limit, time.time()))
+
+    @_locked
+    def reserve_token_budget(self, ident: str, amount: int) -> bool:
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 1:
+            raise ValueError('invalid token reservation')
+        with self.db:
+            cursor = self.db.execute('UPDATE token_budgets SET reserved=reserved+? WHERE id=? AND reserved+?<=limit_count', (amount, ident, amount))
+            return cursor.rowcount == 1
+
+    @_locked
+    def record_token_usage(self, ident: str, usage: dict) -> None:
+        inputs = usage.get('prompt_tokens', usage.get('input_tokens')) if isinstance(usage, dict) else None
+        outputs = usage.get('completion_tokens', usage.get('output_tokens')) if isinstance(usage, dict) else None
+        valid = all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 10_000_000 for x in (inputs, outputs))
+        with self.db:
+            self.db.execute('UPDATE token_budgets SET reported=reported+?, unreported=unreported+? WHERE id=?', (inputs + outputs if valid else 0, 0 if valid else 1, ident))
+
+    @_locked
+    def token_budget(self, ident: str) -> dict | None:
+        row = self.db.execute('SELECT * FROM token_budgets WHERE id=?', (ident,)).fetchone()
         return dict(row) if row else None
 
     @_locked

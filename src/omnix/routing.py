@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import os
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,8 @@ class Router:
         self.failure_recorder = failure_recorder
         self.model_health_provider = model_health_provider or (lambda: {})
         self.reserve_attempt = None
+        self.reserve_tokens = None
+        self.record_budget_usage = None
         self.routes = self._routes()
 
     def _routes(self) -> list[Route]:
@@ -97,6 +100,15 @@ class Router:
                 continue
             if self.reserve_attempt is not None and not self.reserve_attempt():
                 raise ProviderError("Shared provider request budget exhausted or unavailable")
+            if self.reserve_tokens is not None:
+                output_limit = (parameters or {}).get('max_tokens')
+                if isinstance(output_limit, bool) or not isinstance(output_limit, int) or not 1 <= output_limit <= 8192:
+                    raise ProviderError('Shared token allowance requires a bounded output limit')
+                # UTF-8 payload bytes conservatively estimate input units; this
+                # is an admission allowance, not a provider tokenizer guarantee.
+                payload_bytes = len(json.dumps({'messages': messages, 'tools': tools or [], 'parameters': parameters}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+                if not self.reserve_tokens(payload_bytes + output_limit):
+                    raise ProviderError('Shared estimated token allowance exhausted or unavailable')
             started = time.perf_counter()
             emitted = False
 
@@ -123,6 +135,8 @@ class Router:
                     else:
                         result = client.complete(messages, tools, parameters)
                 usage = result.get("usage", {})
+                if self.record_budget_usage is not None:
+                    self.record_budget_usage(usage)
                 latency_ms = (time.perf_counter() - started) * 1000
                 actual_model = result.get("model") if isinstance(result, dict) else None
                 observed_route = Route(route.provider, str(actual_model or route.model))

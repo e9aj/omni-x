@@ -1,12 +1,9 @@
-"""Scoped credentials and approved read-only discovery for remote model endpoints.
-
-Remote inference is deliberately unavailable: a server's self-declared price is
-not evidence sufficient to enforce OMNI-X's free-only or spending policies.
-"""
+"""Scoped credentials and explicitly approved remote model requests."""
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from urllib.parse import urlsplit
 
 from .pinned_http import PinnedHTTP, PinnedTransportError
@@ -95,3 +92,69 @@ def health(store, ident: str, approve) -> dict:
         raise
     except (PinnedTransportError, PermissionError, ValueError, UnicodeError, TypeError):
         raise RemoteModelError("remote model discovery failed") from None
+
+
+def infer(store, ident: str, model: str, prompt: str, approve, settings_for_request, audit) -> dict:
+    """Run one tool-free managed request after explicit, per-request consent.
+
+    A remote provider's pricing and actual output cannot be bounded by this
+    client. Strict-free and discovery-only policies therefore never execute.
+    ``settings_for_request`` and ``audit`` must be supplied by the authoritative runtime,
+    not by request payloads.
+    """
+    item = connection(store, ident, "inference")
+    if item.get("execution_policy", "strict-free") != "managed":
+        raise RemoteModelError("remote inference requires Managed connection policy")
+    def check_settings():
+        settings = settings_for_request()
+        limit = settings.max_cost_usd
+        if settings.mode not in {"SMART", "PERFORMANCE"} or settings.allow_paid is not True or isinstance(limit, bool) or not isinstance(limit, (float, int)) or not math.isfinite(limit) or limit <= 0:
+            raise RemoteModelError("remote inference requires paid access and a positive configured cost setting")
+    check_settings()
+    if not isinstance(model, str) or not 1 <= len(model) <= 200 or any(ord(c) < 33 or ord(c) == 127 for c in model):
+        raise ValueError("invalid model identifier")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
+        raise ValueError("prompt must contain 1 to 8000 characters")
+    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    endpoint = item["endpoint"]
+    if not approve(f"Send prompt (SHA-256 {digest}, {len(prompt)} characters) to {endpoint}, model {model}. "
+                   "This managed request may incur remote charges. OMNI-X cannot enforce the provider's actual "
+                   "spending or cancellation; output is requested at most 256 tokens. No tools are sent."):
+        raise RemoteModelError("remote model inference denied")
+    if connection(store, ident, "inference") != item:
+        raise RemoteModelError("connection changed after approval")
+    check_settings()
+    credential = get_secret(_slot(item))
+    if not credential:
+        raise RemoteModelError("connection credential unavailable")
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    headers["Authorization" if item["auth"] == "bearer" else "X-API-Key"] = ("Bearer " if item["auth"] == "bearer" else "") + credential
+    try:
+        transport = PinnedHTTP(endpoint.rstrip("/") + "/chat/completions", (urlsplit(endpoint).hostname,), timeout=15)
+        if connection(store, ident, "inference") != item:
+            raise RemoteModelError("connection changed after approval")
+        check_settings()
+        # An unavailable audit trail must prevent dispatch. Do not record the
+        # prompt, response, model or credential in audit details.
+        audit("remote_model_approved", "managed tool-free request; requested output maximum 256")
+        payload = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 256, "stream": False}, ensure_ascii=False).encode("utf-8")
+        status, raw = transport.request("POST", body=payload, headers=headers, max_bytes=1_000_000)
+        if status != 200:
+            raise RemoteModelError("remote model request failed")
+        response = json.loads(raw)
+        choices = response.get("choices") if isinstance(response, dict) else None
+        message = choices[0].get("message") if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else None
+        answer = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(answer, str) or len(answer) > 100_000 or credential in answer or message.get("tool_calls"):
+            raise RemoteModelError("invalid remote model response")
+        usage = response.get("usage")
+        if not isinstance(usage, dict):
+            usage = None
+        else:
+            usage = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens") if type(usage.get(key)) is int and 0 <= usage[key] <= 1_000_000_000}
+        return {"answer": answer, "model": model, "usage": usage,
+                "notice": "Remote usage and spending are not independently enforced; cancellation cannot recall a dispatched request."}
+    except RemoteModelError:
+        raise
+    except (PinnedTransportError, PermissionError, ValueError, UnicodeError, TypeError):
+        raise RemoteModelError("remote model request failed") from None

@@ -87,6 +87,20 @@ def test_paid_authorisation_revoked_during_approval_blocks_dispatch(monkeypatch)
     assert sent == [] and store.events == []
 
 
+def test_post_dispatch_audit_failure_preserves_received_result(monkeypatch):
+    sent = setup_fixture(monkeypatch)
+    store = Store()
+    original_event = store.event
+    def event(ident, kind, detail):
+        if kind == "external_delegation_response":
+            raise OSError("synthetic disk failure")
+        original_event(ident, kind, detail)
+    store.event = event
+    result = delegate(store, "a-1", "https://agent.example/rpc", "fixture", lambda: SimpleNamespace(mode="SMART", allow_paid=True), lambda _: True)
+    assert result["result"]["parts"][0]["text"] == "fixture result"
+    assert "could not be recorded" in result["audit_warning"] and len(sent) == 1
+
+
 def test_delegate_endpoint_rejects_unauthenticated_and_dispatches_with_approval(monkeypatch):
     sent = setup_fixture(monkeypatch)
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-ipc-token")

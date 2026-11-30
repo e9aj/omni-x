@@ -79,8 +79,17 @@ def delegate(store, ident: str, task_url: str, prompt: str, settings_for, approv
         # Return bounded untrusted JSON rather than inventing completion. A2A
         # may return a pending task; callers must not imply it has stopped.
         kind = result.get("kind")
-        store.event(audit_id, "external_delegation_response", json.dumps({"connection_id": ident, "result_kind": kind if kind in ("message", "task") else "unknown"}))
-        return {"result": result, "trust": "untrusted remote output", "limitations": "Remote permissions, cost and cancellation are not enforced by OMNI-X; dispatched work may continue."}
+        audit_warning = None
+        try:
+            store.event(audit_id, "external_delegation_response", json.dumps({"connection_id": ident, "result_kind": kind if kind in ("message", "task") else "unknown"}))
+        except Exception:
+            # Work has already been dispatched. Preserve the received result
+            # and do not invite a duplicate submission if the audit disk fails.
+            audit_warning = "The response was received, but its audit outcome could not be recorded."
+        return {"result": result, "trust": "untrusted remote output", "limitations": "Remote permissions, cost and cancellation are not enforced by OMNI-X; dispatched work may continue.", "audit_warning": audit_warning}
     except (DelegationError, PinnedTransportError, OSError, ValueError, TypeError, PermissionError):
-        store.event(audit_id, "external_delegation_uncertain", json.dumps({"connection_id": ident}))
+        try:
+            store.event(audit_id, "external_delegation_uncertain", json.dumps({"connection_id": ident}))
+        except Exception:
+            pass
         raise DelegationError("external request failed; remote work may still be running") from None

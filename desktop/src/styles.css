@@ -87,6 +87,9 @@ button:disabled { cursor: not-allowed; }
 .message.user { margin-left: auto; background: #242424; }
 .message.error { border-left: 3px solid #ddd; }
 .message-role { color: #aaa; font-size: 12px; font-weight: 600; }
+.stream-activity { margin-top: 12px; color: #bbb; font-size: 12px; }
+.stream-activity summary { cursor: pointer; }
+.stream-activity ol { max-height: 160px; margin: 8px 0 0; padding-left: 20px; overflow: auto; }
 .message p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .composer { display: flex; gap: 8px; margin-top: auto; padding: 8px; background: #1d1d1d; border: 1px solid #484848; border-radius: 12px; }
 .composer:focus-within { outline: 2px solid #eee; outline-offset: 3px; }

@@ -232,6 +232,8 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
             pass
 
         def run(self, prompt, session_id=None, on_delta=None, on_event=None):
+            for index in range(52):
+                on_event(f"fixture {index}")
             on_event("Thinking")
             on_delta("first ")
             sent.set()
@@ -266,14 +268,21 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
         with urllib.request.urlopen(request, timeout=2) as response:
             stream = json.loads(response.read())
             assert stream["status"] == "Thinking"
+            assert len(stream["events"]) == 50
+            assert stream["events"][0] == "fixture 3"
+            assert stream["events"][-1] == "Thinking"
             assert stream["session_id"]
         request = urllib.request.Request(base + "/v1/chat/stream?id=other", headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
-            assert json.loads(response.read())["session_id"] is None
+            other = json.loads(response.read())
+            assert other["session_id"] is None
+            assert other["events"] == []
         release.set()
         worker.join(3)
         assert result[0]["answer"] == "first second"
         assert poll("abc-123") == ""
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers), timeout=2) as response:
+            assert json.loads(response.read())["events"] == []
     finally:
         release.set()
         worker.join(3)

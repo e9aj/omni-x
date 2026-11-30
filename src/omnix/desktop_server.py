@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import uuid
+from collections import deque
 from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -40,6 +41,7 @@ class DesktopState:
         self.stream_session_id: str | None = None
         self.stream_text = ""
         self.stream_status = ""
+        self.stream_events: deque[str] = deque(maxlen=50)
 
 
 class ApprovalManager:
@@ -144,8 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.state.lock:
                 text = self.server.state.stream_text if stream_id and stream_id == self.server.state.stream_id else ""
                 status = self.server.state.stream_status if stream_id and stream_id == self.server.state.stream_id else ""
+                events = list(self.server.state.stream_events) if stream_id and stream_id == self.server.state.stream_id else []
                 session_id = self.server.state.stream_session_id if stream_id and stream_id == self.server.state.stream_id else None
-            self._json(200, {"text": text, "status": status, "session_id": session_id})
+            self._json(200, {"text": text, "status": status, "events": events, "session_id": session_id})
         elif self.path == "/v1/approvals":
             self._json(200, {"approvals": self.server.approvals.list()})
         elif self.path == "/v1/settings":
@@ -467,6 +470,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.stream_session_id = None
                 self.server.state.stream_text = ""
                 self.server.state.stream_status = "Starting"
+                self.server.state.stream_events.clear()
         if rejected:
             self._json(rejected[0], {"error": rejected[1]})
             return
@@ -500,6 +504,7 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.state.lock:
                     if self.server.state.stream_id == stream_id:
                         self.server.state.stream_status = status[:120]
+                        self.server.state.stream_events.append(status[:120])
 
             if stream_id:
                 answer, result_session = runtime.run(prompt, session_id, on_delta=on_delta, on_event=on_event)
@@ -524,6 +529,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.stream_session_id = None
                 self.server.state.stream_text = ""
                 self.server.state.stream_status = ""
+                self.server.state.stream_events.clear()
                 self.server.state.chat_finished.set()
 
     def _council(self, body: dict[str, Any]) -> None:

@@ -179,6 +179,7 @@ export function App() {
   const [streamText, setStreamText] = useState("");
   const streamTextRef = useRef("");
   const [streamStatus, setStreamStatus] = useState("");
+  const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [booting, setBooting] = useState(true);
   const [usage, setUsage] = useState<string>();
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -487,12 +488,13 @@ export function App() {
     setStreamText("");
     streamTextRef.current = "";
     setStreamStatus("Starting");
+    setStreamEvents([]);
     let polling = true;
     let observedSession = sessionId;
     const poll = async () => {
       while (polling) {
         try {
-          const result = await invoke<{ text: string; status: string; session_id?: string | null }>("backend_chat_stream", { streamId });
+          const result = await invoke<{ text: string; status: string; events?: unknown; session_id?: string | null }>("backend_chat_stream", { streamId });
           if (polling && typeof result?.session_id === "string" && result.session_id && result.session_id !== observedSession) {
             observedSession = result.session_id;
             setSessionId(result.session_id);
@@ -502,6 +504,9 @@ export function App() {
             streamTextRef.current = result.text;
             setStreamText(result.text);
             if (result.status) setStreamStatus(result.status);
+          }
+          if (polling && Array.isArray(result?.events)) {
+            setStreamEvents(result.events.filter((event): event is string => typeof event === "string").slice(-50));
           }
         } catch { /* The chat request reports connection errors. */ }
         await new Promise((resolve) => setTimeout(resolve, 200));
@@ -552,6 +557,7 @@ export function App() {
       polling = false;
       setStreamText("");
       setStreamStatus("");
+      setStreamEvents([]);
       setStopping(false);
       runningRef.current = false;
       setRunning(false);
@@ -951,6 +957,7 @@ export function App() {
                 <article className="message assistant">
                   <span className="message-role">assistant · {stopping ? "stopping" : (streamStatus || "working")}</span>
                   <p>{stopping ? "Stopping the current task…" : (streamText || "Working…")}</p>
+                  {streamEvents.length > 0 && <details className="stream-activity"><summary>Activity ({streamEvents.length})</summary><ol>{streamEvents.map((event, index) => <li key={index}>{event}</li>)}</ol></details>}
                 </article>
               )}
             </div>

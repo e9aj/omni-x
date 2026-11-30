@@ -68,15 +68,37 @@ def _windows_final_path(source) -> Path:
     return Path(value).resolve()
 
 
+def _open_posix_beneath(path: Path, workspace: Path) -> int:
+    """Open each component relative to a pinned workspace directory handle."""
+    if not all(hasattr(os, name) for name in ("O_DIRECTORY", "O_NOFOLLOW")) or os.open not in os.supports_dir_fd:
+        raise OSError("Secure workspace document opening is unavailable")
+    root = workspace.resolve()
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        raise PermissionError("document is outside the configured workspace") from None
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise PermissionError("invalid workspace document path")
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            next_directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = next_directory
+        return os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
 def inspect_html(path: Path, workspace: Path | None = None) -> str:
     """Extract bounded text from UTF-8 HTML without following external links."""
     # A FIFO can block indefinitely before the size limit is reached. On POSIX,
-    # open non-blocking and reject a final symlink before accepting only regular
-    # files. O_NOFOLLOW is not a substitute for checking parent-directory races.
+    # anchor traversal to an open workspace directory and reject symlinked
+    # components; accept only regular files.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
     if os.name != "nt":
         flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    fd = _open_posix_beneath(path, workspace) if os.name != "nt" and workspace is not None else os.open(path, flags)
     with os.fdopen(fd, "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("HTML document must be a regular file")

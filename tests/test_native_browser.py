@@ -56,3 +56,18 @@ def test_local_html_rejects_non_regular_file_without_blocking(tmp_path):
     os.mkfifo(fifo)
     result = ToolRegistry(tmp_path).call("inspect_local_html", {"path": "pipe.html"})
     assert "regular file" in result
+
+
+def test_posix_workspace_open_rejects_symlinked_parent(tmp_path):
+    import os
+    from omnix.native_browser import inspect_html
+    if os.name == "nt" or not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+        pytest.skip("descriptor-relative no-follow open unavailable")
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    (outside / "page.html").write_text("private", encoding="utf-8")
+    (workspace / "redirect").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(OSError):
+        inspect_html(workspace / "redirect" / "page.html", workspace)

@@ -29,6 +29,14 @@ def test_delete_secret_preserves_other_records(tmp_path: Path, monkeypatch):
     assert secrets.get_secret("TWO") == "second"
 
 
+def test_record_presence_does_not_decrypt(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    (tmp_path / "secrets.json").write_text('{"TEST_KEY":{"kind":"dpapi","value":"invalid"}}', encoding="utf-8")
+    monkeypatch.setattr(secrets, "get_secret", lambda _: pytest.fail("decrypted secret"))
+    assert secrets.has_secret("TEST_KEY") is True
+    assert secrets.has_secret("MISSING") is False
+
+
 def test_concurrent_secret_updates_preserve_all_records(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

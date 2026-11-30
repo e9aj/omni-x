@@ -154,7 +154,14 @@ def get_secret(name: str) -> str | None:
 
 
 def has_secret(name: str) -> bool:
-    return get_secret(name) is not None
+    """Check for a stored record without decrypting or validating its value."""
+    path = _secret_path()
+    if not path.exists():
+        return False
+    records = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(records, dict):
+        raise RuntimeError("Invalid secret store")
+    return name in records
 
 
 def delete_secret(name: str) -> bool:

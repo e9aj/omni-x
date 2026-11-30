@@ -16,10 +16,11 @@ def test_connect_uses_provider_scoped_key_and_hidden_prompt(monkeypatch, capsys)
 
 
 def test_status_never_displays_credential(monkeypatch, capsys):
-    monkeypatch.setattr(cli, 'get_secret', lambda _: 'synthetic-credential')
+    monkeypatch.setattr(cli, 'get_secret', lambda _: pytest.fail('status decrypted credential'))
+    monkeypatch.setattr(cli, 'has_secret', lambda _: True)
     assert cli.main(['provider-auth', 'status', 'openai']) == 0
     output = capsys.readouterr().out
-    assert 'credential available' in output and 'not been verified' in output
+    assert 'credential record present' in output and 'not been decrypted or verified' in output
     assert 'synthetic-credential' not in output
 
 

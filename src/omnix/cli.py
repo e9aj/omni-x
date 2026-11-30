@@ -14,7 +14,7 @@ from .config import Settings, load_settings, save_settings
 from .providers import PROVIDERS, ProviderError
 from .runtime import AgentRuntime
 from .secrets import set_secret
-from .secrets import get_secret, delete_secret
+from .secrets import get_secret, delete_secret, has_secret
 from .discovery import discover_omniroute, choose_free_model
 from .store import Store
 from .task_service import TaskService
@@ -92,8 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "provider-auth":
         provider = PROVIDERS[args.provider]
         if args.action == "status":
-            available = bool(get_secret(provider.key_name) or os.environ.get(provider.key_name))
-            print(f"{provider.name}: {'credential available' if available else 'not configured'} (credential has not been verified)")
+            stored = has_secret(provider.key_name)
+            environment = bool(os.environ.get(provider.key_name))
+            print(f"{provider.name}: {'credential record present' if stored else 'environment credential available' if environment else 'not configured'} (credential has not been decrypted or verified)")
         elif args.action == "disconnect":
             removed = delete_secret(provider.key_name)
             print(f"{provider.name}: {'local credential removed' if removed else 'no local credential found'}; revoke the key with the provider separately")

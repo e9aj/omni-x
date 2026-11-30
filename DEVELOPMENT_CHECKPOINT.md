@@ -1,10 +1,10 @@
 # OMNI-X Development Checkpoint
 
-Updated: 2026-11-26
+Updated: 2026-11-30
 
 ## Current state — Critical Product Overhaul
 
-- Updated: 2026-11-26.
+- Updated: 2026-11-30.
 - Branch: `codex/critical-overhaul`; continuation resumed from `43c4a65`. Use `git log -1` for the current head.
 - The user authorised continuous implementation, build, testing, commits and pushes on the overhaul branch. Do not merge or publish a production release.
 - Unrelated untracked directories `BotNest/` and `artifacts/` are preserved and must not be staged.
@@ -31,7 +31,9 @@ Updated: 2026-11-26
 - Medium: packaged screen-by-screen visual, keyboard and accessibility review, splash capture, live provider, full process resource sampling and several user-interaction scenarios remain unverified. The installer is unsigned and is for development testing, not a production release.
 - The original user-owned security handbook remains authoritative. No production release or external account integration has been authorised.
 
-## Overhaul continuation — 25–26 November 2026
+## Overhaul continuation
+
+- Voice labels now say when local software is detected rather than implying a microphone or engine has been proven operational. Frontend build passes; real audio hardware and packaged controls remain unverified.
 
 - Hosted CI `46349536913`, security `46349536868` and installer `46349536903` passed for `b01bce5`. Unsigned installer SHA-256: `9DE6126A4D2B2CA4DD2A7B3D2052E14C7D5A46CDE26944B5A37B9C4144AFF741`; cold frame 7,641 ms, window construction 7,441 ms, warm frame 1,680 ms. Capture `15346360178` shows the connected Settings summary and all five Voice capabilities in one row. It also showed recording enabled without the required audio component; Voice actions now require their reported local capability, and capability labels use plain language. Frontend build passes; revised packaged controls and actual audio remain unverified.
 - Agents now filters the shared queue to jobs with a parent and shows their parent IDs; Tasks retains the full recent queue. Counts and empty copy explicitly apply to the latest 50 tasks, so this does not claim to show all delegated history. Frontend build passes; connected populated-state and packaged interaction checks remain pending.

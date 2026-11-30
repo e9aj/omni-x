@@ -108,7 +108,7 @@ type VoiceCapabilities = {
   remote_upload: boolean;
 };
 const voiceCapabilityLabels: Record<keyof VoiceCapabilities, string> = {
-  audio_devices: "Audio devices", local_stt: "Speech to text", local_tts: "Text to speech",
+  audio_devices: "Audio support", local_stt: "Dictation engine", local_tts: "Speech engine",
   remote_upload: "Remote upload", wake_word: "Wake word",
 };
 type WorkflowNode = {
@@ -1140,7 +1140,7 @@ export function App() {
                 {(Object.keys(voiceCapabilityLabels) as Array<keyof VoiceCapabilities>).map((name) => (
                   <article className="candidate" key={name}>
                     <strong>{voiceCapabilityLabels[name]}</strong>
-                    <span>{voiceCapabilities[name] ? "available" : "unavailable"}</span>
+                    <span>{name === "remote_upload" || name === "wake_word" ? (voiceCapabilities[name] ? "available" : "unavailable") : (voiceCapabilities[name] ? "detected" : "not detected")}</span>
                   </article>
                 ))}
               </div>

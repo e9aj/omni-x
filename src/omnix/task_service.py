@@ -301,7 +301,19 @@ class TaskService:
                 return result
             finally:
                 runtime_store.db.close()
-        runner = WorkflowRunner(agent=agent, integration=None,
+        def external_agent(payload: dict, event: threading.Event) -> dict:
+            # Never forward previous step outputs implicitly; only the exact
+            # user-authored prompt is sent after a separate delegation approval.
+            from .config import load_settings
+            from .external_chat_agent import delegate_chat
+            allowed = {"connection_id", "model", "prompt", "results"}
+            if set(payload) - allowed or not all(isinstance(payload.get(key), str) and payload[key].strip() for key in ("connection_id", "model", "prompt")):
+                raise ValueError("external agent step requires connection_id, model and prompt")
+            if event.is_set():
+                raise WorkflowError("workflow cancelled")
+            return delegate_chat(self.store, payload["connection_id"], payload["model"], payload["prompt"], load_settings,
+                                 lambda action: self._approve(action, event))
+        runner = WorkflowRunner(agent=agent, integration=None, external_agent=external_agent,
                                 approve=lambda payload: self._approve(str(payload.get("action", "workflow approval")), cancel),
                                 audit=lambda event, detail: self.store.event("workflow:" + run_id, event, detail))
         try:

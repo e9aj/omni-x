@@ -56,3 +56,28 @@ def test_malformed_saved_workflow_marks_run_failed(tmp_path):
     finally:
         service.close()
         store.db.close()
+
+
+def test_external_agent_workflow_requires_zero_retries_and_explicit_prompt(tmp_path, monkeypatch):
+    store = Store(tmp_path / "external.sqlite")
+    service = TaskService(Settings(), store=store)
+    observed = []
+    def delegate(_store, ident, model, prompt, _settings, approve):
+        observed.append((ident, model, prompt))
+        assert approve("explicit external transfer")
+        return {"answer": "synthetic", "trust": "untrusted remote output"}
+    monkeypatch.setattr("omnix.external_chat_agent.delegate_chat", delegate)
+    service.approver = lambda _: True
+    node = {"id": "external", "action": "external_agent", "payload": {"connection_id": "fixture", "model": "agent", "prompt": "user-selected data"}}
+    try:
+        ident = store.save_workflow("fixture", {"nodes": [node]})
+        result = service.run_workflow(ident)
+        assert result["result"]["external"]["answer"] == "synthetic"
+        assert observed == [("fixture", "agent", "user-selected data")]
+        node["retries"] = 1
+        with pytest.raises(Exception, match="policy"):
+            service.preview_workflow({"nodes": [node]})
+        assert len(observed) == 1
+    finally:
+        service.close()
+        store.db.close()

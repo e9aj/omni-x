@@ -31,9 +31,11 @@ class WorkflowRunner:
 
     def __init__(self, *, agent: Callable[[dict[str, Any], threading.Event], Any] | None = None,
                  integration: Callable[[dict[str, Any], threading.Event], Any] | None = None,
+                 external_agent: Callable[[dict[str, Any], threading.Event], Any] | None = None,
                  approve: Callable[[dict[str, Any]], bool] | None = None,
                  audit: Callable[[str, str], None] | None = None, max_workers: int = 3):
         self.agent, self.integration, self.approve, self.audit = agent, integration, approve, audit
+        self.external_agent = external_agent
         self.pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="omnix-workflow")
 
     def _record(self, event: str, detail: str) -> None:
@@ -46,7 +48,7 @@ class WorkflowRunner:
         if not steps or len(steps) > 100 or len({step.id for step in steps}) != len(steps):
             raise WorkflowError("workflow steps are invalid")
         by_id = {step.id: step for step in steps}
-        if any(step.action not in {"agent", "integration", "approval"} or not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or any(dep not in by_id for dep in step.depends_on) for step in steps):
+        if any(step.action not in {"agent", "integration", "external_agent", "approval"} or not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or (step.action == "external_agent" and step.retries != 0) or any(dep not in by_id for dep in step.depends_on) for step in steps):
             raise WorkflowError("workflow step policy is invalid")
         # Validate the entire graph before any approval or callback can cause
         # side effects, including cycles disconnected from otherwise ready work.
@@ -137,7 +139,7 @@ class WorkflowRunner:
         if step.condition and not step.condition(results):
             self._record("step_skipped", step.id)
             return {"skipped": True}
-        callback = self.agent if step.action == "agent" else self.integration
+        callback = self.agent if step.action == "agent" else self.external_agent if step.action == "external_agent" else self.integration
         if callback is None:
             raise WorkflowError(f"workflow action is unavailable: {step.action}")
         last: Exception | None = None

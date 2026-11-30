@@ -117,6 +117,23 @@ def test_idle_service_does_not_block_another_worker(tmp_path: Path):
         idle.close()
 
 
+def test_queue_only_handoff_does_not_start_foreground_worker(tmp_path: Path, monkeypatch):
+    path = tmp_path / "handoff.sqlite3"
+    foreground = TaskService(Settings(), Store(path), tmp_path)
+    monkeypatch.setattr(foreground, "start", lambda: pytest.fail("foreground worker started"))
+    try:
+        job = foreground.enqueue("fixture", start_worker=False)
+        assert foreground.store.job(job)["state"] == "queued"
+    finally:
+        foreground.close()
+    worker = TaskService(Settings(), Store(path), tmp_path, executor=lambda *_: "done")
+    try:
+        worker.start()
+        assert wait_for(worker, job, "completed")["result"] == "done"
+    finally:
+        worker.close()
+
+
 def test_delegated_children_are_isolated_and_aggregate_status(tmp_path: Path):
     db = tmp_path / "delegation.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: prompt.upper(), max_workers=2)

@@ -101,7 +101,7 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
-    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False) -> str:
+    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False, start_worker: bool = True) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
         policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
         if parent_job_id:
@@ -109,7 +109,9 @@ class TaskService:
             if parent and parent.get("policy_json"):
                 policy = json.loads(parent["policy_json"])
         ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role, require_running_parent=require_running_parent)
-        self.start(); self._wake.set(); return ident
+        if start_worker:
+            self.start(); self._wake.set()
+        return ident
 
     def delegate(self, parent_job_id: str, tasks: list[dict[str, str]]) -> list[str]:
         """Create isolated child jobs; all execute through the same OMNI-X runtime."""

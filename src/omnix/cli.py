@@ -228,9 +228,15 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "run":
                 if not args.value:
                     parser.error("background run requires PROMPT")
-                job_id = service.enqueue(args.value)
+                # The detached worker owns execution. Starting a foreground
+                # worker here races service.close(), which cancels live jobs.
+                job_id = service.enqueue(args.value, start_worker=False)
                 flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-                subprocess.Popen([sys.executable, "-m", "omnix.cli", "worker"], creationflags=flags, close_fds=True)
+                try:
+                    subprocess.Popen([sys.executable, "-m", "omnix.cli", "worker"], creationflags=flags, close_fds=True)
+                except OSError:
+                    print(f"Job {job_id} is queued, but the worker could not start.", file=sys.stderr)
+                    return 1
                 print(f"Job: {job_id}")
             elif args.action == "list":
                 for row in service.status(): print(row)

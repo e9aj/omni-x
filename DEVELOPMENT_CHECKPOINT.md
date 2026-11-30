@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- CLI background submission now queues without starting a short-lived foreground worker before handing off to the detached host. A failed host launch reports the queued job ID for recovery. Focused task/runtime tests pass with the hosted-only process test skipped; a real detached CLI hand-off is still unverified. No new permissions or schema changes were added.
 - Initial recovery takes the queue lock only briefly; an idle desktop service releases it so another host can run queued jobs. A service reacquires the lock and checks recovery again when its worker starts. Focused tests pass, including an idle-service hand-off; hosted verification is pending.
 - Added a hosted-only regression in which a separate Python process cancels a running synthetic job and its worker observes the persisted cancellation. Local task tests pass with this process test skipped; hosted execution is pending.
 - Delegated jobs no longer rely on a spare pool worker while their parent waits: bounded helper threads run child jobs, with atomic claims preventing duplicate execution. Delegation nesting and helper capacity are capped; shutdown retains queue ownership until helpers finish. Focused task/runtime tests pass (43), including a single-worker parent/child and depth limit. Helpers that ignore cancellation can still delay shutdown; OS process-tree cleanup and hosted verification remain open. No dependency or schema change was added.

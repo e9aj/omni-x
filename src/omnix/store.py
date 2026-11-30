@@ -7,6 +7,7 @@ import time
 import uuid
 import math
 import hashlib
+import os
 from functools import wraps
 from pathlib import Path
 
@@ -36,6 +37,24 @@ class Store:
         with self._lock:
             self.db.row_factory = sqlite3.Row
             self.db.execute("PRAGMA foreign_keys=ON")
+            # Preserve a consistent pre-migration copy of existing user data.
+            # Never overwrite an earlier backup; rollback uses the documented
+            # restore-to-new-path procedure rather than replacing a live DB.
+            has_existing = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
+            has_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_budgets'").fetchone()
+            if has_existing and not has_budget:
+                backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
+                fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.close(fd)
+                target = sqlite3.connect(backup_path)
+                try:
+                    self.db.backup(target)
+                    if target.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                        raise RuntimeError('pre-migration backup failed integrity check')
+                finally:
+                    target.close()
+            self.db.execute("CREATE TABLE IF NOT EXISTS request_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0 AND used <= limit_count), created REAL NOT NULL)")
+            self.db.commit()
             self.db.executescript("""
             CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT NOT NULL, created REAL NOT NULL);
@@ -66,6 +85,26 @@ class Store:
             if "workflow_id" not in schedule_columns:
                 self.db.execute("ALTER TABLE schedules ADD COLUMN workflow_id TEXT")
             self.db.commit()
+
+    @_locked
+    def create_request_budget(self, ident: str, limit: int) -> None:
+        if not isinstance(ident, str) or not ident or len(ident) > 128 or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError('invalid request budget')
+        with self.db:
+            self.db.execute('INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)', (ident, limit, time.time()))
+
+    @_locked
+    def reserve_request_budget(self, ident: str) -> bool:
+        # The conditional update is one SQLite write transaction, safe across
+        # independent processes. No refund is made after uncertain failures.
+        with self.db:
+            cursor = self.db.execute('UPDATE request_budgets SET used=used+1 WHERE id=? AND used < limit_count', (ident,))
+            return cursor.rowcount == 1
+
+    @_locked
+    def request_budget(self, ident: str) -> dict | None:
+        row = self.db.execute('SELECT id,limit_count,used,created FROM request_budgets WHERE id=?', (ident,)).fetchone()
+        return dict(row) if row else None
 
     @_locked
     def upsert_embedding(self, source_id: str, source_type: str, content: str, vector: list[float]) -> None:

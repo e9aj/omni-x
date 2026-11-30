@@ -37,7 +37,7 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None):
         self.settings = settings
         self.store = store or Store()
         self.workspace = Path(workspace or Path.cwd()).resolve()
@@ -47,6 +47,10 @@ class AgentRuntime:
             # Preserve the small Router seam used by embedders and tests written
             # against the original one-argument constructor.
             self.router = Router(settings)
+        if request_budget_id is not None:
+            if not hasattr(self.router, "reserve_attempt"):
+                raise RuntimeError("Router does not support shared request budgets")
+            self.router.reserve_attempt = lambda: self.store.reserve_request_budget(request_budget_id)
         self.cancel_event = cancel_event or threading.Event()
         self.tools = ToolRegistry(self.workspace, approver, self.cancel_event, delegate_handler)
         self.max_steps = settings.max_steps

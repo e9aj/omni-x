@@ -24,6 +24,7 @@ class Router:
         self.health_recorder = health_recorder
         self.failure_recorder = failure_recorder
         self.model_health_provider = model_health_provider or (lambda: {})
+        self.reserve_attempt = None
         self.routes = self._routes()
 
     def _routes(self) -> list[Route]:
@@ -89,6 +90,8 @@ class Router:
             if provider.name != "omniroute" and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue
+            if self.reserve_attempt is not None and not self.reserve_attempt():
+                raise ProviderError("Shared provider request budget exhausted or unavailable")
             started = time.perf_counter()
             emitted = False
 

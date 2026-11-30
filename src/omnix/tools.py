@@ -93,6 +93,8 @@ class ToolRegistry:
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
+        if os.name == "nt":
+            self.tools.pop("run_command", None)
         self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self._stop_signal)
         if self.browser.available:
             self.tools["browser_exec"] = self.browser_exec
@@ -193,6 +195,8 @@ class ToolRegistry:
         return f"Wrote {target.relative_to(self.workspace)}"
 
     def run_command(self, command: str) -> str:
+        if os.name == "nt":
+            raise PermissionDenied("command execution is unavailable until Windows sandbox isolation is verified")
         dangerous = re.compile(r"(^|[;&|])(\s*)(rm\s+-rf|del\s+/s|format\s+|shutdown\s|git\s+reset\s+--hard|remove-item\s+-recurse)", re.IGNORECASE)
         if len(command) > 8_000:
             raise PermissionDenied("command is too long")

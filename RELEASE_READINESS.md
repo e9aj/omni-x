@@ -8,6 +8,8 @@ Not ready for public release. The branch is suitable for continued development t
 
 ## Evidence
 
+- Windows run `46525224100` for `a06acee` passed ten packaged launch cycles. Reported launch-to-shutdown samples were 9,121, 7,883, 8,629, 9,006, 6,572, 5,574, 6,092, 6,649, 6,087 and 6,588 ms. The executable SHA-256 is `48759E7CFF54C68649E48657F915F71D4F2872A10EAC2A734F66BF3D452C2552`; the ZIP digest is `bf864a4fddbb283468af621e5927d7732ec350d31aed52841b050a7d34a2a79d`. Cold input responsiveness was not measured: UI Automation reported a value mismatch. Cold first-frame marker was 8,115 ms. These results apply to `a06acee`, not the current head.
+
 - Local full Python suite: passed with existing skips.
 - Desktop production build: passed.
 - Hosted CI/security: passed for `5b4ddde`.

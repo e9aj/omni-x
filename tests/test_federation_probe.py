@@ -57,3 +57,16 @@ def test_discovery_rejects_redirect_oversize_and_malformed(monkeypatch):
     Connection.response = response
     with pytest.raises(FederationProbeError, match="gateway discovery failed"):
         discover_local_agents(kind="openclaw", port=18789, credential="fixture", approve=lambda _: True)
+
+
+def test_discovery_never_returns_a_reflected_gateway_credential(monkeypatch):
+    class Connection:
+        def __init__(self, *args, **kwargs): pass
+        def request(self, *args, **kwargs): pass
+        def getresponse(self):
+            return Response(b'{"data":[{"id":"agent-fixture-secret"}]}')
+        def close(self): pass
+    monkeypatch.setattr("omnix.federation_probe.http.client.HTTPConnection", Connection)
+    with pytest.raises(FederationProbeError, match="invalid gateway discovery response") as error:
+        discover_local_agents(kind="openclaw", port=18789, credential="fixture-secret", approve=lambda _: True)
+    assert "fixture-secret" not in str(error.value)

@@ -34,6 +34,9 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- `e04898b` fixes Governor context handling to preserve complete tool exchanges and fail closed on oversized context; automatic compression remains unavailable. `b4ead94` disables the unsandboxed Hermes browser on Windows, pending verified isolation. `1d957da` adds bounded parallel specialist delegation to TaskService, preserving parent policy and cancellation; it is backend-only and lacks aggregate token/spend budgets and desktop/API wiring. Focused Governor, runtime, tool, browser and task tests pass with platform skips. Next: implement shared budget enforcement and authenticated API/desktop journey before claiming an end-to-end swarm.
+- `e612de6` adjusts the hosted input probe to allow a bounded delayed UI Automation value round-trip. The prior mismatch remains unexplained; await hosted evidence before attributing it to timing or claiming cold input responsiveness.
+
 - Windows run `46525224100` passed ten launch cycles for `a06acee`; installer executable SHA-256 `48759E7CFF54C68649E48657F915F71D4F2872A10EAC2A734F66BF3D452C2552`. UI Automation input round-trip failed with a value mismatch, so cold input responsiveness remains unmeasured. Windows `run_command` is now unavailable pending OS-enforced filesystem/network/credential isolation; direct calls also fail closed.
 
 - Approved command execution now attaches each Windows subprocess to a native kill-on-close Job Object (`src/omnix/process_isolation.py`), preserving existing approval, workspace, timeout and cancellation controls. Focused provider/process/tool tests pass. This is enforceable descendant ownership, not a complete filesystem/network sandbox; packaged verification and nested-job capability evidence remain required.

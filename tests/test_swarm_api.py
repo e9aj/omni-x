@@ -13,6 +13,25 @@ from omnix.store import Store
 from omnix.task_service import TaskService
 
 
+def test_workforce_persists_and_validates(tmp_path):
+    path = tmp_path / 'state.sqlite'
+    store = Store(path)
+    service = TaskService(Settings(), store=store)
+    try:
+        ident = service.save_workforce('Review team', [{'role': 'reviewer', 'prompt': 'Review changes'}], 'Use local context')
+        assert store.workforce()[0] == {'id': ident, 'name': 'Review team', 'tasks': [{'role': 'reviewer', 'prompt': 'Review changes'}], 'shared_context': 'Use local context'}
+        with pytest.raises(ValueError):
+            service.save_workforce('Invalid', [{'role': 'reviewer', 'prompt': 'x', 'model': 'unverified'}])
+    finally:
+        service.close()
+        store.db.close()
+    reopened = Store(path)
+    try:
+        assert reopened.workforce()[0]['id'] == ident
+    finally:
+        reopened.db.close()
+
+
 def test_swarm_runs_as_durable_parent_and_returns_ordered_results(tmp_path):
     store = Store(tmp_path / "state.sqlite")
     service = TaskService(Settings(), store=store)

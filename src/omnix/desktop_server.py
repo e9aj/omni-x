@@ -210,6 +210,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"path": relative, "backlinks": vault.backlinks(relative)})
             else:
                 self._json(200, {"path": relative, "content": vault.read(relative)})
+        elif self.path == "/v1/workforce":
+            self._json(200, {"workforce": self._store().workforce()})
         elif self.path.startswith("/v1/swarms/"):
             try:
                 self._json(200, self.server.tasks.swarm_status(self.path.rsplit("/", 1)[-1]))
@@ -408,6 +410,10 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = self.path.split("/")[3]
                 self.server.tasks.cancel_workflow(run_id)
                 self._json(200, {"run_id": run_id, "state": "cancelled"})
+            elif self.path == "/v1/workforce":
+                body = self._body()
+                ident = self.server.tasks.save_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", ""))
+                self._json(200, {"id": ident})
             elif self.path == "/v1/swarms":
                 body = self._body()
                 task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""))
@@ -599,7 +605,9 @@ class DesktopServer(ThreadingHTTPServer):
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
                                  cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline))
         self.skills = SkillsManager(Path.cwd())
-        self.integrations = register_researched_integrations(IntegrationRegistry(Store()))
+        # Reuse the authoritative task store: constructing a second Store also
+        # reruns schema checks and opens another SQLite handle during startup.
+        self.integrations = register_researched_integrations(IntegrationRegistry(self.tasks.store))
 
     def server_close(self) -> None:
         with self.state.lock:

@@ -128,8 +128,8 @@ class TaskService:
             children.append(child)
         return children
 
-    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "") -> str:
-        """Queue a free-mode specialist group with one shared provider-attempt allowance."""
+    @staticmethod
+    def _validate_specialists(tasks, shared_context):
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
@@ -139,12 +139,24 @@ class TaskService:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
             if not isinstance(item.get("role"), str) or not item["role"].strip() or len(item["role"]) > 100:
                 raise ValueError("specialist role must contain 1 to 100 characters")
+        if not isinstance(shared_context, str) or len(shared_context) > 4000:
+            raise ValueError("shared context must be at most 4000 characters")
+        if any(len(item['prompt']) + len(shared_context) + 60 > 10000 for item in tasks):
+            raise ValueError("shared context and assignment exceed 10000 characters")
+
+    def save_workforce(self, name, tasks, shared_context=""):
+        if not isinstance(name, str) or not name.strip() or len(name) > 100:
+            raise ValueError("workforce name must contain 1 to 100 characters")
+        self._validate_specialists(tasks, shared_context)
+        return self.store.save_workforce(name.strip(), tasks, shared_context)
+
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "") -> str:
+        """Queue a free-mode specialist group with one shared provider-attempt allowance."""
+        self._validate_specialists(tasks, shared_context)
         if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
             raise ValueError("request limit must be between 1 and 100")
         if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 1 <= token_limit <= 10_000_000:
             raise ValueError("token allowance must be between 1 and 10000000")
-        if not isinstance(shared_context, str) or len(shared_context) > 4000:
-            raise ValueError("shared context must be at most 4000 characters")
         if shared_context.strip():
             tasks = [{**item, "prompt": f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}"} for item in tasks]
             if any(len(item["prompt"]) > 10000 for item in tasks):
@@ -500,5 +512,8 @@ class TaskService:
                 return {"state": "cancelled" if cancel.is_set() else "failed", "role": item.get("role", "specialist")}
         with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="omnix-swarm") as pool:
             results = list(pool.map(execute, tasks))
-        return {"state": "cancelled" if cancel.is_set() else "completed" if all(item["state"] == "completed" for item in results) else "failed", "children": results}
+        state = "cancelled" if cancel.is_set() else "completed" if all(item["state"] == "completed" for item in results) else "failed"
+        # Deterministic compilation, not an AI-authored claim of verification.
+        synthesis = "\n\n".join(f"{item.get('role', 'specialist')} ({item['state']}):\n{item.get('result') or 'No result available.'}" for item in results)
+        return {"state": state, "children": results, "synthesis": synthesis}
 

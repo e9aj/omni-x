@@ -31,4 +31,4 @@ def test_parallel_delegation_validates_before_launch_and_reports_failures():
         service.delegate_parallel("parent", threading.Event(), [{"prompt": "ok"}, {"prompt": ""}])
     assert not calls
     result = service.delegate_parallel("parent", threading.Event(), [{"prompt": "ok"}])
-    assert result == {"state": "failed", "children": [{"state": "failed", "role": "specialist"}]}
+    assert result == {"state": "failed", "children": [{"state": "failed", "role": "specialist"}], "synthesis": "specialist (failed):\nNo result available."}

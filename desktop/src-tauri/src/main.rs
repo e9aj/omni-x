@@ -127,7 +127,7 @@ fn backend_error(path: &str, value: &Value) -> String {
     let message = value["error"].as_str().unwrap_or("backend request failed");
     if path == "/v1/chat" {
         if let Some(session_id) = value["session_id"].as_str().filter(|id| !id.is_empty()) {
-            return json!({"omnix_chat_error": message, "session_id": session_id}).to_string();
+            return json!({"omnix_chat_error": message, "session_id": session_id, "activity": value["activity"]}).to_string();
         }
     }
     message.to_string()
@@ -1233,11 +1233,12 @@ mod tests {
 
     #[test]
     fn chat_error_preserves_session_without_changing_other_errors() {
-        let value = serde_json::json!({"error": "fixture failure", "session_id": "session-1"});
+        let value = serde_json::json!({"error": "fixture failure", "session_id": "session-1", "activity": ["Thinking"]});
         let encoded = super::backend_error("/v1/chat", &value);
         let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(parsed["omnix_chat_error"], "fixture failure");
         assert_eq!(parsed["session_id"], "session-1");
+        assert_eq!(parsed["activity"], serde_json::json!(["Thinking"]));
         assert_eq!(super::backend_error("/v1/tasks", &value), "fixture failure");
     }
 

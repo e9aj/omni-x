@@ -523,7 +523,9 @@ class Handler(BaseHTTPRequestHandler):
                 activity = list(self.server.state.stream_events) if stream_id and self.server.state.stream_id == stream_id else []
             self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "tool_events": tool_events, "activity": activity})
         except Exception as exc:
-            self._json(502, {"error": str(exc), "session_id": session_id if session_ready else None})
+            with self.server.state.lock:
+                activity = list(self.server.state.stream_events) if stream_id and self.server.state.stream_id == stream_id else []
+            self._json(502, {"error": str(exc), "session_id": session_id if session_ready else None, "activity": activity})
         finally:
             with self.server.state.lock:
                 self.server.state.cancel_event = None

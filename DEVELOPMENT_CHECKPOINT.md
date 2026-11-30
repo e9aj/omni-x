@@ -33,6 +33,7 @@ Updated: 2026-11-26
 
 ## Overhaul continuation — 25–26 November 2026
 
+- Failed chat responses now carry the same bounded activity trail through the Rust bridge to the current error message, even if polling missed it. Desktop-server tests (22), the focused Rust bridge test and frontend build pass. Activity remains local to the current view and is not restored on conversation reload; installed interaction is pending.
 - Successful chat responses now also carry the bounded activity trail, so a response that completes between polls can still show it in the current view. The focused stream test and frontend build pass. Activity is not restored when a conversation is reloaded, and failed requests can still finish before a poll; it is not a durable audit log. Packaged interaction remains unverified.
 - Chat polling now exposes a bounded in-memory trail of the latest 50 progress statuses for the active stream, displayed in a collapsible Activity list. It contains status text and tool names, not tool arguments; it is scoped to the request ID and cleared when the request finishes. Desktop-server tests pass (22), including the bound, other-ID isolation and cleanup; frontend build passes. Fast requests may finish before a poll and installed UI interaction remains unverified; this is not a durable audit log.
 - A task-service regression now also exercises a running synthetic child that returns after cancellation; its job and delegation remain cancelled. All 21 task-service tests pass locally; hosted validation remains pending.

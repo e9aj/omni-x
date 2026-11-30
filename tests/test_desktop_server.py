@@ -301,6 +301,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
 
         def run(self, prompt, session_id, on_delta=None, on_event=None):
             self.store.add_message(session_id, "user", prompt)
+            on_event("Running tool: read_file")
             on_delta("partial")
             sent.set()
             assert release.wait(5)
@@ -335,7 +336,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
         release.set()
         worker.join(5)
         assert status == [502]
-        assert failures == [{"error": "fixture failure", "session_id": stream["session_id"]}]
+        assert failures == [{"error": "fixture failure", "session_id": stream["session_id"], "activity": ["Running tool: read_file"]}]
         with urllib.request.urlopen(urllib.request.Request(base + "/v1/sessions/" + stream["session_id"], headers=headers), timeout=2) as response:
             messages = json.loads(response.read())["messages"]
         assert any(item["role"] == "user" and item["content"] == "fixture" for item in messages)

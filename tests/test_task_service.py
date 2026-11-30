@@ -200,6 +200,41 @@ def test_parent_cancellation_during_aggregation_wins(tmp_path: Path, monkeypatch
         store.db.close()
 
 
+def test_cancelling_parent_cascades_to_active_descendants_only(tmp_path: Path):
+    store = Store(tmp_path / "cancel-tree.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        parent = store.create_job("parent")
+        child = store.create_job("child", parent_job_id=parent, delegation_role="researcher")
+        grandchild = store.create_job("grandchild", parent_job_id=child, delegation_role="reviewer")
+        unrelated = store.create_job("unrelated")
+        assert store.claim_job(child)
+        service.cancel(parent)
+        for ident in (parent, child, grandchild):
+            assert store.job(ident)["state"] == "cancelled"
+            assert service._cancel[ident].is_set()
+        assert store.job(unrelated)["state"] == "queued"
+        assert store.delegations(parent)[0]["state"] == "cancelled"
+        assert store.delegations(child)[0]["state"] == "cancelled"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_runtime_delegation_cannot_start_after_parent_cancellation(tmp_path: Path):
+    store = Store(tmp_path / "cancel-before-delegate.sqlite3")
+    try:
+        parent = store.create_job("parent")
+        assert store.claim_job(parent)
+        store.cancel_job(parent)
+        with pytest.raises(RuntimeError, match="no longer running"):
+            store.create_job("child", parent_job_id=parent, delegation_role="researcher", require_running_parent=True)
+        assert store.delegations(parent) == []
+        assert [row["id"] for row in store.jobs()] == [parent]
+    finally:
+        store.db.close()
+
+
 def test_cancellation_is_persistent(tmp_path: Path):
     db = tmp_path / "cancel.sqlite3"
     service = TaskService(Settings(), Store(db), tmp_path, executor=lambda prompt, session: "never")

@@ -75,14 +75,14 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
-    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None) -> str:
+    def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
         policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
         if parent_job_id:
             parent = self.store.job(parent_job_id)
             if parent and parent.get("policy_json"):
                 policy = json.loads(parent["policy_json"])
-        ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role)
+        ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role, require_running_parent=require_running_parent)
         self.start(); self._wake.set(); return ident
 
     def delegate(self, parent_job_id: str, tasks: list[dict[str, str]]) -> list[str]:
@@ -116,7 +116,10 @@ class TaskService:
         return {"state": state, **payload}
 
     def cancel(self, job_id: str) -> None:
-        event = self._cancel.setdefault(job_id, threading.Event()); event.set(); self.store.cancel_job(job_id); self._wake.set()
+        self._cancel.setdefault(job_id, threading.Event()).set()
+        for ident in self.store.cancel_job(job_id):
+            self._cancel.setdefault(ident, threading.Event()).set()
+        self._wake.set()
 
     def status(self, job_id: str | None = None) -> dict | list[dict] | None:
         return self.store.job(job_id) if job_id else self.store.jobs()
@@ -296,7 +299,7 @@ class TaskService:
         if cancel.is_set():
             raise RuntimeError("Task cancelled")
         child_budget = max(30.0, float(getattr(self.settings, "child_task_timeout_seconds", self.settings.request_timeout_seconds * 2)))
-        child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role)
+        child = self.enqueue(prompt, parent_job_id=parent_job_id, deadline_seconds=child_budget, delegation_role=role, require_running_parent=True)
         # Parent waiting and child execution have independent bounded budgets.
         deadline = time.monotonic() + max(30.0, float(getattr(self.settings, "parent_orchestration_timeout_seconds", self.settings.request_timeout_seconds * 3)))
         while time.monotonic() < deadline:

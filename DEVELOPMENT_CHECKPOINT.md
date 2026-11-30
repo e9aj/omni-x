@@ -33,6 +33,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Cancelling an active parent now marks its active descendant jobs and delegations cancelled in one SQLite transaction and signals workers owned by the same service. Runtime delegation creates a child only while its parent remains running, under a write transaction. Focused task/runtime tests pass (39), including nested descendants, unrelated-job isolation and cancellation before delegation. Cross-process worker signalling and OS process-tree termination remain unverified; the database state alone is not proof that execution stopped. Hosted checks are pending; no schema migration was added.
 - Parent aggregation no longer replaces an already-cancelled job with a completed or failed result. Task-service tests pass (24), including cancellation before aggregation and at the final database update. The state records a cancellation request, not verified termination of every descendant; hosted checks remain pending.
 - Voice labels now say when local software is detected rather than implying a microphone or engine has been proven operational. Frontend build passes; real audio hardware and packaged controls remain unverified.
 

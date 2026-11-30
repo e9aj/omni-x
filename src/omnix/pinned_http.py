@@ -1,0 +1,96 @@
+"""Explicit, DNS-pinned HTTP transport with bounded responses and no redirects."""
+from __future__ import annotations
+
+import http.client
+import ipaddress
+import socket
+import ssl
+import threading
+from urllib.parse import urlsplit
+
+
+class PinnedTransportError(RuntimeError):
+    """A request failed without exposing headers or response content."""
+
+
+class PinnedHTTP:
+    """Pin a validated address set per instance; authenticate TLS for the hostname."""
+
+    def __init__(self, endpoint: str, allowed_hosts: tuple[str, ...], timeout: float = 10):
+        if not isinstance(endpoint, str) or not 1 <= len(endpoint) <= 2048 or any(ord(c) < 33 or ord(c) == 127 or c == "\\" for c in endpoint):
+            raise ValueError("invalid endpoint")
+        try:
+            parts = urlsplit(endpoint)
+            host, port = parts.hostname, parts.port
+        except ValueError as exc:
+            raise ValueError("invalid endpoint") from exc
+        if parts.scheme not in {"http", "https"} or not host or host not in allowed_hosts or parts.username is not None or parts.password is not None or parts.fragment or parts.query or (port is not None and not 1 <= port <= 65535):
+            raise PermissionError("endpoint is not permitted")
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 60:
+            raise ValueError("invalid timeout")
+        try:
+            numeric = ipaddress.ip_address(host)
+        except ValueError:
+            numeric = None
+        if parts.scheme == "http" and (numeric is None or not numeric.is_loopback):
+            raise PermissionError("unencrypted transport requires numeric loopback")
+        if numeric is not None and not (numeric.is_loopback or numeric.is_global):
+            raise PermissionError("endpoint address is not permitted")
+        self.host, self.port, self.scheme = host, port or (443 if parts.scheme == "https" else 80), parts.scheme
+        self.path = parts.path or "/"
+        self.timeout = float(timeout)
+        self._addresses: tuple[tuple[int, str], ...] | None = None
+        self._address_lock = threading.Lock()
+
+    def _resolve(self) -> tuple[tuple[int, str], ...]:
+        try:
+            rows = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+            addresses = tuple(sorted({(row[0], str(ipaddress.ip_address(row[4][0]))) for row in rows if row[0] in (socket.AF_INET, socket.AF_INET6)}))
+        except (OSError, ValueError) as exc:
+            raise PinnedTransportError("endpoint resolution failed") from exc
+        if not addresses:
+            raise PinnedTransportError("endpoint resolution failed")
+        try:
+            literal = ipaddress.ip_address(self.host)
+        except ValueError:
+            literal = None
+        if any(not (ipaddress.ip_address(ip).is_global or (literal is not None and literal.is_loopback and ipaddress.ip_address(ip).is_loopback)) for _, ip in addresses):
+            raise PermissionError("endpoint resolved to a prohibited address")
+        with self._address_lock:
+            if self._addresses is None:
+                self._addresses = addresses
+            elif self._addresses != addresses:
+                raise PermissionError("endpoint address changed")
+        return addresses
+
+    def request(self, method: str, body: bytes = b"", headers: dict[str, str] | None = None, max_bytes: int = 2_000_000) -> tuple[int, bytes]:
+        if method not in {"GET", "POST"} or not isinstance(body, bytes) or len(body) > 2_000_000 or isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 2_000_000:
+            raise ValueError("invalid request")
+        supplied = dict(headers or {})
+        if any(not isinstance(k, str) or not isinstance(v, str) or k.lower() in {"host", "connection", "content-length", "transfer-encoding", "proxy-authorization"} or any(c in k + v for c in "\r\n") for k, v in supplied.items()):
+            raise ValueError("invalid request headers")
+        addresses = self._resolve()
+        family, ip = addresses[0]
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect((ip, self.port))
+            if self.scheme == "https":
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+            connection.sock = sock
+            connection.request(method, self.path, body=body, headers={**supplied, "Connection": "close"})
+            response = connection.getresponse()
+            if 300 <= response.status < 400:
+                raise PinnedTransportError("redirects are not permitted")
+            raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise PinnedTransportError("response exceeds size limit")
+            return response.status, raw
+        except PinnedTransportError:
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
+            raise PinnedTransportError("endpoint request failed") from None
+        finally:
+            connection.close()
+            sock.close()

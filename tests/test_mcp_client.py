@@ -2,8 +2,6 @@ import json
 import os
 import sys
 import textwrap
-import io
-from types import SimpleNamespace
 from threading import Event
 
 import pytest
@@ -100,19 +98,22 @@ def test_discovery_does_not_grant_tool_permission(monkeypatch):
 
 @pytest.mark.parametrize("payload", [b'{"jsonrpc":"2.0","id":999,"result":{}}', b" " * 2_000_001])
 def test_http_rejects_mismatched_or_oversized_response(monkeypatch, payload):
-    class Response(io.BytesIO):
-        headers = {}
-    monkeypatch.setattr("omnix.mcp_client.socket.getaddrinfo", lambda *_args, **_kwargs: [(None, None, None, None, ("127.0.0.1", 443))])
-    monkeypatch.setattr("omnix.mcp_client.urllib.request.build_opener", lambda *_args: SimpleNamespace(open=lambda *_a, **_k: Response(payload)))
+    from omnix.pinned_http import PinnedTransportError
+    def request(*_args, **_kwargs):
+        if len(payload) > 2_000_000:
+            raise PinnedTransportError("too large")
+        return 200, payload
+    monkeypatch.setattr("omnix.mcp_client.PinnedHTTP.request", request)
     connection = MCPConnection(name="fixture", transport="http", endpoint="https://127.0.0.1/mcp", allowed_hosts=("127.0.0.1",))
     with pytest.raises(MCPError):
         connection._request("initialize", {})
 
 
-def test_remote_mcp_is_denied_before_dns_or_request(monkeypatch):
-    monkeypatch.setattr("omnix.mcp_client.socket.getaddrinfo", lambda *_a, **_k: pytest.fail("remote DNS queried"))
+def test_remote_mcp_requires_explicit_host_allowlist(monkeypatch):
+    monkeypatch.setattr("omnix.pinned_http.socket.getaddrinfo", lambda *_a, **_k: pytest.fail("DNS queried"))
     connection = MCPConnection(name="remote", transport="http", endpoint="https://example.com/mcp", allowed_hosts=("example.com",))
-    with pytest.raises(PermissionError, match="pinned network transport"):
+    connection.allowed_hosts = ()
+    with pytest.raises(PermissionError, match="not permitted"):
         connection._request("initialize", {})
 
 

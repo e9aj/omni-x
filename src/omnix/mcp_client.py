@@ -8,19 +8,15 @@ permission/audit boundary owned by OMNI-X.
 from __future__ import annotations
 
 import json
-import ipaddress
 import os
 import queue
 import subprocess
 import threading
 import time
-import socket
-import urllib.error
-import urllib.request
-from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Any, Callable
 from jsonschema import Draft202012Validator, SchemaError
+from .pinned_http import PinnedHTTP, PinnedTransportError
 
 
 class MCPError(RuntimeError):
@@ -32,11 +28,6 @@ class MCPTool:
     name: str
     description: str = ""
     input_schema: dict[str, Any] | None = None
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        return None
 
 
 class MCPConnection:
@@ -57,7 +48,7 @@ class MCPConnection:
         self.args, self.headers = args, dict(headers or {})
         self.permission, self.audit, self.timeout = permission, audit, timeout
         self.allowed_hosts, self.command_authorised = tuple(allowed_hosts), command_authorised
-        self._resolved_ips: tuple[str, ...] | None = None
+        self._http: PinnedHTTP | None = None
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
         self._messages: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -104,37 +95,14 @@ class MCPConnection:
             ident = self._next_id
             payload = json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
             if self.transport == "http":
-                parsed = urlsplit(self.endpoint)
-                if parsed.username or parsed.password or parsed.hostname not in self.allowed_hosts:
-                    raise PermissionError("MCP HTTP host is not explicitly allowlisted")
-                # Resolution checks alone do not pin urllib's later socket
-                # connection. Until a pinned transport is available, only an
-                # explicitly allowed numeric loopback address is safe here.
                 try:
-                    address = ipaddress.ip_address(parsed.hostname or "")
-                except ValueError:
-                    raise PermissionError("Remote MCP requires a pinned network transport") from None
-                if not address.is_loopback or parsed.fragment:
-                    raise PermissionError("Remote MCP requires a pinned network transport")
-                try:
-                    resolved = tuple(sorted({item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)}))
-                except OSError as exc:
-                    raise MCPError("MCP host could not be resolved") from exc
-                if self._resolved_ips is None:
-                    self._resolved_ips = resolved
-                elif resolved != self._resolved_ips:
-                    raise PermissionError("MCP host resolution changed during the connection")
-                request = urllib.request.Request(self.endpoint, data=payload.encode(), headers={"Content-Type": "application/json", **self.headers}, method="POST")
-                try:
-                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
-                    with opener.open(request, timeout=self.timeout) as response:
-                        if int(response.headers.get("Content-Length", "0") or 0) > 2_000_000:
-                            raise MCPError("MCP response exceeds the 2 MB limit")
-                        raw = response.read(2_000_001)
-                        if len(raw) > 2_000_000:
-                            raise MCPError("MCP response exceeds the 2 MB limit")
-                        value = json.loads(raw)
-                except (OSError, ValueError) as exc:
+                    if self._http is None:
+                        self._http = PinnedHTTP(self.endpoint, self.allowed_hosts, self.timeout)
+                    status, raw = self._http.request("POST", payload.encode(), {"Content-Type": "application/json", **self.headers})
+                    if status != 200:
+                        raise MCPError("MCP HTTP request failed")
+                    value = json.loads(raw)
+                except (PinnedTransportError, ValueError) as exc:
                     raise MCPError("MCP HTTP request failed") from exc
             else:
                 if not self._process or not self._process.stdin or self._process.poll() is not None:

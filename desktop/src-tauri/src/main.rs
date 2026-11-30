@@ -781,8 +781,8 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_swarm_start(tasks: Vec<Value>, request_limit: u32) state {
-        request(&state, "POST", "/v1/swarms", Some(json!({"tasks": tasks, "request_limit": request_limit})))
+    backend_swarm_start(tasks: Vec<Value>, request_limit: u32, token_limit: u32, shared_context: String) state {
+        request(&state, "POST", "/v1/swarms", Some(json!({"tasks": tasks, "request_limit": request_limit, "token_limit": token_limit, "shared_context": shared_context})))
     }
 }
 

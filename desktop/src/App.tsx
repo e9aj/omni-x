@@ -58,6 +58,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
+type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type SkillItem = {
   name: string;
   path: string;
@@ -229,8 +230,10 @@ export function App() {
   const [taskPrompt, setTaskPrompt] = useState("");
   const [swarmTasks, setSwarmTasks] = useState([{ role: "Researcher", prompt: "" }, { role: "Reviewer", prompt: "" }]);
   const [swarmLimit, setSwarmLimit] = useState(6);
+  const [swarmTokenLimit, setSwarmTokenLimit] = useState(100000);
+  const [swarmContext, setSwarmContext] = useState("");
   const [swarmSubmitting, setSwarmSubmitting] = useState(false);
-  const [swarmDetails, setSwarmDetails] = useState<Record<string, { budget: { used: number; limit_count: number } }>>({});
+  const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [skillQuery, setSkillQuery] = useState("");
@@ -810,8 +813,8 @@ export function App() {
     if (swarmSubmitting || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())) return;
     setSwarmSubmitting(true);
     try {
-      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim() })), requestLimit: swarmLimit });
-      const details = await invoke<{ budget: { used: number; limit_count: number } }>("backend_swarm_status", { id: started.task_id });
+      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim() })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext });
+      const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
       setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
       const revision = ++taskRevision.current;
       const result = await invoke<{ tasks: TaskItem[] }>("backend_tasks");
@@ -1490,6 +1493,7 @@ export function App() {
             {section === "Agents" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
+              <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
               {swarmTasks.map((item, index) => <div key={index}>
                 <label>Role {index + 1}<input maxLength={100} value={item.role} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, role: value } : entry)); }} /></label>
                 <label>Assignment {index + 1}<textarea maxLength={10000} rows={2} value={item.prompt} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, prompt: value } : entry)); }} /></label>
@@ -1497,7 +1501,9 @@ export function App() {
               </div>)}
               <button type="button" disabled={swarmTasks.length >= 3} onClick={() => setSwarmTasks((items) => [...items, { role: "Specialist", prompt: "" }])}>Add specialist</button>
               <label>Maximum provider attempts<input type="number" min={1} max={100} value={swarmLimit} onChange={(event) => setSwarmLimit(Number(event.target.value))} /></label>
-              <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
+              <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
+              <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
+              <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
             </form>}
             <div className="note-list">
               {status.connected && tasksLoading ? (
@@ -1514,7 +1520,9 @@ export function App() {
                     <span>{task.prompt}</span>
                     {section === "Agents" && !task.parent_job_id && task.prompt === "Specialist group" && <>
                       {swarmDetails[task.id] && <small>Provider attempts: {swarmDetails[task.id].budget.used} / {swarmDetails[task.id].budget.limit_count}</small>}
-                      <button disabled={!status.connected} onClick={() => void invoke<{ budget: { used: number; limit_count: number } }>("backend_swarm_status", { id: task.id }).then((details) => setSwarmDetails((items) => ({ ...items, [task.id]: details }))).catch((error) => setModelsError(String(error)))}>Refresh allowance</button>
+                      {swarmDetails[task.id]?.token_budget && <small>Estimated tokens reserved: {swarmDetails[task.id].token_budget!.reserved} / {swarmDetails[task.id].token_budget!.limit_count} · reported: {swarmDetails[task.id].token_budget!.reported} · missing usage: {swarmDetails[task.id].token_budget!.unreported}</small>}
+                      <button disabled={!status.connected} onClick={() => void invoke<SwarmDetails>("backend_swarm_status", { id: task.id }).then((details) => setSwarmDetails((items) => ({ ...items, [task.id]: details }))).catch((error) => setModelsError(String(error)))}>Refresh group</button>
+                      {swarmDetails[task.id]?.children.map((child) => <div key={child.child_job_id}><strong>{child.role} · {child.state}</strong>{child.result && <p>{child.result}</p>}{child.error && <small>{child.error}</small>}</div>)}
                     </>}
                     {section === "Agents" && <small>Parent job: {task.parent_job_id}</small>}
                     {task.state === "queued" || task.state === "running" ? (

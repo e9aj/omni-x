@@ -126,6 +126,25 @@ class Store:
             return self.db.execute('DELETE FROM workforce WHERE id=?', (ident,)).rowcount == 1
 
     @_locked
+    def create_swarm_job(self, tasks: list[dict], request_limit: int, token_limit: int, tool_policy: str) -> str:
+        """Atomically create a queued group and its two shared allowances."""
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
+            raise ValueError('invalid specialist tasks')
+        if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
+            raise ValueError('invalid request budget')
+        if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 1 <= token_limit <= 10_000_000:
+            raise ValueError('invalid token allowance')
+        budget_id, job_id, now = str(uuid.uuid4()), str(uuid.uuid4()), time.time()
+        policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": tool_policy,
+                  "request_budget_id": budget_id, "swarm_tasks": tasks}
+        encoded = json.dumps(policy, sort_keys=True)
+        with self.db:
+            self.db.execute('INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)', (budget_id, request_limit, now))
+            self.db.execute('INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)', (budget_id, token_limit, now))
+            self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?)", (job_id, 'Specialist group', now, now, encoded))
+        return job_id
+
+    @_locked
     def create_request_budget(self, ident: str, limit: int) -> None:
         if not isinstance(ident, str) or not ident or len(ident) > 128 or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError('invalid request budget')

@@ -9,7 +9,6 @@ import json
 import sqlite3
 import threading
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -178,12 +177,7 @@ class TaskService:
             tasks = [{**item, "prompt": f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}"} for item in tasks]
             if any(len(item["prompt"]) > 10000 for item in tasks):
                 raise ValueError("shared context and assignment exceed 10000 characters")
-        budget_id = str(uuid.uuid4())
-        self.store.create_request_budget(budget_id, request_limit)
-        self.store.create_token_budget(budget_id, token_limit)
-        policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": self.settings.tool_policy,
-                  "request_budget_id": budget_id, "swarm_tasks": tasks}
-        job_id = self.store.create_job("Specialist group", policy=policy)
+        job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, self.settings.tool_policy)
         self.start(); self._wake.set()
         return job_id
 

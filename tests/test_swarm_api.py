@@ -97,6 +97,23 @@ def test_swarm_persists_free_policy_and_shared_request_budget(tmp_path):
         store.db.close()
 
 
+def test_swarm_creation_rolls_back_both_allowances_if_job_insert_fails(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    service = TaskService(Settings(), store=store)
+    service.start = lambda: None
+    try:
+        store.db.execute("CREATE TRIGGER fail_swarm BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+        store.db.commit()
+        with pytest.raises(sqlite3.IntegrityError, match="synthetic failure"):
+            service.start_swarm([{"role": "reviewer", "prompt": "fixture"}], 4)
+        assert store.db.execute("SELECT COUNT(*) FROM request_budgets").fetchone()[0] == 0
+        assert store.db.execute("SELECT COUNT(*) FROM token_budgets").fetchone()[0] == 0
+        assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_specialist_policy_rejects_unverified_model_and_unsafe_tools(tmp_path):
     store = Store(tmp_path / "policy.sqlite")
     service = TaskService(Settings(provider="omniroute", free_models=["fixture-free"]), store=store)

@@ -8,6 +8,7 @@ permission/audit boundary owned by OMNI-X.
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 import queue
 import subprocess
@@ -106,6 +107,15 @@ class MCPConnection:
                 parsed = urlsplit(self.endpoint)
                 if parsed.username or parsed.password or parsed.hostname not in self.allowed_hosts:
                     raise PermissionError("MCP HTTP host is not explicitly allowlisted")
+                # Resolution checks alone do not pin urllib's later socket
+                # connection. Until a pinned transport is available, only an
+                # explicitly allowed numeric loopback address is safe here.
+                try:
+                    address = ipaddress.ip_address(parsed.hostname or "")
+                except ValueError:
+                    raise PermissionError("Remote MCP requires a pinned network transport") from None
+                if not address.is_loopback or parsed.fragment:
+                    raise PermissionError("Remote MCP requires a pinned network transport")
                 try:
                     resolved = tuple(sorted({item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)}))
                 except OSError as exc:
@@ -116,11 +126,14 @@ class MCPConnection:
                     raise PermissionError("MCP host resolution changed during the connection")
                 request = urllib.request.Request(self.endpoint, data=payload.encode(), headers={"Content-Type": "application/json", **self.headers}, method="POST")
                 try:
-                    opener = urllib.request.build_opener(_NoRedirect)
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
                     with opener.open(request, timeout=self.timeout) as response:
                         if int(response.headers.get("Content-Length", "0") or 0) > 2_000_000:
                             raise MCPError("MCP response exceeds the 2 MB limit")
-                        value = json.loads(response.read(2_000_001))
+                        raw = response.read(2_000_001)
+                        if len(raw) > 2_000_000:
+                            raise MCPError("MCP response exceeds the 2 MB limit")
+                        value = json.loads(raw)
                 except (OSError, ValueError) as exc:
                     raise MCPError("MCP HTTP request failed") from exc
             else:
@@ -141,6 +154,8 @@ class MCPConnection:
                         continue
                     if value.get("id") == ident:
                         break
+            if not isinstance(value, dict) or value.get("jsonrpc") != "2.0" or type(value.get("id")) is not int or value["id"] != ident:
+                raise MCPError("MCP response envelope is invalid")
             if "error" in value:
                 raise MCPError("MCP server returned an error")
             result = value.get("result")
@@ -172,7 +187,7 @@ class MCPConnection:
             raise MCPError("MCP tool schema is invalid") from exc
         except Exception as exc:
             raise MCPError("MCP tool arguments do not match the discovered schema") from exc
-        if self.permission and not self.permission(name, arguments):
+        if self.permission is None or not self.permission(name, arguments):
             self._record("tool_denied", name)
             raise PermissionError("MCP tool permission denied")
         self._record("tool_started", name)

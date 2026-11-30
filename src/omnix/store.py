@@ -44,7 +44,8 @@ class Store:
             has_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_budgets'").fetchone()
             has_token_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='token_budgets'").fetchone()
             has_workforce = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce'").fetchone()
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce):
+            has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_connections):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -78,6 +79,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, state TEXT NOT NULL, result_json TEXT, error TEXT, created REAL NOT NULL, finished REAL);
             CREATE TABLE IF NOT EXISTS workforce (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition_json TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS custom_connections (id TEXT PRIMARY KEY, name TEXT NOT NULL, metadata_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS brain_embeddings (source_id TEXT PRIMARY KEY, source_type TEXT NOT NULL, content_hash TEXT NOT NULL, vector_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
@@ -89,6 +91,23 @@ class Store:
             if "workflow_id" not in schedule_columns:
                 self.db.execute("ALTER TABLE schedules ADD COLUMN workflow_id TEXT")
             self.db.commit()
+
+    @_locked
+    def save_connection(self, name: str, metadata: dict) -> str:
+        ident = str(uuid.uuid4())
+        with self.db:
+            self.db.execute('INSERT INTO custom_connections(id,name,metadata_json,created) VALUES (?,?,?,?)', (ident, name, json.dumps(metadata, sort_keys=True), time.time()))
+        return ident
+
+    @_locked
+    def custom_connections(self) -> list[dict]:
+        rows = self.db.execute('SELECT * FROM custom_connections ORDER BY created DESC LIMIT 100').fetchall()
+        return [{'id': row['id'], 'name': row['name'], **json.loads(row['metadata_json']), 'revoked': bool(row['revoked']), 'created': row['created'], 'status': 'metadata-only'} for row in rows]
+
+    @_locked
+    def revoke_connection(self, ident: str) -> bool:
+        with self.db:
+            return self.db.execute('UPDATE custom_connections SET revoked=1 WHERE id=? AND revoked=0', (ident,)).rowcount == 1
 
     @_locked
     def save_workforce(self, name: str, tasks: list[dict], shared_context: str) -> str:

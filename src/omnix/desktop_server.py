@@ -24,6 +24,7 @@ from .task_service import TaskService
 from .skills_manager import SkillsManager
 from .integrations import IntegrationRegistry
 from .integration_catalog import register_researched_integrations
+from .connection_catalog import validate_connection
 from .voice import VoiceService
 from .store import Store
 from .semantic_index import SemanticIndex
@@ -210,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"path": relative, "backlinks": vault.backlinks(relative)})
             else:
                 self._json(200, {"path": relative, "content": vault.read(relative)})
+        elif self.path == "/v1/connections":
+            self._json(200, {"connections": self.server.tasks.store.custom_connections()})
         elif self.path == "/v1/workforce":
             self._json(200, {"workforce": self.server.tasks.store.workforce()})
         elif self.path.startswith("/v1/swarms/"):
@@ -412,6 +415,15 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = self.path.split("/")[3]
                 self.server.tasks.cancel_workflow(run_id)
                 self._json(200, {"run_id": run_id, "state": "cancelled"})
+            elif self.path == "/v1/connections":
+                name, metadata = validate_connection(self._body())
+                ident = self.server.tasks.store.save_connection(name, metadata)
+                self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/connections/"):
+                ident = self.path.rsplit("/", 1)[-1]
+                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or self._body() != {"action": "revoke"}:
+                    raise ValueError("invalid connection action")
+                self._json(200, {"revoked": self.server.tasks.store.revoke_connection(ident)})
             elif self.path == "/v1/workforce":
                 body = self._body()
                 ident = self.server.tasks.save_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", ""))

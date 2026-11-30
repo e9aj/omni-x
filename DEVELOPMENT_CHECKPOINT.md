@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Mocked CLI regressions pass for successful detached-worker hand-off and launch failure reporting; no local subprocess was started by these tests. A real detached CLI hand-off remains unverified.
 - CLI background submission now queues without starting a short-lived foreground worker before handing off to the detached host. A failed host launch reports the queued job ID for recovery. Focused task/runtime tests pass with the hosted-only process test skipped; a real detached CLI hand-off is still unverified. No new permissions or schema changes were added.
 - Initial recovery takes the queue lock only briefly; an idle desktop service releases it so another host can run queued jobs. A service reacquires the lock and checks recovery again when its worker starts. Focused tests pass, including an idle-service hand-off; hosted verification is pending.
 - Added a hosted-only regression in which a separate Python process cancels a running synthetic job and its worker observes the persisted cancellation. Local task tests pass with this process test skipped; hosted execution is pending.

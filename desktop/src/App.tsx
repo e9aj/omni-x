@@ -248,6 +248,11 @@ export function App() {
   const [connectionProtocol, setConnectionProtocol] = useState("openai-compatible");
   const [connectionAuth, setConnectionAuth] = useState("none");
   const [connectionBilling, setConnectionBilling] = useState("unknown");
+  const [connectionPermissions, setConnectionPermissions] = useState<string[]>([]);
+  const [connectionModel, setConnectionModel] = useState("");
+  const [connectionPrompt, setConnectionPrompt] = useState("");
+  const [connectionResult, setConnectionResult] = useState<Record<string, string>>({});
+  const [connectionBusy, setConnectionBusy] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
   const [integrationQuery, setIntegrationQuery] = useState("");
   const [brainGraph, setBrainGraph] = useState<BrainGraph>({
@@ -904,10 +909,19 @@ export function App() {
   async function saveConnection(event: FormEvent) {
     event.preventDefault();
     try {
-      await invoke("backend_connection_save", { connection: { name: connectionName.trim(), endpoint: connectionEndpoint.trim(), kind: connectionKind, protocol: connectionProtocol, auth: connectionAuth, billing: connectionBilling, permissions: [] } });
+      await invoke("backend_connection_save", { connection: { name: connectionName.trim(), endpoint: connectionEndpoint.trim(), kind: connectionKind, protocol: connectionProtocol, auth: connectionAuth, billing: connectionBilling, permissions: connectionPermissions } });
       setConnectionName(""); setConnectionEndpoint("");
       try { await refreshConnections(); } catch { setModelsError("Connection saved, but the list could not be refreshed."); }
     } catch (error) { setModelsError(String(error)); }
+  }
+  async function runConnection(id: string, action: "health" | "execute") {
+    if (connectionBusy) return;
+    setConnectionBusy(true);
+    try {
+      const result = await invoke<unknown>("backend_connection_request", { id, action, model: action === "execute" ? connectionModel.trim() : null, prompt: action === "execute" ? connectionPrompt.trim() : null });
+      setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
+    } catch (error) { setModelsError(String(error)); }
+    finally { setConnectionBusy(false); }
   }
   async function setIntegration(
     name: string,
@@ -1680,7 +1694,7 @@ export function App() {
         ) : section === "Integrations" ? (
           <section className="panel panel-integrations">
             <h2>Custom connections</h2>
-            <p className="muted">Register connection details for review. Registration stores metadata only: it does not connect, store credentials, verify billing, grant permissions or enable execution. Do not put credentials in the endpoint path.</p>
+            <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
             <form className="council-form" onSubmit={saveConnection}>
               <label>Name<input maxLength={100} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} /></label>
               <label>Endpoint<input value={connectionEndpoint} onChange={(event) => setConnectionEndpoint(event.target.value)} placeholder="https://example.com" /></label>
@@ -1688,10 +1702,14 @@ export function App() {
               <label>Protocol<select value={connectionProtocol} onChange={(event) => setConnectionProtocol(event.target.value)}>{["openai-compatible", "mcp", "a2a", "rest", "webhook"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label>Authentication type<select value={connectionAuth} onChange={(event) => setConnectionAuth(event.target.value)}>{["none", "bearer", "api-key", "oauth2"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label>Billing description (unverified)<select value={connectionBilling} onChange={(event) => setConnectionBilling(event.target.value)}>{["unknown", "free", "subscription", "api"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <fieldset><legend>Requested permissions</legend>{["discover", "inference"].map((permission) => <label key={permission}><input type="checkbox" checked={connectionPermissions.includes(permission)} onChange={(event) => { const checked = event.target.checked; setConnectionPermissions((items) => checked ? [...items, permission] : items.filter((item) => item !== permission)); }} /> {permission}</label>)}</fieldset>
               <button disabled={!status.connected || !connectionName.trim() || !connectionEndpoint.trim()}>Save connection details</button>
             </form>
             <button type="button" disabled={!status.connected} onClick={() => void refreshConnections().catch((error) => setModelsError(String(error)))}>Load custom connections</button>
-            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "metadata only"}</span><small>Billing: {item.billing} (unverified)</small>{!item.revoked && <button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button>}</article>)}
+            <label>Model for local test<input maxLength={200} value={connectionModel} onChange={(event) => setConnectionModel(event.target.value)} /></label>
+            <label>Prompt for local test<textarea maxLength={8000} rows={3} value={connectionPrompt} onChange={(event) => setConnectionPrompt(event.target.value)} /></label>
+            <p className="muted">Local OpenAI-compatible tests require approval in Tools &amp; Skills. A local service may forward requests or charge elsewhere; its free label is not verified. No tools are sent.</p>
+            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Check local models</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run local test</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
             <p className="eyebrow">
               Disabled by default
             </p>

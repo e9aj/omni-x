@@ -1,6 +1,6 @@
 # OMNI-X Security Risk Register
 
-MCP transport review: the prior DNS comparison did not pin the actual connection. Remote HTTP MCP is disabled pending a properly pinned, TLS-validated transport and rebinding regression tests. Numeric loopback remains explicitly allowlisted and is not inherently trusted.
+MCP transport review: the prior DNS comparison did not pin the actual connection. The replacement binds sockets to validated addresses and verifies TLS hostname, with rebinding regression tests. Live public TLS interoperability remains unverified; DNS resolution is outside the socket deadline. Loopback is not inherently trusted.
 
 Updated: 2026-11-30  
 Baseline: `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf`, `SECURITY.md`, `docs/security/`

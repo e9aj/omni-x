@@ -883,6 +883,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_connection_request(id: String, action: String, model: Option<String>, prompt: Option<String>) state {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["health", "execute"].contains(&action.as_str()) { return Err("invalid connection request".into()); }
+        request(&state, "POST", &format!("/v1/connections/{id}/{action}"), Some(json!({"model": model, "prompt": prompt})))
+    }
+}
+
+blocking_backend_command! {
     backend_voice_capabilities() state {
         request(&state, "GET", "/v1/voice/capabilities", None)
     }
@@ -1268,6 +1275,7 @@ fn main() {
             backend_connections,
             backend_connection_save,
             backend_connection_revoke,
+            backend_connection_request,
             backend_voice_capabilities,
             backend_voice_devices,
             backend_voice_transcribe,

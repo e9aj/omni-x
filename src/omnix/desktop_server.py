@@ -25,7 +25,6 @@ from .skills_manager import SkillsManager
 from .integrations import IntegrationRegistry
 from .integration_catalog import register_researched_integrations
 from .voice import VoiceService
-from .document_intelligence import DocumentExtractor
 from .store import Store
 from .semantic_index import SemanticIndex
 
@@ -180,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
             self._json(200, {"history": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).history(relative)})
         elif urlsplit(self.path).path == "/v1/brain/document":
+            from .document_intelligence import DocumentExtractor
             query = parse_qs(urlsplit(self.path).query)
             relative = query.get("path", [""])[0]
             allow_ocr = query.get("ocr", ["0"])[0] == "1"

@@ -6,6 +6,7 @@ execution, form submission, resource loading or access to browser profiles.
 from html.parser import HTMLParser
 from pathlib import Path
 import os
+import stat
 
 MAX_DOCUMENT_BYTES = 1_000_000
 MAX_TEXT_CHARS = 100_000
@@ -69,7 +70,16 @@ def _windows_final_path(source) -> Path:
 
 def inspect_html(path: Path, workspace: Path | None = None) -> str:
     """Extract bounded text from UTF-8 HTML without following external links."""
-    with path.open("rb") as source:
+    # A FIFO can block indefinitely before the size limit is reached. On POSIX,
+    # open non-blocking and reject a final symlink before accepting only regular
+    # files. O_NOFOLLOW is not a substitute for checking parent-directory races.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+    if os.name != "nt":
+        flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("HTML document must be a regular file")
         if os.name == "nt" and workspace is not None:
             final = _windows_final_path(source)
             root = workspace.resolve()

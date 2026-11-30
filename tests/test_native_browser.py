@@ -46,3 +46,13 @@ def test_windows_opened_document_handle_cannot_escape_workspace(tmp_path, monkey
     result = ToolRegistry(tmp_path).call("inspect_local_html", {"path": "page.html"})
     assert "outside the configured workspace" in result
     assert "safe" not in result
+
+
+def test_local_html_rejects_non_regular_file_without_blocking(tmp_path):
+    import os
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO not supported on this platform")
+    fifo = tmp_path / "pipe.html"
+    os.mkfifo(fifo)
+    result = ToolRegistry(tmp_path).call("inspect_local_html", {"path": "pipe.html"})
+    assert "regular file" in result

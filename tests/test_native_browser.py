@@ -75,6 +75,20 @@ def test_mismatched_closing_tag_does_not_reveal_template_content(tmp_path):
     assert "visible" in result
 
 
+def test_hidden_sections_are_excluded_from_text_outline_and_forms(tmp_path):
+    (tmp_path / "visibility.html").write_text(
+        '<div hidden="false"><div><h1>private heading</h1></div>private tail<form><input></form></div>'
+        '<section aria-hidden="TrUe"><a>private link</a></section>'
+        '<input hidden><h2>Visible</h2><form><button>Go</button></form>', encoding="utf-8")
+    registry = ToolRegistry(tmp_path)
+    text = registry.call("inspect_local_html", {"path": "visibility.html"})
+    outline = registry.call("inspect_local_html_outline", {"path": "visibility.html"})
+    forms = registry.call("inspect_local_html_forms", {"path": "visibility.html"})
+    assert "private" not in text and "Visible" in text
+    assert "private" not in outline and "Visible" in outline
+    assert len(__import__("json").loads(forms)["forms"]) == 1
+
+
 def test_windows_opened_document_handle_cannot_escape_workspace(tmp_path, monkeypatch):
     import os
     import pytest

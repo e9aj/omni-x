@@ -21,8 +21,14 @@ class _VisibleText(HTMLParser):
         self.length = 0
 
     def handle_starttag(self, tag, attrs):
-        if tag.lower() in {"script", "style", "template", "noscript"}:
-            self.ignored_tags.append(tag.lower())
+        tag = tag.lower()
+        attributes = dict(attrs)
+        # Hidden document content is not visible text. HTML boolean attributes
+        # are enabled by presence, regardless of their string value.
+        hidden = "hidden" in attributes or str(attributes.get("aria-hidden") or "").strip().lower() == "true"
+        void = tag in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+        if not void and (self.ignored_tags or tag in {"script", "style", "template", "noscript"} or hidden):
+            self.ignored_tags.append(tag)
 
     def handle_endtag(self, tag):
         if self.ignored_tags and tag.lower() == self.ignored_tags[-1]:

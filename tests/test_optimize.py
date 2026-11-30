@@ -1,4 +1,18 @@
-from omnix.optimize import PromptCache, compress_terminal_output, estimate_tokens, select_relevant_context
+import pytest
+
+from omnix.optimize import PromptCache, compress_terminal_output, estimate_tokens, select_relevant_context, truncate_to_budget
+
+
+@pytest.mark.parametrize("budget", [1, 4, 5, 10, 50])
+def test_truncation_including_marker_stays_within_budget(budget):
+    assert estimate_tokens(truncate_to_budget("x" * 1000, budget)) <= budget
+
+
+def test_context_selection_rejects_empty_budget_and_stays_bounded():
+    with pytest.raises(ValueError):
+        select_relevant_context("query", [("one", "text")], token_budget=0)
+    selected = select_relevant_context("query", [("one", "query " * 500), ("two", "query " * 500)], token_budget=20)
+    assert sum(estimate_tokens(text) for _, text in selected) <= 20
 
 
 def test_compression_only_removes_repetition():

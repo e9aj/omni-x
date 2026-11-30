@@ -33,10 +33,20 @@ def estimate_tokens(text: str) -> int:
 def truncate_to_budget(text: str, token_budget: int) -> str:
     if token_budget < 1:
         raise ValueError("token budget must be positive")
-    return text if estimate_tokens(text) <= token_budget else text[: token_budget * 4] + "\n[context truncated]"
+    if estimate_tokens(text) <= token_budget:
+        return text
+    limit = token_budget * 4
+    marker = "\n[context truncated]"
+    # The marker consumes the same budget as source text. For tiny budgets,
+    # retain source characters rather than returning a misleading partial marker.
+    if limit <= len(marker):
+        return text[:limit]
+    return text[:limit - len(marker)] + marker
 
 
 def select_relevant_context(query: str, documents: list[tuple[str, str]], token_budget: int = 2000) -> list[tuple[str, str]]:
+    if token_budget < 1:
+        raise ValueError("token budget must be positive")
     terms = {item.casefold() for item in re.findall(r"[\w-]{3,}", query)}
     ranked = sorted(documents, key=lambda item: (len(terms & set(re.findall(r"[\w-]{3,}", item[1].casefold()))), item[0]), reverse=True)
     result, used = [], 0

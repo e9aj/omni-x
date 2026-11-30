@@ -34,6 +34,7 @@ Updated: 2026-11-30
 
 ## Overhaul continuation
 
+- Desktop task-list GETs now use the five-second quick-request read timeout; task mutations retain the existing longer timeout. Rust formatting and external-target `cargo check` pass. A deliberately stalled installed backend has not yet been tested.
 - Task cancellation now reports whether an active job was changed; the CLI returns a nonzero result for a missing or already-finished job, and the desktop reads back the actual state. A synthetic browser race held an old running response until after cancellation and confirmed it could not overwrite the cancelled state; it also exposed and prompted removal of a misleading completed fallback. The temporary fixture and server were removed. Focused desktop/task/CLI tests and frontend build pass; the hosted-only subprocess case was skipped locally. This is still a cancellation request, not proof of descendant termination.
 - Task-list refresh errors are now separate from task-action errors, so a successful background refresh does not erase a failed enqueue or cancellation message. Frontend build passes; the interaction still needs installed verification.
 - Queue-lock setup now closes its handle when lock acquisition raises; a focused failure-path test passes. No policy or dependency changed.

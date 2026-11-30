@@ -99,7 +99,8 @@ fn request(
     let quick_request = matches!(
         path,
         "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown" | "/v1/sessions"
-    ) || path.starts_with("/v1/chat/stream?")
+    ) || (method == "GET" && path == "/v1/tasks")
+        || path.starts_with("/v1/chat/stream?")
         || path.starts_with("/v1/sessions/");
     stream
         .set_read_timeout(Some(Duration::from_secs(if quick_request {

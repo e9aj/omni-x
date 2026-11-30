@@ -37,6 +37,16 @@ def test_status_never_displays_credential(monkeypatch, capsys):
     assert 'synthetic-credential' not in output
 
 
+def test_status_explains_local_precedence_when_both_sources_exist(monkeypatch, capsys):
+    monkeypatch.setattr(cli, 'get_secret', lambda _: pytest.fail('status decrypted credential'))
+    monkeypatch.setattr(cli, 'has_secret', lambda _: True)
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-credential')
+    assert cli.main(['provider-auth', 'status', 'openai']) == 0
+    output = capsys.readouterr().out
+    assert 'local record takes precedence' in output
+    assert 'synthetic-credential' not in output
+
+
 def test_provider_connect_rejects_multiline_or_empty_keys(monkeypatch):
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
     monkeypatch.setattr(cli.getpass, 'getpass', lambda _: 'invalid\ncredential')

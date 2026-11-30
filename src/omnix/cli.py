@@ -111,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
             stored = has_secret(provider.key_name)
             environment = bool(os.environ.get(provider.key_name))
             print(f"{provider.name}: {'credential record present' if stored else 'environment credential available' if environment else 'not configured'} (credential has not been decrypted or verified)")
+            if stored and environment:
+                print("Both local and environment credentials are present; the local record takes precedence. Neither has been verified.")
         elif args.action == "disconnect":
             removed = delete_secret(provider.key_name)
             print(f"{provider.name}: {'local credential removed' if removed else 'no local credential found'}; revoke the key with the provider separately")

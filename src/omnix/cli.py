@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     config.add_argument("name", nargs="?")
     config.add_argument("value", nargs="?")
     provider_auth = sub.add_parser("provider-auth", help="manage provider API credentials locally")
-    provider_auth.add_argument("action", choices=["connect", "status", "disconnect", "verify"])
+    provider_auth.add_argument("action", choices=["connect", "status", "disconnect", "verify", "oauth"])
     provider_auth.add_argument("provider", choices=sorted(PROVIDERS))
     federation = sub.add_parser("federation", help="inspect an explicitly approved local agent gateway")
     federation.add_argument("kind", choices=["hermes", "openclaw"])
@@ -107,7 +107,35 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "provider-auth":
         provider = PROVIDERS[args.provider]
-        if args.action == "status":
+        if args.action == "oauth":
+            if args.provider != "openrouter" or not sys.stdin.isatty():
+                parser.error("OAuth requires OpenRouter and an interactive terminal")
+            print("OpenRouter will create an API key tied to your account. Inference may use your OpenRouter credits; this is not chat-subscription access.")
+            if not _approve("Start OpenRouter account authorisation and replace the local OpenRouter credential if one exists"):
+                print("Provider authorisation cancelled.", file=sys.stderr)
+                return 1
+            from .openrouter_oauth import OAuthError, new_authorisation, exchange_code
+            import time
+            verifier, url = new_authorisation()
+            started = time.monotonic()
+            print("Open this official URL in your browser, authorise OMNI-X, then copy the displayed code:")
+            print(url)
+            try:
+                code = _hidden_secret("Authorisation code: ")
+                if time.monotonic() - started > 600:
+                    raise OAuthError("Authorisation expired; start again")
+                key = exchange_code(code.strip(), verifier)
+                try:
+                    set_secret(provider.key_name, key)
+                except Exception:
+                    print("Could not store the new key. Revoke it in OpenRouter before retrying.", file=sys.stderr)
+                    return 1
+            except (RuntimeError, OAuthError) as exc:
+                print(f"omnix: {exc}", file=sys.stderr)
+                print("If you authorised a key, check OpenRouter and revoke it if it was created but not stored.", file=sys.stderr)
+                return 1
+            print("OpenRouter API credential stored locally; inference, quota and billing were not checked.")
+        elif args.action == "status":
             stored = has_secret(provider.key_name)
             environment = bool(os.environ.get(provider.key_name))
             print(f"{provider.name}: {'credential record present' if stored else 'environment credential available' if environment else 'not configured'} (credential has not been decrypted or verified)")

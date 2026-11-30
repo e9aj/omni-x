@@ -265,9 +265,23 @@ class Store:
     @_locked
     def recover_orphaned_jobs(self) -> int:
         """Make jobs abandoned by a process restart eligible for recovery."""
-        cur = self.db.execute("UPDATE jobs SET state='queued', error='recovered after process restart', updated=? WHERE state='running'", (time.time(),))
-        self.db.commit()
-        return cur.rowcount
+        now = time.time()
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            rows = self.db.execute("SELECT id,policy_json FROM jobs WHERE state IN ('queued','running')").fetchall()
+            budgeted = []
+            for row in rows:
+                try:
+                    policy = json.loads(row['policy_json'] or '{}')
+                    if not isinstance(policy, dict) or policy.get('request_budget_id'):
+                        budgeted.append(row['id'])
+                except (TypeError, ValueError):
+                    budgeted.append(row['id'])  # malformed policy fails closed
+            for ident in budgeted:
+                self.db.execute("UPDATE jobs SET state='failed',error='interrupted by process restart',finished=?,updated=? WHERE id=? AND state IN ('queued','running')", (now, now, ident))
+                self.db.execute("UPDATE delegations SET state='failed',error='interrupted by process restart',updated=? WHERE child_job_id=? AND state='running'", (now, ident))
+            cur = self.db.execute("UPDATE jobs SET state='queued', error='recovered after process restart', updated=? WHERE state='running'", (now,))
+            return cur.rowcount
 
     @_locked
     def create_schedule(self, prompt: str, schedule: str, kind: str, next_run_at: float, workflow_id: str | None = None) -> str:

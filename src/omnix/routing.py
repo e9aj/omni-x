@@ -71,6 +71,11 @@ class Router:
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
+            if self.reserve_attempt is not None:
+                verified_free = (route.provider == 'omniroute' and (route.model in self.settings.free_models or ':free' in route.model.lower() or route.model.lower().endswith('-free'))) or (route.provider == 'openrouter' and ':free' in route.model.lower())
+                if not verified_free:
+                    errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
+                    continue
             if requires_tools and route.provider == "omniroute":
                 model_row = self.model_health_provider().get(route.model, {})
                 if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):

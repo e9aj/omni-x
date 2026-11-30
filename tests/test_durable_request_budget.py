@@ -57,3 +57,33 @@ def test_reservations_are_atomic_across_independent_connections(tmp_path):
         assert sum(pool.map(reserve, range(40))) == 7
     assert store.request_budget('swarm')['used'] == 7
     store.db.close()
+
+
+def test_recovery_never_replays_budgeted_parent_or_queued_child(tmp_path):
+    store = Store(tmp_path / 'db.sqlite3')
+    policy = {'request_budget_id': 'swarm'}
+    parent = store.create_job('parent', policy=policy)
+    assert store.claim_job(parent)
+    child = store.create_job('child', parent_job_id=parent, policy=policy, delegation_role='reviewer')
+    ordinary = store.create_job('ordinary')
+    assert store.claim_job(ordinary)
+    assert store.recover_orphaned_jobs() == 1
+    assert store.job(parent)['state'] == 'failed'
+    assert store.job(child)['state'] == 'failed'
+    assert store.job(ordinary)['state'] == 'queued'
+    assert store.delegations(parent)[0]['state'] == 'failed'
+    store.db.close()
+
+
+def test_budgeted_router_skips_unverified_provider(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite3')
+    store.create_request_budget('swarm', 1)
+    monkeypatch.setattr('omnix.routing.get_secret', lambda _: 'fixture')
+    monkeypatch.setattr('omnix.routing.ModelClient', lambda *_: pytest.fail('unverified provider contacted'))
+    router = Router(Settings(provider='groq', mode='SMART'))
+    router.routes = [Route('groq', 'unverified')]
+    router.reserve_attempt = lambda: store.reserve_request_budget('swarm')
+    with pytest.raises(ProviderError, match='verified free'):
+        router.complete([])
+    assert store.request_budget('swarm')['used'] == 0
+    store.db.close()

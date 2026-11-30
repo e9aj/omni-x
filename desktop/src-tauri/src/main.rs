@@ -884,7 +884,7 @@ blocking_backend_command! {
 
 blocking_backend_command! {
     backend_connection_request(id: String, action: String, model: Option<String>, prompt: Option<String>) state {
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["health", "execute", "agent-card"].contains(&action.as_str()) { return Err("invalid connection request".into()); }
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["health", "execute", "agent-card", "chat-delegate"].contains(&action.as_str()) { return Err("invalid connection request".into()); }
         let body = if action == "health" || action == "agent-card" { json!({}) } else { json!({"model": model, "prompt": prompt}) };
         request(&state, "POST", &format!("/v1/connections/{id}/{action}"), Some(body))
     }
@@ -894,6 +894,13 @@ blocking_backend_command! {
     backend_agent_delegate(id: String, task_url: String, prompt: String) state {
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Err("invalid connection identifier".into()); }
         request(&state, "POST", &format!("/v1/connections/{id}/delegate"), Some(json!({"task_url": task_url, "prompt": prompt})))
+    }
+}
+
+blocking_backend_command! {
+    backend_agent_task(id: String, task_url: String, task_id: String, action: String, max_polls: u32) state {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !["get", "cancel"].contains(&action.as_str()) { return Err("invalid agent task request".into()); }
+        request(&state, "POST", &format!("/v1/connections/{id}/task"), Some(json!({"task_url": task_url, "task_id": task_id, "action": action, "max_polls": max_polls})))
     }
 }
 
@@ -1285,6 +1292,7 @@ fn main() {
             backend_connection_revoke,
             backend_connection_request,
             backend_agent_delegate,
+            backend_agent_task,
             backend_voice_capabilities,
             backend_voice_devices,
             backend_voice_transcribe,

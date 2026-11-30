@@ -588,6 +588,10 @@ class Store:
             self.db.commit()
 
     @_locked
+    def has_exact_event(self, kind: str, detail: str) -> bool:
+        return self.db.execute("SELECT 1 FROM events WHERE kind=? AND detail=? LIMIT 1", (kind, detail)).fetchone() is not None
+
+    @_locked
     def record_usage(self, task_id: str | None, provider: str, model: str, input_tokens: int, output_tokens: int, estimated_cost: float = 0.0) -> None:
         self.db.execute("INSERT INTO usage(task_id,provider,model,input_tokens,output_tokens,estimated_cost,created) VALUES (?,?,?,?,?,?,?)", (task_id, provider, model, input_tokens, output_tokens, estimated_cost, time.time()))
         self.db.commit()

@@ -4,9 +4,11 @@
 
 OMNI-X owns request identity, runtime selection, FREE-mode and spending policy,
 credentials, permissions, task ownership, SQLite migrations, execution history,
-cancellation and recovery. Hermes and OpenClaw are research references and
-licence-attributed component sources only; they are not runtime dependencies or
-execution engines. OmniRoute is a provider gateway, not a policy authority.
+cancellation and recovery for the native runtime. Hermes and OpenClaw remain
+optional independent external runtimes, not runtime dependencies. An explicit,
+per-request approved delegation can send data to them in non-FREE mode; their
+internal tools, costs, data retention and cancellation are not enforced by
+OMNI-X. OmniRoute is a provider gateway, not a policy authority.
 
 The desktop UI can request actions but cannot approve or execute tools directly.
 

@@ -419,6 +419,20 @@ class Handler(BaseHTTPRequestHandler):
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
+            elif self.path.startswith("/v1/connections/") and self.path.endswith("/chat-delegate"):
+                from .external_chat_agent import delegate_chat
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or set(body) != {"model", "prompt"}:
+                    raise ValueError("invalid connection action")
+                self._json(200, delegate_chat(self.server.tasks.store, parts[3], body["model"], body["prompt"], load_settings, self.server.approvals.request))
+            elif self.path.startswith("/v1/connections/") and self.path.endswith("/task"):
+                from .external_agent import task_operation
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or set(body) != {"task_url", "task_id", "action", "max_polls"}:
+                    raise ValueError("invalid remote task operation")
+                self._json(200, task_operation(self.server.tasks.store, parts[3], body["task_url"], body["task_id"], body["action"], body["max_polls"], load_settings, self.server.approvals.request))
             elif self.path.startswith("/v1/connections/") and self.path.endswith("/delegate"):
                 from .external_agent import delegate
                 parts = self.path.split("/")

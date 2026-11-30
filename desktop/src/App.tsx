@@ -253,6 +253,7 @@ export function App() {
   const [connectionModel, setConnectionModel] = useState("");
   const [connectionPrompt, setConnectionPrompt] = useState("");
   const [agentTaskUrl, setAgentTaskUrl] = useState("");
+  const [agentTaskId, setAgentTaskId] = useState("");
   const [connectionResult, setConnectionResult] = useState<Record<string, string>>({});
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
@@ -916,11 +917,11 @@ export function App() {
       try { await refreshConnections(); } catch { setModelsError("Connection saved, but the list could not be refreshed."); }
     } catch (error) { setModelsError(String(error)); }
   }
-  async function runConnection(id: string, action: "health" | "execute" | "agent-card") {
+  async function runConnection(id: string, action: "health" | "execute" | "agent-card" | "chat-delegate") {
     if (connectionBusy) return;
     setConnectionBusy(true);
     try {
-      const result = await invoke<unknown>("backend_connection_request", { id, action, model: action === "execute" ? connectionModel.trim() : null, prompt: action === "execute" ? connectionPrompt.trim() : null });
+      const result = await invoke<unknown>("backend_connection_request", { id, action, model: action === "execute" || action === "chat-delegate" ? connectionModel.trim() : null, prompt: action === "execute" || action === "chat-delegate" ? connectionPrompt.trim() : null });
       setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
     } catch (error) { setModelsError(String(error)); }
     finally { setConnectionBusy(false); }
@@ -930,6 +931,15 @@ export function App() {
     setConnectionBusy(true);
     try {
       const result = await invoke<unknown>("backend_agent_delegate", { id, taskUrl: agentTaskUrl.trim(), prompt: connectionPrompt.trim() });
+      setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
+    } catch (error) { setModelsError(String(error)); }
+    finally { setConnectionBusy(false); }
+  }
+  async function inspectAgentTask(id: string, action: "get" | "cancel") {
+    if (connectionBusy) return;
+    setConnectionBusy(true);
+    try {
+      const result = await invoke<unknown>("backend_agent_task", { id, taskUrl: agentTaskUrl.trim(), taskId: agentTaskId.trim(), action, maxPolls: action === "get" ? 3 : 1 });
       setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
     } catch (error) { setModelsError(String(error)); }
     finally { setConnectionBusy(false); }
@@ -1722,10 +1732,12 @@ export function App() {
             <label>Model<input maxLength={200} value={connectionModel} onChange={(event) => setConnectionModel(event.target.value)} /></label>
             <label>Prompt to send<textarea maxLength={8000} rows={3} value={connectionPrompt} onChange={(event) => setConnectionPrompt(event.target.value)} /></label>
             <label>A2A task endpoint (same HTTPS origin as Agent Card)<input value={agentTaskUrl} onChange={(event) => setAgentTaskUrl(event.target.value)} /></label>
-            <p className="muted">External delegation sends your prompt to another runtime. Its tools, costs and cancellation cannot be enforced by OMNI-X. Non-FREE mode, paid-use settings and individual approval are required.</p>
+            <label>A2A task ID<input maxLength={200} value={agentTaskId} onChange={(event) => setAgentTaskId(event.target.value)} /></label>
+            <p className="muted">External delegation sends your prompt to another runtime. Its tools, costs and cancellation cannot be enforced by OMNI-X. Unknown-cost delegation requires non-FREE mode and individual approval. Cancellation is a request to the remote service, not proof it stopped.</p>
+            {connections.filter((item) => !item.revoked && item.kind === "agent" && item.protocol === "openai-compatible" && item.execution_policy === "external-delegation" && item.permissions.includes("delegate")).map((item) => <button key={item.id} type="button" disabled={connectionBusy || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "chat-delegate")}>Delegate to {item.name}</button>)}
             <p className="muted">Local OpenAI-compatible tests require approval in Tools &amp; Skills. A local service may forward requests or charge elsewhere; its free label is not verified. No tools are sent.</p>
-            <p className="muted">For supported HTTPS connections, bind a credential using <code>omnix connection-auth connect &lt;connection-id&gt;</code>. Managed inference and external delegation require non-FREE mode, paid-use settings and individual approval. Remote spending and cancellation cannot be enforced by OMNI-X.</p>
-            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Connection ID: {item.id} · policy: {item.execution_policy ?? "strict-free"} · billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Discover models</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "agent-card")}>Discover agent card</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run model</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !item.permissions.includes("delegate") || !agentTaskUrl.trim() || !connectionPrompt.trim()} onClick={() => void delegateConnection(item.id)}>Delegate task</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
+            <p className="muted">For supported HTTPS connections, bind a credential using <code>omnix connection-auth connect &lt;connection-id&gt;</code>. Managed model inference requires paid-use settings; external delegation requires non-FREE mode and individual approval for unknown costs. Remote spending and cancellation cannot be enforced by OMNI-X.</p>
+            {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Connection ID: {item.id} · policy: {item.execution_policy ?? "strict-free"} · billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Discover models</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "agent-card")}>Discover agent card</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run model</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !item.permissions.includes("delegate") || !agentTaskUrl.trim() || !connectionPrompt.trim()} onClick={() => void delegateConnection(item.id)}>Delegate task</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !agentTaskUrl.trim() || !agentTaskId.trim()} onClick={() => void inspectAgentTask(item.id, "get")}>Get task result</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !agentTaskUrl.trim() || !agentTaskId.trim()} onClick={() => void inspectAgentTask(item.id, "cancel")}>Request cancellation</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
             <p className="eyebrow">
               Disabled by default
             </p>

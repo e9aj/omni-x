@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -19,40 +18,44 @@ def test_pkce_challenge_is_s256_and_verifier_is_not_in_url():
 
 def test_exchange_uses_fixed_origin_and_never_follows_redirect(monkeypatch):
     calls = []
-    class Response:
-        status = 302
-        def read(self, _size):
-            pytest.fail("redirect response was read")
-    class Connection:
-        def __init__(self, host, timeout):
-            calls.append((host, timeout))
-        def request(self, method, path, body, headers):
-            calls.append((method, path, json.loads(body)))
-        def getresponse(self):
-            return Response()
-        def close(self):
-            pass
-    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", Connection)
+    class Transport:
+        def __init__(self, endpoint, allowed_hosts, timeout):
+            calls.append((endpoint, allowed_hosts, timeout))
+        def request(self, method, body, headers, max_bytes):
+            calls.append((method, body, headers, max_bytes))
+            return 302, b"must not follow or parse redirect"
+    monkeypatch.setattr(oauth, "PinnedHTTP", Transport)
     with pytest.raises(oauth.OAuthError, match="exchange failed"):
         oauth.exchange_code("synthetic-code", "x" * 43)
-    assert calls[0] == ("openrouter.ai", 10)
-    assert calls[1][0:2] == ("POST", "/api/v1/auth/keys")
-    assert calls[1][2]["code_challenge_method"] == "S256"
+    assert calls[0] == ("https://openrouter.ai/api/v1/auth/keys", ("openrouter.ai",), 10)
+    assert calls[1][0] == "POST"
+    assert b'"code_challenge_method": "S256"' in calls[1][1]
+    assert calls[1][2] == {"Content-Type": "application/json", "Accept": "application/json"}
+    assert calls[1][3] == 65536
 
 
 def test_exchange_validates_bounded_success_response(monkeypatch):
-    class Response:
-        status = 200
-        def read(self, limit):
-            assert limit == 65537
-            return b'{"key":"synthetic-key"}'
-    class Connection:
+    class Transport:
         def __init__(self, *_args, **_kwargs): pass
-        def request(self, *_args, **_kwargs): pass
-        def getresponse(self): return Response()
-        def close(self): pass
-    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", Connection)
+        def request(self, method, body, headers, max_bytes):
+            assert method == "POST"
+            assert b'synthetic-code' in body
+            assert headers["Accept"] == "application/json"
+            assert max_bytes == 65536
+            return 200, b'{"key":"synthetic-key"}'
+    monkeypatch.setattr(oauth, "PinnedHTTP", Transport)
     assert oauth.exchange_code("synthetic-code", "v" * 43) == "synthetic-key"
+
+
+def test_exchange_suppresses_pinned_transport_errors(monkeypatch):
+    class Transport:
+        def __init__(self, *_args, **_kwargs): pass
+        def request(self, *_args, **_kwargs):
+            raise oauth.PinnedTransportError("synthetic DNS details")
+    monkeypatch.setattr(oauth, "PinnedHTTP", Transport)
+    with pytest.raises(oauth.OAuthError, match="exchange failed") as captured:
+        oauth.exchange_code("synthetic-code", "v" * 43)
+    assert "synthetic DNS details" not in str(captured.value)
 
 
 def test_oauth_cli_approval_hidden_code_and_scoped_storage(monkeypatch, capsys):

@@ -139,7 +139,14 @@ $selectedPath = Find-DesktopControl 'Selected note path' ([System.Windows.Automa
 $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 if ($selectedPattern.Current.Value -ne $notePath) { throw 'UI created a different note than requested' }
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
-$editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($fixture)
+$editor.SetFocus()
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.SendKeys]::SendWait('^a')
+[System.Windows.Forms.SendKeys]::SendWait('# Packaged UI fixture')
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+[System.Windows.Forms.SendKeys]::SendWait('Created and saved through desktop controls.')
+$editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+if ($editorValue -cne $fixture) { throw 'Actual keyboard entry did not reach the controlled Brain editor' }
 Invoke-DesktopButton 'Save note'
 
 $saved = $false

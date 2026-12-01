@@ -72,5 +72,11 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not $reopened) { throw 'Saved note could not be reopened in the desktop editor' }
+$search = Find-DesktopControl 'Search Brain vault' ([System.Windows.Automation.ControlType]::Edit)
+$search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Packaged')
+Invoke-DesktopButton 'Search'
+if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.ControlType]::Text))) {
+  throw 'Desktop search did not return the saved note'
+}
 Invoke-DesktopButton 'Chat'
-Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save and reopen an isolated note'
+Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save, reopen and search an isolated note'

@@ -669,7 +669,11 @@ jobs:
           if (-not $earlyDesktop.WaitForExit(20000)) { $earlyDesktop.Kill(); throw 'Rapid-close desktop did not exit' }
           Start-Sleep -Seconds 5
           $unexpectedBackend = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe'" | Where-Object { [int]$_.ProcessId -notin $existingBackendIds })
-          if ($unexpectedBackend.Count -gt 0) { throw 'New backend process remained after rapid close' }
+          if ($unexpectedBackend.Count -gt 0) {
+            $unexpectedBackend | Select-Object ProcessId, ParentProcessId, CreationDate | Format-Table -AutoSize | Out-String | Write-Host
+            if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 80 | Write-Host }
+            throw 'New backend process remained after rapid close'
+          }
           $socket = [System.Net.Sockets.TcpClient]::new()
           try {
             $connect = $socket.BeginConnect('127.0.0.1', 27451, $null, $null)

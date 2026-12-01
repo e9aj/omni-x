@@ -203,8 +203,19 @@ jobs:
               $editCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
               $editCandidates = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
               Write-Host "Accessible edit controls in chat window: $($editCandidates.Count)"
-              foreach ($candidate in $editCandidates) {
-                Write-Host "Accessible edit candidate: name=[$($candidate.Current.Name)] automation_id=[$($candidate.Current.AutomationId)] class=[$($candidate.Current.ClassName)] enabled=$($candidate.Current.IsEnabled)"
+              try {
+                $tree = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+                Write-Host "Accessible descendant controls in chat window: $($tree.Count) (visible text is intentionally omitted)"
+                $reported = 0
+                foreach ($candidate in $tree) {
+                  if ($reported -ge 80) { break }
+                  $candidateType = $candidate.Current.ControlType.ProgrammaticName
+                  if ($candidateType -notin @('ControlType.Edit', 'ControlType.Document', 'ControlType.Custom', 'ControlType.Pane', 'ControlType.Group', 'ControlType.Text')) { continue }
+                  Write-Host "Accessible control shape: type=$candidateType automation_id=[$($candidate.Current.AutomationId)] class=[$($candidate.Current.ClassName)] enabled=$($candidate.Current.IsEnabled) focusable=$($candidate.Current.IsKeyboardFocusable) offscreen=$($candidate.Current.IsOffscreen)"
+                  $reported++
+                }
+              } catch {
+                Write-Host "Accessible tree shape diagnostic unavailable: $($_.Exception.GetType().Name)"
               }
               throw 'Accessible chat input unavailable'
             }

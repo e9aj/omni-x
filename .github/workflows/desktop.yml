@@ -670,8 +670,16 @@ jobs:
             Start-Sleep -Milliseconds 100
           }
           if (-not $earlyWindow) { throw 'Rapid-close test could not find the application window' }
-          $earlyDesktop.CloseMainWindow() | Out-Null
-          if (-not $earlyDesktop.WaitForExit(20000)) { $earlyDesktop.Kill(); throw 'Rapid-close desktop did not exit' }
+          $closeSent = $earlyDesktop.CloseMainWindow()
+          Write-Host "Rapid-close WM_CLOSE accepted by process: $closeSent"
+          if (-not $earlyDesktop.WaitForExit(20000)) {
+            Write-Host "Rapid-close desktop still alive after 20s: pid=$($earlyDesktop.Id), visible=$([OmnixWindowCapture]::IsWindowVisible($earlyDesktop.MainWindowHandle))"
+            if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 80 | Write-Host }
+            if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 80 | Write-Host }
+            Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $earlyDesktop.Id -or $_.ParentProcessId -eq $earlyDesktop.Id } | Select-Object Name,ProcessId,ParentProcessId,CreationDate | Format-Table -AutoSize | Out-String | Write-Host
+            $earlyDesktop.Kill()
+            throw 'Rapid-close desktop did not exit'
+          }
           Start-Sleep -Seconds 5
           $unexpectedBackend = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe'" | Where-Object { [int]$_.ProcessId -notin $existingBackendIds })
           if ($unexpectedBackend.Count -gt 0) {

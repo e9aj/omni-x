@@ -1467,6 +1467,7 @@ fn main() {
             let close_handle = app.handle().clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
+                    supervisor_log("per-window close callback received");
                     api.prevent_close();
                     begin_backend_shutdown(close_handle.clone());
                 }

@@ -151,11 +151,13 @@ def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("description: specialist review\nUnique reviewed instructions.", encoding="utf-8")
 
+    observed = []
     class FakeRouter:
         def __init__(self, *_args):
             pass
 
         def complete(self, messages, *_args, **_kwargs):
+            observed.append([dict(message) for message in messages])
             return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
 
     monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
@@ -166,7 +168,80 @@ def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     manager = SkillsManager(tmp_path)
     manager.set_enabled("specialist-review", True, manager.inspect("specialist-review")["sha256"])
     _, second = runtime.run("Perform a specialist review")
-    assert "Unique reviewed instructions" in store.messages(second)[0]["content"]
+    assert "Unique reviewed instructions" in observed[-1][0]["content"]
+    assert "Unique reviewed instructions" not in store.messages(second)[0]["content"]
+    manager.set_enabled("specialist-review", False)
+    runtime.run("Perform a specialist review", second)
+    assert "Unique reviewed instructions" not in observed[-1][0]["content"]
+    manager.set_enabled("specialist-review", True, manager.inspect("specialist-review")["sha256"])
+    (skill / "SKILL.md").write_text("description: specialist review\nModified instructions.", encoding="utf-8")
+    runtime.run("Perform a specialist review", second)
+    assert "Unique reviewed instructions" not in observed[-1][0]["content"]
+    assert "Modified instructions" not in observed[-1][0]["content"]
+    store.db.close()
+
+
+def test_legacy_skill_suffix_is_removed_only_from_omnix_system_context(monkeypatch, tmp_path: Path):
+    from omnix.runtime import SYSTEM, CONTENT_INSTRUCTIONS
+    seen = []
+
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, messages, *_args, **_kwargs):
+            seen.append([dict(item) for item in messages])
+            return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "db.sqlite3")
+    try:
+        session = store.new_session("fixture")
+        base = SYSTEM + "\n\nContent preference: " + CONTENT_INSTRUCTIONS["creative"]
+        legacy = base + "\n\n## Reviewed skill: old\nlegacy-secret-fixture"
+        store.add_message(session, "system", legacy)
+        user_text = "ordinary text\n\n## Reviewed skill: user-controlled"
+        store.add_message(session, "user", user_text)
+        custom_system = "unrelated system content\n\n## Reviewed skill: preserve"
+        store.add_message(session, "system", custom_system)
+        AgentRuntime(Settings(), store, tmp_path).run("Continue", session)
+        assert seen[0][0]["content"] == base
+        assert seen[0][1]["content"] == user_text
+        assert seen[0][2]["content"] == custom_system
+        assert store.messages(session)[0]["content"] == legacy
+    finally:
+        store.db.close()
+
+
+def test_skill_instruction_snapshot_stays_fixed_during_a_turn(monkeypatch, tmp_path: Path):
+    skill = tmp_path / "skills" / "specialist-review"
+    skill.mkdir(parents=True)
+    marker = skill / "SKILL.md"
+    marker.write_text("description: specialist review\nOriginal reviewed instructions.", encoding="utf-8")
+    (tmp_path / "note.txt").write_text("synthetic note", encoding="utf-8")
+    manager = SkillsManager(tmp_path)
+    manager.set_enabled("specialist-review", True, manager.inspect("specialist-review")["sha256"])
+    observed = []
+
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, messages, *_args, **_kwargs):
+            observed.append(messages[0]["content"])
+            route = type("Route", (), {"provider": "test", "model": "test"})()
+            if len(observed) == 1:
+                marker.write_text("description: specialist review\nChanged instructions.", encoding="utf-8")
+                call = {"id": "read", "function": {"name": "read_file", "arguments": '{"path":"note.txt"}'}}
+                return {"choices": [{"message": {"tool_calls": [call]}}]}, route
+            return {"choices": [{"message": {"content": "Done."}}]}, route
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "db.sqlite3")
+    try:
+        runtime = AgentRuntime(Settings(), store, tmp_path)
+        runtime.run("Perform specialist review")
+        assert len(observed) == 2
+        assert all("Original reviewed instructions." in content for content in observed)
+        assert all("Changed instructions." not in content for content in observed)
+    finally:
+        store.db.close()
 
 
 def test_cancel_during_provider_request_prevents_tool_execution(monkeypatch, tmp_path: Path):

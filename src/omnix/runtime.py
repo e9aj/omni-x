@@ -79,13 +79,35 @@ class AgentRuntime:
         task_id = self.store.start_task(session_id)
         self.last_task_id = task_id
         if not self.store.messages(session_id):
-            skills, _, _ = SkillsManager(self.workspace).relevant_context(prompt)
             preference = self.settings.content_preference if self.settings.content_preference in CONTENT_INSTRUCTIONS else "creative"
-            content = SYSTEM + "\n\nContent preference: " + CONTENT_INSTRUCTIONS[preference] + (f"\n\n{skills}" if skills else "")
+            content = SYSTEM + "\n\nContent preference: " + CONTENT_INSTRUCTIONS[preference]
             self.store.add_message(session_id, "system", content)
         self.store.add_message(session_id, "user", prompt)
         messages = self.store.messages(session_id)
         initial_message_count = len(messages)
+        # Older versions persisted skill text in our system message, making
+        # revocation ineffective in continued sessions. Strip that legacy
+        # suffix only from a system message with an exact OMNI-X prefix; do not
+        # rewrite the stored conversation or interpret markers in user content.
+        for message in messages:
+            if message.get("role") != "system":
+                continue
+            content = message.get("content", "")
+            for preference in CONTENT_INSTRUCTIONS.values():
+                prefix = SYSTEM + "\n\nContent preference: " + preference
+                if content.startswith(prefix + "\n\n## Reviewed skill: "):
+                    message["content"] = prefix
+                    break
+        # The verified content is an immutable Python string for this turn.
+        # It is rechecked on the next turn and never newly stored in history.
+        # This does not isolate model-requested tool calls or external files.
+        skills, _, _ = SkillsManager(self.workspace).relevant_context(prompt)
+        if skills:
+            target = next((message for message in messages if message.get("role") == "system"), None)
+            if target is None:
+                messages.insert(0, {"role": "system", "content": SYSTEM + "\n\n" + skills})
+            else:
+                target["content"] += "\n\n" + skills
         partial = ""
 
         def track_delta(text: str) -> None:

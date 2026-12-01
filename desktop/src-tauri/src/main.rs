@@ -168,6 +168,79 @@ fn terminate_authenticated_orphan(pid: u32) -> Result<(), String> {
     }
 }
 
+// An exclusive wildcard bind checks all local addresses at this port. The
+// socket never listens and is held until immediately before spawning;
+// it cannot eliminate the release-to-bind race, so authenticated process
+// ancestry remains mandatory before the backend is trusted.
+#[cfg(windows)]
+struct ExclusiveLoopbackReservation(windows_sys::Win32::Networking::WinSock::SOCKET);
+
+#[cfg(windows)]
+impl Drop for ExclusiveLoopbackReservation {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::closesocket(self.0);
+            windows_sys::Win32::Networking::WinSock::WSACleanup();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn reserve_startup_port(port: u16) -> Option<ExclusiveLoopbackReservation> {
+    use windows_sys::Win32::Networking::WinSock::{
+        bind, setsockopt, WSASocketW, WSAStartup, AF_INET, INVALID_SOCKET, IN_ADDR, IN_ADDR_0,
+        IPPROTO_TCP, SOCKADDR, SOCKADDR_IN, SOCKET_ERROR, SOCK_STREAM, SOL_SOCKET,
+        SO_EXCLUSIVEADDRUSE, WSADATA, WSA_FLAG_NO_HANDLE_INHERIT,
+    };
+    unsafe {
+        let mut data = WSADATA::default();
+        if WSAStartup(0x0202, &mut data) != 0 {
+            return None;
+        }
+        let socket = WSASocketW(
+            AF_INET as i32,
+            SOCK_STREAM,
+            IPPROTO_TCP,
+            std::ptr::null(),
+            0,
+            WSA_FLAG_NO_HANDLE_INHERIT,
+        );
+        if socket == INVALID_SOCKET {
+            windows_sys::Win32::Networking::WinSock::WSACleanup();
+            return None;
+        }
+        let reservation = ExclusiveLoopbackReservation(socket);
+        let exclusive: i32 = 1;
+        if setsockopt(
+            socket,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&exclusive as *const i32).cast(),
+            std::mem::size_of_val(&exclusive) as i32,
+        ) == SOCKET_ERROR
+        {
+            return None;
+        }
+        let address = SOCKADDR_IN {
+            sin_family: AF_INET,
+            sin_port: port.to_be(),
+            sin_addr: IN_ADDR {
+                S_un: IN_ADDR_0 { S_addr: 0 },
+            },
+            sin_zero: [0; 8],
+        };
+        if bind(
+            socket,
+            (&address as *const SOCKADDR_IN).cast::<SOCKADDR>(),
+            std::mem::size_of_val(&address) as i32,
+        ) == SOCKET_ERROR
+        {
+            return None;
+        }
+        Some(reservation)
+    }
+}
+
 #[cfg(windows)]
 fn process_parent_pid(pid: u32) -> Option<u32> {
     use std::mem::{size_of, zeroed};
@@ -254,36 +327,48 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     {
         return Ok(());
     }
-    let preflight_started = Instant::now();
-    let existing_health = request(state, "GET", "/v1/health", None);
+    let reservation_started = Instant::now();
+    #[cfg(windows)]
+    let reservation = reserve_startup_port(PORT);
+    #[cfg(not(windows))]
+    let reservation: Option<()> = None;
     supervisor_log(&format!(
-        "startup health probe elapsed_ms={}",
-        preflight_started.elapsed().as_millis()
+        "startup exclusive reservation available={} elapsed_ms={}",
+        reservation.is_some(),
+        reservation_started.elapsed().as_millis()
     ));
-    if let Ok(value) = existing_health {
-        if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
-            supervisor_log(&format!(
-                "authenticated orphan detected pid={pid}; terminating exact PID"
-            ));
-            terminate_authenticated_orphan(pid)?;
-            for _ in 0..20 {
-                if request(state, "GET", "/v1/health", None).is_err() {
-                    break;
+    if reservation.is_none() {
+        let preflight_started = Instant::now();
+        let existing_health = request(state, "GET", "/v1/health", None);
+        supervisor_log(&format!(
+            "startup health probe elapsed_ms={}",
+            preflight_started.elapsed().as_millis()
+        ));
+        if let Ok(value) = existing_health {
+            if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
+                supervisor_log(&format!(
+                    "authenticated orphan detected pid={pid}; terminating exact PID"
+                ));
+                terminate_authenticated_orphan(pid)?;
+                for _ in 0..20 {
+                    if request(state, "GET", "/v1/health", None).is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
                 }
-                thread::sleep(Duration::from_millis(100));
+            } else {
+                return Err("authenticated backend is reachable without a verifiable PID".into());
             }
-        } else {
-            return Err("authenticated backend is reachable without a verifiable PID".into());
         }
-    }
-    let occupancy_started = Instant::now();
-    let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
-    supervisor_log(&format!(
-        "startup occupancy probe elapsed_ms={}",
-        occupancy_started.elapsed().as_millis()
-    ));
-    if occupied {
-        return Err("loopback backend port is occupied by an unauthorised process".into());
+        let occupancy_started = Instant::now();
+        let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
+        supervisor_log(&format!(
+            "startup occupancy probe elapsed_ms={}",
+            occupancy_started.elapsed().as_millis()
+        ));
+        if occupied {
+            return Err("loopback backend port is occupied by an unauthorised process".into());
+        }
     }
     let resource_dir = app
         .path()
@@ -335,6 +420,9 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     if state.stopping.load(Ordering::SeqCst) {
         return Err("backend is stopping".into());
     }
+    // The child cannot bind until the non-inheritable reservation is closed.
+    // Ownership is subsequently verified using the authenticated health PID.
+    drop(reservation);
     let child = command
         .env("OMNIX_IPC_TOKEN", &state.token)
         .spawn()
@@ -1370,6 +1458,42 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{pid_is_in_ancestry, random_token, terminate_authenticated_orphan};
+
+    #[cfg(windows)]
+    #[test]
+    fn exclusive_reservation_rejects_occupied_endpoint_and_releases_port() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(super::reserve_startup_port(port).is_none());
+        drop(listener);
+        let reservation =
+            super::reserve_startup_port(port).expect("released endpoint should be reservable");
+        let mut handle_flags = 0;
+        assert_ne!(
+            unsafe {
+                windows_sys::Win32::Foundation::GetHandleInformation(
+                    reservation.0 as _,
+                    &mut handle_flags,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            handle_flags & windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT,
+            0
+        );
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err());
+        drop(reservation);
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exclusive_reservation_rejects_wildcard_listener() {
+        let listener = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(super::reserve_startup_port(port).is_none());
+    }
 
     #[test]
     fn chat_error_preserves_session_without_changing_other_errors() {

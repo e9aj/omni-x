@@ -98,8 +98,15 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
     }
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $selectedValue = Get-DesktopSelectedValue $element
-    $expectedValue = if ($value -eq 'text') { 'Local text' } elseif ($value -eq 'external_agent') { 'External agent' } else { $value }
-    if ($selectedValue -and $selectedValue -cnotin @($value, $expectedValue)) {
+    $expectedValue = switch ($value) {
+      'agent' { 'Agent' }
+      'text' { 'Local text' }
+      'external_agent' { 'External agent' }
+      'integration' { 'Integration' }
+      'approval' { 'Approval' }
+    }
+    $acceptedValues = @($value, $expectedValue)
+    if ($selectedValue -and -not ($acceptedValues | Where-Object { [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase) })) {
       throw "Packaged desktop selection did not read back: $name = $value (observed '$selectedValue')"
     }
     return

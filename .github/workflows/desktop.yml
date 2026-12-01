@@ -263,6 +263,7 @@ jobs:
             [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
           }
           '@
@@ -703,10 +704,15 @@ jobs:
               Start-Sleep -Milliseconds 250
             }
             if (-not $repeatReady) { throw "Repeated launch $launchNumber did not reach authenticated readiness" }
-            $repeatDesktop.CloseMainWindow() | Out-Null
+            $repeatDesktop.Refresh()
+            $repeatWindowHandle = $repeatDesktop.MainWindowHandle
+            [uint32]$windowOwnerPid = 0
+            $windowThreadId = [OmnixWindowCapture]::GetWindowThreadProcessId($repeatWindowHandle, [ref]$windowOwnerPid)
+            $closeAccepted = $repeatDesktop.CloseMainWindow()
+            Write-Host "Repeated launch close request: number=$launchNumber pid=$($repeatDesktop.Id) hwnd=$repeatWindowHandle owner_pid=$windowOwnerPid thread_id=$windowThreadId accepted=$closeAccepted title=[$($repeatDesktop.MainWindowTitle)]"
             if (-not $repeatDesktop.WaitForExit(20000)) {
               $repeatDesktop.Refresh()
-              Write-Host "Repeated launch close timeout: number=$launchNumber pid=$($repeatDesktop.Id) visible=$([OmnixWindowCapture]::IsWindowVisible($repeatDesktop.MainWindowHandle))"
+              Write-Host "Repeated launch close timeout: number=$launchNumber pid=$($repeatDesktop.Id) hwnd=$repeatWindowHandle owner_pid=$windowOwnerPid visible=$([OmnixWindowCapture]::IsWindowVisible($repeatWindowHandle)) title=[$($repeatDesktop.MainWindowTitle)]"
               if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 120 | Write-Host }
               if (Test-Path $repeatError) { Get-Content -LiteralPath $repeatError -Tail 80 | Write-Host }
               Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $repeatDesktop.Id -or $_.ParentProcessId -eq $repeatDesktop.Id } | Select-Object Name,ProcessId,ParentProcessId,CreationDate | Format-Table -AutoSize | Out-String | Write-Host

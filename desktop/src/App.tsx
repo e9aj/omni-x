@@ -59,7 +59,7 @@ type TaskItem = {
   updated: number;
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
-type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[] };
+type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
 type SkillItem = {
@@ -239,6 +239,7 @@ export function App() {
   const [swarmTokenLimit, setSwarmTokenLimit] = useState(100000);
   const [swarmContext, setSwarmContext] = useState("");
   const [swarmSubmitting, setSwarmSubmitting] = useState(false);
+  const [swarmExternalAllowed, setSwarmExternalAllowed] = useState(false);
   const [workforceName, setWorkforceName] = useState("");
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
@@ -854,7 +855,7 @@ export function App() {
     if (swarmSubmitting || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())) return;
     setSwarmSubmitting(true);
     try {
-      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), allowed_tools: item.allowed_tools ?? [] })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext });
+      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), ...(item.connection_id?.trim() ? { connection_id: item.connection_id.trim() } : {}), allowed_tools: item.connection_id ? [] : (item.allowed_tools ?? []) })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext, externalAllowed: swarmExternalAllowed });
       try {
         const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
         setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
@@ -872,7 +873,7 @@ export function App() {
   async function refreshWorkforce() {
     const result = await invoke<{ workforce: Workforce[] }>("backend_workforce");
     const teams = requireList<Workforce>(result?.workforce, "workforce");
-    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
+    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
   }
   async function saveWorkforce() {
@@ -1627,18 +1628,21 @@ export function App() {
               <h3>Run specialists</h3>
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
               <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
+              <label><input type="checkbox" checked={swarmExternalAllowed} onChange={(event) => setSwarmExternalAllowed(event.target.checked)} /> Allow approved external specialists for this run</label>
+              <p className="muted">External specialists receive their assignment and shared context after individual approval. Their internal tools, costs and cancellation are not controlled by OMNI-X. The shared allowance limits local admission estimates, not remote spending.</p>
               {swarmTasks.map((item, index) => <div key={index}>
                 <label>Role {index + 1}<input maxLength={100} value={item.role} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, role: value } : entry)); }} /></label>
                 <label>Assignment {index + 1}<textarea maxLength={10000} rows={2} value={item.prompt} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, prompt: value } : entry)); }} /></label>
-                <label>Free OmniRoute model (optional)<input maxLength={200} value={item.model ?? ""} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, model: value || undefined } : entry)); }} /></label>
-                <fieldset><legend>Allowed tools</legend>{["read_file", "list_directory", "search_text", "write_file"].map((tool) => <label key={tool}><input type="checkbox" checked={(item.allowed_tools ?? []).includes(tool)} onChange={(event) => { const checked = event.target.checked; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, allowed_tools: checked ? [...(entry.allowed_tools ?? []), tool] : (entry.allowed_tools ?? []).filter((name) => name !== tool) } : entry)); }} /> {tool}</label>)}</fieldset>
+                <label>External connection ID (blank for native)<input value={item.connection_id ?? ""} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, connection_id: value || undefined, allowed_tools: value ? [] : entry.allowed_tools } : entry)); }} /></label>
+                <label>{item.connection_id ? "External agent model" : "Free OmniRoute model (optional)"}<input maxLength={200} value={item.model ?? ""} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, model: value || undefined } : entry)); }} /></label>
+                {!item.connection_id && <fieldset><legend>Allowed local tools</legend>{["read_file", "list_directory", "search_text", "write_file"].map((tool) => <label key={tool}><input type="checkbox" checked={(item.allowed_tools ?? []).includes(tool)} onChange={(event) => { const checked = event.target.checked; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, allowed_tools: checked ? [...(entry.allowed_tools ?? []), tool] : (entry.allowed_tools ?? []).filter((name) => name !== tool) } : entry)); }} /> {tool}</label>)}</fieldset>}
                 {swarmTasks.length > 1 && <button type="button" onClick={() => setSwarmTasks((items) => items.filter((_, i) => i !== index))}>Remove specialist</button>}
               </div>)}
               <button type="button" disabled={swarmTasks.length >= 3} onClick={() => setSwarmTasks((items) => [...items, { role: "Specialist", prompt: "" }])}>Add specialist</button>
               <label>Maximum provider attempts<input type="number" min={1} max={100} value={swarmLimit} onChange={(event) => setSwarmLimit(Number(event.target.value))} /></label>
               <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
               <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
-              <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
+              <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim() || (item.connection_id && (!swarmExternalAllowed || !item.model?.trim())))}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
               <label>Save this team<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
               <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce()}>Save team</button>
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>

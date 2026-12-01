@@ -25,7 +25,7 @@ fn supervisor_log(message: &str) {
         .open(std::env::temp_dir().join("omnix-desktop-supervisor.log"))
     {
         use std::io::Write as _;
-        let _ = writeln!(file, "{message}");
+        let _ = writeln!(file, "pid={} {message}", std::process::id());
     }
 }
 
@@ -33,6 +33,7 @@ struct BackendState {
     child: Mutex<Option<Child>>,
     token: String,
     stopping: AtomicBool,
+    exiting: AtomicBool,
     starting: AtomicBool,
     restart_attempts: AtomicU32,
     launched_at: Instant,
@@ -512,9 +513,16 @@ fn begin_backend_shutdown(app: AppHandle) {
         thread::spawn(move || {
             shutdown_backend(&app.state::<BackendState>());
             supervisor_log("requesting Tauri application exit after backend shutdown");
+            app.state::<BackendState>()
+                .exiting
+                .store(true, Ordering::SeqCst);
             app.exit(0);
         });
     }
+}
+
+fn should_prevent_native_close(exit_authorized: bool) -> bool {
+    !exit_authorized
 }
 
 fn discard_child(state: &BackendState) {
@@ -1351,6 +1359,7 @@ fn main() {
         child: Mutex::new(None),
         token: token(),
         stopping: AtomicBool::new(false),
+        exiting: AtomicBool::new(false),
         starting: AtomicBool::new(false),
         restart_attempts: AtomicU32::new(0),
         launched_at: Instant::now(),
@@ -1482,14 +1491,6 @@ fn main() {
                     return Err(error.into());
                 }
             };
-            let close_handle = app.handle().clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    supervisor_log("per-window close callback received");
-                    api.prevent_close();
-                    begin_backend_shutdown(close_handle.clone());
-                }
-            });
             if let Err(error) = window.show() {
                 shutdown_backend(&app.state::<BackendState>());
                 return Err(error.into());
@@ -1505,10 +1506,18 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // Shutdown can wait on a stalled backend. Keep that work off
-                // the window thread so Windows can continue processing it.
-                api.prevent_close();
-                begin_backend_shutdown(window.app_handle().clone());
+                let state = window.app_handle().state::<BackendState>();
+                if !should_prevent_native_close(state.exiting.load(Ordering::SeqCst)) {
+                    // Tauri's requested exit can arrive as another close
+                    // event. Permit that close after backend cleanup; vetoing
+                    // it can leave a hidden WebView alive indefinitely.
+                    supervisor_log("allowing native close after backend shutdown");
+                } else {
+                    // Shutdown may wait for a stalled backend. Keep it off the
+                    // window thread while the application remains responsive.
+                    api.prevent_close();
+                    begin_backend_shutdown(window.app_handle().clone());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1606,10 +1615,17 @@ mod tests {
             child: Mutex::new(None),
             token: "synthetic-probe-token".into(),
             stopping: AtomicBool::new(false),
+            exiting: AtomicBool::new(false),
             starting: AtomicBool::new(false),
             restart_attempts: std::sync::atomic::AtomicU32::new(0),
             launched_at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn close_is_vetoed_during_cleanup_but_allowed_after_exit_authorisation() {
+        assert!(super::should_prevent_native_close(false));
+        assert!(!super::should_prevent_native_close(true));
     }
 
     fn serve_probe(

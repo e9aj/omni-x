@@ -34,19 +34,35 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   throw "Packaged desktop control unavailable: $name"
 }
 
-function Invoke-DesktopButton([string]$name) {
+function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
   $invokePattern = $null
-  try {
+  if (-not $ForcePointer) { try {
     # Prefer UIA's semantic action when the provider implements it. Some
-    # WebView2 buttons report availability inconsistently, so probe the
-    # pattern directly before falling back to pointer input.
+    # WebView2 buttons expose InvokePattern but do not dispatch the click.
+    # Navigation actions below therefore verify a page-specific postcondition.
     $invokePattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-  } catch { }
+  } catch { } }
   if ($invokePattern) {
     $script:LastDesktopButtonActivation = 'InvokePattern'
     $invokePattern.Invoke()
-    return
+    $expectedControl = switch ($name) {
+      'Memory' { 'New note path' }
+      'Chat' { 'Message OMNI-X' }
+      'Agents' { 'Team name' }
+      'Workflows' { 'Workflow name' }
+      default { $null }
+    }
+    if (-not $expectedControl) { return }
+    $expectedCondition = [System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::NameProperty, $expectedControl)
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      $expectedElement = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expectedCondition)
+      if ($expectedElement -and $expectedElement.Current.IsEnabled) { return }
+      Start-Sleep -Milliseconds 100
+    }
+    # A page transition did not occur. This fallback is restricted to the
+    # idempotent navigation buttons above, so it cannot repeat a write action.
   }
   # WebView2 does not expose InvokePattern for every native HTML button.
   # Use a real mouse click at its accessible bounds for those controls.
@@ -259,6 +275,19 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
     if ($note.content -ceq $fixture) { $saved = $true; break }
   } catch { }
   Start-Sleep -Milliseconds 100
+}
+if (-not $saved) {
+  # Save is idempotent; retry with pointer input only after the backend readback
+  # proved the semantic activation did not persist the requested content.
+  Invoke-DesktopButton 'Save note' -ForcePointer
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    try {
+      $note = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 2
+      $lastReadback = [string]$note.content
+      if ($note.content -ceq $fixture) { $saved = $true; break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
 }
 if (-not $saved) {
   $saveButton = Find-DesktopControl 'Save note' ([System.Windows.Automation.ControlType]::Button) 1

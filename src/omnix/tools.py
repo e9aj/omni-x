@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .hermes_browser import HermesBrowserAdapter
 from .native_browser import inspect_html, inspect_html_outline, inspect_html_forms
+from .public_page import fetch_public_html
 from .process_control import terminate_process_tree, wait_owned_process
 from .process_isolation import OwnedProcessJob
 
@@ -98,6 +99,7 @@ class ToolRegistry:
         self.tools["inspect_local_html"] = self.inspect_local_html
         self.tools["inspect_local_html_outline"] = self.inspect_local_html_outline
         self.tools["inspect_local_html_forms"] = self.inspect_local_html_forms
+        self.tools["fetch_public_html"] = self.fetch_public_html
         if os.name == "nt":
             self.tools.pop("run_command", None)
         self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self._stop_signal)
@@ -189,6 +191,13 @@ class ToolRegistry:
         """Describe local form controls without reading values or submitting."""
         self._check_active()
         return inspect_html_forms(self._inside(path), self.workspace)
+
+    def fetch_public_html(self, url: str) -> str:
+        """Fetch one approved public HTTPS page as untrusted text."""
+        self._check_active()
+        result = fetch_public_html(url, self._approve_active)
+        self._check_active()
+        return result
 
     def list_directory(self, path: str = ".") -> str:
         return json.dumps(sorted(p.name for p in self._inside(path).iterdir()))
@@ -310,6 +319,8 @@ ToolRegistry.inspect_local_html_outline.description = "Inspect local HTML headin
 ToolRegistry.inspect_local_html_outline.parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
 ToolRegistry.inspect_local_html_forms.description = "Describe local HTML form control types without values, endpoints, network access or submission."
 ToolRegistry.inspect_local_html_forms.parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+ToolRegistry.fetch_public_html.description = "Request approval to fetch one public HTTPS HTML page as untrusted text. No credentials, redirects, scripts or page interactions."
+ToolRegistry.fetch_public_html.parameters = {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
 ToolRegistry.list_directory.parameters = {"type": "object", "properties": {"path": {"type": "string"}}}
 ToolRegistry.search_text.parameters = {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}}, "required": ["pattern"]}
 ToolRegistry.write_file.parameters = {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}

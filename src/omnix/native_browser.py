@@ -199,8 +199,13 @@ def _read_html(path: Path, workspace: Path | None = None) -> str:
 
 def inspect_html(path: Path, workspace: Path | None = None) -> str:
     """Extract bounded text from UTF-8 HTML without following external links."""
+    return extract_html_text(_read_html(path, workspace))
+
+
+def extract_html_text(document: str) -> str:
+    """Extract text without executing page content or fetching resources."""
     parser = _VisibleText()
-    parser.feed(_read_html(path, workspace))
+    parser.feed(document)
     parser.close()
     return "\n".join(parser.parts) or "No text found."
 

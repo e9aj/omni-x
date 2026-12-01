@@ -96,7 +96,9 @@ def test_cancel_pending_flow_discards_pkce_state_and_stops_loopback_listener(mon
     pending.thread.join(2)
     assert not pending.thread.is_alive()
     # The listener is stopped, so a late browser redirect cannot exchange a code.
-    with pytest.raises(urllib.error.URLError):
+    # Windows can report the just-closed loopback listener as a reset rather
+    # than a refused connection when the browser callback races socket teardown.
+    with pytest.raises((urllib.error.URLError, ConnectionResetError)):
         callback(pending, {"state": original_state, "code": "synthetic-code", "client_id": "oaiapp_synthetic"})
 
 

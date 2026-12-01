@@ -1721,7 +1721,13 @@ export function App() {
                       );
                   }}
                 >
-                  <strong>{node.id}</strong>
+                  <button
+                    type="button"
+                    className="workflow-node-select"
+                    aria-pressed={selectedWorkflowNode === node.id}
+                    aria-label={`Select ${node.id}`}
+                    onClick={() => setSelectedWorkflowNode(node.id)}
+                  >{node.id}</button>
                   <select
                     aria-label={`Action for ${node.id}`}
                     value={node.action}

@@ -400,7 +400,7 @@ def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_p
             self.wfile.write(b'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n')
             self.wfile.flush()
             first_sent.set()
-            assert release.wait(5)
+            assert release.wait(12)
             self.wfile.write(b'data: {"choices":[{"delta":{"content":"there."}}]}\n\ndata: [DONE]\n\n')
             self.wfile.flush()
         def log_message(self, *_args):
@@ -419,15 +419,22 @@ def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_p
     server_thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
     headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
-    result = []
+    result, errors = [], []
     def chat():
         request = urllib.request.Request(base + "/v1/chat", data=json.dumps({"prompt": "Greet me", "stream_id": "local-test"}).encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(request, timeout=8) as response:
-            result.append(json.loads(response.read()))
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                result.append(json.loads(response.read()))
+        except Exception as exc:
+            errors.append(exc)
     worker = threading.Thread(target=chat)
     worker.start()
     try:
-        assert first_sent.wait(5)
+        # Python 3.13 Windows runners can be heavily scheduled while the
+        # isolated runtime initialises its SQLite/provider path. Keep this
+        # fixture readiness bound separate from the subsequent streaming
+        # observation; do not treat runner load as a missing provider delta.
+        assert first_sent.wait(12), f"local streaming fixture did not receive the chat request within 12 seconds; worker_error={errors!r}"
         deadline = time.monotonic() + 3
         streamed = ""
         while not streamed and time.monotonic() < deadline:
@@ -438,7 +445,9 @@ def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_p
                 time.sleep(0.02)
         assert streamed == "Hello "
         release.set()
-        worker.join(5)
+        worker.join(10)
+        assert not errors, f"chat request failed after receiving its first stream event: {errors!r}"
+        assert result, "chat response did not complete after the local stream fixture released"
         assert result[0]["answer"] == "Hello there."
         request = urllib.request.Request(base + "/v1/sessions/" + result[0]["session_id"], headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
@@ -446,7 +455,7 @@ def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_p
         assert messages[-1]["content"] == "Hello there."
     finally:
         release.set()
-        worker.join(5)
+        worker.join(10)
         server.shutdown()
         provider.shutdown()
         server_thread.join(3)

@@ -63,7 +63,7 @@ type SwarmDetails = { budget: { used: number; limit_count: number }; token_budge
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
-type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
+type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; active: boolean; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
 type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: false; inference_eligibility?: "unknown" } | null };
 type OpenRouterAuthStatus = { credential_state: "connected" | "environment" | "not_connected"; local_credential_present: boolean; environment_credential_present: boolean; inference_eligibility: "unknown" };
 type SkillItem = {
@@ -1109,6 +1109,19 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setChatGPTBusy(false); }
   }
+
+  async function selectChatGPTAccount(clientId: string) {
+    setChatGPTBusy(true);
+    try {
+      await invoke("backend_chatgpt_select_account", { clientId });
+      const result = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
+      setChatGPTAccounts(requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts"));
+    } catch (error) {
+      setModelsError(String(error));
+    } finally {
+      setChatGPTBusy(false);
+    }
+  }
   async function refreshOpenRouterAuth() {
     const result = await invoke<OpenRouterAuthStatus>("backend_openrouter_oauth_status");
     if (!result || !["connected", "environment", "not_connected"].includes(result.credential_state) || typeof result.local_credential_present !== "boolean" || typeof result.environment_credential_present !== "boolean" || result.inference_eligibility !== "unknown") throw new Error("OpenRouter account status was invalid.");
@@ -2071,8 +2084,10 @@ export function App() {
                 <span>{account.email || "Email not shared"} · {account.credential_state.replaceAll("_", " ")}{account.expires_at > 0 ? ` · expires ${new Date(account.expires_at * 1000).toLocaleString()}` : ""}</span>
               </div>
               <small className="integration-permission">Plan-use consent: {account.inference_authorized ? "granted" : "not granted"}</small>
+              <small className="integration-permission">{account.active ? "Selected identity profile" : "Saved identity profile"} · selection does not enable inference</small>
               <p className="integration-note">Inference eligibility is unknown. OMNI-X does not route ChatGPT inference, and this account is not available in Strict Free.</p>
               <div className="integration-actions">
+                <button type="button" disabled={account.active || chatGPTBusy || !status.connected} onClick={() => void selectChatGPTAccount(account.client_id)}>{account.active ? "Selected profile" : "Select profile"}</button>
                 <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect</button>
                 {account.inference_authorized ? null : <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(true, account.client_id)}>Grant plan-use consent</button>}
                 <button type="button" disabled={chatGPTBusy || !status.connected || !account.refresh_available || account.credential_state === "reauthorization_required" || account.expires_at > Math.floor(Date.now() / 1000) + 120} onClick={() => void refreshChatGPT(account.client_id)}>Refresh access near expiry</button>

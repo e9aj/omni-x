@@ -36,6 +36,89 @@ const WM_NCDESTROY_MESSAGE: u32 = 0x0082;
 #[cfg(windows)]
 const WINDOW_CLOSE_SUBCLASS_ID: usize = 0x4F4D_4E49; // "OMNI"
 
+#[cfg(windows)]
+struct WindowSubclassInstallContext {
+    app: AppHandle,
+    primary_hwnd: isize,
+    process_id: u32,
+    thread_id: u32,
+    installed: usize,
+}
+
+/// Installs the shutdown hook on any additional top-level OMNI-X windows that
+/// belong to this UI thread. The early Windows close path may target a native
+/// top-level HWND different from the WebviewWindow handle returned at build.
+#[cfg(windows)]
+unsafe extern "system" fn install_thread_window_subclass(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    data: isize,
+) -> i32 {
+    use windows_sys::Win32::UI::Shell::{GetWindowSubclass, SetWindowSubclass};
+
+    let context = &mut *(data as *mut WindowSubclassInstallContext);
+    if hwnd as isize == context.primary_hwnd {
+        return 1;
+    }
+    let mut owner_process = 0;
+    let owner_thread = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+        hwnd,
+        &mut owner_process,
+    );
+    if owner_process != context.process_id || owner_thread != context.thread_id {
+        return 1;
+    }
+    let mut existing_ref_data = 0usize;
+    if GetWindowSubclass(
+        hwnd,
+        Some(native_window_subclass_proc),
+        WINDOW_CLOSE_SUBCLASS_ID,
+        &mut existing_ref_data,
+    ) != 0
+    {
+        return 1;
+    }
+    let app_reference = Box::into_raw(Box::new(context.app.clone()));
+    if SetWindowSubclass(
+        hwnd,
+        Some(native_window_subclass_proc),
+        WINDOW_CLOSE_SUBCLASS_ID,
+        app_reference as usize,
+    ) != 0
+    {
+        context.installed += 1;
+        supervisor_log(&format!(
+            "native Windows close handler installed on related UI-thread window hwnd=0x{:X}",
+            hwnd as usize
+        ));
+    } else {
+        drop(Box::from_raw(app_reference));
+    }
+    1
+}
+
+#[cfg(windows)]
+fn install_related_ui_thread_window_subclasses(app: &AppHandle, primary_hwnd: isize) -> usize {
+    use windows_sys::Win32::{
+        System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
+        UI::WindowsAndMessaging::EnumWindows,
+    };
+
+    let mut context = WindowSubclassInstallContext {
+        app: app.clone(),
+        primary_hwnd,
+        process_id: unsafe { GetCurrentProcessId() },
+        thread_id: unsafe { GetCurrentThreadId() },
+        installed: 0,
+    };
+    unsafe {
+        EnumWindows(
+            Some(install_thread_window_subclass),
+            &mut context as *mut _ as isize,
+        );
+    }
+    context.installed
+}
+
 /// Handles a Windows close message before WebView2's WndProc can hide the
 /// window without notifying Tauri during its early native startup path.
 #[cfg(windows)]
@@ -52,7 +135,10 @@ unsafe extern "system" fn native_window_subclass_proc(
     if message == WM_CLOSE_MESSAGE && ref_data != 0 {
         let app = &*(ref_data as *const AppHandle);
         if should_prevent_native_close(app.state::<BackendState>().exiting.load(Ordering::SeqCst)) {
-            supervisor_log("native WM_CLOSE intercepted by OMNI-X shutdown handler");
+            supervisor_log(&format!(
+                "native WM_CLOSE intercepted by OMNI-X shutdown handler hwnd=0x{:X}",
+                hwnd as usize
+            ));
             begin_backend_shutdown(app.clone());
             return 0;
         }
@@ -1106,6 +1192,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_chatgpt_select_account(client_id: String) state {
+        if client_id.len() > 256 || !client_id.starts_with("oaiapp_") || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') { return Err("invalid ChatGPT registration".into()); }
+        request(&state, "POST", "/v1/chatgpt/accounts/select", Some(json!({"client_id": client_id})))
+    }
+}
+
+blocking_backend_command! {
     backend_chatgpt_refresh(client_id: String) state {
         if client_id.len() > 256 || !client_id.starts_with("oaiapp_") || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') { return Err("invalid ChatGPT registration".into()); }
         request(&state, "POST", "/v1/chatgpt/refresh", Some(json!({"client_id": client_id})))
@@ -1640,6 +1733,7 @@ fn main() {
             backend_integrations,
             backend_connections,
             backend_chatgpt_accounts,
+            backend_chatgpt_select_account,
             backend_chatgpt_refresh,
             backend_chatgpt_auth_start,
             backend_chatgpt_auth_status,
@@ -1684,13 +1778,27 @@ fn main() {
                 let handle = app.clone();
                 if let Err(error) = app.run_on_main_thread(move || {
                     match handle.get_webview_window("main") {
-                        Some(window) => match window.show() {
-                            Ok(()) => supervisor_log("main window shown after event loop ready"),
-                            Err(error) => {
-                                supervisor_log(&format!("main window show failed: {error}"));
-                                handle.exit(1);
+                        Some(window) => {
+                            #[cfg(windows)]
+                            match window.hwnd() {
+                                Ok(hwnd) => {
+                                    let installed = install_related_ui_thread_window_subclasses(&handle, hwnd.0 as isize);
+                                    supervisor_log(&format!("related UI-thread close hooks installed before first show count={installed}"));
+                                }
+                                Err(error) => {
+                                    supervisor_log(&format!("could not enumerate related close windows: {error}"));
+                                    handle.exit(1);
+                                    return;
+                                }
                             }
-                        },
+                            match window.show() {
+                                Ok(()) => supervisor_log("main window shown after event loop ready"),
+                                Err(error) => {
+                                    supervisor_log(&format!("main window show failed: {error}"));
+                                    handle.exit(1);
+                                }
+                            }
+                        }
                         None => {
                             supervisor_log("main window missing after event loop ready");
                             handle.exit(1);

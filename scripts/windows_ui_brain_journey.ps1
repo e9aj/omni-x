@@ -483,6 +483,37 @@ $reconnectCondition = [System.Windows.Automation.AndCondition]::new(
 $reconnectButtons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $reconnectCondition)
 if ($reconnectButtons.Count -lt 2) { throw 'Each stored ChatGPT registration did not expose its own reconnect control' }
 
+# Profile selection is local state only: it must switch the selected identity
+# without enabling inference or contacting a provider.
+Invoke-DesktopScopedButton 'Synthetic ChatGPT account one' 'Select profile'
+$selectedFirst = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $accountsUrl -Headers $Headers -TimeoutSec 2
+    $selectedFirst = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_one' } | Select-Object -First 1)[0]
+    if ($selectedFirst -and $selectedFirst.active) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $selectedFirst -or -not $selectedFirst.active -or $selectedFirst.inference_eligibility -cne 'unknown' -or $selectedFirst.inference_available_in_strict_free) {
+  throw 'Selecting the first synthetic identity did not preserve unknown/Strict Free inference restrictions'
+}
+Invoke-DesktopScopedButton 'Synthetic ChatGPT account two' 'Select profile'
+$selectedSecond = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $accountsUrl -Headers $Headers -TimeoutSec 2
+    $selectedFirst = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_one' } | Select-Object -First 1)[0]
+    $selectedSecond = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_two' } | Select-Object -First 1)[0]
+    if ($selectedSecond -and $selectedSecond.active -and -not $selectedFirst.active) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $selectedSecond -or -not $selectedSecond.active -or $selectedFirst.active -or $selectedSecond.inference_eligibility -cne 'unknown' -or $selectedSecond.inference_available_in_strict_free) {
+  throw 'Switching between synthetic identity profiles did not select only the requested account safely'
+}
+Write-Host 'Packaged ChatGPT identity profile switch passed; selected-account state does not enable inference'
+
 # The fixture has no refresh token, so sign-out clears only local synthetic
 # tokens and makes no revocation request to OpenAI.
 Invoke-DesktopScopedButton 'Synthetic ChatGPT account one' 'Sign out'

@@ -34,6 +34,7 @@ DISCOVERY_PATH = "/.well-known/openid-configuration"
 RESOURCE = "https://api.openai.com/v1"
 ACCOUNT_INDEX = "chatgpt_oauth_accounts_v1"
 HOST_ID_NAME = "chatgpt_oauth_host_id_v1"
+ACTIVE_ACCOUNT_NAME = "chatgpt_oauth_active_account_v1"
 MAX_RESPONSE = 128 * 1024
 
 
@@ -449,6 +450,7 @@ class ChatGPTOAuth:
     def accounts(self) -> list[dict]:
         with self._lock:
             rows = list(self._accounts_raw().values())
+        active_client_id = get_secret(ACTIVE_ACCOUNT_NAME)
         now = int(time.time())
         result = []
         for row in rows:
@@ -456,6 +458,7 @@ class ChatGPTOAuth:
             expires_at = expires_at if isinstance(expires_at, int) and not isinstance(expires_at, bool) else 0
             reauthorization_required = row.get("reauthorization_required", False) is True
             result.append({"client_id": row["client_id"], "email": row.get("email"), "name": row.get("name"),
+                           "active": row["client_id"] == active_client_id,
                            "identity_authenticated": True,
                            "inference_authorized": "chatgpt.tokens.use.direct" in row.get("scopes", []),
                            "inference_eligibility": "unknown",
@@ -464,6 +467,17 @@ class ChatGPTOAuth:
                            "expires_at": expires_at,
                            "refresh_available": bool(row.get("refresh_token")) and not reauthorization_required})
         return result
+
+    def select_account(self, client_id: str) -> dict:
+        """Select a saved identity profile without enabling inference or spending."""
+        if not _valid_client_id(client_id):
+            raise ChatGPTAuthError("ChatGPT account registration is invalid")
+        with _process_index_lock():
+            with self._lock:
+                if client_id not in self._accounts_raw():
+                    raise ChatGPTAuthError("Saved ChatGPT account registration was not found")
+                set_secret(ACTIVE_ACCOUNT_NAME, client_id)
+        return {"client_id": client_id, "active": True}
 
     def refresh_account(self, client_id: str) -> dict:
         """Rotate one account's refresh token under a per-registration lock.

@@ -309,6 +309,33 @@ def test_account_switch_keeps_distinct_registrations_even_for_same_email(monkeyp
     assert len(json.loads(records[oauth.ACCOUNT_INDEX])) == 2
 
 
+def test_active_profile_switch_does_not_change_authorization_or_inference_state(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    manager._save_account({"client_id": "oaiapp_first", "subject": "first", "email": "same@example.invalid",
+                           "access_token": "first-access", "refresh_token": None, "id_token": "first-id", "scopes": ["openid"]})
+    manager._save_account({"client_id": "oaiapp_second", "subject": "second", "email": "same@example.invalid",
+                           "access_token": "second-access", "refresh_token": None, "id_token": "second-id", "scopes": ["openid", "chatgpt.tokens.use.direct"]})
+    assert not any(item["active"] for item in manager.accounts())
+    assert manager.select_account("oaiapp_first") == {"client_id": "oaiapp_first", "active": True}
+    assert [(item["client_id"], item["active"]) for item in manager.accounts()] == [
+        ("oaiapp_first", True), ("oaiapp_second", False)]
+    manager.select_account("oaiapp_second")
+    accounts = manager.accounts()
+    assert [(item["client_id"], item["active"]) for item in accounts] == [
+        ("oaiapp_first", False), ("oaiapp_second", True)]
+    assert accounts[0]["inference_authorized"] is False and accounts[0]["inference_available_in_strict_free"] is False
+    assert accounts[1]["inference_authorized"] is True and accounts[1]["inference_eligibility"] == "unknown"
+    assert records[oauth.ACTIVE_ACCOUNT_NAME] == "oaiapp_second"
+
+
+def test_active_profile_selection_rejects_unknown_registration(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    with pytest.raises(oauth.ChatGPTAuthError, match="registration was not found"):
+        manager.select_account("oaiapp_missing")
+
+
 def test_concurrent_account_registration_preserves_shared_credential_index(monkeypatch):
     records = install_memory_secrets(monkeypatch)
     manager = oauth.ChatGPTOAuth()
@@ -351,6 +378,10 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
             assert client_id == "oaiapp_synthetic"
             return {"client_id": client_id, "refresh_status": "refreshed"}
 
+        def select_account(self, client_id):
+            assert client_id == "oaiapp_synthetic"
+            return {"client_id": client_id, "active": True}
+
     monkeypatch.setattr("webbrowser.open", lambda url, **_kwargs: url.startswith("https://auth.openai.com/"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
     server.chatgpt_oauth = FakeOAuth()
@@ -368,6 +399,7 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
 
     try:
         assert request("/v1/chatgpt/accounts")["accounts"][0]["client_id"] == "oaiapp_synthetic"
+        assert request("/v1/chatgpt/accounts/select", {"client_id": "oaiapp_synthetic"})["active"] is True
         assert request("/v1/chatgpt/refresh", {"client_id": "oaiapp_synthetic"})["refresh_status"] == "refreshed"
         assert request("/v1/chatgpt/auth/start", {"request_plan": False, "client_id": None})["flow_id"] == "synthetic-flow"
         assert request("/v1/chatgpt/auth/status?flow_id=synthetic-flow")["status"] == "waiting"

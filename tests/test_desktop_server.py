@@ -105,6 +105,16 @@ def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        # A started Python thread is not proof that serve_forever has reached
+        # its select loop on a heavily loaded Windows runner. Warm the exact
+        # listener before measuring the store-backed request so this test
+        # diagnoses request/SQLite ownership rather than thread scheduling.
+        health = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/health",
+            headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"},
+        )
+        with urllib.request.urlopen(health, timeout=10) as response:
+            assert json.loads(response.read())["status"] == "ok"
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/sessions/example", headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"})
         with urllib.request.urlopen(request, timeout=10) as response:
             assert json.loads(response.read())["messages"] == []

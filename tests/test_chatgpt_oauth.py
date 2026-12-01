@@ -78,6 +78,45 @@ def test_plan_inference_permission_is_a_separate_explicit_oauth_scope(monkeypatc
         manager._expire(pending)
 
 
+def test_cancel_pending_flow_discards_pkce_state_and_stops_loopback_listener(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    monkeypatch.setattr(oauth, "_stop_loopback", lambda _server: None)
+    manager = oauth.ChatGPTOAuth()
+    flow = manager.start(request_plan=True)
+    pending = manager._pending[flow["flow_id"]]
+    original_state = pending.state
+    original_verifier = pending.verifier
+
+    result = manager.cancel(flow["flow_id"])
+    assert result["cancelled"] is True
+    assert result["status"] == "cancelled"
+    assert manager.status(flow["flow_id"])["status"] == "cancelled"
+    assert pending.state == pending.nonce == pending.verifier == ""
+    assert original_state and original_verifier
+    # A callback arriving after local cancellation is rejected before token exchange.
+    assert callback(pending, {"state": original_state, "code": "synthetic-code", "client_id": "oaiapp_synthetic"}) == 400
+    pending.server.shutdown()
+    pending.server.server_close()
+    pending.thread.join(2)
+    assert not pending.thread.is_alive()
+
+
+def test_cancel_does_not_claim_to_stop_a_verifying_exchange(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    flow = manager.start()
+    pending = manager._pending[flow["flow_id"]]
+    pending.status = "verifying"
+    result = manager.cancel(flow["flow_id"])
+    assert result["cancelled"] is False
+    assert result["status"] == "verifying"
+    assert pending.verifier
+    manager._expire(pending)
+    pending.server.shutdown()
+    pending.server.server_close()
+    pending.thread.join(2)
+
+
 def test_valid_callback_saves_tokens_only_to_protected_secret_store(monkeypatch):
     records = install_memory_secrets(monkeypatch)
     manager = oauth.ChatGPTOAuth()
@@ -378,6 +417,10 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
             assert flow_id == "synthetic-flow"
             return {"flow_id": flow_id, "status": "waiting", "message": "fixture"}
 
+        def cancel(self, flow_id):
+            assert flow_id == "synthetic-flow"
+            return {"flow_id": flow_id, "status": "cancelled", "message": "fixture", "cancelled": True}
+
         def disconnect(self, client_id):
             assert client_id == "oaiapp_synthetic"
             return False
@@ -411,6 +454,7 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
         assert request("/v1/chatgpt/refresh", {"client_id": "oaiapp_synthetic"})["refresh_status"] == "refreshed"
         assert request("/v1/chatgpt/auth/start", {"request_plan": False, "client_id": None})["flow_id"] == "synthetic-flow"
         assert request("/v1/chatgpt/auth/status?flow_id=synthetic-flow")["status"] == "waiting"
+        assert request("/v1/chatgpt/auth/cancel", {"flow_id": "synthetic-flow"})["cancelled"] is True
         assert request("/v1/chatgpt/disconnect", {"client_id": "oaiapp_synthetic"}) == {"disconnected": True, "remote_revoked": False}
     finally:
         server.shutdown()

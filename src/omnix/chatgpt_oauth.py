@@ -408,13 +408,38 @@ class ChatGPTOAuth:
 
         return CallbackHandler
 
-    @staticmethod
-    def _expire(pending: _Pending) -> None:
-        if pending.status != "waiting":
-            return
-        pending.status, pending.message = "expired", "This sign-in attempt expired. Start again in OMNI-X."
-        if pending.server:
-            threading.Thread(target=_stop_loopback, args=(pending.server,), daemon=True).start()
+    def _finish_pending(self, pending: _Pending, status: str, message: str) -> bool:
+        with self._lock:
+            if pending.status != "waiting":
+                return False
+            pending.status, pending.message = status, message
+            # A waiting flow no longer needs its one-time PKCE or state values.
+            pending.state = ""
+            pending.nonce = ""
+            pending.verifier = ""
+            server = pending.server
+            timer = getattr(pending, "timer", None)
+            if timer:
+                timer.cancel()
+        if server:
+            threading.Thread(target=_stop_loopback, args=(server,), daemon=True).start()
+        return True
+
+    def _expire(self, pending: _Pending) -> None:
+        self._finish_pending(pending, "expired", "This sign-in attempt expired. Start again in OMNI-X.")
+
+    def cancel(self, flow_id: str) -> dict:
+        """Cancel a waiting browser flow and immediately discard local PKCE state."""
+        if not isinstance(flow_id, str) or not flow_id or len(flow_id) > 128:
+            raise ChatGPTAuthError("Sign-in flow identifier is invalid")
+        with self._lock:
+            pending = self._pending.get(flow_id)
+        if pending is None:
+            raise ChatGPTAuthError("Sign-in flow is unavailable")
+        cancelled = self._finish_pending(
+            pending, "cancelled", "Sign-in was cancelled. Start a new attempt if you still want to connect."
+        )
+        return {"flow_id": flow_id, "status": pending.status, "message": pending.message, "cancelled": cancelled}
 
     def _save_account(self, account: dict) -> None:
         client_id = account["client_id"]

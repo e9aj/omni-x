@@ -518,7 +518,12 @@ export function App() {
     let attempts = 0;
     async function poll() {
       if (attempts++ >= 150) {
-        if (!stopped) setChatGPTFlow((current) => current?.flow_id === flow.flow_id ? { ...current, status: "timeout", message: "Sign-in timed out. Start a new attempt if you still want to connect." } : current);
+        try {
+          const result = await invoke<ChatGPTFlow & { cancelled: boolean }>("backend_chatgpt_auth_cancel", { flowId: flow.flow_id });
+          if (!stopped) setChatGPTFlow(result.cancelled ? result : { ...result, status: "timeout", message: "Sign-in is still being verified. OMNI-X cannot cancel a token exchange already in progress." });
+        } catch {
+          if (!stopped) setChatGPTFlow((current) => current?.flow_id === flow.flow_id ? { ...current, status: "timeout", message: "OMNI-X could not confirm cancellation. Close the browser tab; the local sign-in flow may remain active until it expires." } : current);
+        }
         return;
       }
       try {
@@ -1083,6 +1088,16 @@ export function App() {
       const started = await invoke<{ flow_id: string; message: string }>("backend_chatgpt_auth_start", { requestPlan, clientId: clientId ?? null });
       if (!started || typeof started.flow_id !== "string" || typeof started.message !== "string") throw new Error("Could not start ChatGPT sign-in.");
       setChatGPTFlow({ flow_id: started.flow_id, status: "waiting", message: started.message });
+    } catch (error) { setModelsError(String(error)); }
+    finally { setChatGPTBusy(false); }
+  }
+  async function cancelChatGPTAuth() {
+    const flow = chatGPTFlow;
+    if (!flow || flow.status !== "waiting" || chatGPTBusy) return;
+    setChatGPTBusy(true);
+    try {
+      const result = await invoke<ChatGPTFlow & { cancelled: boolean }>("backend_chatgpt_auth_cancel", { flowId: flow.flow_id });
+      setChatGPTFlow(result);
     } catch (error) { setModelsError(String(error)); }
     finally { setChatGPTBusy(false); }
   }
@@ -2077,7 +2092,7 @@ export function App() {
               <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(true)}>Add account with plan-use permission</button>
               <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts").then((result) => setChatGPTAccounts(requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts"))).catch((error) => setModelsError(String(error)))}>Refresh accounts</button>
             </div>
-            {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan-use scope {chatGPTFlow.account.inference_authorized ? "granted" : "not granted"} · actual inference eligibility unknown · Strict Free unavailable</small>}</div>}
+            {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan-use scope {chatGPTFlow.account.inference_authorized ? "granted" : "not granted"} · actual inference eligibility unknown · Strict Free unavailable</small>}{chatGPTFlow.status === "waiting" && <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void cancelChatGPTAuth()}>Cancel sign-in</button>}</div>}
             {chatGPTAccounts.map((account) => <article className="candidate integration-card" key={account.client_id}>
               <div className="integration-detail">
                 <strong>{account.name || account.email || "ChatGPT account"}</strong>

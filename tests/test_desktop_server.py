@@ -536,6 +536,33 @@ def test_desktop_skills_endpoint_exposes_reviewed_state_and_toggle(monkeypatch, 
         server.server_close()
 
 
+def test_task_workflow_draft_endpoint_requires_auth_and_does_not_save(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    job = server.tasks.store.create_job("Synthetic task instruction")
+    server.tasks.store.finish_job(job, "completed", result="private result")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/workflows/from-task/preview"
+        body = json.dumps({"task_id": job}).encode()
+        request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(request, timeout=2)
+        assert denied.value.code == 401
+        request = urllib.request.Request(url, data=body, headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            draft = json.loads(response.read())
+        assert draft["definition"]["nodes"][0]["payload"]["prompt"] == "Synthetic task instruction"
+        assert "private result" not in json.dumps(draft)
+        assert server.tasks.store.workflows() == []
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_desktop_integrations_are_catalogued_disabled_and_explicit(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

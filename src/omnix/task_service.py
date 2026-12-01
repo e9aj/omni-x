@@ -321,6 +321,20 @@ class TaskService:
                                       depends_on=tuple(dependencies), retries=retries, timeout_seconds=timeout))
         return steps
 
+    def workflow_draft_from_task(self, job_id: str) -> dict:
+        """Prepare an editable one-step draft; do not persist or replay the task."""
+        if not isinstance(job_id, str) or not job_id or len(job_id) > 100:
+            raise ValueError("task identifier is invalid")
+        job = self.store.job(job_id)
+        if not job or job["state"] != "completed" or job.get("parent_job_id"):
+            raise ValueError("a completed standalone task is required")
+        prompt = job.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000:
+            raise ValueError("task instruction is not suitable for a workflow draft")
+        return {"name": "Task workflow draft", "definition": {"nodes": [
+            {"id": "step-1", "action": "agent", "payload": {"prompt": prompt}, "depends_on": []}
+        ]}}
+
     def preview_workflow(self, definition: dict) -> dict:
         if not isinstance(definition, dict):
             raise ValueError("workflow definition is invalid")

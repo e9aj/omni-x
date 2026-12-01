@@ -103,6 +103,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._request_store.db.close()
 
     def _authorized(self) -> bool:
+        # Loopback binding is not enough: DNS rebinding can connect an attacker
+        # hostname to localhost. Accept exactly one Host for this listener.
+        port = self.server.server_address[1]
+        hosts = self.headers.get_all("Host", [])
+        allowed_hosts = {"127.0.0.1", "localhost", "[::1]", f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        if len(hosts) != 1 or hosts[0].lower() not in allowed_hosts:
+            self._json(403, {"error": "invalid loopback host"})
+            return False
         expected = os.environ.get("OMNIX_IPC_TOKEN", "")
         supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
         origin = self.headers.get("Origin", "")
@@ -409,6 +417,8 @@ class Handler(BaseHTTPRequestHandler):
                 content = "# Conversation note\n\n" + "\n\n".join(f"## {item['role'].title()}\n{item['content']}" for item in messages)
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(relative, content)})
+            elif self.path == "/v1/workflows/from-task/preview":
+                self._json(200, self.server.tasks.workflow_draft_from_task(self._body().get("task_id")))
             elif self.path == "/v1/workflows/preview":
                 self._json(200, self.server.tasks.preview_workflow(self._body().get("definition")))
             elif self.path == "/v1/workflows":

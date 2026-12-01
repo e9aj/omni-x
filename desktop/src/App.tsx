@@ -324,6 +324,7 @@ export function App() {
   const [voiceNotePath, setVoiceNotePath] = useState("voice-notes/recording.wav");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
+  const [workflowFromTask, setWorkflowFromTask] = useState(false);
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
     { id: "step-1", action: "agent", x: 40, y: 40, depends_on: [] },
   ]);
@@ -1081,6 +1082,7 @@ export function App() {
     } catch (error) { if (revision === workflowRevision.current) setModelsError(String(error)); }
   }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
+    setWorkflowFromTask(false);
     const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration" || node.action === "external_agent" || node.action === "text"))
       .map((node, index) => ({
         id: node.id,
@@ -1102,6 +1104,15 @@ export function App() {
       return match ? Math.max(max, Number(match[1])) : max;
     }, 0);
     workflowSequence.current = Math.max(workflowSequence.current, highest);
+  }
+  async function draftWorkflowFromTask(id: string) {
+    if (!window.confirm("Open a one-step draft from this task? This replaces the current unsaved workflow editor contents.")) return;
+    try {
+      const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_task", { taskId: id });
+      loadWorkflowDefinition({ ...draft, id: "" });
+      setWorkflowFromTask(true);
+      setSection("Workflows");
+    } catch (error) { setModelsError(String(error)); }
   }
   async function runWorkflow(id: string) {
     try { await invoke("backend_workflow_run", { id }); const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); setWorkflowRuns((items) => ({ ...items, [id]: result.runs })); }
@@ -1449,6 +1460,7 @@ export function App() {
               Arrange steps, then save, run or schedule your workflow. Actions
               remain subject to your permissions and approvals.
             </p>
+            {workflowFromTask && <p className="muted" role="status">This is a one-step draft containing the original task instruction, not a learned multi-step procedure. Review and remove sensitive details before saving. Results and task-specific permissions are not copied; workflow settings and approvals apply when it runs.</p>}
             <label>
               Workflow name{" "}
               <input
@@ -1766,6 +1778,7 @@ export function App() {
                       {swarmDetails[task.id]?.children.map((child) => <div key={child.child_job_id}><strong>{child.role} · {child.state}</strong>{child.result && <p>{child.result}</p>}{child.error && <small>{child.error}</small>}</div>)}
                     </>}
                     {section === "Agents" && task.parent_job_id && <small>Parent job: {task.parent_job_id}</small>}
+                    {section === "Tasks" && task.state === "completed" && !task.parent_job_id && <button disabled={!status.connected} onClick={() => void draftWorkflowFromTask(task.id)}>Draft workflow from task</button>}
                     {task.state === "queued" || task.state === "running" ? (
                       <button disabled={!status.connected} onClick={() => void cancelTask(task.id)}>
                         Cancel

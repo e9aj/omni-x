@@ -41,7 +41,7 @@ This is a scoped source and published-advisory review, not a security audit. Com
 
 Paperclip preventative review targets, not claims of completed fixes in OMNI-X:
 
-- [GHSA-x8hx-rhr2-9rf7](https://github.com/paperclipai/paperclip/security/advisories/GHSA-x8hx-rhr2-9rf7): DNS rebinding against a local instance. Verify loopback Host and Origin validation, authentication and regression coverage on every privileged local endpoint.
+- [GHSA-x8hx-rhr2-9rf7](https://github.com/paperclipai/paperclip/security/advisories/GHSA-x8hx-rhr2-9rf7): DNS rebinding against a local instance. OMNI-X's desktop listener rejects non-loopback, duplicate and wrong-port Host headers before GET/POST routing, in addition to its existing token and exact Origin checks; isolated HTTP regressions cover these checks. This is defence in depth, not an assertion that other listeners have been audited.
 - [GHSA-w8hx-hqjv-vjcq](https://github.com/paperclipai/paperclip/security/advisories/GHSA-w8hx-hqjv-vjcq): malicious skills accessing user data. Keep downloaded skills untrusted and privileged execution disabled without enforceable isolation; test filesystem and network boundaries.
 - [GHSA-gqqj-85qm-8qhf](https://github.com/paperclipai/paperclip/security/advisories/GHSA-gqqj-85qm-8qhf): inherited access to a connected account. Filtering environment variables does not isolate inherited handles, local credential stores or authenticated applications.
 - [GHSA-3xx2-mqjm-hg9x](https://github.com/paperclipai/paperclip/security/advisories/GHSA-3xx2-mqjm-hg9x): cross-tenant agent key access. Enforce owner/scope checks server-side for all credential and agent operations.

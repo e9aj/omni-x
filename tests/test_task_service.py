@@ -729,3 +729,41 @@ def test_saved_workflow_executes_through_task_service_and_records_run(monkeypatc
     assert result["result"]["step-1"] == "completed:hello"
     assert store.workflow_runs(workflow_id)[0]["state"] == "completed"
     service.close()
+
+
+def test_completed_task_drafts_reviewable_workflow_and_executes_only_after_save(monkeypatch, tmp_path: Path):
+    calls = []
+    class FakeRuntime:
+        def __init__(self, *args, **kwargs):
+            pass
+        def run(self, prompt, session):
+            calls.append(prompt)
+            return "synthetic result", "session"
+
+    monkeypatch.setattr("omnix.task_service.AgentRuntime", FakeRuntime)
+    store = Store(tmp_path / "draft.sqlite3")
+    service = TaskService(Settings(mode="FREE", allow_paid=False, max_cost_usd=0.0), store, tmp_path)
+    try:
+        ident = store.create_job("Summarise a synthetic document")
+        with pytest.raises(ValueError, match="completed standalone"):
+            service.workflow_draft_from_task(ident)
+        store.finish_job(ident, "completed", result="private task result")
+        draft = service.workflow_draft_from_task(ident)
+        assert "private task result" not in str(draft)
+        assert draft["definition"]["nodes"][0]["payload"]["prompt"] == "Summarise a synthetic document"
+        assert store.workflows() == [] and calls == []
+        assert service.preview_workflow(draft["definition"])["stages"] == [["step-1"]]
+        workflow_id = store.save_workflow(draft["name"], draft["definition"])
+        result = service.run_workflow(workflow_id)
+        assert result["result"]["step-1"] == "synthetic result"
+        assert calls == ["Summarise a synthetic document"]
+        assert store.workflow_runs(workflow_id)[0]["state"] == "completed"
+        child = store.create_job("child", parent_job_id=ident)
+        store.finish_job(child, "completed")
+        with pytest.raises(ValueError, match="completed standalone"):
+            service.workflow_draft_from_task(child)
+        with pytest.raises(ValueError):
+            service.workflow_draft_from_task("missing")
+    finally:
+        service.close()
+        store.db.close()

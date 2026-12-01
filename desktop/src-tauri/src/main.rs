@@ -992,6 +992,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workflow_from_task(task_id: String) state {
+        if task_id.is_empty() || task_id.len() > 100 { return Err("task identifier is invalid".into()); }
+        request(&state, "POST", "/v1/workflows/from-task/preview", Some(json!({"task_id": task_id})))
+    }
+}
+
+blocking_backend_command! {
     backend_workflow_preview(definition: Value) state {
         if !definition.is_object() { return Err("workflow definition is invalid".into()); }
         request(&state, "POST", "/v1/workflows/preview", Some(json!({"definition": definition})))
@@ -1329,6 +1336,7 @@ fn main() {
             backend_voice_record,
             backend_voice_speak,
             backend_workflows,
+            backend_workflow_from_task,
             backend_workflow_preview,
             backend_workflow_save,
             backend_workflow_run,

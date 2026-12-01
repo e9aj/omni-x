@@ -178,7 +178,6 @@ jobs:
             Start-Sleep -Milliseconds 100
           }
           if ($frontendMarker) { Write-Host "Frontend frame marker: $($frontendMarker.Line) (does not measure input responsiveness)" } else { Write-Host 'Frontend frame marker unavailable' }
-          if (Test-Path $supervisorLog) { Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=|frontend chat composer ready elapsed_ms=' | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
           Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
@@ -274,6 +273,11 @@ jobs:
             $inputTimer.Stop()
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
+          if (Test-Path $supervisorLog) {
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=|frontend chat composer ready elapsed_ms=')
+            if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
+            if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
+          } else { Write-Host 'Startup supervisor log unavailable' }
           $desktop.Refresh()
           $cpuStart = $desktop.TotalProcessorTime.TotalSeconds
           Start-Sleep -Seconds 2

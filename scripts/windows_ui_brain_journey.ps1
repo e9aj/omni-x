@@ -44,6 +44,7 @@ function Invoke-DesktopButton([string]$name) {
     $invokePattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
   } catch { }
   if ($invokePattern) {
+    $script:LastDesktopButtonActivation = 'InvokePattern'
     $invokePattern.Invoke()
     return
   }
@@ -61,6 +62,7 @@ function Invoke-DesktopButton([string]$name) {
   if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for packaged desktop button: $name" }
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  $script:LastDesktopButtonActivation = 'pointer'
   Start-Sleep -Milliseconds 150
 }
 
@@ -248,15 +250,23 @@ if ($normalisedEditorValue -cne $fixture) { throw "Actual keyboard entry did not
 Invoke-DesktopButton 'Save note'
 
 $saved = $false
+$lastReadback = $null
 $url = "$Base/v1/brain/note?path=$([uri]::EscapeDataString($notePath))"
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
     $note = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 2
+    $lastReadback = [string]$note.content
     if ($note.content -ceq $fixture) { $saved = $true; break }
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $saved) { throw 'Desktop UI note edit was not persisted' }
+if (-not $saved) {
+  $saveButton = Find-DesktopControl 'Save note' ([System.Windows.Automation.ControlType]::Button) 1
+  $saveErrorText = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ -and $_.Length -le 240 } | Select-Object -First 20) -join ' | '
+  throw "Desktop UI note edit was not persisted; activation=$script:LastDesktopButtonActivation; save_enabled=$($saveButton.Current.IsEnabled); expected_chars=$($fixture.Length); readback=[$lastReadback]; visible_text=[$saveErrorText]"
+}
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Memory'
 Start-Sleep -Milliseconds 300

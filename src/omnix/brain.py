@@ -9,6 +9,7 @@ import re
 import base64
 import shutil
 import hashlib
+import posixpath
 from pathlib import Path
 
 
@@ -114,18 +115,50 @@ class MarkdownVault:
                 results.append({"path": path, "snippet": content[start:start + 300]})
         return results[:100]
 
-    def graph(self) -> dict[str, list[dict[str, str]]]:
-        """Build a bounded wikilink graph from Markdown source, without AI calls."""
+    def graph(self) -> dict[str, object]:
+        """Build a bounded local wikilink graph and report unresolved references."""
         notes = {str(item["path"]): item for item in self.list_notes()}
         edges: list[dict[str, str]] = []
-        for path in notes:
-            for target in re.findall(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]", self.read(path)):
-                candidate = target.strip().replace("\\", "/")
-                if not candidate.lower().endswith(".md"):
-                    candidate += ".md"
-                if candidate in notes:
-                    edges.append({"source": path, "target": candidate})
-        return {"nodes": [{"path": path} for path in sorted(notes)], "edges": edges}
+        unresolved: list[dict[str, str]] = []
+        seen_edges: set[tuple[str, str]] = set()
+        seen_unresolved: set[tuple[str, str]] = set()
+        pattern = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
+        for path in sorted(notes):
+            fence: str | None = None
+            for line in self.read(path).splitlines():
+                stripped = line.lstrip()
+                marker = re.match(r"(`{3,}|~{3,})", stripped)
+                if marker:
+                    token = marker.group(1)
+                    if fence is None:
+                        fence = token
+                    elif token[0] == fence[0] and len(token) >= len(fence):
+                        fence = None
+                    continue
+                if fence:
+                    continue
+                for match in pattern.finditer(line):
+                    raw = match.group(1).strip().replace("\\", "/")
+                    if not raw or len(raw) > 400 or raw.startswith("/"):
+                        continue
+                    name = raw if raw.lower().endswith(".md") else raw + ".md"
+                    root_target = posixpath.normpath(name)
+                    local_target = posixpath.normpath(posixpath.join(posixpath.dirname(path), name))
+                    candidates = [candidate for candidate in (root_target, local_target) if candidate != ".." and not candidate.startswith("../")]
+                    target = next((candidate for candidate in candidates if candidate in notes), None)
+                    pair = (path, target or raw)
+                    if target:
+                        if pair not in seen_edges:
+                            if len(edges) >= 5000:
+                                return {"nodes": [{"path": p} for p in sorted(notes)], "edges": edges, "unresolved": unresolved, "truncated": True}
+                            seen_edges.add(pair)
+                            edges.append({"source": path, "target": target})
+                    elif candidates and pair not in seen_unresolved:
+                        if len(unresolved) >= 1000:
+                            return {"nodes": [{"path": p} for p in sorted(notes)], "edges": edges, "unresolved": unresolved, "truncated": True}
+                        seen_unresolved.add(pair)
+                        unresolved.append({"source": path, "target": raw})
+        return {"nodes": [{"path": path} for path in sorted(notes)], "edges": edges, "unresolved": unresolved, "truncated": False}
 
     def backlinks(self, relative: str) -> list[str]:
         target = self._path(relative).relative_to(self.root).as_posix()

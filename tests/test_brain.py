@@ -53,6 +53,26 @@ def test_brain_graph_backlinks_and_document_inspection(tmp_path):
     assert inspected["word_count"] == 3
 
 
+def test_graph_resolves_relative_links_and_reports_missing_without_code_or_duplicates(tmp_path):
+    vault = MarkdownVault(tmp_path / "brain")
+    vault.write("projects/index.md", "[[detail]] [[detail|again]] [[missing]]\n```md\n[[not-a-link]]\n```\n[[../root]]")
+    vault.write("projects/detail.md", "# Detail")
+    vault.write("root.md", "# Root")
+    graph = vault.graph()
+    assert graph["edges"] == [{"source": "projects/index.md", "target": "projects/detail.md"}, {"source": "projects/index.md", "target": "root.md"}]
+    assert graph["unresolved"] == [{"source": "projects/index.md", "target": "missing"}]
+    assert graph["truncated"] is False
+    assert vault.backlinks("projects/detail.md") == ["projects/index.md"]
+
+
+def test_graph_bounds_unresolved_references(tmp_path):
+    vault = MarkdownVault(tmp_path / "brain")
+    vault.write("index.md", " ".join(f"[[missing-{i}]]" for i in range(1100)))
+    graph = vault.graph()
+    assert len(graph["unresolved"]) == 1000
+    assert graph["truncated"] is True
+
+
 def test_brain_attachment_is_contained_and_bounded(tmp_path):
     vault = MarkdownVault(tmp_path / "brain")
     path = vault.save_attachment("source.txt", base64.b64encode(b"evidence").decode())

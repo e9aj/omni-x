@@ -91,6 +91,8 @@ type IntegrationItem = {
 type BrainGraph = {
   nodes: Array<{ path: string }>;
   edges: Array<{ source: string; target: string }>;
+  unresolved?: Array<{ source: string; target: string }>;
+  truncated?: boolean;
 };
 type BrainCanvas = {
   nodes: Array<{ id: string; path: string; x: number; y: number }>;
@@ -455,6 +457,7 @@ export function App() {
         const loadedNotes = requireList<BrainNote>(noteResult?.notes, "notes");
         requireList(graphResult?.nodes, "knowledge graph");
         requireList(graphResult?.edges, "knowledge graph");
+        if (graphResult.unresolved !== undefined && (!Array.isArray(graphResult.unresolved) || !graphResult.unresolved.every((item) => item && typeof item.source === "string" && typeof item.target === "string"))) throw new Error("Could not load knowledge graph.");
         requireList(canvas?.nodes, "canvas");
         requireList(canvas?.edges, "canvas");
         const loadedSuggestions = requireList<MemorySuggestion>(suggestions?.suggestions, "memory suggestions");
@@ -1519,6 +1522,13 @@ export function App() {
             <p className="muted">
               {!status.connected ? "Connect the local runtime to load the knowledge graph." : modelsError ? "Knowledge graph data may be incomplete." : `Knowledge graph: ${brainGraph.nodes.length} notes · ${brainGraph.edges.length} links. Local semantic search is active; neural embeddings and OCR are optional local engines.`}
             </p>
+            {status.connected && !modelsError && (brainGraph.unresolved?.length ?? 0) > 0 && <details>
+              <summary>Unresolved note links ({brainGraph.unresolved!.length}{brainGraph.truncated ? "+" : ""})</summary>
+              <p className="muted">These references do not match a note. Links inside fenced code are excluded.</p>
+              <ul>{brainGraph.unresolved!.slice(0, 30).map((link) => <li key={`${link.source}\u0000${link.target}`}><strong>{link.source}</strong> → {link.target}</li>)}</ul>
+              {brainGraph.unresolved!.length > 30 && <p className="muted">Showing the first 30 references.</p>}
+            </details>}
+            {status.connected && !modelsError && brainGraph.truncated && <p className="muted">The graph reached its link limit and may be incomplete.</p>}
             <h3>Memory suggestions</h3>
             {memorySuggestions.length === 0 ? (
               <p className="muted">{!status.connected ? "Connect the local runtime to load memory suggestions." : modelsError ? "Memory suggestions may be incomplete." : "No pending suggestions. Suggestions always require approval."}</p>

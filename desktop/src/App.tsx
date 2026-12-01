@@ -303,6 +303,7 @@ export function App() {
   const [brainResults, setBrainResults] = useState<
     Array<{ path: string; snippet: string }>
   >([]);
+  const [brainSearchSummary, setBrainSearchSummary] = useState("");
   const [brainCanvas, setBrainCanvas] = useState<BrainCanvas>({
     nodes: [],
     edges: [],
@@ -1060,9 +1061,13 @@ export function App() {
     try {
       const result = await invoke<{
         results: Array<{ path: string; snippet: string }>;
+        truncated: boolean;
+        skipped: number;
       }>("backend_brain_semantic_search", { query: brainQuery });
       setBrainResults(result.results);
+      setBrainSearchSummary(`${result.results.length} matching notes${result.truncated ? " · search limit reached" : ""}${result.skipped ? ` · ${result.skipped} unavailable` : ""}`);
     } catch (error) {
+      setBrainSearchSummary("");
       setModelsError(String(error));
     }
   }
@@ -1614,6 +1619,7 @@ export function App() {
               />
               <button type="submit" disabled={!status.connected}>Search</button>
             </form>
+            {brainSearchSummary && <p className="muted" role="status">{brainSearchSummary}</p>}
             {brainResults.map((result) => (
               <article className="candidate" key={result.path}>
                 <button type="button" disabled={!status.connected} onClick={() => void openNote(result.path)}>{result.path}</button>
@@ -1621,7 +1627,7 @@ export function App() {
               </article>
             ))}
             <p className="muted">
-              {!status.connected ? "Connect the local runtime to load the knowledge graph." : modelsError ? "Knowledge graph data may be incomplete." : `Knowledge graph: ${brainGraph.nodes.length} notes · ${brainGraph.edges.length} links. Local semantic search is active; neural embeddings and OCR are optional local engines.`}
+              {!status.connected ? "Connect the local runtime to load the knowledge graph." : modelsError ? "Knowledge graph data may be incomplete." : `Knowledge graph: ${brainGraph.nodes.length} notes · ${brainGraph.edges.length} links. Search ranks current notes by local keyword matches.`}
             </p>
             <button type="button" disabled={!status.connected} onClick={() => void refreshBrainGraph().then(() => setModelsError(undefined)).catch(() => setModelsError("The knowledge graph could not be refreshed."))}>Refresh graph</button>
             {status.connected && !modelsError && (brainGraph.unresolved?.length ?? 0) > 0 && <details>

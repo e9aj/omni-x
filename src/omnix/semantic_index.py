@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from itertools import islice
 from pathlib import Path
 from typing import Iterable
 
@@ -86,3 +87,41 @@ class SemanticIndex:
             ranked.append({"path": row["source_id"], "source": row["source_type"], "score": round(score, 6)})
         ranked.sort(key=lambda item: (-float(item["score"]), str(item["path"])))
         return ranked[:max(1, min(int(limit), 100))]
+
+
+def search_current_notes(vault, query: str) -> dict[str, object]:
+    """Rank current vault notes locally without persisting or trusting old vectors."""
+    if not isinstance(query, str) or not query.strip() or len(query) > 200:
+        raise ValueError("search query is invalid")
+    terms = list(dict.fromkeys(token.casefold() for token in _TOKEN.findall(query)))[:20]
+    if not terms:
+        raise ValueError("search query must contain a word of at least two characters")
+    notes = vault.list_notes()
+    ranked = []
+    skipped = 0
+    characters = 0
+    truncated = len(notes) > 250
+    for item in islice(notes, 250):
+        path = str(item["path"])
+        try:
+            content = vault.read(path)
+        except (OSError, ValueError, UnicodeError):
+            skipped += 1
+            continue
+        characters += len(content)
+        if characters > 10_000_000:
+            truncated = True
+            break
+        words = set(token.casefold() for token in _TOKEN.findall(content[:200_000]))
+        title_words = set(token.casefold() for token in _TOKEN.findall(path))
+        matched = [term for term in terms if term in words or term in title_words]
+        if not matched:
+            continue
+        score = len(matched) + sum(term in title_words for term in matched)
+        folded_content = content.casefold()
+        positions = [folded_content.find(term) for term in matched]
+        first = min((position for position in positions if position >= 0), default=0)
+        start = max(0, first - 100)
+        ranked.append({"path": path, "snippet": content[start:start + 300], "matched_terms": len(matched), "score": score})
+    ranked.sort(key=lambda result: (-result["score"], result["path"].casefold(), result["path"]))
+    return {"results": ranked[:20], "method": "local-keyword-ranking", "truncated": truncated, "skipped": skipped}

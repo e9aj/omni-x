@@ -1,0 +1,64 @@
+"""Current-vault search does not reuse stale, cross-vault database entries."""
+import json
+import threading
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from omnix.brain import MarkdownVault
+from omnix.desktop_server import Handler
+from omnix.semantic_index import search_current_notes
+from omnix.store import Store
+
+
+def test_current_search_uses_matching_notes_and_context(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("python.md", "First paragraph. " + "x " * 180 + "Python release checklist")
+    vault.write("garden.md", "Tomatoes and herbs")
+    results = search_current_notes(vault, "python release")
+    assert [item["path"] for item in results["results"]] == ["python.md"]
+    assert "Python release" in results["results"][0]["snippet"]
+    assert search_current_notes(vault, "unrelated")["results"] == []
+    with pytest.raises(ValueError):
+        search_current_notes(vault, "!!!")
+
+
+def test_authenticated_search_ignores_persisted_other_vault_entries(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("current.md", "Current project notes")
+    store = Store()
+    store.upsert_embedding("other-vault.md", "brain-note-local", "project", [1.0] * 128)
+    store.db.close()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/brain/semantic-search?q=project", headers={"Authorization": "Bearer synthetic-token", "Origin": "tauri://localhost"})
+        with urllib.request.urlopen(req, timeout=3) as response:
+            result = json.load(response)
+        assert [item["path"] for item in result["results"]] == ["current.md"]
+        assert result["method"] == "local-keyword-ranking"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_current_search_reports_skipped_notes_and_scan_limit():
+    class SyntheticVault:
+        def list_notes(self):
+            return [{"path": f"note-{index}.md"} for index in range(251)]
+
+        def read(self, path):
+            if path == "note-0.md":
+                raise ValueError("note unavailable")
+            return "fixture searchable text"
+
+    result = search_current_notes(SyntheticVault(), "searchable")
+    assert result["truncated"] is True
+    assert result["skipped"] == 1
+    assert len(result["results"]) == 20

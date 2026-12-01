@@ -27,7 +27,7 @@ from .integration_catalog import register_researched_integrations
 from .connection_catalog import validate_connection
 from .voice import VoiceService
 from .store import Store
-from .semantic_index import SemanticIndex
+from .semantic_index import search_current_notes
 
 
 class DesktopState:
@@ -242,15 +242,10 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
             vault = MarkdownVault(root)
-            index = SemanticIndex(self._store(), root)
-            index.rebuild(((str(item["path"]), vault.read(str(item["path"]))) for item in vault.list_notes()))
-            results = index.search(query)
-            for result in results:
-                try:
-                    result["snippet"] = vault.read(str(result["path"]))[:300]
-                except (FileNotFoundError, OSError):
-                    result["snippet"] = ""
-            self._json(200, {"results": results, "method": "local-feature-hash"})
+            try:
+                self._json(200, search_current_notes(vault, query))
+            except ValueError:
+                self._json(400, {"error": "search query is invalid"})
         elif self.path.startswith("/v1/brain/note"):
             query = parse_qs(urlsplit(self.path).query)
             relative = query.get("path", [""])[0]

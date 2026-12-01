@@ -14,6 +14,16 @@ omnix run "List the files in this workspace"
 
 Supported provider IDs are `openai`, `omniroute`, `openrouter`, `groq`, `cerebras`, `gemini`, `mistral`, `together`, `deepseek`, and `anthropic`. OpenAI-compatible providers use `/chat/completions`; Anthropic uses `/v1/messages`.
 
+## Account authorisation and billing boundaries
+
+- **ChatGPT:** OMNI-X supports OpenAI's public-client Sign in with ChatGPT flow where the account grants the relevant scopes. Identity sign-in and the separately requested inference scope are distinct; OMNI-X cannot confirm a user's eligible allowance, account credit balance or automatic-purchase settings. Inference eligibility therefore remains `unknown`, and these tokens are not accepted as strict-free provider credentials.
+- **OpenRouter:** PKCE sign-in exchanges a one-time code for a user-controlled API key. It is API access, not ChatGPT subscription access. OpenRouter's exact `openrouter/free` route and `:free` model IDs are eligible for no-paid routing, subject to live availability. Other model IDs may incur API charges and require separate spending authorisation. Disconnect removes the local key but does not revoke it remotely.
+- **Anthropic:** Claude Platform OAuth is currently documented as a beta linked-billing integration for a customer's Claude organisation. It requires an Anthropic-registered OAuth app, pushed authorisation requests, workload-identity-backed client assertions and an organisation profile; it bills the customer's organisation for API requests. This is not consumer Claude Pro/Max subscription reuse. OMNI-X does not implement it without an eligible app and identity-provider design. See [OAuth overview](https://platform.claude.com/docs/en/manage-claude/oauth-apps/overview) and [OAuth endpoints](https://platform.claude.com/docs/en/manage-claude/oauth-apps/endpoints-and-parameters).
+- **Google Gemini:** The Gemini API setup documentation uses an AI Studio API key. Google Cloud/Vertex OAuth authenticates access to a billed cloud project; neither is evidence that a consumer Gemini subscription authorises third-party API inference. OMNI-X treats Gemini keys as separately billed API credentials and does not infer subscription-funded access. See [Gemini API setup](https://ai.google.dev/gemini-api/docs/get-started).
+- **Microsoft Copilot:** Microsoft 365 Copilot APIs use Microsoft Entra/Graph OAuth and require a Microsoft 365 Copilot licence. They are scoped product APIs, not a general model-inference credential for OMNI-X's provider router. See [Copilot APIs overview](https://learn.microsoft.com/microsoft-365-copilot/extensibility/copilot-apis-overview).
+
+Provider authentication never overrides OMNI-X's route mode, per-agent permissions or explicit paid-use controls. When the provider does not expose a reliable per-request free-eligibility signal, strict-free routing stays blocked or requires a route that is explicitly labelled free.
+
 `omniroute` defaults to `http://127.0.0.1:20128/v1`. Use `omnix config set base_url URL` for a compatible gateway endpoint.
 
 ## OmniRoute onboarding

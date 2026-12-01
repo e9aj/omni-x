@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .config import data_dir
+from .pinned_http import PinnedHTTP, PinnedTransportError
 from .secrets import get_secret, set_secret
 from .worker_lock import WorkerLock
 
@@ -123,8 +124,7 @@ def _b64url(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
 
 
-def _bounded_json(response: http.client.HTTPResponse) -> dict:
-    raw = response.read(MAX_RESPONSE + 1)
+def _bounded_json(raw: bytes) -> dict:
     if len(raw) > MAX_RESPONSE:
         raise ChatGPTAuthError("ChatGPT authorisation response exceeded its size limit")
     value = json.loads(raw)
@@ -133,30 +133,33 @@ def _bounded_json(response: http.client.HTTPResponse) -> dict:
     return value
 
 
-def _https_json(method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> dict:
-    """Talk only to the fixed official host, without proxy or redirect handling."""
-    connection = http.client.HTTPSConnection(AUTH_HOST, timeout=10)
+def _https_request(method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes]:
+    """Call only the official auth origin over bounded DNS-pinned HTTPS."""
     try:
-        connection.request(method, path, body=body, headers={"Accept": "application/json", "Connection": "close", **(headers or {})})
-        response = connection.getresponse()
-        try:
-            value = _bounded_json(response)
-        except ChatGPTAuthError:
-            if response.status >= 500:
-                raise ChatGPTAuthError("ChatGPT authorisation service is temporarily unavailable", retryable=True) from None
-            raise
-        if response.status != 200:
-            raw_code = value.get("error")
-            code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", raw_code) else None
-            raise ChatGPTAuthError("ChatGPT authorisation request failed", oauth_code=code, retryable=response.status >= 500)
-        return value
+        return PinnedHTTP("https://" + AUTH_HOST + path, (AUTH_HOST,), timeout=10).request(
+            method, body or b"", {"Accept": "application/json", **(headers or {})}, MAX_RESPONSE
+        )
+    except PinnedTransportError:
+        raise ChatGPTAuthError("ChatGPT authorisation service is temporarily unavailable", retryable=True) from None
+    except PermissionError:
+        raise ChatGPTAuthError("ChatGPT authorisation endpoint was not permitted") from None
+    except (ValueError, TypeError):
+        raise ChatGPTAuthError("ChatGPT authorisation request was invalid") from None
+
+
+def _https_json(method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> dict:
+    status, raw = _https_request(method, path, body, headers)
+    try:
+        value = _bounded_json(raw)
     except ChatGPTAuthError:
+        if status >= 500:
+            raise ChatGPTAuthError("ChatGPT authorisation service is temporarily unavailable", retryable=True) from None
         raise
-    except (OSError, http.client.HTTPException, ValueError, UnicodeError) as exc:
-        retryable = isinstance(exc, (OSError, http.client.HTTPException))
-        raise ChatGPTAuthError("ChatGPT authorisation request failed", retryable=retryable) from None
-    finally:
-        connection.close()
+    if status != 200:
+        raw_code = value.get("error")
+        code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", raw_code) else None
+        raise ChatGPTAuthError("ChatGPT authorisation request failed", oauth_code=code, retryable=status >= 500)
+    return value
 
 
 def _stop_loopback(server: ThreadingHTTPServer) -> None:
@@ -593,18 +596,13 @@ def _revoke_refresh_token(client_id: str, refresh: object) -> bool:
                     or endpoint.query or endpoint.fragment or endpoint.path != "/api/accounts/oauth/revoke"):
                 return False
             payload = urlencode({"token": refresh, "token_type_hint": "refresh_token", "client_id": client_id}).encode()
-            # Revocation commonly returns an empty 200 body. It has no token data.
-            connection = http.client.HTTPSConnection(AUTH_HOST, timeout=10)
-            try:
-                connection.request("POST", endpoint.path, body=payload, headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded", "Connection": "close"})
-                response = connection.getresponse()
-                response.read(1024)
-                if response.status == 200:
-                    return True
-                if response.status < 500 or attempt == 1:
-                    return False
-            finally:
-                connection.close()
+            # Revocation commonly returns an empty 200 body; the token remains
+            # confined to the pinned official auth origin.
+            status, _ = _https_request("POST", endpoint.path, payload, {"Content-Type": "application/x-www-form-urlencoded"})
+            if status == 200:
+                return True
+            if status < 500 or attempt == 1:
+                return False
         except ChatGPTAuthError as exc:
             if not exc.retryable or attempt == 1:
                 return False

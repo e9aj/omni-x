@@ -50,6 +50,20 @@ def test_sign_in_url_is_identity_only_by_default_and_uses_loopback_pkce(monkeypa
         manager._expire(pending)
 
 
+def test_chatgpt_oauth_transport_is_fixed_host_bounded_and_dns_pinned(monkeypatch):
+    calls = []
+    class Transport:
+        def __init__(self, endpoint, allowed_hosts, timeout):
+            calls.append((endpoint, allowed_hosts, timeout))
+        def request(self, method, body, headers, max_bytes):
+            calls.append((method, body, headers, max_bytes))
+            return 200, b'{"issuer":"https://auth.openai.com"}'
+    monkeypatch.setattr(oauth, "PinnedHTTP", Transport)
+    assert oauth._https_json("GET", oauth.DISCOVERY_PATH) == {"issuer": "https://auth.openai.com"}
+    assert calls[0] == ("https://auth.openai.com" + oauth.DISCOVERY_PATH, ("auth.openai.com",), 10)
+    assert calls[1][0] == "GET" and calls[1][3] == oauth.MAX_RESPONSE
+
+
 def test_plan_inference_permission_is_a_separate_explicit_oauth_scope(monkeypatch):
     install_memory_secrets(monkeypatch)
     manager = oauth.ChatGPTOAuth()
@@ -266,28 +280,10 @@ def test_remote_revoke_retries_one_server_failure_with_bounded_backoff(monkeypat
     })
     statuses = iter([503, 200])
     calls = []
-
-    class Response:
-        def __init__(self, status):
-            self.status = status
-
-        def read(self, _limit):
-            return b""
-
-    class Connection:
-        def __init__(self, host, timeout):
-            assert host == oauth.AUTH_HOST and timeout == 10
-
-        def request(self, method, path, body, headers):
-            calls.append((method, path, urllib.parse.parse_qs(body.decode()), headers))
-
-        def getresponse(self):
-            return Response(next(statuses))
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", Connection)
+    def pinned_request(method, path, body, headers):
+        calls.append((method, path, urllib.parse.parse_qs(body.decode()), headers))
+        return next(statuses), b""
+    monkeypatch.setattr(oauth, "_https_request", pinned_request)
     monkeypatch.setattr(oauth.time, "sleep", lambda _seconds: None)
     assert oauth._revoke_refresh_token("oaiapp_test", "synthetic-refresh") is True
     assert len(calls) == 2
@@ -298,7 +294,7 @@ def test_revocation_metadata_cannot_redirect_tokens_to_another_host(monkeypatch)
     monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: {
         "revocation_endpoint": "https://attacker.invalid/revoke"
     })
-    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", lambda *_args, **_kwargs: pytest.fail("untrusted endpoint must not be called"))
+    monkeypatch.setattr(oauth, "_https_request", lambda *_args, **_kwargs: pytest.fail("untrusted endpoint must not be called"))
     assert oauth._revoke_refresh_token("oaiapp_test", "synthetic-refresh") is False
 
 

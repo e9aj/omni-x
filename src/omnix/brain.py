@@ -173,6 +173,22 @@ def _require_private_regular_file(fd: int) -> None:
         raise VaultError("Brain file has multiple links or an unverifiable link count")
 
 
+def _lexical_child(root: Path, relative: str) -> Path:
+    """Keep the requested name; resolving links here can redirect a write."""
+    supplied = Path(relative)
+    if ".." in supplied.parts or (supplied.anchor and not supplied.is_absolute()):
+        raise VaultError("Brain path contains traversal")
+    candidate = root / supplied
+    if not candidate.is_relative_to(root):
+        raise VaultError("Brain path escapes its permitted directory")
+    return candidate
+
+
+def _reject_leaf_redirect(info: os.stat_result) -> None:
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise VaultError("Brain file is redirected")
+
+
 class MarkdownVault:
     """Keep Markdown as the source of truth with strict root containment."""
 
@@ -201,11 +217,7 @@ class MarkdownVault:
             raise VaultError("note path is invalid")
         if os.name == "nt":
             _reject_windows_devices(Path(relative))
-        candidate = (self.root / relative).resolve()
-        try:
-            candidate.relative_to(self.root)
-        except ValueError as exc:
-            raise VaultError("note path escapes the Brain vault") from exc
+        candidate = _lexical_child(self.root, relative)
         if candidate.is_relative_to(self.history_root):
             raise VaultError("Brain history is not a note path")
         if not allow_missing and not candidate.is_file():
@@ -240,7 +252,7 @@ class MarkdownVault:
             _require_private_regular_file(source.fileno())
             if os.name == "nt":
                 opened = _windows_final_path(source)
-                if not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
+                if opened != path or not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
                     raise VaultError("opened Brain file is outside its permitted directory")
             content = source.read(5_000_001)
         if len(content) > 5_000_000:
@@ -267,7 +279,12 @@ class MarkdownVault:
         return path.relative_to(self.root).as_posix()
 
     def _write_pinned(self, path: Path, content: str) -> str:
-        if path.exists():
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            _reject_leaf_redirect(existing)
             history_path = self.history_root / f"{self._history_key(path)}.{uuid.uuid4().hex}.md"
             previous = self._read_opened(path, history=False)
             with history_path.open("x", encoding="utf-8", newline="") as history:
@@ -418,11 +435,7 @@ class MarkdownVault:
             raise VaultError("attachment path is invalid")
         if os.name == "nt":
             _reject_windows_devices(Path(relative))
-        target = (self.attachments / relative).resolve()
-        try:
-            target.relative_to(self.attachments)
-        except ValueError as exc:
-            raise VaultError("attachment path escapes the Brain vault") from exc
+        target = _lexical_child(self.attachments, relative)
         try:
             data = base64.b64decode(encoded, validate=True)
         except (ValueError, TypeError) as exc:
@@ -433,10 +446,18 @@ class MarkdownVault:
             with _windows_pin_directories(self.root, target.parent):
                 return self._save_attachment_pinned(target, data)
         with _posix_directory(self.root, target.parent) as directory:
+            try:
+                _reject_leaf_redirect(os.stat(target.name, dir_fd=directory, follow_symlinks=False))
+            except FileNotFoundError:
+                pass
             _posix_write_file(directory, target.name, data, create_only=False)
         return target.relative_to(self.attachments).as_posix()
 
     def _save_attachment_pinned(self, target: Path, data: bytes) -> str:
+        try:
+            _reject_leaf_redirect(target.lstat())
+        except FileNotFoundError:
+            pass
         fd, temporary = tempfile.mkstemp(prefix=f".omnix-attachment-{uuid.uuid4().hex}-", dir=target.parent)
         try:
             with os.fdopen(fd, "wb") as handle:

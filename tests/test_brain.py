@@ -55,6 +55,44 @@ def test_read_checks_opened_handle_before_reading(tmp_path, monkeypatch):
         vault.read("note.md")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows handle verification")
+def test_windows_rejects_opened_sibling_alias_inside_vault(tmp_path, monkeypatch):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("first.md", "first")
+    vault.write("second.md", "second")
+    monkeypatch.setattr("omnix.brain._windows_final_path", lambda source: vault.root / "second.md")
+    with pytest.raises(VaultError, match="outside"):
+        vault.read("first.md")
+
+
+def test_note_symlink_alias_cannot_redirect_a_write(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("original.md", "original")
+    alias = vault.root / "alias.md"
+    try:
+        alias.symlink_to(vault.root / "original.md")
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    with pytest.raises((VaultError, OSError)):
+        vault.write("alias.md", "replacement")
+    assert vault.read("original.md") == "original"
+    assert alias.is_symlink()
+
+
+def test_attachment_symlink_alias_cannot_redirect_a_write(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.save_attachment("original.txt", base64.b64encode(b"original").decode())
+    alias = vault.attachments / "alias.txt"
+    try:
+        alias.symlink_to(vault.attachments / "original.txt")
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    with pytest.raises((VaultError, OSError)):
+        vault.save_attachment("alias.txt", base64.b64encode(b"replacement").decode())
+    assert (vault.attachments / "original.txt").read_bytes() == b"original"
+    assert alias.is_symlink()
+
+
 def test_vault_rejects_escape_and_non_markdown(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     with pytest.raises(VaultError):
@@ -135,6 +173,29 @@ def test_windows_create_and_attachment_pin_parent_directories(tmp_path, monkeypa
     vault.save_attachment("nested/file.txt", base64.b64encode(b"data").decode())
     assert vault.read("folder/note.md") == "text"
     assert (vault.attachments / "nested/file.txt").read_bytes() == b"data"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction protection")
+@pytest.mark.parametrize("attachment", [False, True])
+def test_windows_rejects_existing_internal_junction_alias(tmp_path, attachment):
+    import _winapi
+    if not hasattr(_winapi, "CreateJunction"):
+        pytest.skip("this Python does not expose junction creation")
+    vault = MarkdownVault(tmp_path / "vault")
+    if attachment:
+        vault.save_attachment("real/file.txt", base64.b64encode(b"original").decode())
+        _winapi.CreateJunction(str(vault.attachments / "real"), str(vault.attachments / "alias"))
+        with pytest.raises((VaultError, OSError)):
+            vault.save_attachment("alias/file.txt", base64.b64encode(b"replacement").decode())
+        assert (vault.attachments / "real/file.txt").read_bytes() == b"original"
+    else:
+        vault.write("real/note.md", "original")
+        _winapi.CreateJunction(str(vault.root / "real"), str(vault.root / "alias"))
+        with pytest.raises((VaultError, OSError)):
+            vault.read("alias/note.md")
+        with pytest.raises((VaultError, OSError)):
+            vault.write("alias/note.md", "replacement")
+        assert vault.read("real/note.md") == "original"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction protection")

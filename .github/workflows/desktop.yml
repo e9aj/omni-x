@@ -694,7 +694,16 @@ jobs:
             }
             if (-not $repeatReady) { throw "Repeated launch $launchNumber did not reach authenticated readiness" }
             $repeatDesktop.CloseMainWindow() | Out-Null
-            if (-not $repeatDesktop.WaitForExit(20000)) { $repeatDesktop.Kill(); throw "Repeated launch $launchNumber did not shut down" }
+            if (-not $repeatDesktop.WaitForExit(20000)) {
+              $repeatDesktop.Refresh()
+              Write-Host "Repeated launch close timeout: number=$launchNumber pid=$($repeatDesktop.Id) visible=$([OmnixWindowCapture]::IsWindowVisible($repeatDesktop.MainWindowHandle))"
+              if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 120 | Write-Host }
+              if (Test-Path $repeatError) { Get-Content -LiteralPath $repeatError -Tail 80 | Write-Host }
+              Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $repeatDesktop.Id -or $_.ParentProcessId -eq $repeatDesktop.Id } | Select-Object Name,ProcessId,ParentProcessId,CreationDate | Format-Table -AutoSize | Out-String | Write-Host
+              $repeatDesktop.Kill()
+              [void]$repeatDesktop.WaitForExit(5000)
+              throw "Repeated launch $launchNumber did not shut down"
+            }
             $repeatBackend = @()
             for ($attempt = 0; $attempt -lt 40; $attempt++) {
               $repeatBackend = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'omnix-backend.exe' -and $_.ParentProcessId -eq $repeatDesktop.Id })

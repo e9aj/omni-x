@@ -1480,9 +1480,8 @@ fn main() {
                 app.handle(),
                 &app.config().app.windows[0],
             )
-            // Keep the HWND unavailable to user close events until the per-
-            // window shutdown callback is installed. The early visible window
-            // raced backend startup and could exit before owning its child.
+            // Keep the HWND hidden until controlled setup reaches the show
+            // point; the builder-level close handler owns the shutdown path.
             .and_then(|builder| builder.visible(false).build());
             let window = match window_result {
                 Ok(window) => window,
@@ -1508,9 +1507,8 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.app_handle().state::<BackendState>();
                 if !should_prevent_native_close(state.exiting.load(Ordering::SeqCst)) {
-                    // Tauri's requested exit can arrive as another close
-                    // event. Permit that close after backend cleanup; vetoing
-                    // it can leave a hidden WebView alive indefinitely.
+                    // Permit a close event emitted while the native runtime
+                    // processes an already-authorised exit request.
                     supervisor_log("allowing native close after backend shutdown");
                 } else {
                     // Shutdown may wait for a stalled backend. Keep it off the
@@ -1596,8 +1594,15 @@ fn main() {
             backend_session,
             backend_set_content_preference
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OMNI-X");
+        .build(tauri::generate_context!())
+        .expect("error while building OMNI-X")
+        .run(|_, event| match event {
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                supervisor_log(&format!("Tauri ExitRequested observed code={code:?}"));
+            }
+            tauri::RunEvent::Exit => supervisor_log("Tauri Exit event observed"),
+            _ => {}
+        });
 }
 
 #[cfg(test)]

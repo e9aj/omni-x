@@ -503,11 +503,16 @@ def test_desktop_skills_endpoint_exposes_reviewed_state_and_toggle(monkeypatch, 
     class FakeSkills:
         def browse(self):
             return [record]
-        def set_enabled(self, name, enabled):
+        def inspect(self, name):
+            return {"name": name, "content": "review instructions", "sha256": "a" * 64}
+        def set_enabled(self, name, enabled, expected_hash=None):
             assert name == "review"
+            assert expected_hash == "a" * 64
             record.enabled = enabled
             return record
     server.skills = FakeSkills()
+    approvals = []
+    server.approvals.request = lambda message: approvals.append(message) or True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -516,10 +521,15 @@ def test_desktop_skills_endpoint_exposes_reviewed_state_and_toggle(monkeypatch, 
         with urllib.request.urlopen(request, timeout=2) as response:
             payload = json.loads(response.read())
         assert payload["skills"][0]["enabled"] is False
-        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/skills/review", data=json.dumps({"action": "enable"}).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/skills/review/inspect", headers=headers)
+        with urllib.request.urlopen(request, timeout=2) as response:
+            reviewed = json.loads(response.read())
+        assert reviewed["content"] == "review instructions"
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/skills/review", data=json.dumps({"action": "enable", "sha256": reviewed["sha256"]}).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             payload = json.loads(response.read())
         assert payload["skill"]["enabled"] is True
+        assert len(approvals) == 1 and reviewed["sha256"] in approvals[0]
     finally:
         server.shutdown()
         thread.join(timeout=2)

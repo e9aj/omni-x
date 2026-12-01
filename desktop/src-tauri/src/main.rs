@@ -860,9 +860,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_inspect(name: String) state {
+        if name.trim().is_empty() || name.len() > 120 { return Err("skill name is invalid".into()); }
+        request(&state, "GET", &format!("/v1/skills/{}/inspect", encode_query(&name)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_skill_action(
         name: String,
         action: String,
+        sha256: Option<String>,
     ) state {
         if name.trim().is_empty()
             || name.len() > 120
@@ -874,7 +882,7 @@ blocking_backend_command! {
             &state,
             "POST",
             &format!("/v1/skills/{}", encode_query(&name)),
-            Some(json!({"action": action})),
+            Some(json!({"action": action, "sha256": sha256})),
         )
     }
 }
@@ -1307,6 +1315,7 @@ fn main() {
             backend_skills,
             backend_skill_draft,
             backend_skill_action,
+            backend_skill_inspect,
             backend_integrations,
             backend_connections,
             backend_connection_save,

@@ -32,8 +32,7 @@ class SkillRecord:
     installed: bool = False
 
 
-def _metadata(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
+def _metadata(text: str) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for line in text.splitlines()[:80]:
         if ":" not in line:
@@ -84,9 +83,15 @@ class SkillsManager:
                 name = marker.parent.name
                 if name in records:
                     continue
-                meta = _metadata(marker)
                 state = self.state.get(name, {})
-                records[name] = SkillRecord(name, str(marker), source, meta["description"], meta["permissions"], meta["credentials"], meta["dependencies"], bool(state.get("enabled", False)), bool(state.get("installed", source == "omnix-custom")))
+                try:
+                    with marker.open("rb") as file:
+                        raw = file.read(20_001)
+                    meta = _metadata(raw.decode("utf-8"))
+                except (OSError, UnicodeError):
+                    continue
+                effective = bool(state.get("enabled", False) and len(raw) <= 20_000 and state.get("reviewed_sha256") == hashlib.sha256(raw).hexdigest())
+                records[name] = SkillRecord(name, str(marker), source, meta["description"], meta["permissions"], meta["credentials"], meta["dependencies"], effective, bool(state.get("installed", source == "omnix-custom")))
         return sorted(records.values(), key=lambda item: item.name.lower())
 
     def install(self, source: Path, *, reviewed: bool = False) -> SkillRecord:
@@ -143,17 +148,42 @@ class SkillsManager:
             file.write(content)
         return next(item for item in self.browse() if item.name == name)
 
-    def set_enabled(self, name: str, enabled: bool) -> SkillRecord:
+    def inspect(self, name: str) -> dict[str, str]:
         record = next((item for item in self.browse() if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")
-        self.state.setdefault(name, {}).update({"enabled": enabled})
+        with Path(record.path).open("rb") as file:
+            raw = file.read(20_001)
+        if len(raw) > 20_000:
+            raise ValueError("skill exceeds the review size limit")
+        return {"name": name, "content": raw.decode("utf-8"), "sha256": hashlib.sha256(raw).hexdigest()}
+
+    def set_enabled(self, name: str, enabled: bool, expected_hash: str | None = None) -> SkillRecord:
+        record = next((item for item in self.browse() if item.name == name), None)
+        if record is None:
+            raise KeyError(f"unknown skill: {name}")
+        if enabled:
+            reviewed = self.inspect(name)
+            if not isinstance(expected_hash, str) or expected_hash != reviewed["sha256"]:
+                raise PermissionError("review the current skill content before enabling")
+            self.state.setdefault(name, {}).update({"enabled": True, "reviewed_sha256": expected_hash})
+        else:
+            self.state.setdefault(name, {}).update({"enabled": False})
         self._save_state()
         return next(item for item in self.browse() if item.name == name)
 
     def active(self) -> list[Skill]:
         active_names = {item.name for item in self.browse() if item.enabled}
-        return [Skill(item.name, Path(item.path), item.description, Path(item.path).read_text(encoding="utf-8")[:20_000]) for item in self.browse() if item.name in active_names]
+        result = []
+        for item in self.browse():
+            if item.name in active_names:
+                try:
+                    reviewed = self.inspect(item.name)
+                except (KeyError, OSError, ValueError, UnicodeError):
+                    continue
+                if self.state.get(item.name, {}).get("reviewed_sha256") == reviewed["sha256"]:
+                    result.append(Skill(item.name, Path(item.path), item.description, reviewed["content"]))
+        return result
 
     def relevant_context(self, prompt: str, *, allowed_permissions: set[str] | None = None,
                          credentials: Any | None = None) -> tuple[str, list[str], list[dict[str, str]]]:
@@ -171,19 +201,28 @@ class SkillsManager:
         for item in self.browse():
             if not item.enabled:
                 continue
+            try:
+                reviewed = self.inspect(item.name)
+            except (OSError, ValueError, UnicodeError):
+                skipped.append({"name": item.name, "reason": "review"})
+                continue
+            if self.state.get(item.name, {}).get("reviewed_sha256") != reviewed["sha256"]:
+                skipped.append({"name": item.name, "reason": "review"})
+                continue
             skill_tokens = set(item.name.lower().replace("_", "-").split("-"))
             if item.name.lower() not in tokens and not (tokens & skill_tokens):
                 continue
-            denied = [permission for permission in item.permissions if permission not in allowed]
-            missing = [key for key in item.credentials if credentials is None or not credentials.available("skill:" + item.name, key)]
-            missing_deps = [dep for dep in item.dependencies if shutil.which(dep) is None]
+            meta = _metadata(reviewed["content"])
+            denied = [permission for permission in meta["permissions"] if permission not in allowed]
+            missing = [key for key in meta["credentials"] if credentials is None or not credentials.available("skill:" + item.name, key)]
+            missing_deps = [dep for dep in meta["dependencies"] if shutil.which(dep) is None]
             if denied or missing or missing_deps:
                 reason = "permissions" if denied else "credentials" if missing else "dependencies"
                 skipped.append({"name": item.name, "reason": reason})
                 if self.audit:
                     self.audit(item.name, "skipped", reason)
                 continue
-            blocks.append(f"## Reviewed skill: {item.name}\n{Path(item.path).read_text(encoding='utf-8')[:20_000]}")
+            blocks.append(f"## Reviewed skill: {item.name}\n{reviewed['content']}")
             loaded.append(item.name)
             if self.audit:
                 self.audit(item.name, "loaded", "relevant enabled skill")

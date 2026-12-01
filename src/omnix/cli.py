@@ -312,8 +312,15 @@ def main(argv: list[str] | None = None) -> int:
             if not args.value:
                 parser.error(f"skills {args.action} requires a skill name")
             try:
-                record = manager.set_enabled(args.value, args.action == "enable")
-            except KeyError as exc:
+                if args.action == "enable":
+                    review = manager.inspect(args.value)
+                    print(review["content"])
+                    if not sys.stdin.isatty() or not _approve(f"Enable reviewed skill {args.value}, SHA-256 {review['sha256']}"):
+                        raise PermissionError("skill enablement denied")
+                    record = manager.set_enabled(args.value, True, review["sha256"])
+                else:
+                    record = manager.set_enabled(args.value, False)
+            except (KeyError, PermissionError, ValueError, OSError) as exc:
                 print(f"omnix: {exc}", file=sys.stderr)
                 return 1
             print(f"{record.name}: {'enabled' if record.enabled else 'disabled'}")

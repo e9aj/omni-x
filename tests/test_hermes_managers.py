@@ -22,7 +22,7 @@ def test_enabled_skill_context_is_relevant_and_dependency_checked(tmp_path: Path
     events = []
     manager = SkillsManager(root, audit=lambda *item: events.append(item))
     manager.state_path = tmp_path / "skills-state.json"
-    manager.state = {"review": {"enabled": True, "installed": True}}
+    manager.state = {"review": {"enabled": True, "installed": True, "reviewed_sha256": manager.inspect("review")["sha256"]}}
     text, loaded, skipped = manager.relevant_context("please review this", allowed_permissions={"filesystem.read"}, credentials=CredentialManager(tmp_path / "creds.json"))
     assert "Review safely." in text
     assert loaded == ["review"]

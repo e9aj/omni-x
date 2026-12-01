@@ -270,6 +270,7 @@ export function App() {
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string }>();
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
@@ -962,11 +963,12 @@ export function App() {
     try {
       const result = await invoke<{ skill: SkillItem }>(
         "backend_skill_action",
-        { name, action },
+        { name, action, sha256: action === "enable" ? skillReview?.sha256 : null },
       );
       setSkills((items) =>
         items.map((item) => (item.name === name ? result.skill : item)),
       );
+      setSkillReview(undefined);
     } catch (error) {
       setModelsError(String(error));
     }
@@ -1819,8 +1821,9 @@ export function App() {
             </details>
             <p className="muted">
               Skills are disabled by default. Review and install skills before
-              enabling them here.
+              enabling them here. Previously enabled or changed instructions require a fresh review.
             </p>
+            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><small>SHA-256 {skillReview.sha256}</small><p className="muted">This digest covers SKILL.md only, not supporting files. Skill instructions are untrusted and may try to influence the model; enabling them does not make them safe.</p><pre>{skillReview.content}</pre><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (
               <p className="muted">
@@ -1842,14 +1845,9 @@ export function App() {
                   <small>{skill.description || "No description"}</small>
                   <button
                     disabled={!status.connected}
-                    onClick={() =>
-                      void setSkill(
-                        skill.name,
-                        skill.enabled ? "disable" : "enable",
-                      )
-                    }
+                    onClick={() => skill.enabled ? void setSkill(skill.name, "disable") : void invoke<{ name: string; content: string; sha256: string }>("backend_skill_inspect", { name: skill.name }).then(setSkillReview).catch((error) => setModelsError(String(error)))}
                   >
-                    {skill.enabled ? "Disable" : "Enable"}
+                    {skill.enabled ? "Disable" : "Review"}
                   </button>
                 </article>
               ))

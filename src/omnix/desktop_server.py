@@ -230,6 +230,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"sessions": self._store().recent_sessions()})
         elif self.path == "/v1/skills":
             self._json(200, {"skills": [self.server.skill_payload(item) for item in self.server.skills.browse()]})
+        elif self.path.startswith("/v1/skills/") and self.path.endswith("/inspect"):
+            from urllib.parse import unquote
+            name = unquote(self.path[len("/v1/skills/"):-len("/inspect")])
+            try:
+                if not name or len(name) > 120 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ." for char in name):
+                    raise ValueError("invalid skill name")
+                self._json(200, self.server.skills.inspect(name))
+            except KeyError:
+                self._json(404, {"error": "unknown skill"})
+            except (ValueError, OSError, UnicodeError):
+                self._json(400, {"error": "skill content unavailable for review"})
         elif self.path == "/v1/integrations":
             self._json(200, {"integrations": [self.server.integration_payload(item) for item in self.server.integrations.list()]})
         elif self.path == "/v1/voice/capabilities":
@@ -525,12 +536,21 @@ class Handler(BaseHTTPRequestHandler):
                 record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"], self.server.approvals.request)
                 self._json(200, {"skill": self.server.skill_payload(record)})
             elif self.path.startswith("/v1/skills/"):
-                name = self.path.rsplit("/", 1)[-1]
+                from urllib.parse import unquote
+                name = unquote(self.path.rsplit("/", 1)[-1])
                 body = self._body()
                 action = body.get("action")
                 if action not in {"enable", "disable"} or not name or len(name) > 120 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ." for char in name):
                     raise ValueError("skill action or name is invalid")
-                record = self.server.skills.set_enabled(name, action == "enable")
+                if action == "enable":
+                    digest = body.get("sha256")
+                    if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                        raise ValueError("skill review digest is required")
+                    if not self.server.approvals.request(f"Enable reviewed skill {name}, SHA-256 {digest}"):
+                        raise PermissionError("skill enablement denied")
+                    record = self.server.skills.set_enabled(name, True, digest)
+                else:
+                    record = self.server.skills.set_enabled(name, False)
                 self._json(200, {"skill": self.server.skill_payload(record)})
             elif self.path.startswith("/v1/integrations/"):
                 name = self.path.rsplit("/", 1)[-1]

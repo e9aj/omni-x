@@ -163,7 +163,8 @@ def test_runtime_only_loads_enabled_skills(monkeypatch, tmp_path: Path):
     runtime = AgentRuntime(Settings(), store, tmp_path)
     _, first = runtime.run("Perform a specialist review")
     assert "Unique reviewed instructions" not in store.messages(first)[0]["content"]
-    SkillsManager(tmp_path).set_enabled("specialist-review", True)
+    manager = SkillsManager(tmp_path)
+    manager.set_enabled("specialist-review", True, manager.inspect("specialist-review")["sha256"])
     _, second = runtime.run("Perform a specialist review")
     assert "Unique reviewed instructions" in store.messages(second)[0]["content"]
 

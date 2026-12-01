@@ -1796,6 +1796,23 @@ fn main() {
                                 Err(error) => {
                                     supervisor_log(&format!("main window show failed: {error}"));
                                     handle.exit(1);
+                                    return;
+                                }
+                            }
+                            // WebView2 may create its visible top-level host only
+                            // when the Tauri window is shown. Re-enumerate after
+                            // show so Process.MainWindowHandle's eventual close
+                            // target receives the same early shutdown hook.
+                            #[cfg(windows)]
+                            match window.hwnd() {
+                                Ok(hwnd) => {
+                                    let installed = install_related_ui_thread_window_subclasses(&handle, hwnd.0 as isize);
+                                    supervisor_log(&format!("related UI-thread close hooks installed after first show count={installed}"));
+                                }
+                                Err(error) => {
+                                    supervisor_log(&format!("could not enumerate close windows after first show: {error}"));
+                                    handle.exit(1);
+                                    return;
                                 }
                             }
                         }

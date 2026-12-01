@@ -245,6 +245,10 @@ jobs:
             if ($treeStart.ContainsKey($id) -and $treeStart[$id].started -eq $treeEnd[$id].started) { $treeCpu += [Math]::Max(0, $treeEnd[$id].cpu - $treeStart[$id].cpu) }
           }
           Write-Host "Desktop process-tree idle sample: processes=$($treeEnd.Count); CPU seconds over at least 2s=$treeCpu; private bytes=$treeMemory (snapshot; excludes processes outside the tree and CPU of newly started/exited children)"
+          # Exercise the synthetic ChatGPT account lifecycle before later
+          # repeated-launch checks can independently fail. This never opens
+          # OAuth, contacts OpenAI or sends inference.
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -ChatGPTOnly
           Add-Type -AssemblyName System.Drawing
           Add-Type -TypeDefinition @'
           using System;
@@ -753,7 +757,7 @@ jobs:
           # Run the interactive journey after lifecycle checks so a UIA control
           # issue cannot suppress independent repeated-launch evidence. The
           # original app stays open and the token remains in process memory.
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -SkipChatGPT
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Upload Windows development installer

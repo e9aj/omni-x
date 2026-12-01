@@ -1,7 +1,9 @@
 param(
   [Parameter(Mandatory)][IntPtr]$WindowHandle,
   [Parameter(Mandatory)][string]$Base,
-  [Parameter(Mandatory)][hashtable]$Headers
+  [Parameter(Mandatory)][hashtable]$Headers,
+  [switch]$ChatGPTOnly,
+  [switch]$SkipChatGPT
 )
 
 $ErrorActionPreference = 'Stop'
@@ -170,6 +172,7 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
   throw "Expected confirmation control unavailable: $expectedButtonName"
 }
 
+if (-not $ChatGPTOnly) {
 $notePath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.'
 Invoke-DesktopButton 'Memory'
@@ -440,6 +443,9 @@ if ($skill.enabled) { throw 'Skill inspection unexpectedly enabled the synthetic
 Invoke-DesktopButton 'Close review'
 Write-Host "Packaged skill UI journey passed: approved local fixture creation and manifest inspection only; enabled=$($skill.enabled)"
 
+}
+
+if (-not $SkipChatGPT) {
 # Save provider configuration only. The reserved .invalid hostname cannot
 # resolve publicly, and this path never probes it, opens OAuth or sends prompts.
 Invoke-DesktopButton 'Integrations'
@@ -485,6 +491,9 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 if (-not $signedOutAccount -or $signedOutAccount.refresh_available) { throw 'Packaged sign-out did not clear tokens while preserving the registration for reconnect' }
 [void](Find-DesktopTextContaining 'remote revocation was not confirmed')
 Write-Host 'Packaged ChatGPT account journey passed: two isolated registrations, expiry/eligibility display and local sign-out without a remote request'
+}
+
+if ($ChatGPTOnly) { return }
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no
 # credential present. Do not start OAuth or make an inference request.

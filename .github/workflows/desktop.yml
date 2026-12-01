@@ -752,7 +752,9 @@ jobs:
             Start-Sleep -Milliseconds 100
           }
           if (-not $earlyWindow) { throw 'Rapid-close test could not find the application window' }
-          Write-Host ("Rapid-close target: pid={0} hwnd=0x{1:X}" -f $earlyDesktop.Id, $earlyDesktop.MainWindowHandle.ToInt64())
+          [uint32]$earlyOwnerPid = 0
+          $earlyWindowThreadId = [OmnixWindowCapture]::GetWindowThreadProcessId($earlyDesktop.MainWindowHandle, [ref]$earlyOwnerPid)
+          Write-Host ("Rapid-close target: pid={0} hwnd=0x{1:X} owner_pid={2} thread_id={3}" -f $earlyDesktop.Id, $earlyDesktop.MainWindowHandle.ToInt64(), $earlyOwnerPid, $earlyWindowThreadId)
           $closeSent = $earlyDesktop.CloseMainWindow()
           Write-Host "Rapid-close WM_CLOSE accepted by process: $closeSent"
           if (-not $earlyDesktop.WaitForExit(20000)) {

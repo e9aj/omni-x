@@ -64,7 +64,14 @@ unsafe extern "system" fn install_thread_window_subclass(
         hwnd,
         &mut owner_process,
     );
-    if owner_process != context.process_id || owner_thread != context.thread_id {
+    if owner_process != context.process_id {
+        return 1;
+    }
+    supervisor_log(&format!(
+        "same-process top-level window hwnd=0x{:X} owner_thread_id={} ui_thread_id={}",
+        hwnd as usize, owner_thread, context.thread_id
+    ));
+    if owner_thread != context.thread_id {
         return 1;
     }
     let mut existing_ref_data = 0usize;

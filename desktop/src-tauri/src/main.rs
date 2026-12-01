@@ -715,6 +715,14 @@ fn frontend_ready(state: State<'_, BackendState>) {
 }
 
 #[tauri::command]
+fn frontend_chat_ready(state: State<'_, BackendState>) {
+    supervisor_log(&format!(
+        "frontend chat composer ready elapsed_ms={}",
+        state.launched_at.elapsed().as_millis()
+    ));
+}
+
+#[tauri::command]
 async fn backend_status(app: AppHandle) -> Result<BackendStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BackendState>();
@@ -1705,6 +1713,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             frontend_ready,
+            frontend_chat_ready,
             backend_status,
             backend_chat,
             backend_chat_stream,

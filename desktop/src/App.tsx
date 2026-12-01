@@ -229,6 +229,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
+  const chatReadyLogged = useRef(false);
   const [stopping, setStopping] = useState(false);
   const [streamText, setStreamText] = useState("");
   const streamTextRef = useRef("");
@@ -386,6 +387,18 @@ export function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
+  useEffect(() => {
+    if (chatReadyLogged.current || booting || section !== "Chat" || !status.connected || running || sessionLoading || sessionLoadError) return;
+    // This marker runs after React commits the enabled composer to the DOM.
+    // It measures application readiness independently from Windows UIA, whose
+    // accessibility tree can appear later than the actual interactive page.
+    const frame = window.requestAnimationFrame(() => {
+      if (chatReadyLogged.current) return;
+      chatReadyLogged.current = true;
+      void invoke("frontend_chat_ready").catch(() => undefined);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [booting, section, status.connected, running, sessionLoading, sessionLoadError]);
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;

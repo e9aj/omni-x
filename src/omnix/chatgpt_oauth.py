@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .config import data_dir
 from .pinned_http import PinnedHTTP, PinnedTransportError
-from .secrets import get_secret, set_secret
+from .secrets import delete_secret, get_secret, set_secret
 from .worker_lock import WorkerLock
 
 AUTH_HOST = "auth.openai.com"
@@ -581,21 +581,23 @@ class ChatGPTOAuth:
                     account = accounts.get(client_id)
                 if not isinstance(account, dict):
                     return False
-                revoked = _revoke_refresh_token(client_id, account.get("refresh_token"))
-                # Keep the registration and verified account mapping for a later
-                # sign-in, but stop using every old token even if the network is
-                # unavailable. The returned boolean discloses remote status.
+                refresh_token = account.get("refresh_token")
+                # Clear local credentials and selection before attempting any
+                # network revocation. A slow or unavailable auth service must
+                # not delay local sign-out or leave the profile selected.
                 with _process_index_lock():
                     accounts = self._accounts_raw()
                     if client_id in accounts:
                         account = accounts[client_id]
-                        accounts[client_id] = account
-                        # Keep the refreshed registration fields while applying
-                        # the sign-out token clear to the latest shared index.
                         account.update({"access_token": None, "refresh_token": None, "id_token": None,
                                         "expires_at": 0, "reauthorization_required": True})
+                        accounts[client_id] = account
                         set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
-                return revoked
+                        if get_secret(ACTIVE_ACCOUNT_NAME) == client_id:
+                            delete_secret(ACTIVE_ACCOUNT_NAME)
+                # Remote revocation is best effort; the caller receives its
+                # result separately from the already-completed local sign-out.
+                return _revoke_refresh_token(client_id, refresh_token)
 
 
 def _revoke_refresh_token(client_id: str, refresh: object) -> bool:

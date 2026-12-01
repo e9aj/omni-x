@@ -516,6 +516,7 @@ Write-Host 'Packaged ChatGPT identity profile switch passed; selected-account st
 
 # The fixture has no refresh token, so sign-out clears only local synthetic
 # tokens and makes no revocation request to OpenAI.
+Invoke-DesktopScopedButton 'Synthetic ChatGPT account one' 'Select profile'
 Invoke-DesktopScopedButton 'Synthetic ChatGPT account one' 'Sign out'
 Confirm-DesktopDialog 'OK'
 $signedOutAccount = $null
@@ -527,9 +528,9 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $signedOutAccount -or $signedOutAccount.refresh_available) { throw 'Packaged sign-out did not clear tokens while preserving the registration for reconnect' }
+if (-not $signedOutAccount -or $signedOutAccount.refresh_available -or $signedOutAccount.active) { throw 'Packaged sign-out did not clear local tokens and selected-profile state while preserving the registration for reconnect' }
 $remainingSyntheticAccount = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_two' } | Select-Object -First 1)[0]
-if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.credential_state -cne 'expired' -or -not $remainingSyntheticAccount.refresh_available -or $remainingSyntheticAccount.inference_eligibility -cne 'unknown' -or $remainingSyntheticAccount.inference_available_in_strict_free) {
+if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.active -or $remainingSyntheticAccount.credential_state -cne 'expired' -or -not $remainingSyntheticAccount.refresh_available -or $remainingSyntheticAccount.inference_eligibility -cne 'unknown' -or $remainingSyntheticAccount.inference_available_in_strict_free) {
   throw 'Signing out one synthetic ChatGPT registration affected the other account or changed its spending eligibility'
 }
 [void](Find-DesktopTextContaining 'remote revocation was not confirmed')

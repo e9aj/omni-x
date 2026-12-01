@@ -17,6 +17,7 @@ def install_memory_secrets(monkeypatch):
     values = {}
     monkeypatch.setattr(oauth, "get_secret", lambda name: values.get(name))
     monkeypatch.setattr(oauth, "set_secret", lambda name, value: values.__setitem__(name, value))
+    monkeypatch.setattr(oauth, "delete_secret", lambda name: values.pop(name, None) is not None)
     return values
 
 
@@ -165,7 +166,13 @@ def test_disconnect_clears_local_tokens_even_if_remote_revocation_is_unavailable
     manager._save_account({"client_id": "oaiapp_test", "subject": "subject", "email": None, "name": None,
                            "access_token": "synthetic-access", "refresh_token": "synthetic-refresh", "id_token": "synthetic-id",
                            "scopes": ["openid"], "host_id": "urn:uuid:test", "saved_at": int(time.time())})
-    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("synthetic offline")))
+    oauth.set_secret(oauth.ACTIVE_ACCOUNT_NAME, "oaiapp_test")
+    def unavailable_after_local_signout(*_args, **_kwargs):
+        saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+        assert saved["access_token"] is None and saved["refresh_token"] is None and saved["id_token"] is None
+        assert oauth.ACTIVE_ACCOUNT_NAME not in records
+        raise OSError("synthetic offline")
+    monkeypatch.setattr(oauth, "_https_json", unavailable_after_local_signout)
     assert manager.disconnect("oaiapp_test") is False
     accounts = manager.accounts()
     assert accounts[0]["client_id"] == "oaiapp_test"
@@ -174,6 +181,7 @@ def test_disconnect_clears_local_tokens_even_if_remote_revocation_is_unavailable
     assert saved["subject"] == "subject"
     assert saved["client_id"] == "oaiapp_test"
     assert saved["access_token"] is None and saved["refresh_token"] is None and saved["id_token"] is None
+    assert not accounts[0]["active"]
 
 
 def _saved_account(manager, *, client_id="oaiapp_test", expires_at=None, refresh="synthetic-refresh"):

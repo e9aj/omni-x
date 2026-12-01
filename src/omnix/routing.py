@@ -77,8 +77,12 @@ class Router:
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
+            openrouter_free_model = (
+                route.provider == "openrouter"
+                and (route.model == "openrouter/free" or route.model.lower().endswith(":free"))
+            )
             if self.reserve_attempt is not None:
-                verified_free = (route.provider == 'omniroute' and (route.model in self.settings.free_models or ':free' in route.model.lower() or route.model.lower().endswith('-free'))) or (route.provider == 'openrouter' and ':free' in route.model.lower())
+                verified_free = (route.provider == 'omniroute' and (route.model in self.settings.free_models or ':free' in route.model.lower() or route.model.lower().endswith('-free'))) or openrouter_free_model
                 if not verified_free:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
                     continue
@@ -87,7 +91,7 @@ class Router:
                 if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):
                     errors.append(f"{route.model}: tool calling is not verified")
                     continue
-            if not provider.free_eligible and not self.settings.allow_paid:
+            if not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
             if self.settings.mode == "FREE" and route.provider == "omniroute":
@@ -95,7 +99,7 @@ class Router:
                 if not known_free:
                     errors.append(f"{route.provider}: model is not verified free by discovery")
                     continue
-            if self.settings.mode == "FREE" and route.provider == "openrouter" and ":free" not in route.model:
+            if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
                 errors.append("openrouter: model is not explicitly marked :free")
                 continue
             if provider.name != "omniroute" and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):

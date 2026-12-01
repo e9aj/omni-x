@@ -26,6 +26,43 @@ def test_free_mode_rejects_paid_requested_provider(provider):
         raise AssertionError("FREE mode accepted a paid-only route")
 
 
+@pytest.mark.parametrize("mode", ["FREE", "SMART"])
+@pytest.mark.parametrize("model", ["vendor/free-model:free", "openrouter/free"])
+def test_openrouter_zero_price_models_work_without_paid_authorisation(monkeypatch, mode, model):
+    class FakeClient:
+        def __init__(self, settings):
+            assert settings.provider == "openrouter"
+            assert settings.model == model
+            assert settings.allow_paid is False
+
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "free fixture"}}], "usage": {}}
+
+    monkeypatch.setattr("omnix.routing.get_secret", lambda name: name == "OPENROUTER_API_KEY")
+    monkeypatch.setattr("omnix.routing.ModelClient", FakeClient)
+    router = Router(Settings(provider="openrouter", model=model, mode=mode, allow_paid=False))
+    result, route = router.complete([{"role": "user", "content": "fixture"}])
+    assert route == Route("openrouter", model)
+    assert result["choices"][0]["message"]["content"] == "free fixture"
+
+
+@pytest.mark.parametrize("mode", ["FREE", "SMART"])
+def test_openrouter_paid_models_stay_blocked_without_paid_authorisation(monkeypatch, mode):
+    monkeypatch.setattr("omnix.routing.get_secret", lambda name: name == "OPENROUTER_API_KEY")
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_args: pytest.fail("paid route reached provider"))
+    router = Router(Settings(provider="openrouter", model="vendor/paid-model", mode=mode, allow_paid=False))
+    with pytest.raises(ProviderError, match="paid inference requires allow_paid=true"):
+        router.complete([{"role": "user", "content": "fixture"}])
+
+
+def test_free_mode_blocks_paid_openrouter_models_even_if_paid_authorisation_exists(monkeypatch):
+    monkeypatch.setattr("omnix.routing.get_secret", lambda name: name == "OPENROUTER_API_KEY")
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_args: pytest.fail("FREE mode reached paid model"))
+    router = Router(Settings(provider="openrouter", model="vendor/paid-model", mode="FREE", allow_paid=True))
+    with pytest.raises(ProviderError, match="not explicitly marked :free"):
+        router.complete([{"role": "user", "content": "fixture"}])
+
+
 def test_anthropic_route_uses_stream_when_callback_requested(monkeypatch):
     class FakeClient:
         def __init__(self, settings):

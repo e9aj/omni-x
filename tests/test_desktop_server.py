@@ -95,10 +95,15 @@ def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
 
     class TrackedHandler(Handler):
         def finish(self):
+            owns_store = hasattr(self, "_request_store")
             try:
                 super().finish()
             finally:
-                finished.set()
+                # The health handshake has no SQLite connection and must not
+                # release the waiter. Signal only after Handler.finish closes
+                # the store-backed request's connection.
+                if owns_store:
+                    finished.set()
 
     monkeypatch.setattr("omnix.desktop_server.Store", TrackedStore)
     server = ThreadingHTTPServer(("127.0.0.1", 0), TrackedHandler)

@@ -36,13 +36,17 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
 
 function Invoke-DesktopButton([string]$name) {
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
+  $invokePattern = $null
   try {
     # Prefer UIA's semantic action when the provider implements it. Some
     # WebView2 buttons report availability inconsistently, so probe the
     # pattern directly before falling back to pointer input.
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    return
+    $invokePattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
   } catch { }
+  if ($invokePattern) {
+    $invokePattern.Invoke()
+    return
+  }
   # WebView2 does not expose InvokePattern for every native HTML button.
   # Use a real mouse click at its accessible bounds for those controls.
   [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)

@@ -274,10 +274,29 @@ jobs:
           using System.Runtime.InteropServices;
           public static class OmnixWindowCapture {
             [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+            public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
             [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int maxCount);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+            public static IntPtr FindVisibleProcessWindow(int processId, string expectedTitle) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
+                if (!IsWindowVisible(hwnd)) return true;
+                uint ownerProcessId;
+                GetWindowThreadProcessId(hwnd, out ownerProcessId);
+                if (ownerProcessId != (uint)processId) return true;
+                var title = new System.Text.StringBuilder(512);
+                GetWindowText(hwnd, title, title.Capacity);
+                if (!String.Equals(title.ToString(), expectedTitle, StringComparison.Ordinal)) return true;
+                found = hwnd;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
           }
           '@
           $desktop.Refresh()
@@ -749,20 +768,22 @@ jobs:
           $env:OMNIX_IPC_TOKEN = $appToken
           try { $earlyDesktop = Start-Process -FilePath $app.FullName -PassThru } finally { if ($null -eq $previousAppToken) { Remove-Item Env:OMNIX_IPC_TOKEN -ErrorAction SilentlyContinue } else { $env:OMNIX_IPC_TOKEN = $previousAppToken } }
           $earlyWindow = $false
+          $earlyTargetHandle = [IntPtr]::Zero
           for ($attempt = 0; $attempt -lt 100; $attempt++) {
             $earlyDesktop.Refresh()
             if ($earlyDesktop.HasExited) { break }
-            if ($earlyDesktop.MainWindowHandle -ne 0 -and [OmnixWindowCapture]::IsWindowVisible($earlyDesktop.MainWindowHandle)) { $earlyWindow = $true; break }
+            $earlyTargetHandle = [OmnixWindowCapture]::FindVisibleProcessWindow($earlyDesktop.Id, 'OMNI-X')
+            if ($earlyTargetHandle -ne [IntPtr]::Zero) { $earlyWindow = $true; break }
             Start-Sleep -Milliseconds 100
           }
           if (-not $earlyWindow) { throw 'Rapid-close test could not find the application window' }
           [uint32]$earlyOwnerPid = 0
-          $earlyWindowThreadId = [OmnixWindowCapture]::GetWindowThreadProcessId($earlyDesktop.MainWindowHandle, [ref]$earlyOwnerPid)
-          Write-Host ("Rapid-close target: pid={0} hwnd=0x{1:X} owner_pid={2} thread_id={3}" -f $earlyDesktop.Id, $earlyDesktop.MainWindowHandle.ToInt64(), $earlyOwnerPid, $earlyWindowThreadId)
-          $closeSent = $earlyDesktop.CloseMainWindow()
-          Write-Host "Rapid-close WM_CLOSE accepted by process: $closeSent"
+          $earlyWindowThreadId = [OmnixWindowCapture]::GetWindowThreadProcessId($earlyTargetHandle, [ref]$earlyOwnerPid)
+          Write-Host ("Rapid-close target: pid={0} hwnd=0x{1:X} owner_pid={2} thread_id={3} title=OMNI-X" -f $earlyDesktop.Id, $earlyTargetHandle.ToInt64(), $earlyOwnerPid, $earlyWindowThreadId)
+          $closeSent = [OmnixWindowCapture]::PostMessage($earlyTargetHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+          Write-Host "Rapid-close WM_CLOSE posted to OMNI-X window: $closeSent"
           if (-not $earlyDesktop.WaitForExit(20000)) {
-            Write-Host "Rapid-close desktop still alive after 20s: pid=$($earlyDesktop.Id), visible=$([OmnixWindowCapture]::IsWindowVisible($earlyDesktop.MainWindowHandle))"
+            Write-Host "Rapid-close desktop still alive after 20s: pid=$($earlyDesktop.Id), visible=$([OmnixWindowCapture]::IsWindowVisible($earlyTargetHandle))"
             if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 80 | Write-Host }
             if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 80 | Write-Host }
             Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $earlyDesktop.Id -or $_.ParentProcessId -eq $earlyDesktop.Id } | Select-Object Name,ProcessId,ParentProcessId,CreationDate | Format-Table -AutoSize | Out-String | Write-Host
@@ -781,7 +802,7 @@ jobs:
             $connect = $socket.BeginConnect('127.0.0.1', 27451, $null, $null)
             if ($connect.AsyncWaitHandle.WaitOne(1000) -and $socket.Connected) { throw 'Backend port remained open after rapid close' }
           } finally { $socket.Dispose() }
-          $closeTargetHwnd = '{0:X}' -f $earlyDesktop.MainWindowHandle.ToInt64()
+          $closeTargetHwnd = '{0:X}' -f $earlyTargetHandle.ToInt64()
           $nativeCloseEvidence = Select-String -LiteralPath $supervisorLog -SimpleMatch -Pattern "pid=$($earlyDesktop.Id) native WM_CLOSE intercepted by OMNI-X shutdown handler hwnd=0x$closeTargetHwnd" -ErrorAction SilentlyContinue
           if (-not $nativeCloseEvidence) { throw "Rapid-close exited without intercepting target HWND 0x$closeTargetHwnd" }
           Write-Host 'Rapid-close backend cleanup passed'

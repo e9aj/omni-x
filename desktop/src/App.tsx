@@ -63,6 +63,8 @@ type SwarmDetails = { budget: { used: number; limit_count: number }; token_budge
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
+type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: boolean };
+type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: ChatGPTAccount | null };
 type SkillItem = {
   name: string;
   path: string;
@@ -273,13 +275,16 @@ export function App() {
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
-  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
+  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; external_skill_references?: string[]; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [connections, setConnections] = useState<CustomConnection[]>([]);
+  const [chatGPTAccounts, setChatGPTAccounts] = useState<ChatGPTAccount[]>([]);
+  const [chatGPTFlow, setChatGPTFlow] = useState<ChatGPTFlow>();
+  const [chatGPTBusy, setChatGPTBusy] = useState(false);
   const [connectionName, setConnectionName] = useState("");
   const [connectionEndpoint, setConnectionEndpoint] = useState("");
   const [connectionKind, setConnectionKind] = useState("model");
@@ -474,6 +479,47 @@ export function App() {
     return () => { current = false; };
   }, [status.connected]);
   useEffect(() => { setModelsError(undefined); }, [section]);
+  useEffect(() => {
+    if (section !== "Integrations" || !status.connected) return;
+    let stopped = false;
+    async function loadAccounts() {
+      try {
+        const result = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
+        const loaded = requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts");
+        if (!loaded.every((item) => item && typeof item.client_id === "string" && typeof item.identity_authenticated === "boolean" && typeof item.inference_authorized === "boolean")) throw new Error("ChatGPT account list was invalid.");
+        if (!stopped) setChatGPTAccounts(loaded);
+      } catch (error) { if (!stopped) setModelsError(String(error)); }
+    }
+    void loadAccounts();
+    return () => { stopped = true; };
+  }, [section, status.connected]);
+  useEffect(() => {
+    if (!chatGPTFlow || !status.connected || !["waiting", "verifying"].includes(chatGPTFlow.status)) return;
+    const flow = chatGPTFlow;
+    let stopped = false;
+    let timer: number | undefined;
+    let attempts = 0;
+    async function poll() {
+      if (attempts++ >= 150) {
+        if (!stopped) setChatGPTFlow((current) => current?.flow_id === flow.flow_id ? { ...current, status: "timeout", message: "Sign-in timed out. Start a new attempt if you still want to connect." } : current);
+        return;
+      }
+      try {
+        const result = await invoke<ChatGPTFlow>("backend_chatgpt_auth_status", { flowId: flow.flow_id });
+        if (stopped) return;
+        setChatGPTFlow(result);
+        if (["waiting", "verifying"].includes(result.status)) timer = window.setTimeout(poll, 1200);
+        else if (result.status === "complete") {
+          const accounts = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
+          if (!stopped) setChatGPTAccounts(requireList<ChatGPTAccount>(accounts?.accounts, "ChatGPT accounts"));
+        }
+      } catch (error) {
+        if (!stopped) setChatGPTFlow((current) => current?.flow_id === flow.flow_id ? { ...current, status: "failed", message: String(error) } : current);
+      }
+    }
+    timer = window.setTimeout(poll, 800);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [chatGPTFlow?.flow_id, chatGPTFlow?.status, status.connected]);
   useEffect(() => {
     if (section !== "Models" || !status.connected) return;
     let current = true;
@@ -1011,6 +1057,28 @@ export function App() {
     const items = requireList<CustomConnection>(result?.connections, "connections");
     if (!items.every((item) => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.endpoint === "string" && typeof item.revoked === "boolean")) throw new Error("Could not load connections.");
     setConnections(items);
+  }
+  async function beginChatGPTAuth(requestPlan: boolean, clientId?: string) {
+    if (chatGPTBusy) return;
+    setChatGPTBusy(true);
+    setChatGPTFlow(undefined);
+    try {
+      const started = await invoke<{ flow_id: string; message: string }>("backend_chatgpt_auth_start", { requestPlan, clientId: clientId ?? null });
+      if (!started || typeof started.flow_id !== "string" || typeof started.message !== "string") throw new Error("Could not start ChatGPT sign-in.");
+      setChatGPTFlow({ flow_id: started.flow_id, status: "waiting", message: started.message });
+    } catch (error) { setModelsError(String(error)); }
+    finally { setChatGPTBusy(false); }
+  }
+  async function disconnectChatGPT(clientId: string) {
+    if (!window.confirm("Disconnect this ChatGPT account from OMNI-X? This removes its locally stored tokens and requests remote refresh-token revocation.")) return;
+    setChatGPTBusy(true);
+    try {
+      const result = await invoke<{ disconnected: boolean; remote_revoked: boolean }>("backend_chatgpt_disconnect", { clientId });
+      if (!result?.disconnected) throw new Error("The ChatGPT connection was not removed.");
+      setChatGPTAccounts((items) => items.filter((item) => item.client_id !== clientId));
+      setModelsError(result.remote_revoked ? undefined : "The local account was removed, but remote revocation was not confirmed. You can disconnect OMNI-X under ChatGPT Settings → Security and login.");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setChatGPTBusy(false); }
   }
   async function saveConnection(event: FormEvent) {
     event.preventDefault();
@@ -1865,7 +1933,7 @@ export function App() {
               Skills are disabled by default. Review and install skills before
               enabling them here. Previously enabled or changed instructions require a fresh review.
             </p>
-            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><small>Package manifest SHA-256 {skillReview.sha256}</small><p className="muted">The manifest covers files inside this package. Binary, large and excess text files are listed but not displayed. Skills declaring dependencies cannot be enabled until their integrity can be verified; other external references remain unverified. Instructions remain untrusted; this review provides no runtime isolation.</p><pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
+            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><small>Package manifest SHA-256 {skillReview.sha256}</small><p className="muted">The manifest hashes every regular file in this package. Binary, large and excess text files are listed but not displayed. Packages that declare external dependencies or link to sibling/remote skills are blocked. Skill scripts are not executed. Instructions are untrusted, and this review does not provide runtime isolation; natural-language references cannot be exhaustively checked.</p>{Boolean(skillReview.external_skill_references?.length) && <p className="muted">Blocked external skill references: {skillReview.external_skill_references?.join(", ")}</p>}<pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (
               <p className="muted">
@@ -1897,6 +1965,16 @@ export function App() {
           </section>
         ) : section === "Integrations" ? (
           <section className="panel panel-integrations">
+            <h2>ChatGPT account</h2>
+            <p className="muted">OMNI-X uses the official open-source Sign in with ChatGPT loopback and PKCE flow. Sign-in authenticates your account only. A separate request can ask for ChatGPT plan-inference permission; it never changes OMNI-X's routing or FREE policy by itself.</p>
+            <div className="button-row">
+              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(false)}>{chatGPTBusy ? "Starting…" : "Continue with ChatGPT"}</button>
+              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(true)}>Request ChatGPT plan-use permission</button>
+              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts").then((result) => setChatGPTAccounts(requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts"))).catch((error) => setModelsError(String(error)))}>Refresh accounts</button>
+            </div>
+            {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan inference {chatGPTFlow.account.inference_authorized ? "authorised by account" : "not authorised"} · Strict Free inference remains disabled</small>}</div>}
+            {chatGPTAccounts.map((account) => <article className="candidate" key={account.client_id}><strong>{account.name || account.email || "ChatGPT account"}</strong><span>{account.email || "Email not shared"} · identity sign-in connected</span><small>Inference permission: {account.inference_authorized ? "granted" : "not granted"}. This does not enable inference while Strict Free is selected.</small><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect account</button><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void disconnectChatGPT(account.client_id)}>Disconnect account</button></article>)}
+            <p className="muted">Requesting plan-use permission may let eligible requests use included allowances and, if your account settings permit it, credits. OMNI-X cannot inspect credit or automatic-purchase settings, and these controls never send inference. Review app limits and credit preferences in ChatGPT Settings → Usage.</p>
             <h2>Custom connections</h2>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
             <form className="council-form" onSubmit={saveConnection}>

@@ -46,6 +46,15 @@ impl Drop for StartupGuard<'_> {
     }
 }
 
+fn should_restart(
+    child_present: bool,
+    child_exited: bool,
+    wait_failed: bool,
+    stopping: bool,
+) -> bool {
+    !stopping && (!child_present || (child_exited && !wait_failed))
+}
+
 #[derive(Serialize)]
 struct BackendStatus {
     connected: bool,
@@ -921,6 +930,31 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_chatgpt_accounts() state { request(&state, "GET", "/v1/chatgpt/accounts", None) }
+}
+
+blocking_backend_command! {
+    backend_chatgpt_auth_start(request_plan: bool, client_id: Option<String>) state {
+        if client_id.as_ref().is_some_and(|id| id.len() > 256 || !id.starts_with("oaiapp_")) { return Err("invalid ChatGPT registration".into()); }
+        request(&state, "POST", "/v1/chatgpt/auth/start", Some(json!({"request_plan": request_plan, "client_id": client_id})))
+    }
+}
+
+blocking_backend_command! {
+    backend_chatgpt_auth_status(flow_id: String) state {
+        if flow_id.is_empty() || flow_id.len() > 128 || !flow_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return Err("invalid ChatGPT flow identifier".into()); }
+        request(&state, "GET", &format!("/v1/chatgpt/auth/status?flow_id={}", encode_query(&flow_id)), None)
+    }
+}
+
+blocking_backend_command! {
+    backend_chatgpt_disconnect(client_id: String) state {
+        if client_id.len() > 256 || !client_id.starts_with("oaiapp_") || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') { return Err("invalid ChatGPT registration".into()); }
+        request(&state, "POST", "/v1/chatgpt/disconnect", Some(json!({"client_id": client_id})))
+    }
+}
+
+blocking_backend_command! {
     backend_connection_save(connection: Value) state { request(&state, "POST", "/v1/connections", Some(connection)) }
 }
 
@@ -1215,25 +1249,39 @@ fn main() {
                 }
                 let needs_restart = if state.starting.load(Ordering::SeqCst) {
                     false
-                } else if let Ok(mut child) = state.child.lock() {
-                    match child.as_mut() {
-                        Some(value) => match value.try_wait() {
-                            Ok(Some(_)) => {
-                                supervisor_log("owned backend exited; scheduling recovery");
-                                *child = None;
-                                true
-                            }
-                            Ok(None) => false,
-                            Err(_) => {
-                                supervisor_log("owned backend wait failed; scheduling recovery");
-                                *child = None;
-                                true
-                            }
-                        },
-                        None => true,
-                    }
                 } else {
-                    false
+                    let (child_present, child_exited, wait_failed) =
+                        if let Ok(mut child) = state.child.lock() {
+                            match child.as_mut() {
+                                Some(value) => match value.try_wait() {
+                                    Ok(Some(_)) => {
+                                        supervisor_log("owned backend exited; scheduling recovery");
+                                        *child = None;
+                                        (true, true, false)
+                                    }
+                                    Ok(None) => (true, false, false),
+                                    Err(_) => {
+                                        // Keep the owned handle. Treating an
+                                        // observation failure as process exit
+                                        // loses our only reliable cleanup path
+                                        // and can launch a competing backend.
+                                        supervisor_log("owned backend wait failed; retaining process ownership and deferring recovery");
+                                        (true, false, true)
+                                    }
+                                },
+                                None => (false, false, false),
+                            }
+                        } else {
+                            // A poisoned lock makes child ownership unknown;
+                            // fail closed instead of starting a second backend.
+                            (true, false, true)
+                        };
+                    should_restart(
+                        child_present,
+                        child_exited,
+                        wait_failed,
+                        state.stopping.load(Ordering::SeqCst),
+                    )
                 };
                 if needs_restart {
                     let attempt = state.restart_attempts.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1349,6 +1397,10 @@ fn main() {
             backend_skill_inspect,
             backend_integrations,
             backend_connections,
+            backend_chatgpt_accounts,
+            backend_chatgpt_auth_start,
+            backend_chatgpt_auth_status,
+            backend_chatgpt_disconnect,
             backend_connection_save,
             backend_connection_revoke,
             backend_connection_request,
@@ -1378,7 +1430,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{pid_is_in_ancestry, random_token, terminate_authenticated_orphan};
+    use super::{pid_is_in_ancestry, random_token, should_restart, terminate_authenticated_orphan};
 
     #[test]
     fn chat_error_preserves_session_without_changing_other_errors() {
@@ -1414,24 +1466,21 @@ mod tests {
         assert_ne!(first, second);
     }
 
-    fn should_restart(child_present: bool, child_exited: bool, stopping: bool) -> bool {
-        !stopping && (!child_present || child_exited)
-    }
-
     #[test]
     fn supervisor_starts_when_no_child_exists() {
-        assert!(should_restart(false, false, false));
+        assert!(should_restart(false, false, false, false));
     }
 
     #[test]
     fn supervisor_restarts_after_unexpected_exit() {
-        assert!(should_restart(true, true, false));
+        assert!(should_restart(true, true, false, false));
     }
 
     #[test]
     fn supervisor_does_not_restart_live_child_or_during_shutdown() {
-        assert!(!should_restart(true, false, false));
-        assert!(!should_restart(false, true, true));
+        assert!(!should_restart(true, false, false, false));
+        assert!(!should_restart(true, false, true, false));
+        assert!(!should_restart(false, true, false, true));
     }
 
     #[test]

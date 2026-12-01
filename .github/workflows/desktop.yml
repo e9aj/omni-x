@@ -74,8 +74,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 15
         run: |
-          $env:OMNIX_DATA_DIR = Join-Path $env:RUNNER_TEMP 'omnix-smoke-data'
-          $env:OMNIX_VAULT_DIR = Join-Path $env:RUNNER_TEMP 'omnix-smoke-vault'
+          # Give every packaged acceptance run a new synthetic state root. Tests
+          # never open or mutate a runner user's pre-existing OMNI-X database.
+          $fixtureId = [guid]::NewGuid().ToString('N')
+          $env:OMNIX_DATA_DIR = Join-Path $env:RUNNER_TEMP "omnix-smoke-data-$fixtureId"
+          $env:OMNIX_VAULT_DIR = Join-Path $env:RUNNER_TEMP "omnix-smoke-vault-$fixtureId"
+          New-Item -ItemType Directory -Force $env:OMNIX_DATA_DIR,$env:OMNIX_VAULT_DIR | Out-Null
+          Write-Host "Synthetic desktop data root: $env:OMNIX_DATA_DIR"
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
           Write-Host "Installer: $($installer.FullName)"
           if (-not $installer) { throw 'NSIS installer was not produced' }

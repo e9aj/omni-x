@@ -26,6 +26,109 @@ function Invoke-DesktopButton([string]$name) {
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
+  $condition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($element -and $element.Current.IsEnabled) { return $element }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop element unavailable: $name"
+}
+
+function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {
+  $element = Find-DesktopControl $name $type
+  $displayValue = switch ($value) {
+    'text' { 'Local text' }
+    'approval' { 'Approval' }
+    default { $value }
+  }
+  try {
+    $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+  } catch {
+    if ($type -ne [System.Windows.Automation.ControlType]::ComboBox) { throw }
+    # WebView builds expose native selects as ComboBox controls, but only some
+    # Windows/WebView versions publish ValuePattern for them. Type the exact
+    # option prefix into the focused, named combo and verify its readback.
+    Add-Type -AssemblyName System.Windows.Forms
+    $element.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait($displayValue)
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  }
+  if ($type -eq [System.Windows.Automation.ControlType]::ComboBox) {
+    $selectedValue = Get-DesktopSelectedValue $element
+    if ($selectedValue -and $selectedValue -cnotin @($value, $displayValue)) {
+      throw "Packaged desktop selection did not read back: $name = $value (observed '$selectedValue')"
+    }
+  }
+}
+
+function Get-DesktopSelectedValue($element) {
+  try { return $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+  try {
+    $selection = $element.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).GetCurrentSelection()
+    if ($selection.Count -gt 0) { return $selection[0].Current.Name }
+  } catch { }
+  return $element.Current.Name
+}
+
+function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName) {
+  $label = Find-DesktopNamedElement $nearText
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $buttonCondition = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $buttonName),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+  $current = $label
+  for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
+    $button = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    if ($button -and $button.Current.IsEnabled) {
+      $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      return
+    }
+    $current = $walker.GetParent($current)
+  }
+  throw "Packaged desktop button unavailable near '$nearText': $buttonName"
+}
+
+function Expand-DesktopDetails([string]$summary) {
+  $element = Find-DesktopNamedElement $summary
+  try {
+    $pattern = $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $pattern.Expand() }
+    return
+  } catch [System.InvalidOperationException] { }
+  $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
+    foreach ($text in $texts) { if ($text.Current.Name.Contains($fragment)) { return $text } }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop text unavailable: $fragment"
+}
+
+function Confirm-DesktopDialog([string]$expectedButtonName) {
+  # The app uses a native WebView confirmation for replacing a loaded team or
+  # updating a saved configuration. Wait for that modal before accepting it;
+  # never send a blind keypress if the prompt did not appear.
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $condition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $expectedButtonName)
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($button -and $button.Current.IsEnabled) {
+      $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      return
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Expected confirmation control unavailable: $expectedButtonName"
+}
+
 $notePath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.'
 Invoke-DesktopButton 'Memory'
@@ -79,4 +182,220 @@ if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.Con
   throw 'Desktop search did not return the saved note'
 }
 Invoke-DesktopButton 'Chat'
+Invoke-DesktopButton 'Agents'
+$teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
+$role = 'Synthetic reviewer'
+$assignment = 'Inspect the synthetic acceptance fixture without using external services.'
+$initialContext = 'Packaged Workforce acceptance fixture.'
+$teamNameInput = Find-DesktopControl 'Team name' ([System.Windows.Automation.ControlType]::Edit)
+$teamNameInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($teamName)
+$roleInput = Find-DesktopControl 'Role 1' ([System.Windows.Automation.ControlType]::Edit)
+$roleInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($role)
+$assignmentInput = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
+$assignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($assignment)
+$contextInput = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
+$contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($initialContext)
+Invoke-DesktopButton 'Save team'
+
+$workforceUrl = "$Base/v1/workforce"
+$savedTeam = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 2
+    $savedTeam = @($response.workforce | Where-Object { $_.name -ceq $teamName } | Select-Object -First 1)[0]
+    if ($savedTeam) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $savedTeam -or $savedTeam.tasks.Count -ne 1 -or $savedTeam.tasks[0].role -cne $role -or $savedTeam.tasks[0].prompt -cne $assignment -or $savedTeam.shared_context -cne $initialContext) {
+  throw 'Workforce UI create/save did not persist the synthetic team definition'
+}
+
+Invoke-DesktopButton 'Load saved teams'
+$savedTeamButton = Find-DesktopControl $teamName ([System.Windows.Automation.ControlType]::Button)
+$savedTeamButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Confirm-DesktopDialog 'OK'
+$loadedName = Find-DesktopControl 'Team name' ([System.Windows.Automation.ControlType]::Edit)
+if ($loadedName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $teamName) {
+  throw 'Saved Workforce configuration could not be loaded into the desktop editor'
+}
+
+$updatedContext = 'Edited in the packaged UI journey and saved by the owner.'
+$contextInput = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
+$contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($updatedContext)
+Invoke-DesktopButton 'Update saved team'
+Confirm-DesktopDialog 'OK'
+$updatedTeam = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 2
+    $updatedTeam = @($response.workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+    if ($updatedTeam -and $updatedTeam.shared_context -ceq $updatedContext -and $updatedTeam.revision -cne $savedTeam.revision) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $updatedTeam -or $updatedTeam.tasks[0].role -cne $role -or $updatedTeam.tasks[0].prompt -cne $assignment) {
+  throw 'Workforce UI update did not persist a new revision while preserving specialist settings'
+}
+Invoke-DesktopButton 'Load saved teams'
+$updatedTeamButton = Find-DesktopControl $teamName ([System.Windows.Automation.ControlType]::Button)
+$updatedTeamButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Confirm-DesktopDialog 'OK'
+$reloadedContext = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
+if ($reloadedContext.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $updatedContext) {
+  throw 'Updated Workforce configuration did not survive a second desktop reload'
+}
+Invoke-DesktopButton 'Chat'
+Write-Host 'Packaged Workforce UI journey passed: create, save, load, edit, revision update and reload a synthetic local team'
 Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save, reopen and search an isolated note'
+
+# A two-step synthetic workflow runs a local text transform, then waits for an
+# explicit approval. It cannot call a provider or external integration.
+Invoke-DesktopButton 'Workflows'
+$workflowName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
+Set-DesktopValue 'Workflow name' $workflowName
+Set-DesktopValue 'Action for step-1' 'text' ([System.Windows.Automation.ControlType]::ComboBox)
+Set-DesktopValue 'Input text' '  deterministic local workflow  '
+Invoke-DesktopButton 'Add step'
+Set-DesktopValue 'Action for step-2' 'approval' ([System.Windows.Automation.ControlType]::ComboBox)
+Set-DesktopValue 'Approval request' 'Synthetic UI workflow is awaiting local cancellation.'
+Invoke-DesktopButton 'Preview order'
+[void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
+
+$workflowUrl = "$Base/v1/workflows"
+Invoke-DesktopButton 'Save workflow'
+$savedWorkflow = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workflowUrl -Headers $Headers -TimeoutSec 2
+    $savedWorkflow = @($response.workflows | Where-Object { $_.name -ceq $workflowName } | Select-Object -First 1)[0]
+    if ($savedWorkflow) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $savedWorkflow -or $savedWorkflow.definition.nodes.Count -ne 2 -or $savedWorkflow.definition.nodes[0].action -cne 'text' -or $savedWorkflow.definition.nodes[1].action -cne 'approval') {
+  throw 'Deterministic synthetic workflow was not saved with both intended local steps'
+}
+
+# Force a database-backed UI reload, edit the saved workflow and verify the
+# reviewed definition before previewing it a second time.
+Invoke-DesktopButton 'Chat'
+Invoke-DesktopButton 'Workflows'
+Invoke-DesktopScopedButton $workflowName 'Edit'
+$reloadedFirstAction = Get-DesktopSelectedValue (Find-DesktopControl 'Action for step-1' ([System.Windows.Automation.ControlType]::ComboBox))
+$reloadedSecondAction = Get-DesktopSelectedValue (Find-DesktopControl 'Action for step-2' ([System.Windows.Automation.ControlType]::ComboBox))
+if ($reloadedFirstAction -cnotin @('text', 'Local text') -or $reloadedSecondAction -cnotin @('approval', 'Approval')) {
+  throw 'Saved synthetic workflow did not reload its step actions into the desktop editor'
+}
+if ((Find-DesktopControl 'Input text' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '  deterministic local workflow  ') {
+  throw 'Saved synthetic workflow did not reload its deterministic local input'
+}
+Invoke-DesktopButton 'Preview order'
+[void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
+Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, database reload and dependency preview'
+
+# Execute only the synthetic local text step followed by an approval wait, then
+# cancel through the packaged Workflow Stop control (not by mutating the API).
+Invoke-DesktopScopedButton $workflowName 'Run workflow'
+$stopButton = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $label = Find-DesktopNamedElement $workflowName 5
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $buttonCondition = [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop'),
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+    $current = $label
+    for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
+      $stopButton = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+      if ($stopButton -and $stopButton.Current.IsEnabled) { break }
+      $current = $walker.GetParent($current)
+    }
+    if ($stopButton -and $stopButton.Current.IsEnabled) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $stopButton -or -not $stopButton.Current.IsEnabled) { throw 'Running synthetic workflow did not expose the desktop Stop control' }
+$stopButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+$workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
+$cancelledRun = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+    $cancelledRun = @($runResponse.runs | Where-Object { $_.state -ceq 'cancelled' } | Select-Object -First 1)[0]
+    if ($cancelledRun) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $cancelledRun) { throw 'Desktop Stop control did not cancel the synthetic workflow run' }
+[void](Find-DesktopTextContaining 'cancelled')
+Invoke-DesktopButton 'Tasks'
+[void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')
+Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancelledRun.id); state=$($cancelledRun.state); task overview accessible"
+
+# Create and inspect a disabled synthetic skill through the desktop. Approval
+# authorises only draft creation. This journey never enables or executes it.
+Invoke-DesktopButton 'Tools & Skills'
+Expand-DesktopDetails 'Create a local skill draft'
+$skillSuffix = [guid]::NewGuid().ToString('N').Substring(0, 12)
+$skillName = "ui-fixture-$skillSuffix"
+$skillDescription = 'Synthetic packaged UI inspection fixture.'
+$skillInstruction = 'This synthetic package is for inspection only. Never execute scripts or access a network.'
+Set-DesktopValue 'Skill name (lowercase, digits and hyphens)' $skillName
+Set-DesktopValue 'Description' $skillDescription
+Set-DesktopValue 'Instructions' $skillInstruction
+Invoke-DesktopButton 'Request draft creation'
+$pendingSkillApproval = $false
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $approvals = Invoke-RestMethod -Uri "$Base/v1/approvals" -Headers $Headers -TimeoutSec 2
+    if (@($approvals.approvals | Where-Object { $_.action -like "*disabled skill draft $skillName*" }).Count -gt 0) { $pendingSkillApproval = $true; break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $pendingSkillApproval) { throw 'Synthetic skill draft did not request its scoped creation approval' }
+Invoke-DesktopButton 'Approve'
+$skill = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $catalogue = Invoke-RestMethod -Uri "$Base/v1/skills" -Headers $Headers -TimeoutSec 2
+    $skill = @($catalogue.skills | Where-Object { $_.name -ceq $skillName } | Select-Object -First 1)[0]
+    if ($skill) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $skill -or $skill.enabled) { throw 'Synthetic skill draft was not installed disabled' }
+Invoke-DesktopScopedButton $skillName 'Review'
+$skillInspection = Invoke-RestMethod -Uri "$Base/v1/skills/$([uri]::EscapeDataString($skillName))/inspect" -Headers $Headers -TimeoutSec 5
+if (-not $skillInspection.sha256 -or $skillInspection.content -notlike "*$skillInstruction*" -or @($skillInspection.external_skill_references).Count -gt 0) {
+  throw 'Synthetic local skill inspection did not return its expected package manifest and instructions'
+}
+[void](Find-DesktopTextContaining "Package manifest SHA-256 $($skillInspection.sha256)")
+[void](Find-DesktopTextContaining $skillInstruction)
+if ($skill.enabled) { throw 'Skill inspection unexpectedly enabled the synthetic package' }
+Invoke-DesktopButton 'Close review'
+Write-Host "Packaged skill UI journey passed: approved local fixture creation and manifest inspection only; enabled=$($skill.enabled)"
+
+# Save provider configuration only. The reserved .invalid hostname cannot
+# resolve publicly, and this path never probes it, opens OAuth or sends prompts.
+Invoke-DesktopButton 'Integrations'
+$connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
+$connectionEndpoint = 'https://provider-fixture.invalid/v1'
+Set-DesktopValue 'Name' $connectionName
+Set-DesktopValue 'Endpoint' $connectionEndpoint
+Invoke-DesktopButton 'Save connection details'
+$connection = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri "$Base/v1/connections" -Headers $Headers -TimeoutSec 2
+    $connection = @($response.connections | Where-Object { $_.name -ceq $connectionName } | Select-Object -First 1)[0]
+    if ($connection) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $connection -or $connection.endpoint -cne $connectionEndpoint -or $connection.auth -cne 'none' -or $connection.billing -cne 'unknown' -or $connection.execution_policy -cne 'strict-free') {
+  throw 'Provider Hub synthetic connection settings did not persist with safe no-credential defaults'
+}
+Invoke-DesktopButton 'Load custom connections'
+[void](Find-DesktopTextContaining $connectionName)
+Write-Host 'Packaged Provider Hub UI journey passed: strict-free .invalid connection configured and read back without network or OAuth'

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "DigiSolUK" }]
-dependencies = ["defusedxml==0.7.1", "jsonschema==4.23.0", "pypdf==5.1.0"]
+dependencies = ["defusedxml==0.7.1", "jsonschema==4.23.0", "pypdf==5.1.0", "PyJWT[crypto]==2.15.1", "cryptography==50.0.2"]
 
 [project.scripts]
 omnix = "omnix.cli:main"

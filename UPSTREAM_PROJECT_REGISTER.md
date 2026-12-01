@@ -1,6 +1,6 @@
 # OMNI-X Upstream Project Register
 
-Updated: 2026-11-30
+Updated: 2026-12-01
 
 This is a research register, not an approval to add dependencies. Canonical URLs, exact versions, licences and security claims must be verified from primary sources before reuse.
 
@@ -22,6 +22,7 @@ This is a research register, not an approval to add dependencies. Canonical URLs
 | n8n/Activepieces/Windmill/Temporal | Workflow references | OMNI-X uses one native TaskService | Do not introduce a competing scheduler; compare only deterministic features. |
 | Open WebUI/LibreChat | Interface references | Used for information architecture comparison only | Avoid protected branding and copied proprietary assets. |
 | Sigstore/TUF/OSV-Scanner/Gitleaks/SBOM tooling | Security tooling candidates | Hosted scans already include secret, dependency, Rust and SBOM checks | Select additions only where measurable coverage improves. |
+| [PyJWT 2.15.1](https://github.com/jpadilla/pyjwt/releases/tag/2.15.1) + [cryptography 50.0.2](https://github.com/pyca/cryptography/releases/tag/50.0.2) | Adopted for official Sign in with ChatGPT ID-token verification | PyJWT MIT; cryptography Apache-2.0 OR BSD-3-Clause; cryptography brings cffi/pycparser on CPython. PyJWT 2.15.1 includes fixes from 2.14.0/2.15.0 and canonical Base64URL padding; cryptography 50.0.2 is above the fixed version for GHSA-537c-gmf6-5ccf. | PyJWT is a token/JWS library, not an authentication framework. OMNI-X restricts verification to RS256 and fixed issuer/JWKS hosts, validates issuer/audience/expiry/issued-at/nonce/subject, rejects redirects and caps responses. Continue advisory monitoring; confirm notices in frozen Windows packaging. |
 
 Research backlog: complete canonical-source, licence, maintenance, CVE/advisory, privacy, dependency, Windows and resource reviews for each candidate before implementation. No absence-of-CVE inference is permitted.
 

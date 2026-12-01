@@ -15,6 +15,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .config import data_dir
 from .skills import Skill, skill_roots
@@ -117,7 +118,63 @@ def _package_snapshot(marker: Path) -> dict[str, Any]:
     previews.sort(key=lambda item: item["path"])
     manifest = {"version": 1, "files": entries}
     canonical = json.dumps(manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"content": content, "sha256": hashlib.sha256(canonical).hexdigest(), "manifest": manifest, "previews": previews}
+    external_skill_references = _external_skill_references(content, {entry["path"] for entry in entries if entry["type"] == "file"})
+    return {"content": content, "sha256": hashlib.sha256(canonical).hexdigest(), "manifest": manifest,
+            "previews": previews, "external_skill_references": external_skill_references}
+
+
+_MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)|<((?:https?://|file:)[^>]+)>", re.IGNORECASE)
+_MARKDOWN_REFERENCE = re.compile(r"^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)
+_HTML_LINK = re.compile(r"\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+
+def _external_skill_references(content: str, package_files: set[str]) -> list[str]:
+    """Find skill links that escape this immutable package.
+
+    In-package references are covered by the complete package manifest. A
+    linked sibling skill or a linked remote SKILL.md is a separate trust unit
+    and must not be smuggled into a review of this package.
+    """
+    found: set[str] = set()
+    targets = [match.group(1) or match.group(2) for match in _MARKDOWN_LINK.finditer(content)]
+    targets.extend(match.group(1) for match in _MARKDOWN_REFERENCE.finditer(content))
+    targets.extend(match.group(1) for match in _HTML_LINK.finditer(content))
+    for raw_target in targets:
+        target = raw_target.strip().split(maxsplit=1)[0].strip("<>\"'")
+        if not target:
+            continue
+        parsed = urlsplit(target)
+        decoded_path = unquote(parsed.path or target).replace("\\", "/")
+        segments = [part.lower() for part in decoded_path.split("/") if part]
+        is_skill = "skills" in segments or bool(segments and segments[-1] == "skill.md")
+        if parsed.scheme.lower() in {"http", "https", "file"}:
+            if is_skill:
+                found.add(target[:500])
+            continue
+        if parsed.scheme or target.startswith(("/", "\\")) or re.match(r"^[a-zA-Z]:", target):
+            if is_skill:
+                found.add(target[:500])
+            continue
+        # Markdown links in SKILL.md are rooted at the package root. Any
+        # parent traversal is external even if an identically named file is
+        # currently present outside this package.
+        parts: list[str] = []
+        escapes = False
+        for part in decoded_path.split("/"):
+            if part in {"", "."}:
+                continue
+            if part == "..":
+                escapes = True
+                if parts:
+                    parts.pop()
+                continue
+            parts.append(part)
+        normal = "/".join(parts)
+        if escapes and is_skill:
+            found.add(target[:500])
+        elif normal.lower().endswith("skill.md") and normal not in package_files:
+            found.add(target[:500])
+    return sorted(found, key=str.lower)
 
 
 @dataclass(frozen=True)
@@ -190,7 +247,9 @@ class SkillsManager:
                     meta = _metadata(snapshot["content"])
                 except (OSError, ValueError, UnicodeError):
                     continue
-                effective = bool(not meta["dependencies"] and state.get("enabled", False) and state.get("reviewed_manifest_version") == 1 and state.get("reviewed_sha256") == snapshot["sha256"] and state.get("reviewed_manifest") == snapshot["manifest"])
+                effective = bool(not meta["dependencies"] and not snapshot["external_skill_references"]
+                                 and state.get("enabled", False) and state.get("reviewed_manifest_version") == 1
+                                 and state.get("reviewed_sha256") == snapshot["sha256"] and state.get("reviewed_manifest") == snapshot["manifest"])
                 records[name] = SkillRecord(name, str(marker), source, meta["description"], meta["permissions"], meta["credentials"], meta["dependencies"], effective, bool(state.get("installed", source == "omnix-custom")))
         return sorted(records.values(), key=lambda item: item.name.lower())
 
@@ -257,6 +316,8 @@ class SkillsManager:
     def validate_enable(self, name: str, expected_hash: str | None) -> dict[str, Any]:
         """Check immediately before approval, and repeat before state changes."""
         reviewed = self.inspect(name)
+        if reviewed["external_skill_references"]:
+            raise PermissionError("skill links to a separate skill outside its reviewed package")
         if _metadata(reviewed["content"])["dependencies"]:
             raise PermissionError("skill declares dependencies whose integrity cannot be verified")
         if not isinstance(expected_hash, str) or expected_hash != reviewed["sha256"]:
@@ -287,7 +348,8 @@ class SkillsManager:
                     continue
                 if (self.state.get(item.name, {}).get("reviewed_manifest_version") == 1
                         and self.state[item.name].get("reviewed_sha256") == reviewed["sha256"]
-                        and self.state[item.name].get("reviewed_manifest") == reviewed["manifest"]):
+                        and self.state[item.name].get("reviewed_manifest") == reviewed["manifest"]
+                        and not reviewed["external_skill_references"]):
                     result.append(Skill(item.name, Path(item.path), item.description, reviewed["content"]))
         return result
 
@@ -314,7 +376,8 @@ class SkillsManager:
                 continue
             if (self.state.get(item.name, {}).get("reviewed_manifest_version") != 1
                     or self.state[item.name].get("reviewed_sha256") != reviewed["sha256"]
-                    or self.state[item.name].get("reviewed_manifest") != reviewed["manifest"]):
+                    or self.state[item.name].get("reviewed_manifest") != reviewed["manifest"]
+                    or reviewed["external_skill_references"]):
                 skipped.append({"name": item.name, "reason": "review"})
                 continue
             skill_tokens = set(item.name.lower().replace("_", "-").split("-"))

@@ -32,6 +32,15 @@ the package distributions under `desktop/node_modules` during development and
 must be included in any packaged distribution according to the final lockfile
 and installer build.
 
+## Sign in with ChatGPT token verification
+
+The local open-source Sign in with ChatGPT client uses PyJWT 2.15.1
+([MIT licence](https://github.com/jpadilla/pyjwt/blob/2.15.1/LICENSE)) and
+cryptography 50.0.2 ([Apache-2.0 or BSD-3-Clause](https://github.com/pyca/cryptography/tree/50.0.2)).
+On CPython, cryptography also depends on cffi and pycparser; their distribution
+licence notices remain applicable. The installer build must retain the matching
+licence files/notices for the resolved dependencies.
+
 ## Security handbook reference
 
 `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf` is a

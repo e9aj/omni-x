@@ -184,6 +184,51 @@ def test_skill_declared_dependencies_cannot_be_enabled_without_integrity_verific
     assert manager.state_path.read_text(encoding="utf-8") == saved
 
 
+@pytest.mark.parametrize("link", [
+    "[Other skill](../other/SKILL.md)",
+    "[Remote skill](https://example.invalid/skills/other/SKILL.md)",
+    "[Remote skill](https://example.invalid/other/SKILL.md)",
+])
+def test_skill_links_to_separate_skill_cannot_be_enabled_or_loaded(tmp_path: Path, link: str):
+    package = tmp_path / ".omnix" / "skills" / "review"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text(f"description: Review\n\n{link}\n", encoding="utf-8")
+    manager = SkillsManager(tmp_path)
+    review = manager.inspect("review")
+    assert review["external_skill_references"] == [link.split("](", 1)[1].rstrip(")")]
+    with pytest.raises(PermissionError, match="separate skill"):
+        manager.set_enabled("review", True, review["sha256"])
+    assert manager.active() == []
+    assert manager.relevant_context("review")[1] == []
+
+
+def test_in_package_reference_is_covered_by_immutable_package_manifest(tmp_path: Path):
+    package = tmp_path / ".omnix" / "skills" / "review"
+    (package / "references").mkdir(parents=True)
+    (package / "SKILL.md").write_text("description: Review\n\n[Guide](references/guide.md)\n", encoding="utf-8")
+    (package / "references" / "guide.md").write_text("Reviewed guide", encoding="utf-8")
+    manager = SkillsManager(tmp_path)
+    review = manager.inspect("review")
+    assert review["external_skill_references"] == []
+    assert {item["path"] for item in review["manifest"]["files"]} == {"SKILL.md", "references", "references/guide.md"}
+    assert manager.set_enabled("review", True, review["sha256"]).enabled
+
+
+@pytest.mark.parametrize("link", [
+    "[Other skill]: https://example.invalid/skills/other/SKILL.md",
+    '<a href="https://example.invalid/skills/other/SKILL.md">Other skill</a>',
+])
+def test_skill_reference_and_html_links_cannot_hide_external_skill_dependencies(tmp_path: Path, link: str):
+    package = tmp_path / ".omnix" / "skills" / "review"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text(f"description: Review\n\n{link}\n", encoding="utf-8")
+    manager = SkillsManager(tmp_path)
+    review = manager.inspect("review")
+    assert review["external_skill_references"] == ["https://example.invalid/skills/other/SKILL.md"]
+    with pytest.raises(PermissionError, match="separate skill"):
+        manager.set_enabled("review", True, review["sha256"])
+
+
 def test_credential_manager_scopes_and_revokes_without_listing_values(tmp_path: Path, monkeypatch):
     values = {}
     monkeypatch.setattr("omnix.credentials.set_secret", lambda name, value: values.__setitem__(name, value))

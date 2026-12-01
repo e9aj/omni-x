@@ -28,6 +28,7 @@ from .connection_catalog import validate_connection
 from .voice import VoiceService
 from .store import Store
 from .semantic_index import search_current_notes
+from .chatgpt_oauth import manager as chatgpt_oauth_manager
 
 
 class DesktopState:
@@ -258,6 +259,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"path": relative, "content": vault.read(relative)})
         elif self.path == "/v1/connections":
             self._json(200, {"connections": self.server.tasks.store.custom_connections()})
+        elif self.path == "/v1/chatgpt/accounts":
+            self._json(200, {"accounts": self.server.chatgpt_oauth.accounts()})
+        elif urlsplit(self.path).path == "/v1/chatgpt/auth/status":
+            try:
+                flow_id = parse_qs(urlsplit(self.path).query).get("flow_id", [""])[0]
+                self._json(200, self.server.chatgpt_oauth.status(flow_id))
+            except ValueError as exc:
+                self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce":
             self._json(200, {"workforce": self.server.tasks.store.workforce()})
         elif self.path.startswith("/v1/swarms/"):
@@ -482,6 +491,32 @@ class Handler(BaseHTTPRequestHandler):
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
+            elif self.path == "/v1/chatgpt/auth/start":
+                body = self._body()
+                if set(body) - {"request_plan", "client_id"} or not isinstance(body.get("request_plan", False), bool):
+                    raise ValueError("ChatGPT sign-in request is invalid")
+                from .chatgpt_oauth import ChatGPTAuthError
+                flow = self.server.chatgpt_oauth.start(request_plan=body.get("request_plan", False), client_id=body.get("client_id"))
+                import webbrowser
+                try:
+                    if not webbrowser.open(flow["authorization_url"], new=1, autoraise=True):
+                        raise RuntimeError("no browser")
+                except Exception:
+                    with self.server.chatgpt_oauth._lock:
+                        pending = self.server.chatgpt_oauth._pending.get(flow["flow_id"])
+                    if pending:
+                        self.server.chatgpt_oauth._expire(pending)
+                    raise ChatGPTAuthError("Could not open the system browser for ChatGPT sign-in") from None
+                self._json(200, {"flow_id": flow["flow_id"], "message": flow["message"]})
+            elif self.path == "/v1/chatgpt/disconnect":
+                body = self._body()
+                if set(body) != {"client_id"}:
+                    raise ValueError("ChatGPT disconnect request is invalid")
+                ident = body["client_id"]
+                if not ident or len(ident) > 256:
+                    raise ValueError("ChatGPT account registration is invalid")
+                remote_revoked = self.server.chatgpt_oauth.disconnect(ident)
+                self._json(200, {"disconnected": True, "remote_revoked": remote_revoked})
             elif self.path.startswith("/v1/connections/") and self.path.endswith("/chat-delegate"):
                 from .external_chat_agent import delegate_chat
                 parts = self.path.split("/")
@@ -752,6 +787,7 @@ class DesktopServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], handler: type[Handler]) -> None:
         super().__init__(address, handler)
         self.state = DesktopState()
+        self.chatgpt_oauth = chatgpt_oauth_manager()
         self.approvals = ApprovalManager()
         def current_task_settings() -> Settings:
             settings = load_settings()

@@ -315,7 +315,13 @@ def main(argv: list[str] | None = None) -> int:
                 if args.action == "enable":
                     review = manager.inspect(args.value)
                     print(review["content"])
-                    if not sys.stdin.isatty() or not _approve(f"Enable reviewed skill {args.value}, SHA-256 {review['sha256']}"):
+                    print("Package manifest (skills declaring dependencies cannot be enabled until verified):")
+                    print(json.dumps(review["manifest"], indent=2, ensure_ascii=True))
+                    for preview in review["previews"]:
+                        print(json.dumps(preview, ensure_ascii=True))
+                    print("Binary, large or excess text files may not be displayed; this does not provide runtime isolation.")
+                    manager.validate_enable(args.value, review["sha256"])
+                    if not sys.stdin.isatty() or not _approve(f"Enable reviewed skill package {args.value}, manifest SHA-256 {review['sha256']}"):
                         raise PermissionError("skill enablement denied")
                     record = manager.set_enabled(args.value, True, review["sha256"])
                 else:

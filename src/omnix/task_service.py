@@ -321,19 +321,26 @@ class TaskService:
                                       depends_on=tuple(dependencies), retries=retries, timeout_seconds=timeout))
         return steps
 
-    def workflow_draft_from_task(self, job_id: str) -> dict:
-        """Prepare an editable one-step draft; do not persist or replay the task."""
+    def workflow_draft_from_task(self, job_id: str, transforms: list[str] | None = None) -> dict:
+        """Prepare an editable draft; do not persist or replay the task."""
         if not isinstance(job_id, str) or not job_id or len(job_id) > 100:
             raise ValueError("task identifier is invalid")
+        if transforms is None:
+            transforms = []
+        if (not isinstance(transforms, list) or len(transforms) > 4
+                or any(not isinstance(op, str) or op not in {"trim", "uppercase", "lowercase"} for op in transforms)):
+            raise ValueError("workflow text transforms are invalid")
         job = self.store.job(job_id)
         if not job or job["state"] != "completed" or job.get("parent_job_id"):
             raise ValueError("a completed standalone task is required")
         prompt = job.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000:
             raise ValueError("task instruction is not suitable for a workflow draft")
-        return {"name": "Task workflow draft", "definition": {"nodes": [
-            {"id": "step-1", "action": "agent", "payload": {"prompt": prompt}, "depends_on": []}
-        ]}}
+        nodes = [{"id": "step-1", "action": "agent", "payload": {"prompt": prompt}, "depends_on": []}]
+        for index, operation in enumerate(transforms, start=2):
+            previous = f"step-{index - 1}"
+            nodes.append({"id": f"step-{index}", "action": "text", "payload": {"operation": operation, "source_step": previous}, "depends_on": [previous]})
+        return {"name": "Task workflow draft", "definition": {"nodes": nodes}}
 
     def preview_workflow(self, definition: dict) -> dict:
         if not isinstance(definition, dict):

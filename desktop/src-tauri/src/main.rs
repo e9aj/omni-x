@@ -14,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 const PORT: u16 = 27451;
 
@@ -254,7 +254,13 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     {
         return Ok(());
     }
-    if let Ok(value) = request(state, "GET", "/v1/health", None) {
+    let preflight_started = Instant::now();
+    let existing_health = request(state, "GET", "/v1/health", None);
+    supervisor_log(&format!(
+        "startup health probe elapsed_ms={}",
+        preflight_started.elapsed().as_millis()
+    ));
+    if let Ok(value) = existing_health {
         if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
             supervisor_log(&format!(
                 "authenticated orphan detected pid={pid}; terminating exact PID"
@@ -270,7 +276,13 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
             return Err("authenticated backend is reachable without a verifiable PID".into());
         }
     }
-    if TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
+    let occupancy_started = Instant::now();
+    let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
+    supervisor_log(&format!(
+        "startup occupancy probe elapsed_ms={}",
+        occupancy_started.elapsed().as_millis()
+    ));
+    if occupied {
         return Err("loopback backend port is occupied by an unauthorised process".into());
     }
     let resource_dir = app
@@ -344,6 +356,9 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
                         "health passed launcher_pid={expected_pid} backend_pid={actual_pid} elapsed_ms={}",
                         state.launched_at.elapsed().as_millis()
                     ));
+                    if !state.stopping.load(Ordering::SeqCst) {
+                        let _ = app.emit("backend-ready", ());
+                    }
                     return Ok(());
                 }
             }
@@ -992,9 +1007,9 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_workflow_from_task(task_id: String) state {
+    backend_workflow_from_task(task_id: String, transforms: Vec<String>) state {
         if task_id.is_empty() || task_id.len() > 100 { return Err("task identifier is invalid".into()); }
-        request(&state, "POST", "/v1/workflows/from-task/preview", Some(json!({"task_id": task_id})))
+        request(&state, "POST", "/v1/workflows/from-task/preview", Some(json!({"task_id": task_id, "transforms": transforms})))
     }
 }
 

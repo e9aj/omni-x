@@ -11,12 +11,99 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .config import data_dir
 from .skills import Skill, skill_roots
+from .native_browser import _windows_final_path
+
+
+def _package_snapshot(marker: Path) -> dict[str, Any]:
+    """Hash every bounded package file; never follow directory links.
+
+    This verifies package contents, not external dependencies, and cannot
+    provide isolation from concurrent filesystem changes or skill instructions.
+    """
+    root = marker.parent
+    root_info = root.lstat()
+    if root.is_symlink() or getattr(root_info, "st_file_attributes", 0) & 0x400:
+        raise ValueError("skill package root is redirected")
+    fixed_root = root.resolve(strict=True)
+    entries: list[dict[str, Any]] = []
+    previews: list[dict[str, str]] = []
+    total = 0
+    preview_bytes = 0
+    pending = [root]
+    count = 0
+    content = None
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as listing:
+            for entry in listing:
+                count += 1
+                if count > 256:
+                    raise ValueError("skill package exceeds entry limit")
+                info = Path(entry.path).lstat()
+                if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+                    raise ValueError("skill package contains a link or reparse point")
+                if stat.S_ISDIR(info.st_mode):
+                    entries.append({"path": Path(entry.path).relative_to(root).as_posix(), "type": "directory"})
+                    pending.append(Path(entry.path))
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError("skill package contains a non-regular or hard-linked file")
+                if len(entries) >= 256 or info.st_size > 2_000_000:
+                    raise ValueError("skill package exceeds file limit")
+                path = Path(entry.path)
+                relative = path.relative_to(root).as_posix()
+                flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0) | getattr(os, "O_NOFOLLOW", 0)
+                if os.name == "nt":
+                    fd = os.open(path, flags)
+                else:
+                    if not all(hasattr(os, name) for name in ("O_DIRECTORY", "O_NOFOLLOW")) or os.open not in os.supports_dir_fd:
+                        raise OSError("secure package traversal unavailable")
+                    directory_fd = os.open(fixed_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    try:
+                        for part in path.relative_to(root).parts[:-1]:
+                            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd)
+                            os.close(directory_fd)
+                            directory_fd = next_fd
+                        fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                with os.fdopen(fd, "rb") as file:
+                    opened = os.fstat(file.fileno())
+                    if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                        raise ValueError("skill package changed while reading")
+                    if os.name == "nt" and not _windows_final_path(file).is_relative_to(fixed_root):
+                        raise ValueError("skill file is outside its package")
+                    raw = file.read(2_000_001)
+                total += len(raw)
+                if len(raw) > 2_000_000 or total > 4_000_000:
+                    raise ValueError("skill package exceeds size limit")
+                entries.append({"path": relative, "type": "file", "size": len(raw), "mode": stat.S_IMODE(opened.st_mode), "sha256": hashlib.sha256(raw).hexdigest()})
+                if relative == "SKILL.md":
+                    if len(raw) > 20_000:
+                        raise ValueError("skill instructions exceed review size limit")
+                    content = raw.decode("utf-8")
+                elif len(raw) <= 20_000 and preview_bytes + len(raw) <= 100_000:
+                    try:
+                        decoded = raw.decode("utf-8")
+                        if "\x00" not in decoded:
+                            previews.append({"path": relative, "content": decoded})
+                            preview_bytes += len(raw)
+                    except UnicodeError:
+                        pass
+    if content is None:
+        raise ValueError("skill instructions unavailable")
+    entries.sort(key=lambda item: item["path"])
+    previews.sort(key=lambda item: item["path"])
+    manifest = {"version": 1, "files": entries}
+    canonical = json.dumps(manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"content": content, "sha256": hashlib.sha256(canonical).hexdigest(), "manifest": manifest, "previews": previews}
 
 
 @dataclass(frozen=True)
@@ -85,12 +172,11 @@ class SkillsManager:
                     continue
                 state = self.state.get(name, {})
                 try:
-                    with marker.open("rb") as file:
-                        raw = file.read(20_001)
-                    meta = _metadata(raw.decode("utf-8"))
-                except (OSError, UnicodeError):
+                    snapshot = _package_snapshot(marker)
+                    meta = _metadata(snapshot["content"])
+                except (OSError, ValueError, UnicodeError):
                     continue
-                effective = bool(state.get("enabled", False) and len(raw) <= 20_000 and state.get("reviewed_sha256") == hashlib.sha256(raw).hexdigest())
+                effective = bool(not meta["dependencies"] and state.get("enabled", False) and state.get("reviewed_manifest_version") == 1 and state.get("reviewed_sha256") == snapshot["sha256"] and state.get("reviewed_manifest") == snapshot["manifest"])
                 records[name] = SkillRecord(name, str(marker), source, meta["description"], meta["permissions"], meta["credentials"], meta["dependencies"], effective, bool(state.get("installed", source == "omnix-custom")))
         return sorted(records.values(), key=lambda item: item.name.lower())
 
@@ -148,25 +234,29 @@ class SkillsManager:
             file.write(content)
         return next(item for item in self.browse() if item.name == name)
 
-    def inspect(self, name: str) -> dict[str, str]:
+    def inspect(self, name: str) -> dict[str, Any]:
         record = next((item for item in self.browse() if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")
-        with Path(record.path).open("rb") as file:
-            raw = file.read(20_001)
-        if len(raw) > 20_000:
-            raise ValueError("skill exceeds the review size limit")
-        return {"name": name, "content": raw.decode("utf-8"), "sha256": hashlib.sha256(raw).hexdigest()}
+        return {"name": name, **_package_snapshot(Path(record.path))}
+
+    def validate_enable(self, name: str, expected_hash: str | None) -> dict[str, Any]:
+        """Check immediately before approval, and repeat before state changes."""
+        reviewed = self.inspect(name)
+        if _metadata(reviewed["content"])["dependencies"]:
+            raise PermissionError("skill declares dependencies whose integrity cannot be verified")
+        if not isinstance(expected_hash, str) or expected_hash != reviewed["sha256"]:
+            raise PermissionError("review the current skill content before enabling")
+        return reviewed
 
     def set_enabled(self, name: str, enabled: bool, expected_hash: str | None = None) -> SkillRecord:
         record = next((item for item in self.browse() if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")
         if enabled:
-            reviewed = self.inspect(name)
-            if not isinstance(expected_hash, str) or expected_hash != reviewed["sha256"]:
-                raise PermissionError("review the current skill content before enabling")
-            self.state.setdefault(name, {}).update({"enabled": True, "reviewed_sha256": expected_hash})
+            reviewed = self.validate_enable(name, expected_hash)
+            self.state.setdefault(name, {}).update({"enabled": True, "reviewed_sha256": expected_hash,
+                                                    "reviewed_manifest_version": 1, "reviewed_manifest": reviewed["manifest"]})
         else:
             self.state.setdefault(name, {}).update({"enabled": False})
         self._save_state()
@@ -181,7 +271,9 @@ class SkillsManager:
                     reviewed = self.inspect(item.name)
                 except (KeyError, OSError, ValueError, UnicodeError):
                     continue
-                if self.state.get(item.name, {}).get("reviewed_sha256") == reviewed["sha256"]:
+                if (self.state.get(item.name, {}).get("reviewed_manifest_version") == 1
+                        and self.state[item.name].get("reviewed_sha256") == reviewed["sha256"]
+                        and self.state[item.name].get("reviewed_manifest") == reviewed["manifest"]):
                     result.append(Skill(item.name, Path(item.path), item.description, reviewed["content"]))
         return result
 
@@ -203,10 +295,12 @@ class SkillsManager:
                 continue
             try:
                 reviewed = self.inspect(item.name)
-            except (OSError, ValueError, UnicodeError):
+            except (KeyError, OSError, ValueError, UnicodeError):
                 skipped.append({"name": item.name, "reason": "review"})
                 continue
-            if self.state.get(item.name, {}).get("reviewed_sha256") != reviewed["sha256"]:
+            if (self.state.get(item.name, {}).get("reviewed_manifest_version") != 1
+                    or self.state[item.name].get("reviewed_sha256") != reviewed["sha256"]
+                    or self.state[item.name].get("reviewed_manifest") != reviewed["manifest"]):
                 skipped.append({"name": item.name, "reason": "review"})
                 continue
             skill_tokens = set(item.name.lower().replace("_", "-").split("-"))

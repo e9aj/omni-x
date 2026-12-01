@@ -89,6 +89,44 @@ class ApprovalManager:
 class Handler(BaseHTTPRequestHandler):
     server: "DesktopServer"
 
+    def _reject(self, status: int, message: str) -> None:
+        """Reject first, then briefly drain a small known body before closing.
+
+        Windows can reset a connection with unread input, hiding the rejection
+        response. Never parse untrusted data or wait indefinitely for it.
+        Unknown, ambiguous and large bodies are left unread and may reset.
+        """
+        self.close_connection = True
+        self._json(status, {"error": message})
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get_all("Transfer-Encoding", []) or len(lengths) != 1:
+            return
+        length = lengths[0]
+        if not length.isascii() or not length.isdecimal() or len(length) > 6:
+            return
+        remaining = int(length)
+        if remaining <= 0 or remaining > 16_384:
+            return
+        deadline = time.monotonic() + 0.05
+        original_timeout = self.connection.gettimeout()
+        try:
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(min(remaining, 4096))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                self.connection.settimeout(original_timeout)
+            except OSError:
+                pass
+
     def _store(self) -> Store:
         """Reuse one request-owned connection and close it after the request."""
         if not hasattr(self, "_request_store"):
@@ -109,14 +147,14 @@ class Handler(BaseHTTPRequestHandler):
         hosts = self.headers.get_all("Host", [])
         allowed_hosts = {"127.0.0.1", "localhost", "[::1]", f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         if len(hosts) != 1 or hosts[0].lower() not in allowed_hosts:
-            self._json(403, {"error": "invalid loopback host"})
+            self._reject(403, "invalid loopback host")
             return False
         expected = os.environ.get("OMNIX_IPC_TOKEN", "")
         supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
         origin = self.headers.get("Origin", "")
         allowed = {"tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"}
         if origin not in allowed or not expected or not hmac.compare_digest(supplied, expected):
-            self._json(401, {"error": "authenticated loopback request required"})
+            self._reject(401, "authenticated loopback request required")
             return False
         return True
 
@@ -418,7 +456,8 @@ class Handler(BaseHTTPRequestHandler):
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(relative, content)})
             elif self.path == "/v1/workflows/from-task/preview":
-                self._json(200, self.server.tasks.workflow_draft_from_task(self._body().get("task_id")))
+                body = self._body()
+                self._json(200, self.server.tasks.workflow_draft_from_task(body.get("task_id"), body.get("transforms")))
             elif self.path == "/v1/workflows/preview":
                 self._json(200, self.server.tasks.preview_workflow(self._body().get("definition")))
             elif self.path == "/v1/workflows":
@@ -556,6 +595,7 @@ class Handler(BaseHTTPRequestHandler):
                     digest = body.get("sha256")
                     if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
                         raise ValueError("skill review digest is required")
+                    self.server.skills.validate_enable(name, digest)
                     if not self.server.approvals.request(f"Enable reviewed skill {name}, SHA-256 {digest}"):
                         raise PermissionError("skill enablement denied")
                     record = self.server.skills.set_enabled(name, True, digest)

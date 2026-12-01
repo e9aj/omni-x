@@ -501,10 +501,15 @@ def test_desktop_skills_endpoint_exposes_reviewed_state_and_toggle(monkeypatch, 
                              description="Review code", permissions=("filesystem.read",), credentials=(),
                              dependencies=(), enabled=False, installed=True)
     class FakeSkills:
+        reject = False
         def browse(self):
             return [record]
         def inspect(self, name):
             return {"name": name, "content": "review instructions", "sha256": "a" * 64}
+        def validate_enable(self, name, digest):
+            assert name == "review" and digest == "a" * 64
+            if self.reject:
+                raise PermissionError("skill declares dependencies whose integrity cannot be verified")
         def set_enabled(self, name, enabled, expected_hash=None):
             assert name == "review"
             assert expected_hash == "a" * 64
@@ -530,6 +535,11 @@ def test_desktop_skills_endpoint_exposes_reviewed_state_and_toggle(monkeypatch, 
             payload = json.loads(response.read())
         assert payload["skill"]["enabled"] is True
         assert len(approvals) == 1 and reviewed["sha256"] in approvals[0]
+        server.skills.reject = True
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/skills/review", data=json.dumps({"action": "enable", "sha256": reviewed["sha256"]}).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=2)
+        assert rejected.value.code == 400 and len(approvals) == 1
     finally:
         server.shutdown()
         thread.join(timeout=2)
@@ -546,7 +556,7 @@ def test_task_workflow_draft_endpoint_requires_auth_and_does_not_save(monkeypatc
     thread.start()
     try:
         url = f"http://127.0.0.1:{server.server_port}/v1/workflows/from-task/preview"
-        body = json.dumps({"task_id": job}).encode()
+        body = json.dumps({"task_id": job, "transforms": ["trim", "uppercase"]}).encode()
         request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         with pytest.raises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(request, timeout=2)
@@ -555,6 +565,7 @@ def test_task_workflow_draft_endpoint_requires_auth_and_does_not_save(monkeypatc
         with urllib.request.urlopen(request, timeout=2) as response:
             draft = json.loads(response.read())
         assert draft["definition"]["nodes"][0]["payload"]["prompt"] == "Synthetic task instruction"
+        assert [node["action"] for node in draft["definition"]["nodes"]] == ["agent", "text", "text"]
         assert "private result" not in json.dumps(draft)
         assert server.tasks.store.workflows() == []
     finally:

@@ -748,14 +748,16 @@ def test_completed_task_drafts_reviewable_workflow_and_executes_only_after_save(
         with pytest.raises(ValueError, match="completed standalone"):
             service.workflow_draft_from_task(ident)
         store.finish_job(ident, "completed", result="private task result")
-        draft = service.workflow_draft_from_task(ident)
+        draft = service.workflow_draft_from_task(ident, ["trim", "uppercase"])
         assert "private task result" not in str(draft)
         assert draft["definition"]["nodes"][0]["payload"]["prompt"] == "Summarise a synthetic document"
         assert store.workflows() == [] and calls == []
-        assert service.preview_workflow(draft["definition"])["stages"] == [["step-1"]]
+        assert service.preview_workflow(draft["definition"])["stages"] == [["step-1"], ["step-2"], ["step-3"]]
         workflow_id = store.save_workflow(draft["name"], draft["definition"])
         result = service.run_workflow(workflow_id)
         assert result["result"]["step-1"] == "synthetic result"
+        assert result["result"]["step-2"] == "synthetic result"
+        assert result["result"]["step-3"] == "SYNTHETIC RESULT"
         assert calls == ["Summarise a synthetic document"]
         assert store.workflow_runs(workflow_id)[0]["state"] == "completed"
         child = store.create_job("child", parent_job_id=ident)
@@ -764,6 +766,9 @@ def test_completed_task_drafts_reviewable_workflow_and_executes_only_after_save(
             service.workflow_draft_from_task(child)
         with pytest.raises(ValueError):
             service.workflow_draft_from_task("missing")
+        for invalid in (["execute"], ["trim"] * 5, "trim", [None]):
+            with pytest.raises(ValueError, match="transforms"):
+                service.workflow_draft_from_task(ident, invalid)
     finally:
         service.close()
         store.db.close()

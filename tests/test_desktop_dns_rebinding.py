@@ -28,8 +28,11 @@ def request(port, method, path, hosts, *, origin="tauri://localhost", token="fix
             connection.putheader("Host", host)
         connection.putheader("Origin", origin)
         connection.putheader("Authorization", "Bearer " + token)
-        connection.putheader("Content-Length", "2")
-        connection.endheaders(b"{}")
+        # The requests exercise host/auth rejection (or GET health) only. Do
+        # not send an unread body: closing a socket with unread bytes can
+        # abort the connection on Windows before the client reads the reply.
+        connection.putheader("Content-Length", "0")
+        connection.endheaders()
         response = connection.getresponse()
         response.read()
         return response.status

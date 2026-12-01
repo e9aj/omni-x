@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import logo from "./assets/website-logo-256.png";
 
 type BackendStatus = {
@@ -270,7 +271,7 @@ export function App() {
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
-  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string }>();
+  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
@@ -325,6 +326,7 @@ export function App() {
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
   const [workflowFromTask, setWorkflowFromTask] = useState(false);
+  const [workflowTaskTransforms, setWorkflowTaskTransforms] = useState("none");
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
     { id: "step-1", action: "agent", x: 40, y: 40, depends_on: [] },
   ]);
@@ -374,6 +376,15 @@ export function App() {
     let stopped = false;
     let timer: number | undefined;
     let unavailablePolls = 0;
+    let unlisten: (() => void) | undefined;
+    // The event is only a prompt to recheck authenticated status. Polling
+    // remains the fallback if the event arrives before the listener exists.
+    void listen("backend-ready", () => {
+      void (async () => {
+        const connected = await refreshStatus();
+        if (!stopped && !connected) void refreshStatus();
+      })();
+    }).then((remove) => { if (stopped) remove(); else unlisten = remove; }).catch(() => undefined);
     const refresh = async () => {
       const connected = await refreshStatus();
       unavailablePolls = connected ? 0 : Math.min(unavailablePolls + 1, 20);
@@ -382,7 +393,7 @@ export function App() {
       if (!stopped) timer = window.setTimeout(refresh, connected || unavailablePolls >= 20 ? 5000 : 500);
     };
     void refresh();
-    return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); };
+    return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); unlisten?.(); };
   }, []);
   useEffect(() => {
     if (!sessionId || !status.connected) { setSessionLoading(false); return; }
@@ -1106,9 +1117,10 @@ export function App() {
     workflowSequence.current = Math.max(workflowSequence.current, highest);
   }
   async function draftWorkflowFromTask(id: string) {
-    if (!window.confirm("Open a one-step draft from this task? This replaces the current unsaved workflow editor contents.")) return;
+    if (!window.confirm("Open a workflow draft from this task? This replaces the current unsaved workflow editor contents.")) return;
     try {
-      const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_task", { taskId: id });
+      const transforms = workflowTaskTransforms === "none" ? [] : workflowTaskTransforms === "trim" ? ["trim"] : ["trim", workflowTaskTransforms];
+      const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_task", { taskId: id, transforms });
       loadWorkflowDefinition({ ...draft, id: "" });
       setWorkflowFromTask(true);
       setSection("Workflows");
@@ -1460,7 +1472,7 @@ export function App() {
               Arrange steps, then save, run or schedule your workflow. Actions
               remain subject to your permissions and approvals.
             </p>
-            {workflowFromTask && <p className="muted" role="status">This is a one-step draft containing the original task instruction, not a learned multi-step procedure. Review and remove sensitive details before saving. Results and task-specific permissions are not copied; workflow settings and approvals apply when it runs.</p>}
+            {workflowFromTask && <p className="muted" role="status">This draft contains the original task instruction and any local text steps you selected; it is not a learned procedure. Review and remove sensitive details before saving. Results and task-specific permissions are not copied; workflow settings and approvals apply when it runs.</p>}
             <label>
               Workflow name{" "}
               <input
@@ -1758,6 +1770,7 @@ export function App() {
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>
               {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
             </form>}
+            {section === "Tasks" && <label>Workflow draft output steps<select value={workflowTaskTransforms} onChange={(event) => setWorkflowTaskTransforms(event.target.value)}><option value="none">Keep agent output</option><option value="trim">Trim whitespace</option><option value="uppercase">Trim and uppercase</option><option value="lowercase">Trim and lowercase</option></select></label>}
             <div className="note-list">
               {status.connected && tasksLoading ? (
                 <p className="muted">Loading tasks…</p>
@@ -1836,7 +1849,7 @@ export function App() {
               Skills are disabled by default. Review and install skills before
               enabling them here. Previously enabled or changed instructions require a fresh review.
             </p>
-            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><small>SHA-256 {skillReview.sha256}</small><p className="muted">This digest covers SKILL.md only, not supporting files. Skill instructions are untrusted and may try to influence the model; enabling them does not make them safe.</p><pre>{skillReview.content}</pre><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
+            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><small>Package manifest SHA-256 {skillReview.sha256}</small><p className="muted">The manifest covers files inside this package. Binary, large and excess text files are listed but not displayed. Skills declaring dependencies cannot be enabled until their integrity can be verified; other external references remain unverified. Instructions remain untrusted; this review provides no runtime isolation.</p><pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (
               <p className="muted">
@@ -1858,7 +1871,7 @@ export function App() {
                   <small>{skill.description || "No description"}</small>
                   <button
                     disabled={!status.connected}
-                    onClick={() => skill.enabled ? void setSkill(skill.name, "disable") : void invoke<{ name: string; content: string; sha256: string }>("backend_skill_inspect", { name: skill.name }).then(setSkillReview).catch((error) => setModelsError(String(error)))}
+                    onClick={() => skill.enabled ? void setSkill(skill.name, "disable") : void invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name: skill.name }).then(setSkillReview).catch((error) => setModelsError(String(error)))}
                   >
                     {skill.enabled ? "Disable" : "Review"}
                   </button>

@@ -123,14 +123,14 @@ type WorkflowNode = {
   x: number;
   y: number;
   depends_on: string[];
-  payload?: { prompt?: string; action?: string; connection_id?: string; model?: string };
+  payload?: { prompt?: string; action?: string; connection_id?: string; model?: string; operation?: string; text?: string; source_step?: string; find?: string; replace?: string };
 };
 type WorkflowItem = {
   id: string;
   name: string;
   definition: { nodes: WorkflowNode[] };
 };
-type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, string> | null; created: number; finished?: number | null };
+type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 const navigation = [
   { label: "Workspace", items: ["Chat", "Council", "Agents", "Tasks", "Workflows", "Memory"] },
   { label: "Configure", items: ["Models", "Tools & Skills", "Integrations", "Voice", "Settings"] },
@@ -139,6 +139,20 @@ const navigation = [
 function requireList<T>(value: unknown, label: string): T[] {
   if (!Array.isArray(value)) throw new Error(`Could not load ${label}.`);
   return value as T[];
+}
+
+function workflowDefinition(nodes: WorkflowNode[]) {
+  return { nodes: nodes.map((node) => {
+    const payload = node.payload ?? {};
+    if (node.action === "text") {
+      const operation = payload.operation ?? "literal";
+      return { ...node, payload: { operation, ...(payload.source_step ? { source_step: payload.source_step } : { text: payload.text ?? "" }), ...(operation === "replace" ? { find: payload.find ?? "", replace: payload.replace ?? "" } : {}) } };
+    }
+    if (node.action === "agent") return { ...node, payload: { prompt: payload.prompt ?? "" } };
+    if (node.action === "approval") return { ...node, payload: { action: payload.action ?? "" } };
+    if (node.action === "external_agent") return { ...node, payload: { prompt: payload.prompt ?? "", model: payload.model ?? "", connection_id: payload.connection_id ?? "" } };
+    return node;
+  }) };
 }
 
 function requireTasks(value: unknown): TaskItem[] {
@@ -1024,15 +1038,16 @@ export function App() {
   }
   async function saveWorkflow() {
     try {
+      const definition = workflowDefinition(workflowNodes);
       const result = await invoke<{ workflow_id: string }>(
         "backend_workflow_save",
-        { name: workflowName, definition: { nodes: workflowNodes }, id: null },
+        { name: workflowName, definition, id: null },
       );
       setWorkflows((items) => [
         {
           id: result.workflow_id,
           name: workflowName,
-          definition: { nodes: workflowNodes },
+          definition,
         },
         ...items.filter((item) => item.id !== result.workflow_id),
       ]);
@@ -1043,12 +1058,12 @@ export function App() {
   async function previewWorkflow() {
     const revision = workflowRevision.current;
     try {
-      const preview = await invoke<{ stages: string[][]; unavailable_actions: string[] }>("backend_workflow_preview", { definition: { nodes: workflowNodes } });
+      const preview = await invoke<{ stages: string[][]; unavailable_actions: string[] }>("backend_workflow_preview", { definition: workflowDefinition(workflowNodes) });
       if (revision === workflowRevision.current) setWorkflowPreview(preview);
     } catch (error) { if (revision === workflowRevision.current) setModelsError(String(error)); }
   }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
-    const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration" || node.action === "external_agent"))
+    const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration" || node.action === "external_agent" || node.action === "text"))
       .map((node, index) => ({
         id: node.id,
         action: node.action,
@@ -1106,8 +1121,9 @@ export function App() {
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id) || task.prompt === "Specialist group") : tasks;
   const selectedStep = workflowNodes.find((node) => node.id === selectedWorkflowNode);
   const selectedStepIndex = workflowNodes.findIndex((node) => node.id === selectedWorkflowNode);
+  const relatedBrainEdges = selectedNote ? brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote) : [];
   const workflowReady = Boolean(workflowName.trim()) && workflowNodes.length > 0 && workflowNodes.every((node) =>
-    node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : false);
+    node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : node.action === "text" ? (!node.payload?.source_step || node.depends_on.includes(node.payload.source_step)) && (node.payload?.operation !== "replace" || Boolean(node.payload?.find)) : false);
 
   return (
     <div className="app-shell">
@@ -1469,17 +1485,19 @@ export function App() {
                   <select
                     aria-label={`Action for ${node.id}`}
                     value={node.action}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const action = event.target.value;
                       setWorkflowNodes((items) =>
                         items.map((item) =>
                           item.id === node.id
-                            ? { ...item, action: event.target.value }
+                            ? { ...item, action }
                             : item,
                         ),
-                      )
-                    }
+                      );
+                    }}
                   >
                     <option value="agent">Agent</option>
+                    <option value="text">Local text</option>
                     <option value="external_agent">External agent</option>
                     <option value="integration" disabled>Integration unavailable</option>
                     <option value="approval">Approval</option>
@@ -1494,17 +1512,29 @@ export function App() {
                 <label>Connection ID<input value={selectedStep.payload?.connection_id ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, connection_id: value } } : item)); }} /></label>
                 <label>Agent model<input value={selectedStep.payload?.model ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, model: value } } : item)); }} /></label>
               </>}
-              <label>{selectedStep.action === "approval" ? "Approval request" : "Agent instruction"}
+              {selectedStep.action === "text" && <>
+                <p className="muted">This step runs locally without an AI call. A previous result is used only when explicitly selected below.</p>
+                <label>Operation<select value={selectedStep.payload?.operation ?? "literal"} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, operation: value } } : item)); }}>
+                  <option value="literal">Keep text</option><option value="trim">Trim whitespace</option><option value="uppercase">Uppercase</option><option value="lowercase">Lowercase</option><option value="replace">Replace text</option>
+                </select></label>
+                <label>Input<select value={selectedStep.payload?.source_step ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, source_step: value || undefined } } : item)); }}>
+                  <option value="">Text entered here</option>
+                  {selectedStep.depends_on[0] && <option value={selectedStep.depends_on[0]}>Text result of {selectedStep.depends_on[0]}</option>}
+                </select></label>
+                {!selectedStep.payload?.source_step && <label>Input text<textarea rows={5} maxLength={10000} value={selectedStep.payload?.text ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, text: value } } : item)); }} /></label>}
+                {selectedStep.payload?.operation === "replace" && <><label>Find<input maxLength={10000} value={selectedStep.payload?.find ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, find: value } } : item)); }} /></label><label>Replace with<input maxLength={10000} value={selectedStep.payload?.replace ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, replace: value } } : item)); }} /></label></>}
+              </>}
+              {selectedStep.action !== "text" && <label>{selectedStep.action === "approval" ? "Approval request" : "Agent instruction"}
                 <textarea rows={5} maxLength={100000} value={selectedStep.action === "approval" ? selectedStep.payload?.action ?? "" : selectedStep.payload?.prompt ?? ""}
                   onChange={(event) => {
                     const value = event.target.value;
                     setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, [item.action === "approval" ? "action" : "prompt"]: value } } : item));
                   }} />
-              </label>
+              </label>}
               <label>Run after
                 <select value={selectedStep.depends_on[0] ?? ""} onChange={(event) => {
                   const prerequisite = event.target.value;
-                  setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, depends_on: prerequisite ? [prerequisite] : [] } : item));
+                  setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, depends_on: prerequisite ? [prerequisite] : [], payload: item.payload?.source_step && item.payload.source_step !== prerequisite ? { ...item.payload, source_step: undefined } : item.payload } : item));
                 }}>
                   <option value="">No prerequisite</option>
                   {workflowNodes.slice(0, selectedStepIndex).map((node) => <option key={node.id} value={node.id}>{node.id}</option>)}
@@ -1512,7 +1542,7 @@ export function App() {
               </label>
               <button disabled={workflowNodes.length === 1} onClick={() => {
                 const remaining = workflowNodes.filter((node) => node.id !== selectedStep.id);
-                setWorkflowNodes(remaining.map((node) => ({ ...node, depends_on: node.depends_on.filter((id) => id !== selectedStep.id) })));
+                setWorkflowNodes(remaining.map((node) => ({ ...node, depends_on: node.depends_on.filter((id) => id !== selectedStep.id), payload: node.payload?.source_step === selectedStep.id ? { ...node.payload, source_step: undefined } : node.payload })));
                 setSelectedWorkflowNode(remaining[0]?.id ?? "");
               }}>Remove step</button>
             </aside>}
@@ -1523,7 +1553,7 @@ export function App() {
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
                 <button onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
-                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected} onClick={() => void cancelWorkflow(run.id, workflow.id)}>Stop</button>}</span>)}
+                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected} onClick={() => void cancelWorkflow(run.id, workflow.id)}>Stop</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
               </article>
             ))}
           </section>
@@ -1562,11 +1592,12 @@ export function App() {
             {selectedNote && <section aria-label="Related notes">
               <h3>Related notes</h3>
               <p className="muted">Links from and to {selectedNote}{brainGraph.truncated ? " · graph may be incomplete" : ""}</p>
-              {brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote).length === 0 ? <p className="muted">No resolved links for this note.</p> : brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote).map((edge) => {
+              {relatedBrainEdges.length === 0 ? <p className="muted">No resolved links for this note.</p> : relatedBrainEdges.slice(0, 100).map((edge) => {
                 const outgoing = edge.source === selectedNote;
                 const target = outgoing ? edge.target : edge.source;
                 return <div key={`${edge.source}\u0000${edge.target}`}><small>{outgoing ? "Links to" : "Linked from"}</small> <button type="button" disabled={!status.connected} onClick={() => void openNote(target)}>{target}</button></div>;
               })}
+              {relatedBrainEdges.length > 100 && <p className="muted">Showing 100 of {relatedBrainEdges.length} related links.</p>}
             </section>}
             <h3>Memory suggestions</h3>
             {memorySuggestions.length === 0 ? (

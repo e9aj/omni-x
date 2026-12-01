@@ -15,6 +15,50 @@ class WorkflowError(RuntimeError):
     pass
 
 
+def _validate_text_step(step: "WorkflowStep") -> None:
+    """Validate bounded, side-effect-free text operations before any work."""
+    payload = step.payload
+    if not isinstance(payload, dict) or set(payload) - {"operation", "text", "source_step", "find", "replace"}:
+        raise WorkflowError("invalid text step")
+    operation = payload.get("operation", "literal")
+    if not isinstance(operation, str) or operation not in {"literal", "trim", "uppercase", "lowercase", "replace"}:
+        raise WorkflowError("invalid text operation")
+    source = payload.get("source_step")
+    if source is not None and (not isinstance(source, str) or not source or source not in step.depends_on or "text" in payload):
+        raise WorkflowError("text source must be an explicit prerequisite")
+    text = payload.get("text", "")
+    if not isinstance(text, str) or len(text) > 10000:
+        raise WorkflowError("text input exceeds the limit")
+    if operation == "replace":
+        if not isinstance(payload.get("find"), str) or not 1 <= len(payload["find"]) <= 10000 or not isinstance(payload.get("replace"), str) or len(payload["replace"]) > 10000:
+            raise WorkflowError("invalid text replacement")
+    elif "find" in payload or "replace" in payload:
+        raise WorkflowError("replacement fields require replace operation")
+
+
+def _run_text_step(step: "WorkflowStep", results: dict[str, Any]) -> str:
+    payload = step.payload
+    source = payload.get("source_step")
+    text = results.get(source) if source is not None else payload.get("text", "")
+    if not isinstance(text, str) or len(text) > 100000:
+        raise WorkflowError("text source must be a bounded text result")
+    operation = payload.get("operation", "literal")
+    if operation == "trim":
+        text = text.strip()
+    elif operation == "uppercase":
+        text = text.upper()
+    elif operation == "lowercase":
+        text = text.lower()
+    elif operation == "replace":
+        find, replacement = payload["find"], payload["replace"]
+        if len(text) + text.count(find) * (len(replacement) - len(find)) > 100000:
+            raise WorkflowError("text output exceeds the limit")
+        text = text.replace(find, replacement)
+    if len(text) > 100000:
+        raise WorkflowError("text output exceeds the limit")
+    return text
+
+
 @dataclass(frozen=True)
 class WorkflowStep:
     id: str
@@ -48,8 +92,11 @@ class WorkflowRunner:
         if not steps or len(steps) > 100 or len({step.id for step in steps}) != len(steps):
             raise WorkflowError("workflow steps are invalid")
         by_id = {step.id: step for step in steps}
-        if any(step.action not in {"agent", "integration", "external_agent", "approval"} or not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or (step.action == "external_agent" and step.retries != 0) or any(dep not in by_id for dep in step.depends_on) for step in steps):
+        if any(step.action not in {"agent", "integration", "external_agent", "approval", "text"} or not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0 or step.timeout_seconds > 3600 or step.retries < 0 or step.retries > 3 or (step.action == "external_agent" and step.retries != 0) or any(dep not in by_id for dep in step.depends_on) for step in steps):
             raise WorkflowError("workflow step policy is invalid")
+        for step in steps:
+            if step.action == "text":
+                _validate_text_step(step)
         # Validate the entire graph before any approval or callback can cause
         # side effects, including cycles disconnected from otherwise ready work.
         validated: set[str] = set()
@@ -139,6 +186,13 @@ class WorkflowRunner:
         if step.condition and not step.condition(results):
             self._record("step_skipped", step.id)
             return {"skipped": True}
+        if step.action == "text":
+            if cancel and cancel.is_set():
+                raise WorkflowError("workflow cancelled")
+            self._record("step_started", step.id)
+            result = _run_text_step(step, results)
+            self._record("step_completed", step.id)
+            return result
         callback = self.agent if step.action == "agent" else self.external_agent if step.action == "external_agent" else self.integration
         if callback is None:
             raise WorkflowError(f"workflow action is unavailable: {step.action}")

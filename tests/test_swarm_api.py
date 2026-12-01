@@ -56,6 +56,127 @@ def test_workforce_persists_and_validates(tmp_path):
         reopened.db.close()
 
 
+def test_mixed_workforce_requires_explicit_opt_in_and_non_free_mode(tmp_path, monkeypatch):
+    import omnix.config as config
+    store = Store(tmp_path / "state.sqlite")
+    service = TaskService(Settings(provider="omniroute", free_models=["fixture-free"]), store=store)
+    service.start = lambda: None
+    ident = store.save_connection("external", {"kind": "agent", "protocol": "openai-compatible", "endpoint": "https://agent.example/v1", "auth": "bearer", "billing": "unknown", "permissions": ["delegate"], "execution_policy": "external-delegation"})
+    tasks = [{"role": "local", "prompt": "local", "model": "fixture-free", "allowed_tools": []}, {"role": "remote", "prompt": "remote", "model": "hermes-agent", "connection_id": ident}]
+    try:
+        saved = service.save_workforce("Mixed", tasks, "context")
+        assert store.workforce()[0]["id"] == saved
+        monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="FREE"))
+        with pytest.raises(ValueError, match="opt-in"):
+            service.start_swarm(tasks, 4)
+        with pytest.raises(RuntimeError, match="Strict Free"):
+            service.start_swarm(tasks, 4, external_allowed=True)
+        monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="SMART"))
+        job = service.start_swarm(tasks, 4, shared_context="context", external_allowed=True)
+        policy = json.loads(service.status(job)["policy_json"])
+        assert policy["external_allowed"] is True
+        assert policy["mode"] == "FREE" and policy["allow_paid"] is False
+        assert all("context" in task["prompt"] for task in policy["swarm_tasks"])
+        assert policy["swarm_tasks"][1]["connection_id"] == ident
+        with pytest.raises(ValueError, match="local tools"):
+            service.start_swarm([{**tasks[1], "allowed_tools": ["read_file"]}], 4, external_allowed=True)
+        with pytest.raises(ValueError, match="specialist limit"):
+            service.start_swarm([{**tasks[1], "prompt": "x" * 7990}], 4, shared_context="context", external_allowed=True)
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_external_specialist_shares_allowances_and_requires_individual_approval(tmp_path, monkeypatch):
+    import omnix.config as config
+    import omnix.external_chat_agent as external
+    store = Store(tmp_path / "state.sqlite")
+    approvals = []
+    service = TaskService(Settings(provider="omniroute"), store=store, approver=lambda action: approvals.append(action) or True)
+    service.start = lambda: None
+    ident = store.save_connection("external", {"kind": "agent", "protocol": "openai-compatible", "endpoint": "https://agent.example/v1", "auth": "bearer", "billing": "unknown", "permissions": ["delegate"], "execution_policy": "external-delegation"})
+    monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="SMART"))
+    requests = []
+    def delegate(store, connection_id, model, prompt, settings_for, approve):
+        assert settings_for().mode == "SMART"
+        assert approve("fixture remote delegation")
+        requests.append((connection_id, model, prompt))
+        return {"answer": "remote result", "trust": "untrusted remote output", "limitations": "remote cost cannot be enforced"}
+    monkeypatch.setattr(external, "delegate_chat", delegate)
+    try:
+        root = service.start_swarm([{"role": "remote", "prompt": "assignment", "model": "hermes-agent", "connection_id": ident}], 1, 1000, "shared", external_allowed=True)
+        policy = json.loads(service.status(root)["policy_json"])
+        child_policy = {**policy, "specialist_connection_id": ident, "specialist_model": "hermes-agent", "specialist_tools": []}
+        child_policy.pop("swarm_tasks")
+        child = {"parent_job_id": root, "prompt": policy["swarm_tasks"][0]["prompt"], "policy_json": json.dumps(child_policy)}
+        result, _ = service._run_omnix_job(child, threading.Event(), "child")
+        assert json.loads(result)["answer"] == "remote result"
+        assert requests == [(ident, "hermes-agent", child["prompt"])]
+        assert approvals == ["fixture remote delegation"]
+        assert store.request_budget(policy["request_budget_id"])["used"] == 1
+        assert store.token_budget(policy["request_budget_id"])["unreported"] == 1
+        with pytest.raises(RuntimeError, match="allowance exhausted"):
+            service._run_omnix_job(child, threading.Event(), "child")
+        assert len(requests) == 1
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_mixed_team_runs_through_authenticated_endpoint(tmp_path, monkeypatch):
+    import omnix.config as config
+    import omnix.external_chat_agent as external
+    import omnix.task_service as task_module
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "mixed-fixture-token")
+    monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="SMART"))
+    store = Store(tmp_path / "state.sqlite")
+    ident = store.save_connection("remote", {"kind": "agent", "protocol": "openai-compatible", "endpoint": "https://agent.example/v1", "auth": "bearer", "billing": "unknown", "permissions": ["delegate"], "execution_policy": "external-delegation"})
+    class NativeRuntime:
+        def __init__(self, settings, runtime_store, workspace, approver, **kwargs):
+            assert kwargs["allowed_tools"] == []
+            assert settings.mode == "FREE" and settings.model == "fixture-free"
+            self.store = runtime_store
+            self.budget = kwargs["request_budget_id"]
+        def run(self, prompt, session):
+            assert self.store.reserve_request_budget(self.budget)
+            return "local result", None
+    monkeypatch.setattr(task_module, "AgentRuntime", NativeRuntime)
+    remote_calls = []
+    def remote(store, connection_id, model, prompt, settings_for, approve):
+        assert approve("synthetic external request")
+        remote_calls.append((connection_id, model, prompt))
+        return {"answer": "remote result", "trust": "untrusted remote output", "limitations": "remote costs not enforced"}
+    monkeypatch.setattr(external, "delegate_chat", remote)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = TaskService(Settings(provider="omniroute", model="fixture-free", free_models=["fixture-free"]), store=store, approver=lambda _: True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer mixed-fixture-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    base = f"http://127.0.0.1:{server.server_port}/v1/swarms"
+    body = {"tasks": [{"role": "local", "prompt": "inspect", "model": "fixture-free", "allowed_tools": []}, {"role": "remote", "prompt": "review", "model": "hermes-agent", "connection_id": ident}], "request_limit": 2, "token_limit": 2000, "shared_context": "synthetic shared facts", "external_allowed": True}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base, data=json.dumps(body).encode(), headers=headers), timeout=5) as response:
+            job_id = json.load(response)["task_id"]
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with urllib.request.urlopen(urllib.request.Request(base + "/" + job_id, headers=headers), timeout=5) as response:
+                result = json.load(response)
+            if result["job"]["state"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.05)
+        assert result["job"]["state"] == "completed", result["job"].get("error")
+        assert result["budget"]["used"] == 2
+        assert len(remote_calls) == 1 and "synthetic shared facts" in remote_calls[0][2]
+        assert {child["role"] for child in result["children"]} == {"local", "remote"}
+        assert all(child["state"] == "completed" for child in result["children"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        server.tasks.close()
+        store.db.close()
+
+
 def test_swarm_runs_as_durable_parent_and_returns_ordered_results(tmp_path):
     store = Store(tmp_path / "state.sqlite")
     service = TaskService(Settings(), store=store)

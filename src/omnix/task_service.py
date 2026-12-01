@@ -150,7 +150,7 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools"}:
+            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -162,25 +162,52 @@ class TaskService:
             tools = item.get("allowed_tools")
             if tools is not None and (not isinstance(tools, list) or len(tools) > 4 or any(not isinstance(tool, str) or tool not in {"read_file", "list_directory", "search_text", "write_file"} for tool in tools) or len(set(tools)) != len(tools)):
                 raise ValueError("invalid specialist tool permissions")
+            connection_id = item.get("connection_id")
+            if connection_id is not None:
+                if not isinstance(connection_id, str) or not connection_id or len(connection_id) > 64 or any(c not in "0123456789abcdef-" for c in connection_id):
+                    raise ValueError("invalid external specialist connection")
+                if not model or tools:
+                    raise ValueError("external specialists require a target model and cannot receive local tools")
+                if len(item["prompt"]) > 8000:
+                    raise ValueError("external specialist prompt exceeds 8000 characters")
         if not isinstance(shared_context, str) or len(shared_context) > 4000:
             raise ValueError("shared context must be at most 4000 characters")
-        if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > 10000 for item in tasks):
-            raise ValueError("shared context and assignment exceed 10000 characters")
+        if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > (8000 if item.get("connection_id") else 10000) for item in tasks):
+            raise ValueError("shared context and assignment exceed the specialist limit")
 
     def save_workforce(self, name, tasks, shared_context=""):
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("workforce name must contain 1 to 100 characters")
         self._validate_specialists(tasks, shared_context)
         for item in tasks:
-            if item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+            if item.get("connection_id"):
+                self._external_specialist_connection(item["connection_id"])
+            elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
         return self.store.save_workforce(name.strip(), tasks, shared_context)
 
-    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "") -> str:
+    def _external_specialist_connection(self, ident: str) -> dict:
+        from .external_chat_agent import connection_for_binding
+        record = connection_for_binding(self.store, ident)
+        if record.get("execution_policy", "strict-free") != "external-delegation" or "delegate" not in record.get("permissions", []):
+            raise ValueError("external specialist delegation is not authorised")
+        return record
+
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False) -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         self._validate_specialists(tasks, shared_context)
+        if type(external_allowed) is not bool:
+            raise ValueError("external delegation opt-in must be a boolean")
+        if any(item.get("connection_id") for item in tasks):
+            if not external_allowed:
+                raise ValueError("external delegation requires explicit opt-in")
+            from .config import load_settings
+            from .external_agent import _require_delegation_mode
+            _require_delegation_mode(load_settings)
         for item in tasks:
-            if item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+            if item.get("connection_id"):
+                self._external_specialist_connection(item["connection_id"])
+            elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
         if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
             raise ValueError("request limit must be between 1 and 100")
@@ -190,7 +217,7 @@ class TaskService:
             tasks = [{**item, "prompt": f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}"} for item in tasks]
             if any(len(item["prompt"]) > 10000 for item in tasks):
                 raise ValueError("shared context and assignment exceed 10000 characters")
-        job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, self.settings.tool_policy)
+        job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, self.settings.tool_policy, external_allowed=external_allowed)
         self.start(); self._wake.set()
         return job_id
 
@@ -478,6 +505,29 @@ class TaskService:
             if result["state"] != "completed":
                 raise RuntimeError("one or more specialist tasks failed")
             return json.dumps(result, sort_keys=True), None
+        if policy.get("specialist_connection_id"):
+            from .config import load_settings
+            from .external_chat_agent import delegate_chat
+            if not row.get("parent_job_id") or policy.get("external_allowed") is not True or policy.get("specialist_tools") != []:
+                raise RuntimeError("external specialist policy is invalid")
+            budget_id = policy.get("request_budget_id")
+            if not isinstance(budget_id, str) or not self.store.reserve_request_budget(budget_id):
+                raise RuntimeError("shared request allowance exhausted")
+            # The remote runtime does not promise token or spending limits.
+            # Reserve a conservative admission unit; this is not a billing cap.
+            estimated = len(row["prompt"].encode("utf-8")) + 256
+            if not self.store.reserve_token_budget(budget_id, estimated):
+                raise RuntimeError("shared estimated token allowance exhausted")
+            # External runtimes do not provide trustworthy aggregate usage;
+            # record it as unavailable before dispatch, never as zero usage.
+            self.store.record_token_usage(budget_id, {})
+            if cancel.is_set():
+                raise RuntimeError("Task cancelled")
+            result = delegate_chat(self.store, policy["specialist_connection_id"], policy["specialist_model"], row["prompt"], load_settings,
+                                   lambda action: self._approve(action, cancel))
+            if cancel.is_set():
+                raise RuntimeError("Task cancelled; dispatched external work may continue")
+            return json.dumps(result, sort_keys=True), None
         runtime_store = Store(self.store.path)
         try:
             runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
@@ -565,7 +615,7 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"prompt", "role", "model", "allowed_tools"}:
+            if not isinstance(item, dict) or set(item) - {"prompt", "role", "model", "allowed_tools", "connection_id"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -575,7 +625,7 @@ class TaskService:
             raise RuntimeError("Task cancelled")
         def execute(item: dict[str, str]) -> dict:
             try:
-                policy = {"specialist_tools": item.get("allowed_tools", []), "specialist_model": item.get("model")}
+                policy = {"specialist_tools": item.get("allowed_tools", []), "specialist_model": item.get("model"), "specialist_connection_id": item.get("connection_id")}
                 return {"state": "completed", **json.loads(self._delegate_for_job(parent_job_id, cancel, item["prompt"], item.get("role", "specialist"), specialist_policy=policy))}
             except Exception:
                 # Details remain in the durable child job; do not expose arbitrary

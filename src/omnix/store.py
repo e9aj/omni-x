@@ -126,7 +126,7 @@ class Store:
             return self.db.execute('DELETE FROM workforce WHERE id=?', (ident,)).rowcount == 1
 
     @_locked
-    def create_swarm_job(self, tasks: list[dict], request_limit: int, token_limit: int, tool_policy: str) -> str:
+    def create_swarm_job(self, tasks: list[dict], request_limit: int, token_limit: int, tool_policy: str, *, external_allowed: bool = False) -> str:
         """Atomically create a queued group and its two shared allowances."""
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError('invalid specialist tasks')
@@ -136,7 +136,7 @@ class Store:
             raise ValueError('invalid token allowance')
         budget_id, job_id, now = str(uuid.uuid4()), str(uuid.uuid4()), time.time()
         policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": tool_policy,
-                  "request_budget_id": budget_id, "swarm_tasks": tasks}
+                  "request_budget_id": budget_id, "swarm_tasks": tasks, "external_allowed": external_allowed}
         encoded = json.dumps(policy, sort_keys=True)
         with self.db:
             self.db.execute('INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)', (budget_id, request_limit, now))

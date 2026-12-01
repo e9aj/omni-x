@@ -487,10 +487,14 @@ fn stop_owned_child(child: &mut Child) {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
+            let result = Command::new("taskkill")
                 .args(["/PID", &child.id().to_string(), "/T", "/F"])
                 .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                 .status();
+            supervisor_log(&format!(
+                "owned backend tree termination pid={} result={result:?}",
+                child.id()
+            ));
         }
     }
     // Child::kill uses the owned process handle, including if status probing failed.
@@ -507,6 +511,7 @@ fn begin_backend_shutdown(app: AppHandle) {
     if first_close {
         thread::spawn(move || {
             shutdown_backend(&app.state::<BackendState>());
+            supervisor_log("requesting Tauri application exit after backend shutdown");
             app.exit(0);
         });
     }
@@ -523,17 +528,30 @@ fn discard_child(state: &BackendState) {
 fn shutdown_backend(state: &BackendState) {
     state.stopping.store(true, Ordering::SeqCst);
     supervisor_log("shutdown requested");
-    let _ = request(state, "POST", "/v1/shutdown", Some(json!({})));
+    let request_result = request(state, "POST", "/v1/shutdown", Some(json!({})));
+    supervisor_log(&format!(
+        "backend shutdown endpoint completed success={}",
+        request_result.is_ok()
+    ));
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
+            supervisor_log(&format!(
+                "waiting for owned backend child pid={}",
+                child.id()
+            ));
             for _ in 0..100 {
                 if child.try_wait().ok().flatten().is_some() {
+                    supervisor_log("owned backend exited after shutdown request");
                     return;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
             stop_owned_child(&mut child);
+        } else {
+            supervisor_log("shutdown found no published backend child");
         }
+    } else {
+        supervisor_log("shutdown could not acquire backend child lock");
     }
 }
 

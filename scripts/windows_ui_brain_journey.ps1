@@ -86,7 +86,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
     if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
       throw 'Could not foreground the packaged desktop before selecting a workflow action'
     }
-    if (-not $element.SetFocus()) { throw "Could not focus workflow action control: $name" }
+    try { $element.SetFocus() } catch { throw "Could not focus workflow action control: $name ($($_.Exception.Message))" }
     Start-Sleep -Milliseconds 100
     # Open the native/WebView combo before moving; keyboard typeahead can leave
     # the control's current selection untouched when the popup is closed.

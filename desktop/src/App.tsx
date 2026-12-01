@@ -1132,14 +1132,23 @@ export function App() {
   async function completeOpenRouterAuth(event: FormEvent) {
     event.preventDefault();
     if (openRouterAuthBusy || !openRouterFlowId || !openRouterCode.trim()) return;
+    const flowId = openRouterFlowId;
+    const code = openRouterCode.trim();
+    // A one-time code must not remain in React state after the request starts,
+    // including on network or secure-store errors.
+    setOpenRouterCode("");
     setOpenRouterAuthBusy(true);
     try {
-      await invoke("backend_openrouter_oauth_complete", { flowId: openRouterFlowId, code: openRouterCode.trim() });
-      setOpenRouterCode("");
+      await invoke("backend_openrouter_oauth_complete", { flowId, code });
       setOpenRouterFlowId("");
       setOpenRouterAuthMessage("OpenRouter key stored in the OS-protected local credential store. Account billing and model eligibility were not verified.");
-      await refreshOpenRouterAuth();
-    } catch (error) { setModelsError(String(error)); }
+      try { await refreshOpenRouterAuth(); }
+      catch { setModelsError("The OpenRouter key was stored, but its local status could not be refreshed."); }
+    } catch (error) {
+      setOpenRouterFlowId("");
+      setOpenRouterAuthMessage("This one-time sign-in attempt ended. Start a new attempt; if OpenRouter issued a key that OMNI-X could not store, revoke it in your OpenRouter account.");
+      setModelsError(String(error));
+    }
     finally { setOpenRouterAuthBusy(false); }
   }
   async function cancelOpenRouterAuth() {

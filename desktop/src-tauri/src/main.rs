@@ -498,6 +498,20 @@ fn stop_owned_child(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn begin_backend_shutdown(app: AppHandle) {
+    let first_close = !app
+        .state::<BackendState>()
+        .stopping
+        .swap(true, Ordering::SeqCst);
+    supervisor_log("native window close requested; stopping backend startup and shutdown path");
+    if first_close {
+        thread::spawn(move || {
+            shutdown_backend(&app.state::<BackendState>());
+            app.exit(0);
+        });
+    }
+}
+
 fn discard_child(state: &BackendState) {
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
@@ -1439,8 +1453,25 @@ fn main() {
                 app.handle(),
                 &app.config().app.windows[0],
             )
-            .and_then(|builder| builder.build());
-            if let Err(error) = window_result {
+            // Keep the HWND unavailable to user close events until the per-
+            // window shutdown callback is installed. The early visible window
+            // raced backend startup and could exit before owning its child.
+            .and_then(|builder| builder.visible(false).build());
+            let window = match window_result {
+                Ok(window) => window,
+                Err(error) => {
+                    shutdown_backend(&app.state::<BackendState>());
+                    return Err(error.into());
+                }
+            };
+            let close_handle = app.handle().clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    begin_backend_shutdown(close_handle.clone());
+                }
+            });
+            if let Err(error) = window.show() {
                 shutdown_backend(&app.state::<BackendState>());
                 return Err(error.into());
             }
@@ -1458,17 +1489,7 @@ fn main() {
                 // Shutdown can wait on a stalled backend. Keep that work off
                 // the window thread so Windows can continue processing it.
                 api.prevent_close();
-                let handle = window.app_handle().clone();
-                let first_close = !handle
-                    .state::<BackendState>()
-                    .stopping
-                    .swap(true, Ordering::SeqCst);
-                if first_close {
-                    thread::spawn(move || {
-                        shutdown_backend(&handle.state::<BackendState>());
-                        handle.exit(0);
-                    });
-                }
+                begin_backend_shutdown(window.app_handle().clone());
             }
         })
         .invoke_handler(tauri::generate_handler![

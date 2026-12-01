@@ -242,6 +242,7 @@ jobs:
           public static class OmnixWindowCapture {
             [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
           }
           '@
@@ -665,7 +666,7 @@ jobs:
           for ($attempt = 0; $attempt -lt 100; $attempt++) {
             $earlyDesktop.Refresh()
             if ($earlyDesktop.HasExited) { break }
-            if ($earlyDesktop.MainWindowHandle -ne 0) { $earlyWindow = $true; break }
+            if ($earlyDesktop.MainWindowHandle -ne 0 -and [OmnixWindowCapture]::IsWindowVisible($earlyDesktop.MainWindowHandle)) { $earlyWindow = $true; break }
             Start-Sleep -Milliseconds 100
           }
           if (-not $earlyWindow) { throw 'Rapid-close test could not find the application window' }
@@ -697,7 +698,7 @@ jobs:
             for ($attempt = 0; $attempt -lt 120; $attempt++) {
               $repeatDesktop.Refresh()
               if ($repeatDesktop.HasExited) { break }
-              if ($repeatDesktop.MainWindowHandle -ne 0) { $repeatWindow = $true; break }
+              if ($repeatDesktop.MainWindowHandle -ne 0 -and [OmnixWindowCapture]::IsWindowVisible($repeatDesktop.MainWindowHandle)) { $repeatWindow = $true; break }
               Start-Sleep -Milliseconds 100
             }
             if (-not $repeatWindow -or $repeatDesktop.HasExited) { throw "Repeated launch $launchNumber did not create a window" }

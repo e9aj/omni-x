@@ -65,29 +65,36 @@ function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$a
 
 function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {
   $element = Find-DesktopControl $name $type
-  $displayValue = switch ($value) {
-    'text' { 'Local text' }
-    'approval' { 'Approval' }
-    default { $value }
-  }
-  try {
-    $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
-  } catch {
-    if ($type -ne [System.Windows.Automation.ControlType]::ComboBox) { throw }
-    # WebView builds expose native selects as ComboBox controls, but only some
-    # Windows/WebView versions publish ValuePattern for them. Type the exact
-    # option prefix into the focused, named combo and verify its readback.
-    Add-Type -AssemblyName System.Windows.Forms
-    $element.SetFocus()
-    [System.Windows.Forms.SendKeys]::SendWait($displayValue)
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-  }
   if ($type -eq [System.Windows.Automation.ControlType]::ComboBox) {
+    # HTML select elements exposed by WebView2 may advertise ValuePattern yet
+    # silently ignore SetValue. Navigate the bounded, known workflow action
+    # list by keyboard and verify the resulting selection before proceeding.
+    $choice = switch ($value) {
+      'agent' { 0 }
+      'text' { 1 }
+      'external_agent' { 2 }
+      'integration' { 3 }
+      'approval' { 4 }
+      default { throw "Unexpected workflow action in packaged UI fixture: $value" }
+    }
+    $element.SetFocus()
+    # Open the native/WebView combo before moving; keyboard typeahead can leave
+    # the control's current selection untouched when the popup is closed.
+    [System.Windows.Forms.SendKeys]::SendWait('{F4}')
+    Start-Sleep -Milliseconds 50
+    [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+    for ($index = 0; $index -lt $choice; $index++) {
+      [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $selectedValue = Get-DesktopSelectedValue $element
-    if ($selectedValue -and $selectedValue -cnotin @($value, $displayValue)) {
+    $expectedValue = if ($value -eq 'text') { 'Local text' } elseif ($value -eq 'external_agent') { 'External agent' } else { $value }
+    if ($selectedValue -and $selectedValue -cnotin @($value, $expectedValue)) {
       throw "Packaged desktop selection did not read back: $name = $value (observed '$selectedValue')"
     }
+    return
   }
+  $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
 }
 
 function Get-DesktopSelectedValue($element) {

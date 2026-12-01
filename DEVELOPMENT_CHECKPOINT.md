@@ -482,3 +482,15 @@ repository write access before creating the consolidated alpha pull request.
 Hosted Windows validation and an unsigned installer artifact are available for
 the preceding code head; live provider inference and signed-release readiness
 remain unverified.
+
+## Verified continuation — 1 December 2026
+
+- Starting repository head was `3079575` on `codex/critical-overhaul`; unrelated untracked `BotNest/`, `artifacts/` and `desktop/src-tauri/binaries/` directories were preserved.
+- Hosted CI run `46700962333` and Security/compliance run `46700962659` passed for `3079575`.
+- Windows Desktop run `46700962187` built and installed the package but failed in `scripts/windows_ui_brain_journey.ps1` after the Brain and Workforce journeys passed. The workflow action ComboBox advertised UIA `ValuePattern`, but `SetValue('text')` silently left its selected item as `Agent`. The harness now opens the select and navigates its bounded known option list with keyboard input, then checks the selected value. PowerShell parsing and the full local Python suite pass; a new hosted result is required before claiming the packaged workflow journey passes.
+- The failed Windows run measured authenticated backend readiness at 2,328 ms, the combined startup probe at 303 ms, and accessible chat input at 9,452 ms. Its 2-second process-tree idle sample contained 10 processes, 143,925,248 private bytes and zero recorded CPU seconds. This is a snapshot, excludes outside-tree processes, GPU, and CPU from transient children, and is not a performance pass.
+- Installer SHA-256 from that failed run: `356285610BBA7E2E3405F7AF4547055AF0F6EFD09CDD856A58E3FFFC0C121651`; Authenticode status `NotSigned`. The workflow failed before artifact upload and before its repeated-launch block; this hash is evidence only for the locally built unsigned test installer.
+- Extended `tests/test_test_isolation.py` while retaining its prior isolated SQLite and child-process checks; it now also asserts per-test runtime paths and removal of common host credential environment variables. `python -m pytest -o addopts='' -ra` passed: 483 passed, 49 skipped in 47.91 seconds.
+- Skip audit: Windows command, browser and MCP process tests remain intentionally gated until OS-enforced isolation is verified; hosted-only subprocess fixtures are explicitly gated; live Hermes and OmniRoute checks require unavailable runtimes/credentials; remaining platform skips reflect NTFS/POSIX handle semantics, symlink availability or FIFO support. None of these skips is recorded as a pass, and Windows unsafe command execution remains disabled.
+- `npm run build` passed for the desktop. The PowerShell packaged journey script parses. No dependencies, credentials, provider connections, database schema, migrations, or runtime security policy changed.
+- Current blockers remain enforceable Windows filesystem/network/credential isolation, root-cause evidence for the original crash/freeze, startup input target (about 3 seconds) not met, live eligible-provider streaming/auth flow unavailable, and successful current-head packaged UI plus repeated-launch validation.

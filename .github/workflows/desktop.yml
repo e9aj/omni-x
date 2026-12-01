@@ -833,6 +833,13 @@ jobs:
           if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           [void][OmnixWindowCapture]::PostMessage($journeyWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
           if (-not $journeyDesktop.WaitForExit(20000)) { $journeyDesktop.Kill(); throw 'Fresh packaged UI journey desktop did not shut down' }
+          $journeyBackendStopped = $false
+          for ($attempt = 0; $attempt -lt 40; $attempt++) {
+            $journeyBackend = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe' and ParentProcessId = $($journeyDesktop.Id)")
+            if (-not $journeyBackend) { $journeyBackendStopped = $true; break }
+            Start-Sleep -Milliseconds 250
+          }
+          if (-not $journeyBackendStopped) { throw 'Fresh packaged UI journey left its owned backend running after shutdown' }
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Upload Windows development installer

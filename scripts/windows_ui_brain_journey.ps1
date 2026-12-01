@@ -186,6 +186,8 @@ Invoke-DesktopButton 'Agents'
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $role = 'Synthetic reviewer'
 $assignment = 'Inspect the synthetic acceptance fixture without using external services.'
+$secondRole = 'Synthetic verifier'
+$secondAssignment = 'Verify the synthetic fixture assertions without external services.'
 $initialContext = 'Packaged Workforce acceptance fixture.'
 $teamNameInput = Find-DesktopControl 'Team name' ([System.Windows.Automation.ControlType]::Edit)
 $teamNameInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($teamName)
@@ -193,6 +195,10 @@ $roleInput = Find-DesktopControl 'Role 1' ([System.Windows.Automation.ControlTyp
 $roleInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($role)
 $assignmentInput = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
 $assignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($assignment)
+$secondRoleInput = Find-DesktopControl 'Role 2' ([System.Windows.Automation.ControlType]::Edit)
+$secondRoleInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($secondRole)
+$secondAssignmentInput = Find-DesktopControl 'Assignment 2' ([System.Windows.Automation.ControlType]::Edit)
+$secondAssignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($secondAssignment)
 $contextInput = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
 $contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($initialContext)
 Invoke-DesktopButton 'Save team'
@@ -207,7 +213,7 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $savedTeam -or $savedTeam.tasks.Count -ne 1 -or $savedTeam.tasks[0].role -cne $role -or $savedTeam.tasks[0].prompt -cne $assignment -or $savedTeam.shared_context -cne $initialContext) {
+if (-not $savedTeam -or $savedTeam.tasks.Count -ne 2 -or $savedTeam.tasks[0].role -cne $role -or $savedTeam.tasks[0].prompt -cne $assignment -or $savedTeam.tasks[1].role -cne $secondRole -or $savedTeam.tasks[1].prompt -cne $secondAssignment -or $savedTeam.shared_context -cne $initialContext) {
   throw 'Workforce UI create/save did not persist the synthetic team definition'
 }
 
@@ -234,7 +240,7 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $updatedTeam -or $updatedTeam.tasks[0].role -cne $role -or $updatedTeam.tasks[0].prompt -cne $assignment) {
+if (-not $updatedTeam -or $updatedTeam.tasks[0].role -cne $role -or $updatedTeam.tasks[0].prompt -cne $assignment -or $updatedTeam.tasks[1].role -cne $secondRole -or $updatedTeam.tasks[1].prompt -cne $secondAssignment) {
   throw 'Workforce UI update did not persist a new revision while preserving specialist settings'
 }
 Invoke-DesktopButton 'Load saved teams'

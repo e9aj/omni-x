@@ -90,13 +90,74 @@ fn read_bounded_response(reader: impl Read, limit: u64) -> Result<String, String
     String::from_utf8(bytes).map_err(|_| "backend response is not valid UTF-8".into())
 }
 
+fn read_bounded_stream_until(
+    stream: &mut TcpStream,
+    limit: u64,
+    deadline: Instant,
+) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("backend readiness probe timed out".into());
+        }
+        stream
+            .set_read_timeout(Some(remaining.max(Duration::from_millis(1))))
+            .map_err(|error| error.to_string())?;
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                if bytes.len().saturating_add(count) as u64 > limit {
+                    return Err("backend response exceeds the desktop size limit".into());
+                }
+                bytes.extend_from_slice(&buffer[..count]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| "backend response is not valid UTF-8".into())
+}
+
+fn request_on_stream(
+    mut stream: TcpStream,
+    state: &BackendState,
+    method: &str,
+    path: &str,
+    payload: Option<Value>,
+    read_timeout: Duration,
+    total_deadline: bool,
+) -> Result<Value, String> {
+    stream
+        .set_read_timeout(Some(read_timeout))
+        .map_err(|e| e.to_string())?;
+    let body = payload.map(|value| value.to_string()).unwrap_or_default();
+    let request = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nOrigin: tauri://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path, state.token, body.len(), body);
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let response = if total_deadline {
+        read_bounded_stream_until(&mut stream, 32_000_000, Instant::now() + read_timeout)?
+    } else {
+        read_bounded_response(stream, 32_000_000)?
+    };
+    let status = response.lines().next().unwrap_or("");
+    let json_body = response.split("\r\n\r\n").nth(1).unwrap_or("");
+    let value: Value = serde_json::from_str(json_body).map_err(|e| e.to_string())?;
+    if !status.contains(" 200 ") {
+        return Err(backend_error(path, &value));
+    }
+    Ok(value)
+}
+
 fn request(
     state: &BackendState,
     method: &str,
     path: &str,
     payload: Option<Value>,
 ) -> Result<Value, String> {
-    let mut stream = TcpStream::connect_timeout(
+    let stream = TcpStream::connect_timeout(
         &("127.0.0.1", PORT)
             .to_socket_addrs()
             .map_err(|e| e.to_string())?
@@ -111,26 +172,56 @@ fn request(
     ) || (method == "GET" && path == "/v1/tasks")
         || path.starts_with("/v1/chat/stream?")
         || path.starts_with("/v1/sessions/");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(if quick_request {
-            5
-        } else {
-            180
-        })))
-        .map_err(|e| e.to_string())?;
-    let body = payload.map(|value| value.to_string()).unwrap_or_default();
-    let request = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nOrigin: tauri://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path, state.token, body.len(), body);
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let response = read_bounded_response(stream, 32_000_000)?;
-    let status = response.lines().next().unwrap_or("");
-    let json_body = response.split("\r\n\r\n").nth(1).unwrap_or("");
-    let value: Value = serde_json::from_str(json_body).map_err(|e| e.to_string())?;
-    if !status.contains(" 200 ") {
-        return Err(backend_error(path, &value));
-    }
-    Ok(value)
+    request_on_stream(
+        stream,
+        state,
+        method,
+        path,
+        payload,
+        Duration::from_secs(if quick_request { 5 } else { 180 }),
+        false,
+    )
+}
+
+fn startup_health_probe(state: &BackendState) -> Result<Option<Value>, String> {
+    let address = ("127.0.0.1", PORT)
+        .to_socket_addrs()
+        .map_err(|error| error.to_string())?
+        .next()
+        .ok_or("no loopback address")?;
+    startup_health_probe_at(state, address)
+}
+
+fn startup_health_probe_at(
+    state: &BackendState,
+    address: std::net::SocketAddr,
+) -> Result<Option<Value>, String> {
+    let stream = match TcpStream::connect_timeout(&address, Duration::from_millis(300)) {
+        Ok(stream) => stream,
+        // Match the old occupancy check: a TCP connection that cannot be
+        // established is not evidence of a listening service. The bounded
+        // timeout prevents cold start from waiting for the OS connect default.
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            return Ok(None)
+        }
+        Err(error) => return Err(format!("could not safely check the backend port: {error}")),
+    };
+    request_on_stream(
+        stream,
+        state,
+        "GET",
+        "/v1/health",
+        None,
+        Duration::from_millis(750),
+        true,
+    )
+    .map(Some)
+    .map_err(|_| "loopback port is occupied but did not return authenticated backend health".into())
 }
 
 fn backend_error(path: &str, value: &Value) -> String {
@@ -264,12 +355,12 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
         return Ok(());
     }
     let preflight_started = Instant::now();
-    let existing_health = request(state, "GET", "/v1/health", None);
+    let existing_health = startup_health_probe(state);
     supervisor_log(&format!(
-        "startup health probe elapsed_ms={}",
+        "startup single health/occupancy probe elapsed_ms={}",
         preflight_started.elapsed().as_millis()
     ));
-    if let Ok(value) = existing_health {
+    if let Some(value) = existing_health? {
         if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
             supervisor_log(&format!(
                 "authenticated orphan detected pid={pid}; terminating exact PID"
@@ -284,15 +375,6 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
         } else {
             return Err("authenticated backend is reachable without a verifiable PID".into());
         }
-    }
-    let occupancy_started = Instant::now();
-    let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
-    supervisor_log(&format!(
-        "startup occupancy probe elapsed_ms={}",
-        occupancy_started.elapsed().as_millis()
-    ));
-    if occupied {
-        return Err("loopback backend port is occupied by an unauthorised process".into());
     }
     let resource_dir = app
         .path()
@@ -1439,6 +1521,44 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{pid_is_in_ancestry, random_token, should_restart, terminate_authenticated_orphan};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{atomic::AtomicBool, Mutex},
+        time::{Duration, Instant},
+    };
+
+    fn backend_state() -> super::BackendState {
+        super::BackendState {
+            child: Mutex::new(None),
+            token: "synthetic-probe-token".into(),
+            stopping: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
+            restart_attempts: std::sync::atomic::AtomicU32::new(0),
+            launched_at: Instant::now(),
+        }
+    }
+
+    fn serve_probe(
+        listener: TcpListener,
+        response_status: &str,
+        response_body: &str,
+    ) -> std::thread::JoinHandle<()> {
+        let status = response_status.to_string();
+        let body = response_body.to_string();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let count = stream.read(&mut request).unwrap();
+            let text = String::from_utf8_lossy(&request[..count]);
+            assert!(text.contains("Authorization: Bearer synthetic-probe-token"));
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        })
+    }
 
     #[test]
     fn chat_error_preserves_session_without_changing_other_errors() {
@@ -1463,6 +1583,61 @@ mod tests {
         assert!(super::read_bounded_response(&b"\xff"[..], 3)
             .unwrap_err()
             .contains("UTF-8"));
+    }
+
+    #[test]
+    fn startup_probe_uses_authenticated_health_on_the_single_port_connection() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = serve_probe(listener, "200 OK", r#"{"status":"ok","pid":12}"#);
+        let result = super::startup_health_probe_at(&backend_state(), address).unwrap();
+        assert_eq!(result.unwrap()["pid"], 12);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn startup_probe_treats_connection_refused_as_available() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        assert!(super::startup_health_probe_at(&backend_state(), address)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn startup_probe_fails_closed_for_an_unauthenticated_listener() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = serve_probe(listener, "401 Unauthorized", r#"{"error":"unauthorized"}"#);
+        assert!(super::startup_health_probe_at(&backend_state(), address)
+            .unwrap_err()
+            .contains("occupied but did not return authenticated backend health"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn startup_probe_has_an_absolute_response_deadline() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            let headers = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n";
+            stream.write_all(headers).unwrap();
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(150));
+                if stream.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let result = super::startup_health_probe_at(&backend_state(), address);
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let _ = server.join();
     }
 
     #[test]

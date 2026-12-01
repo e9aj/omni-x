@@ -1480,22 +1480,18 @@ fn main() {
                 app.handle(),
                 &app.config().app.windows[0],
             )
-            // Keep the HWND hidden until controlled setup reaches the show
-            // point; the builder-level close handler owns the shutdown path.
+            // Keep the HWND hidden until the native event loop has processed
+            // its Ready event and can dispatch close messages normally.
             .and_then(|builder| builder.visible(false).build());
-            let window = match window_result {
-                Ok(window) => window,
+            match window_result {
+                Ok(_) => {}
                 Err(error) => {
                     shutdown_backend(&app.state::<BackendState>());
                     return Err(error.into());
                 }
             };
-            if let Err(error) = window.show() {
-                shutdown_backend(&app.state::<BackendState>());
-                return Err(error.into());
-            }
             supervisor_log(&format!(
-                "window build completed elapsed_ms={}",
+                "window build completed hidden elapsed_ms={}",
                 app.state::<BackendState>()
                     .launched_at
                     .elapsed()
@@ -1505,6 +1501,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                supervisor_log("native CloseRequested event received");
                 let state = window.app_handle().state::<BackendState>();
                 if !should_prevent_native_close(state.exiting.load(Ordering::SeqCst)) {
                     // Permit a close event emitted while the native runtime
@@ -1596,7 +1593,33 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building OMNI-X")
-        .run(|_, event| match event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Ready => {
+                // Do not expose an HWND while Tauri is still unwinding its
+                // startup/Ready callback. An immediate WM_CLOSE in that
+                // interval can be consumed by the native creation pump before
+                // Tauri's window event handler is servicing the event loop.
+                // Queue visibility onto the next main-thread turn instead.
+                let handle = app.clone();
+                if let Err(error) = app.run_on_main_thread(move || {
+                    match handle.get_webview_window("main") {
+                        Some(window) => match window.show() {
+                            Ok(()) => supervisor_log("main window shown after event loop ready"),
+                            Err(error) => {
+                                supervisor_log(&format!("main window show failed: {error}"));
+                                handle.exit(1);
+                            }
+                        },
+                        None => {
+                            supervisor_log("main window missing after event loop ready");
+                            handle.exit(1);
+                        }
+                    }
+                }) {
+                    supervisor_log(&format!("could not queue main window show: {error}"));
+                    app.exit(1);
+                }
+            }
             tauri::RunEvent::ExitRequested { code, .. } => {
                 supervisor_log(&format!("Tauri ExitRequested observed code={code:?}"));
             }

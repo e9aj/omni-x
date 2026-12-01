@@ -752,6 +752,7 @@ jobs:
             Start-Sleep -Milliseconds 100
           }
           if (-not $earlyWindow) { throw 'Rapid-close test could not find the application window' }
+          Write-Host ("Rapid-close target: pid={0} hwnd=0x{1:X}" -f $earlyDesktop.Id, $earlyDesktop.MainWindowHandle.ToInt64())
           $closeSent = $earlyDesktop.CloseMainWindow()
           Write-Host "Rapid-close WM_CLOSE accepted by process: $closeSent"
           if (-not $earlyDesktop.WaitForExit(20000)) {

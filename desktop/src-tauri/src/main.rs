@@ -1564,7 +1564,10 @@ fn main() {
                     shutdown_backend(&app.state::<BackendState>());
                     return Err("could not install the native Windows close handler".into());
                 }
-                supervisor_log("native Windows close handler installed on hidden main window");
+                supervisor_log(&format!(
+                    "native Windows close handler installed on hidden main window hwnd=0x{:X}",
+                    hwnd as usize
+                ));
             }
             #[cfg(not(windows))]
             let _ = window;

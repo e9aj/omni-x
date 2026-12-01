@@ -43,6 +43,18 @@ def test_approved_write(tmp_path: Path):
     assert (tmp_path / "new.txt").read_text(encoding="utf-8") == "content"
 
 
+def test_tool_policy_revoked_during_approval_prevents_write(tmp_path: Path):
+    enabled = [True]
+    def approve(_action):
+        enabled[0] = False
+        return True
+    registry = ToolRegistry(tmp_path, approver=approve)
+    registry.policy_guard = lambda: enabled[0]
+    result = registry.call("write_file", {"path": "new.txt", "content": "fixture"})
+    assert "approval" in result
+    assert not (tmp_path / "new.txt").exists()
+
+
 @pytest.mark.parametrize("name,arguments", [
     ("write_file", {"path": "new.txt", "content": "content"}),
     ("run_command", {"command": "echo unexpected"}),

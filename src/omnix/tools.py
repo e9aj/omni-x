@@ -91,6 +91,7 @@ class ToolRegistry:
         self.deadline: float | None = None
         self._stop_signal = _TaskStopSignal(self)
         self.delegate_handler = delegate_handler
+        self.policy_guard: Callable[[], bool] | None = None
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
@@ -113,6 +114,8 @@ class ToolRegistry:
         if name not in self.tools:
             return f"Tool error: unknown tool {name}"
         try:
+            if self.policy_guard is not None and not self.policy_guard():
+                raise PermissionDenied("tool policy no longer permits this action")
             self._validate(name, arguments)
             return self.tools[name](**arguments)
         except (OSError, ValueError, TypeError, PermissionDenied, subprocess.SubprocessError) as exc:
@@ -161,8 +164,12 @@ class ToolRegistry:
 
     def _approve_active(self, action: str) -> bool:
         self._check_active()
+        if self.policy_guard is not None and not self.policy_guard():
+            return False
         approved = call_with_optional_deadline(self.approver, action, deadline=self.deadline)
         self._check_active()
+        if self.policy_guard is not None and not self.policy_guard():
+            return False
         return approved
 
     def read_file(self, path: str) -> str:

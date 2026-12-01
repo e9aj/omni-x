@@ -6,6 +6,15 @@ import threading
 from types import SimpleNamespace
 
 
+def test_revoked_route_guard_blocks_before_credentials_or_provider(monkeypatch):
+    router = Router(Settings(provider="openai", mode="SMART", allow_paid=True))
+    router.route_guard = lambda _route: False
+    monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("credential accessed after revocation"))
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider called after revocation"))
+    with pytest.raises(ProviderError, match="policy changed"):
+        router.complete([{"role": "user", "content": "fixture"}])
+
+
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
 def test_free_mode_rejects_paid_requested_provider(provider):
     router = Router(Settings(provider=provider, mode="FREE"))

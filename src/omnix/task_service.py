@@ -45,8 +45,10 @@ class TaskService:
 
     def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None,
                  approver: Callable[[str], bool] | None = None, executor: Callable[[str, str | None], str] | None = None,
-                 max_workers: int = 2, cancellable_approver: Callable[[str, threading.Event], bool] | None = None):
+                 max_workers: int = 2, cancellable_approver: Callable[[str, threading.Event], bool] | None = None,
+                 settings_provider: Callable[[], Settings] | None = None):
         self.settings, self.store = settings, store or Store()
+        self.settings_provider = settings_provider or (lambda: self.settings)
         self.workspace, self.approver = Path(workspace or Path.cwd()).resolve(), approver
         self.cancellable_approver = cancellable_approver
         self._executor = executor
@@ -484,12 +486,22 @@ class TaskService:
 
     def _job_settings(self, row: dict) -> Settings:
         policy = json.loads(row.get("policy_json") or "{}")
-        values = {"mode": policy.get("mode", self.settings.mode),
-                  "allow_paid": policy.get("allow_paid", self.settings.allow_paid),
-                  "max_cost_usd": policy.get("max_cost_usd", self.settings.max_cost_usd),
-                  "tool_policy": policy.get("tool_policy", self.settings.tool_policy)}
+        current = self.settings_provider()
+        if not isinstance(current, Settings):
+            raise RuntimeError("Current task policy is unavailable")
+        if current.provider != self.settings.provider or current.base_url != self.settings.base_url:
+            raise RuntimeError("Provider configuration changed; queue the task again")
+        queued_mode = policy.get("mode", self.settings.mode)
+        queued_tool = policy.get("tool_policy", self.settings.tool_policy)
+        tool_policy = "deny" if queued_tool not in {"ask", "allow"} or current.tool_policy not in {"ask", "allow"} else "ask" if "ask" in {queued_tool, current.tool_policy} else "allow"
+        safe_mode = queued_mode if queued_mode in {"FREE", "SMART", "PERFORMANCE"} and current.mode in {"SMART", "PERFORMANCE"} else "FREE"
+        values = {"mode": safe_mode,
+                  "allow_paid": safe_mode != "FREE" and policy.get("allow_paid", False) is True and current.allow_paid is True,
+                  "max_cost_usd": min(policy.get("max_cost_usd", 0.0), current.max_cost_usd),
+                  "tool_policy": tool_policy,
+                  "free_models": [model for model in self.settings.free_models if model in current.free_models]}
         if policy.get("specialist_model"):
-            if self.settings.provider != "omniroute" or policy["specialist_model"] not in self.settings.free_models:
+            if current.provider != "omniroute" or policy["specialist_model"] not in values["free_models"]:
                 raise RuntimeError("Selected specialist model is no longer authorised")
             values["model"] = policy["specialist_model"]
         return Settings(**{**self.settings.__dict__, **values})
@@ -530,12 +542,32 @@ class TaskService:
             return json.dumps(result, sort_keys=True), None
         runtime_store = Store(self.store.path)
         try:
-            runtime = AgentRuntime(self._job_settings(row), runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
+            effective = self._job_settings(row)
+            runtime = AgentRuntime(effective, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
                                    allowed_tools=policy.get("specialist_tools"),
                                    strict_model=bool(policy.get("specialist_model")),
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
+            def current_policy() -> Settings | None:
+                try:
+                    return self._job_settings(row)
+                except (RuntimeError, OSError, TypeError, ValueError):
+                    return None
+            def tool_permitted() -> bool:
+                latest = current_policy()
+                return latest is not None and latest.tool_policy in {"ask", "allow"}
+            def route_permitted(route) -> bool:
+                latest = current_policy()
+                if latest is None or (latest.mode, latest.allow_paid, latest.max_cost_usd) != (effective.mode, effective.allow_paid, effective.max_cost_usd):
+                    return False
+                if latest.mode == "FREE" and route.provider == "omniroute":
+                    return route.model in latest.free_models or ":free" in route.model.lower() or route.model.lower().endswith("-free")
+                return True
+            if hasattr(runtime, "tools"):
+                runtime.tools.policy_guard = tool_permitted
+            if hasattr(runtime, "router"):
+                runtime.router.route_guard = route_permitted
             result, session_id = runtime.run(row["prompt"], row.get("session_id"))
             if row.get("parent_job_id") and policy.get("specialist_tools") != []:
                 with runtime_store._lock:

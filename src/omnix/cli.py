@@ -422,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "worker":
         # Detached workers cannot prompt.  Tool approval remains denied unless
         # a host explicitly embeds TaskService with an approval callback.
-        TaskService(load_settings(), workspace=os.getcwd(), approver=lambda _: False).run_worker_forever()
+        TaskService(load_settings(), workspace=os.getcwd(), approver=lambda _: False, settings_provider=load_settings).run_worker_forever()
         return 0
     settings = load_settings()
     if args.command in {"run", "chat"} and not (get_secret({"openai":"OPENAI_API_KEY","groq":"GROQ_API_KEY","cerebras":"CEREBRAS_API_KEY","gemini":"GEMINI_API_KEY","mistral":"MISTRAL_API_KEY","openrouter":"OPENROUTER_API_KEY","together":"TOGETHER_API_KEY","deepseek":"DEEPSEEK_API_KEY","anthropic":"ANTHROPIC_API_KEY","omniroute":"OMNIROUTE_API_KEY"}.get(settings.provider, "")) or __import__("os").environ.get({"openai":"OPENAI_API_KEY","groq":"GROQ_API_KEY","cerebras":"CEREBRAS_API_KEY","gemini":"GEMINI_API_KEY","mistral":"MISTRAL_API_KEY","openrouter":"OPENROUTER_API_KEY","together":"TOGETHER_API_KEY","deepseek":"DEEPSEEK_API_KEY","anthropic":"ANTHROPIC_API_KEY"}.get(settings.provider, ""))):

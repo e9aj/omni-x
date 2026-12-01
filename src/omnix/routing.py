@@ -28,6 +28,7 @@ class Router:
         self.reserve_attempt = None
         self.reserve_tokens = None
         self.record_budget_usage = None
+        self.route_guard = None
         self.routes = self._routes()
 
     def _routes(self) -> list[Route]:
@@ -69,6 +70,8 @@ class Router:
                  deadline: float | None = None) -> tuple[dict[str, Any], Route]:
         errors = []
         for route in self.routes[:5]:
+            if self.route_guard is not None and not self.route_guard(route):
+                raise ProviderError("Task provider policy changed; queue the task again")
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Task cancelled")
             if deadline is not None and time.monotonic() >= deadline:

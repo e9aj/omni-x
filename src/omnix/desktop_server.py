@@ -673,11 +673,15 @@ class DesktopServer(ThreadingHTTPServer):
         super().__init__(address, handler)
         self.state = DesktopState()
         self.approvals = ApprovalManager()
-        settings = load_settings()
-        if not config_path().exists() and settings.provider == "openai":
-            settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+        def current_task_settings() -> Settings:
+            settings = load_settings()
+            if not config_path().exists() and settings.provider == "openai":
+                return Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+            return settings
+        settings = current_task_settings()
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
-                                 cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline))
+                                 cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline),
+                                 settings_provider=current_task_settings)
         self.skills = SkillsManager(Path.cwd())
         # Reuse the authoritative task store: constructing a second Store also
         # reruns schema checks and opens another SQLite handle during startup.

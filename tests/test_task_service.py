@@ -13,6 +13,66 @@ from omnix.task_service import TaskService
 from omnix.tools import ToolRegistry
 
 
+def test_queued_specialist_policy_intersects_current_permissions_and_model(tmp_path: Path):
+    original = Settings(provider="omniroute", base_url="http://127.0.0.1:20128/v1", mode="SMART", allow_paid=True,
+                        max_cost_usd=5.0, tool_policy="ask", free_models=["first-free", "second-free"])
+    current = Settings(**original.__dict__)
+    service = TaskService(original, Store(tmp_path / "policy-ceiling.sqlite3"), tmp_path, settings_provider=lambda: current)
+    row = {"policy_json": '{"mode":"FREE","allow_paid":false,"max_cost_usd":0,"tool_policy":"deny","specialist_model":"first-free"}'}
+    try:
+        # Later permissive settings cannot broaden a queued deny/FREE policy.
+        current.tool_policy = "allow"
+        result = service._job_settings(row)
+        assert result.mode == "FREE" and result.allow_paid is False and result.tool_policy == "deny"
+        assert result.model == "first-free"
+        # Current revocation is applied even to a previously permitted task.
+        current.free_models = ["second-free"]
+        with pytest.raises(RuntimeError, match="no longer authorised"):
+            service._job_settings(row)
+        current.free_models = ["first-free"]
+        current.tool_policy = "deny"
+        permissive = {"policy_json": '{"mode":"SMART","allow_paid":true,"max_cost_usd":5,"tool_policy":"allow","specialist_model":"first-free"}'}
+        current.mode = "FREE"
+        result = service._job_settings(permissive)
+        assert result.mode == "FREE" and not result.allow_paid and result.tool_policy == "deny"
+        current.base_url = "http://127.0.0.1:19999/v1"
+        with pytest.raises(RuntimeError, match="configuration changed"):
+            service._job_settings(row)
+    finally:
+        service.close()
+        service.store.db.close()
+
+
+def test_running_job_rechecks_revoked_tool_and_model_policy(monkeypatch, tmp_path: Path):
+    from types import SimpleNamespace
+    from omnix.routing import Route
+
+    initial = Settings(provider="omniroute", model="first-free", mode="FREE", free_models=["first-free"], tool_policy="ask")
+    current = Settings(**initial.__dict__)
+    service = TaskService(initial, Store(tmp_path / "running-ceiling.sqlite3"), tmp_path, settings_provider=lambda: current)
+    observations = []
+    class FakeRuntime:
+        def __init__(self, *args, **kwargs):
+            self.tools = SimpleNamespace(policy_guard=None)
+            self.router = SimpleNamespace(route_guard=None)
+        def run(self, *_args):
+            route = Route("omniroute", "first-free")
+            observations.append((self.tools.policy_guard(), self.router.route_guard(route)))
+            current.tool_policy = "deny"
+            observations.append((self.tools.policy_guard(), self.router.route_guard(route)))
+            current.free_models = []
+            observations.append((self.tools.policy_guard(), self.router.route_guard(route)))
+            return "fixture", "session"
+    monkeypatch.setattr("omnix.task_service.AgentRuntime", FakeRuntime)
+    row = {"prompt": "fixture", "parent_job_id": None, "policy_json": '{"mode":"FREE","allow_paid":false,"max_cost_usd":0,"tool_policy":"ask","specialist_model":"first-free"}'}
+    try:
+        assert service._run_omnix_job(row, threading.Event(), "fixture") == ("fixture", "session")
+        assert observations == [(True, True), (False, True), (False, False)]
+    finally:
+        service.close()
+        service.store.db.close()
+
+
 def test_task_approval_forwards_deadline_and_supports_legacy_callbacks(tmp_path: Path):
     seen = []
     service = TaskService(Settings(), Store(tmp_path / "approval.sqlite3"), tmp_path,

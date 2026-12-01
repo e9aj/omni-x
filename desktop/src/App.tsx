@@ -147,6 +147,13 @@ function requireTasks(value: unknown): TaskItem[] {
   return items;
 }
 
+function requireBrainGraph(value: BrainGraph): BrainGraph {
+  requireList(value?.nodes, "knowledge graph");
+  requireList(value?.edges, "knowledge graph");
+  if (value.unresolved !== undefined && (!Array.isArray(value.unresolved) || !value.unresolved.every((item) => item && typeof item.source === "string" && typeof item.target === "string"))) throw new Error("Could not load knowledge graph.");
+  return value;
+}
+
 function savedSession(): string {
   try { return localStorage.getItem("omnix-session-id") ?? ""; }
   catch { return ""; }
@@ -268,6 +275,7 @@ export function App() {
     nodes: [],
     edges: [],
   });
+  const brainGraphRevision = useRef(0);
   const [brainQuery, setBrainQuery] = useState("");
   const [brainResults, setBrainResults] = useState<
     Array<{ path: string; snippet: string }>
@@ -446,6 +454,7 @@ export function App() {
   useEffect(() => {
     if (section !== "Memory" || !status.connected) return;
     let current = true;
+    const graphRevision = ++brainGraphRevision.current;
     void Promise.all([
       invoke<{ notes: BrainNote[] }>("backend_brain_notes"),
       invoke<BrainGraph>("backend_brain_graph"),
@@ -455,14 +464,12 @@ export function App() {
       .then(([noteResult, graphResult, canvas, suggestions]) => {
         if (!current) return;
         const loadedNotes = requireList<BrainNote>(noteResult?.notes, "notes");
-        requireList(graphResult?.nodes, "knowledge graph");
-        requireList(graphResult?.edges, "knowledge graph");
-        if (graphResult.unresolved !== undefined && (!Array.isArray(graphResult.unresolved) || !graphResult.unresolved.every((item) => item && typeof item.source === "string" && typeof item.target === "string"))) throw new Error("Could not load knowledge graph.");
+        requireBrainGraph(graphResult);
         requireList(canvas?.nodes, "canvas");
         requireList(canvas?.edges, "canvas");
         const loadedSuggestions = requireList<MemorySuggestion>(suggestions?.suggestions, "memory suggestions");
         setNotes(loadedNotes);
-        setBrainGraph(graphResult);
+        if (graphRevision === brainGraphRevision.current) setBrainGraph(graphResult);
         setBrainCanvas(canvas);
         if (canvas.viewport && Number.isFinite(canvas.viewport.x) && Number.isFinite(canvas.viewport.y) && Number.isFinite(canvas.viewport.zoom)) {
           setCanvasPan({ x: canvas.viewport.x, y: canvas.viewport.y });
@@ -748,6 +755,7 @@ export function App() {
         path: selectedNote,
         content: noteContent,
       });
+      void refreshBrainGraph().catch(() => setModelsError("Note saved, but the knowledge graph could not be refreshed."));
     } catch (error) {
       setModelsError(String(error));
     }
@@ -763,9 +771,15 @@ export function App() {
         ...items.filter((item) => item.path !== path),
         { path, size: 12, updated: Date.now() / 1000 },
       ]);
+      void refreshBrainGraph().catch(() => setModelsError("Note created, but the knowledge graph could not be refreshed."));
     } catch (error) {
       setModelsError(String(error));
     }
+  }
+  async function refreshBrainGraph() {
+    const revision = ++brainGraphRevision.current;
+    const graph = requireBrainGraph(await invoke<BrainGraph>("backend_brain_graph"));
+    if (revision === brainGraphRevision.current) setBrainGraph(graph);
   }
   async function saveCanvas() {
     try {
@@ -1522,6 +1536,7 @@ export function App() {
             <p className="muted">
               {!status.connected ? "Connect the local runtime to load the knowledge graph." : modelsError ? "Knowledge graph data may be incomplete." : `Knowledge graph: ${brainGraph.nodes.length} notes · ${brainGraph.edges.length} links. Local semantic search is active; neural embeddings and OCR are optional local engines.`}
             </p>
+            <button type="button" disabled={!status.connected} onClick={() => void refreshBrainGraph().then(() => setModelsError(undefined)).catch(() => setModelsError("The knowledge graph could not be refreshed."))}>Refresh graph</button>
             {status.connected && !modelsError && (brainGraph.unresolved?.length ?? 0) > 0 && <details>
               <summary>Unresolved note links ({brainGraph.unresolved!.length}{brainGraph.truncated ? "+" : ""})</summary>
               <p className="muted">These references do not match a note. Links inside fenced code are excluded.</p>

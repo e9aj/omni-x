@@ -15,6 +15,8 @@ using System.Runtime.InteropServices;
 public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 }
 '@
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
@@ -39,15 +41,19 @@ function Invoke-DesktopButton([string]$name) {
     return
   }
   # WebView2 does not expose InvokePattern for every native HTML button.
-  # Use the normal keyboard activation when UIA confirms it can receive focus.
-  if (-not $button.Current.IsKeyboardFocusable) { throw "Packaged desktop button cannot be activated: $name" }
+  # Use a real mouse click at its accessible bounds for those controls.
   [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
   for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
     Start-Sleep -Milliseconds 50
   }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for keyboard button activation' }
-  try { $button.SetFocus() } catch { throw "Could not focus packaged desktop button '$name': $($_.Exception.Message)" }
-  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for button activation' }
+  $bounds = $button.Current.BoundingRectangle
+  if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged desktop button has no clickable bounds: $name" }
+  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for packaged desktop button: $name" }
+  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 150
 }
 

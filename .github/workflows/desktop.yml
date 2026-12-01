@@ -161,7 +161,7 @@ jobs:
             Start-Sleep -Milliseconds 100
           }
           if ($frontendMarker) { Write-Host "Frontend frame marker: $($frontendMarker.Line) (does not measure input responsiveness)" } else { Write-Host 'Frontend frame marker unavailable' }
-          if (Test-Path $supervisorLog) { Select-String -Path $supervisorLog -Pattern 'startup (health|occupancy) probe|startup exclusive reservation|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=' | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
+          if (Test-Path $supervisorLog) { Select-String -Path $supervisorLog -Pattern 'startup (health|occupancy) probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=' | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
           $valuePattern = $null
           $automationStage = 'load'
           try {

@@ -16,6 +16,7 @@ This is a research register, not an approval to add dependencies. Canonical URLs
 | LiteLLM/OpenRouter/OmniRoute | Provider-routing references | OMNI-X keeps routing and FREE policy authoritative | Review data transfer, fallback and credential handling before any live integration. |
 | Ollama/llama.cpp/vLLM/MLX | Optional local inference | No mandatory local engine | Review resource, licensing and platform packaging only when activated. |
 | Mem0/Letta/GraphRAG/Graphiti | Research references | OMNI-X uses governed local Brain storage and feature-hash search | Compare provenance, poisoning controls and resource cost before reuse. |
+| [Graphify](https://github.com/Graphify-Labs/graphify) | Reference only, reviewed 2026-12-01 | Repository lists Apache-2.0 and MIT; its broader graph stack and model-assisted document processing were not adopted for local wikilink resolution. No code copied. | Full dependency, licence compatibility and security review required before future adoption. |
 | Docling/MarkItDown/Tika/Unstructured | Research references | Bounded local TXT/DOCX/PDF extraction exists | Verify licences and parser security before adding engines. |
 | Whisper/faster-whisper/Piper/OpenWakeWord | Optional voice references | Local voice controls are capability-gated | Verify model licences, offline operation and microphone shutdown. |
 | n8n/Activepieces/Windmill/Temporal | Workflow references | OMNI-X uses one native TaskService | Do not introduce a competing scheduler; compare only deterministic features. |

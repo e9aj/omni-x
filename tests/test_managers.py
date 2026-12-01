@@ -139,6 +139,32 @@ def test_skill_package_rejects_windows_opened_handle_outside_root(tmp_path: Path
         _package_snapshot(marker)
 
 
+def test_skill_package_rejects_root_replaced_during_enumeration(tmp_path: Path, monkeypatch):
+    import os
+    from omnix.skills_manager import _package_snapshot
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "SKILL.md").write_text("original", encoding="utf-8")
+    replacement = tmp_path / "replacement"
+    replacement.mkdir()
+    (replacement / "SKILL.md").write_text("replacement", encoding="utf-8")
+    original_scandir = os.scandir
+    swapped = False
+
+    def replace_before_scan(path):
+        nonlocal swapped
+        if not swapped and Path(path) == package:
+            swapped = True
+            package.rename(tmp_path / "original")
+            replacement.rename(package)
+        return original_scandir(path)
+
+    monkeypatch.setattr("omnix.skills_manager.os.scandir", replace_before_scan)
+    with pytest.raises(ValueError, match="root changed"):
+        _package_snapshot(package / "SKILL.md")
+    assert swapped
+
+
 def test_skill_declared_dependencies_cannot_be_enabled_without_integrity_verification(tmp_path: Path):
     package = tmp_path / ".omnix" / "skills" / "review"
     package.mkdir(parents=True)

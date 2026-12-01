@@ -32,6 +32,17 @@ def _package_snapshot(marker: Path) -> dict[str, Any]:
     if root.is_symlink() or getattr(root_info, "st_file_attributes", 0) & 0x400:
         raise ValueError("skill package root is redirected")
     fixed_root = root.resolve(strict=True)
+    root_identity = (root_info.st_dev, root_info.st_ino)
+    if not root_info.st_ino:
+        raise ValueError("skill package root identity unavailable")
+
+    def check_root() -> None:
+        current = root.lstat()
+        if (not stat.S_ISDIR(current.st_mode) or getattr(current, "st_file_attributes", 0) & 0x400
+                or (current.st_dev, current.st_ino) != root_identity):
+            raise ValueError("skill package root changed during review")
+
+    check_root()
     entries: list[dict[str, Any]] = []
     previews: list[dict[str, str]] = []
     total = 0
@@ -42,6 +53,7 @@ def _package_snapshot(marker: Path) -> dict[str, Any]:
     while pending:
         directory = pending.pop()
         with os.scandir(directory) as listing:
+            check_root()
             for entry in listing:
                 count += 1
                 if count > 256:
@@ -81,6 +93,7 @@ def _package_snapshot(marker: Path) -> dict[str, Any]:
                     if os.name == "nt" and not _windows_final_path(file).is_relative_to(fixed_root):
                         raise ValueError("skill file is outside its package")
                     raw = file.read(2_000_001)
+                check_root()
                 total += len(raw)
                 if len(raw) > 2_000_000 or total > 4_000_000:
                     raise ValueError("skill package exceeds size limit")
@@ -97,6 +110,7 @@ def _package_snapshot(marker: Path) -> dict[str, Any]:
                             preview_bytes += len(raw)
                     except UnicodeError:
                         pass
+    check_root()
     if content is None:
         raise ValueError("skill instructions unavailable")
     entries.sort(key=lambda item: item["path"])

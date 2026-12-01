@@ -41,6 +41,11 @@ function Invoke-DesktopButton([string]$name) {
   # WebView2 does not expose InvokePattern for every native HTML button.
   # Use the normal keyboard activation when UIA confirms it can receive focus.
   if (-not $button.Current.IsKeyboardFocusable) { throw "Packaged desktop button cannot be activated: $name" }
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for keyboard button activation' }
   try { $button.SetFocus() } catch { throw "Could not focus packaged desktop button '$name': $($_.Exception.Message)" }
   [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
   Start-Sleep -Milliseconds 150

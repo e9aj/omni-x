@@ -177,7 +177,7 @@ class TaskService:
         if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > (8000 if item.get("connection_id") else 10000) for item in tasks):
             raise ValueError("shared context and assignment exceed the specialist limit")
 
-    def save_workforce(self, name, tasks, shared_context=""):
+    def _validate_workforce(self, name, tasks, shared_context):
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("workforce name must contain 1 to 100 characters")
         self._validate_specialists(tasks, shared_context)
@@ -186,7 +186,17 @@ class TaskService:
                 self._external_specialist_connection(item["connection_id"])
             elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
+    def save_workforce(self, name, tasks, shared_context=""):
+        self._validate_workforce(name, tasks, shared_context)
         return self.store.save_workforce(name.strip(), tasks, shared_context)
+
+    def update_workforce(self, ident, name, tasks, shared_context, expected_revision):
+        if not isinstance(ident, str) or not ident or len(ident) > 64 or any(c not in "0123456789abcdef-" for c in ident):
+            raise ValueError("invalid team identifier")
+        if not isinstance(expected_revision, str) or len(expected_revision) != 64 or any(c not in "0123456789abcdef" for c in expected_revision):
+            raise ValueError("invalid team revision")
+        self._validate_workforce(name, tasks, shared_context)
+        self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision)
 
     def _external_specialist_connection(self, ident: str) -> dict:
         from .external_chat_agent import connection_for_binding

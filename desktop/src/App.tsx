@@ -61,7 +61,7 @@ type TaskItem = {
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
-type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string };
+type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
 type SkillItem = {
   name: string;
@@ -268,6 +268,8 @@ export function App() {
   const [swarmSubmitting, setSwarmSubmitting] = useState(false);
   const [swarmExternalAllowed, setSwarmExternalAllowed] = useState(false);
   const [workforceName, setWorkforceName] = useState("");
+  const [workforceEditing, setWorkforceEditing] = useState<Workforce>();
+  const [workforceSaving, setWorkforceSaving] = useState(false);
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
@@ -937,16 +939,21 @@ export function App() {
   async function refreshWorkforce() {
     const result = await invoke<{ workforce: Workforce[] }>("backend_workforce");
     const teams = requireList<Workforce>(result?.workforce, "workforce");
-    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
+    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
   }
-  async function saveWorkforce() {
+  async function saveWorkforce(update = false) {
+    if (workforceSaving) return;
+    if (update && (!workforceEditing || !window.confirm(`Update the saved team “${workforceEditing.name}”? Existing runs will keep their own configuration.`))) return;
+    setWorkforceSaving(true);
     try {
-      await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
-      setWorkforceName("");
+      if (update && workforceEditing) await invoke("backend_workforce_update", { id: workforceEditing.id, revision: workforceEditing.revision, name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
+      else await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
+      setWorkforceEditing((selected) => selected?.id === workforceEditing?.id && selected?.revision === workforceEditing?.revision ? undefined : selected);
       try { await refreshWorkforce(); }
       catch { setModelsError("Team saved, but the team list could not be refreshed. Use Load saved teams to retry."); }
     } catch (error) { setModelsError(String(error)); }
+    finally { setWorkforceSaving(false); }
   }
   async function deleteWorkforce(team: Workforce) {
     if (!window.confirm(`Delete the saved team “${team.name}”? Existing tasks and history will be kept.`)) return;
@@ -954,6 +961,7 @@ export function App() {
       const result = await invoke<{ deleted: boolean }>("backend_workforce_delete", { id: team.id });
       if (!result.deleted) throw new Error("Team was not found. Refresh the saved teams list.");
       setWorkforce((items) => items.filter((item) => item.id !== team.id));
+      setWorkforceEditing((selected) => selected?.id === team.id ? undefined : selected);
     } catch (error) { setModelsError(String(error)); }
   }
   async function cancelTask(id: string) {
@@ -1771,10 +1779,12 @@ export function App() {
               <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
               <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
               <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim() || (item.connection_id && (!swarmExternalAllowed || !item.model?.trim())))}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
-              <label>Save this team<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
-              <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce()}>Save team</button>
+              <label>Team name<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
+              {workforceEditing && <p className="muted">Editing {workforceEditing.name}. Update saves these changes to that team; saving as new leaves it intact.</p>}
+              <button type="button" disabled={!status.connected || workforceSaving || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce(false)}>{workforceEditing ? "Save as new team" : "Save team"}</button>
+              {workforceEditing && <button type="button" disabled={!status.connected || workforceSaving || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce(true)}>Update saved team</button>}
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>
-              {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
+              {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { if (!window.confirm(`Load “${team.name}”? This replaces the current team editor contents.`)) return; setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
             </form>}
             {section === "Tasks" && <label>Workflow draft output steps<select value={workflowTaskTransforms} onChange={(event) => setWorkflowTaskTransforms(event.target.value)}><option value="none">Keep agent output</option><option value="trim">Trim whitespace</option><option value="uppercase">Trim and uppercase</option><option value="lowercase">Trim and lowercase</option></select></label>}
             <div className="note-list">

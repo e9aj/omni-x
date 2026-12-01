@@ -118,7 +118,27 @@ class Store:
 
     @_locked
     def workforce(self) -> list[dict]:
-        return [{'id': row['id'], 'name': row['name'], **json.loads(row['definition_json'])} for row in self.db.execute('SELECT * FROM workforce ORDER BY created DESC LIMIT 100')]
+        return [{'id': row['id'], 'name': row['name'], **json.loads(row['definition_json']),
+                 'revision': self._workforce_revision(row['name'], row['definition_json'])}
+                for row in self.db.execute('SELECT * FROM workforce ORDER BY created DESC LIMIT 100')]
+
+    @staticmethod
+    def _workforce_revision(name: str, definition: str) -> str:
+        encoded = json.dumps([name, definition], ensure_ascii=True, separators=(',', ':')).encode('utf-8')
+        return hashlib.sha256(encoded).hexdigest()
+
+    @_locked
+    def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str) -> None:
+        """Atomically reject stale edits, even across separate SQLite connections."""
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self.db.execute('SELECT name,definition_json FROM workforce WHERE id=?', (ident,)).fetchone()
+            if row is None:
+                raise ValueError('Team not found; reload saved teams')
+            if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
+                raise ValueError('Team changed since it was loaded; reload before updating')
+            definition = json.dumps({'tasks': tasks, 'shared_context': shared_context})
+            self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
 
     @_locked
     def delete_workforce(self, ident: str) -> bool:

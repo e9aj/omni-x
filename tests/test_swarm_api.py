@@ -43,7 +43,9 @@ def test_workforce_persists_and_validates(tmp_path):
     service = TaskService(Settings(), store=store)
     try:
         ident = service.save_workforce('Review team', [{'role': 'reviewer', 'prompt': 'Review changes'}], 'Use local context')
-        assert store.workforce()[0] == {'id': ident, 'name': 'Review team', 'tasks': [{'role': 'reviewer', 'prompt': 'Review changes'}], 'shared_context': 'Use local context'}
+        team = store.workforce()[0]
+        assert {key: team[key] for key in ('id', 'name', 'tasks', 'shared_context')} == {'id': ident, 'name': 'Review team', 'tasks': [{'role': 'reviewer', 'prompt': 'Review changes'}], 'shared_context': 'Use local context'}
+        assert len(team['revision']) == 64
         with pytest.raises(ValueError):
             service.save_workforce('Invalid', [{'role': 'reviewer', 'prompt': 'x', 'model': 'unverified'}])
     finally:
@@ -174,6 +176,7 @@ def test_mixed_team_runs_through_authenticated_endpoint(tmp_path, monkeypatch):
         server.server_close()
         thread.join(timeout=2)
         server.tasks.close()
+        server.tasks.store.db.close()
         store.db.close()
 
 
@@ -368,3 +371,72 @@ def test_workforce_deletion_requires_auth_and_preserves_other_teams(monkeypatch,
         thread.join(timeout=2)
         server.tasks.close()
         server.tasks.store.db.close()
+
+
+def test_workforce_update_is_authenticated_validated_and_rejects_stale_edits(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "fixture-workforce-token")
+    store = Store(tmp_path / "workforce.sqlite")
+    service = TaskService(Settings(), store=store)
+    ident = service.save_workforce("Original", [{"role": "reviewer", "prompt": "Review"}], "context")
+    other = service.save_workforce("Other", [{"role": "analyst", "prompt": "Analyse"}], "")
+    original = next(team for team in store.workforce() if team["id"] == ident)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = service
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/workforce/{ident}"
+    headers = {"Authorization": "Bearer fixture-workforce-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    body = {"action": "update", "name": "Updated", "tasks": [{"role": "reviewer", "prompt": "Review carefully"}], "shared_context": "new context", "revision": original["revision"]}
+    def post(payload, request_headers):
+        request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=request_headers, method="POST")
+        return urllib.request.urlopen(request, timeout=5)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            post(body, {"Content-Type": "application/json"})
+        assert denied.value.code == 401
+        with post(body, headers) as response:
+            assert json.load(response)["updated"] is True
+        updated = next(team for team in store.workforce() if team["id"] == ident)
+        assert updated["name"] == "Updated" and updated["revision"] != original["revision"]
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            post({**body, "name": "Lost update"}, headers)
+        assert stale.value.code == 400
+        assert b"changed since" in stale.value.read()
+        invalid = {**body, "revision": updated["revision"], "tasks": [{"role": "reviewer", "prompt": "Review", "model": "unverified"}]}
+        with pytest.raises(urllib.error.HTTPError) as denied_model:
+            post(invalid, headers)
+        assert denied_model.value.code == 400
+        teams = store.workforce()
+        assert next(team for team in teams if team["id"] == ident) == updated
+        assert next(team for team in teams if team["id"] == other)["name"] == "Other"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        service.close()
+        store.db.close()
+
+
+def test_concurrent_workforce_edits_allow_only_one_writer(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    database = tmp_path / "concurrent-workforce.sqlite"
+    first = Store(database)
+    second = Store(database)
+    ident = first.save_workforce("Original", [{"role": "reviewer", "prompt": "Review"}], "")
+    revision = first.workforce()[0]["revision"]
+    gate = threading.Barrier(2)
+    def update(store, name):
+        gate.wait(timeout=3)
+        try:
+            store.update_workforce(ident, name, [{"role": "reviewer", "prompt": "Review"}], "", revision)
+            return "updated"
+        except ValueError:
+            return "stale"
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(update, first, "First"), pool.submit(update, second, "Second")]
+            assert sorted(future.result(timeout=5) for future in results) == ["stale", "updated"]
+        assert first.workforce()[0]["name"] in {"First", "Second"}
+    finally:
+        first.db.close()
+        second.db.close()

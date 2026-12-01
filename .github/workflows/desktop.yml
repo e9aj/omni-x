@@ -279,6 +279,9 @@ jobs:
               } finally { $bitmap.Dispose() }
             } catch { Write-Host "Installed view capture unavailable: $view ($($_.Exception.GetType().Name))" }
           }
+          # Exercise an actual desktop journey against the runner's isolated vault.
+          # The script receives the token in-process, never as a command-line value.
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers
           $ownedBackendIds = @($ownedBackend | ForEach-Object { [int]$_.ProcessId })
           function Test-ProcessDescendant([int]$processId, [int]$ancestorId) {
             if ($processId -eq $ancestorId) { return $true }

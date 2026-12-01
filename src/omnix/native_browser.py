@@ -138,7 +138,9 @@ def _windows_final_path(source) -> Path:
         value = "\\\\" + value[8:]
     elif value.startswith("\\\\?\\"):
         value = value[4:]
-    return Path(value).resolve()
+    # The handle already identifies the opened object. Resolving the returned
+    # pathname again would follow a potentially changed directory entry.
+    return Path(value)
 
 
 def _open_posix_beneath(path: Path, workspace: Path) -> int:

@@ -10,7 +10,10 @@ import base64
 import shutil
 import hashlib
 import posixpath
+import stat
 from pathlib import Path
+
+from .native_browser import _open_posix_beneath, _windows_final_path
 
 
 class VaultError(ValueError):
@@ -64,9 +67,29 @@ class MarkdownVault:
 
     def read(self, relative: str) -> str:
         path = self._path(relative)
-        if path.stat().st_size > 5_000_000:
-            raise VaultError("note exceeds the 5 MB read limit")
-        return path.read_text(encoding="utf-8")
+        return self._read_opened(path, history=False)
+
+    def _read_opened(self, path: Path, *, history: bool) -> str:
+        """Read only a bounded regular file whose opened handle stays in the vault."""
+        if os.name == "nt":
+            reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{p}{d}" for p in ("COM", "LPT") for d in "123456789¹²³")}
+            for component in path.parts[1:]:
+                if ":" in component or component.rstrip(" .").split(".", 1)[0].upper() in reserved:
+                    raise VaultError("invalid Brain file path")
+            fd = os.open(path, os.O_RDONLY | os.O_BINARY | getattr(os, "O_NOINHERIT", 0))
+        else:
+            fd = _open_posix_beneath(path, self.root)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise VaultError("Brain file must be a regular file")
+            if os.name == "nt":
+                opened = _windows_final_path(source)
+                if not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
+                    raise VaultError("opened Brain file is outside its permitted directory")
+            content = source.read(5_000_001)
+        if len(content) > 5_000_000:
+            raise VaultError("Brain file exceeds the 5 MB read limit")
+        return content.decode("utf-8")
 
     def write(self, relative: str, content: str) -> str:
         if not isinstance(content, str) or len(content.encode("utf-8")) > 5_000_000:
@@ -121,9 +144,7 @@ class MarkdownVault:
         source = self.history_root / version
         if source.is_symlink() or source.resolve().parent != self.history_root or not source.is_file():
             raise VaultError("history version unavailable")
-        if source.stat().st_size > 5_000_000:
-            raise VaultError("history version exceeds the 5 MB read limit")
-        return source.read_text(encoding="utf-8")
+        return self._read_opened(source, history=True)
 
     def search(self, query: str) -> list[dict[str, str]]:
         if not isinstance(query, str) or not query.strip() or len(query) > 200:

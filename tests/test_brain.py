@@ -1,4 +1,5 @@
 import base64
+import os
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 
@@ -13,6 +14,44 @@ def test_vault_writes_reads_lists_and_searches(tmp_path):
     assert vault.read("projects/alpha.md").startswith("# Alpha")
     assert vault.search("evidence")[0]["path"] == "projects/alpha.md"
     assert vault.list_notes()[0]["path"] == "projects/alpha.md"
+
+
+def test_read_rejects_directory_redirected_after_path_check(tmp_path, monkeypatch):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("folder/note.md", "public")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note.md").write_text("private fixture", encoding="utf-8")
+    original = vault._read_opened
+
+    def redirect(path, *, history):
+        directory = vault.root / "folder"
+        directory.rename(vault.root / "original-folder")
+        try:
+            directory.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("directory symlinks are unavailable")
+        return original(path, history=history)
+
+    monkeypatch.setattr(vault, "_read_opened", redirect)
+    with pytest.raises((VaultError, OSError)):
+        vault.read("folder/note.md")
+
+
+def test_read_enforces_limit_on_opened_content(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    (vault.root / "large.md").write_bytes(b"a" * 5_000_001)
+    with pytest.raises(VaultError, match="5 MB"):
+        vault.read("large.md")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows handle verification")
+def test_read_checks_opened_handle_before_reading(tmp_path, monkeypatch):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("note.md", "public")
+    monkeypatch.setattr("omnix.brain._windows_final_path", lambda source: tmp_path / "outside.md")
+    with pytest.raises(VaultError, match="outside"):
+        vault.read("note.md")
 
 
 def test_vault_rejects_escape_and_non_markdown(tmp_path):

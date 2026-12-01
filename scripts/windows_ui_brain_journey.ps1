@@ -486,6 +486,18 @@ if (-not $signedOutAccount -or $signedOutAccount.refresh_available) { throw 'Pac
 [void](Find-DesktopTextContaining 'remote revocation was not confirmed')
 Write-Host 'Packaged ChatGPT account journey passed: two isolated registrations, expiry/eligibility display and local sign-out without a remote request'
 
+# Verify the OpenRouter account controls and zero-spend disclosure with no
+# credential present. Do not start OAuth or make an inference request.
+$openRouterStatus = Invoke-RestMethod -Uri "$Base/v1/openrouter/oauth/status" -Headers $Headers -TimeoutSec 5
+if ($openRouterStatus.credential_state -cne 'not_connected' -or $openRouterStatus.inference_eligibility -cne 'unknown') {
+  throw 'Isolated OpenRouter account status did not remain unconnected and unverified'
+}
+[void](Find-DesktopNamedElement 'OpenRouter API account')
+[void](Find-DesktopNamedElement 'Connect OpenRouter account')
+[void](Find-DesktopTextContaining 'not access to an OpenRouter chat subscription')
+[void](Find-DesktopTextContaining 'paid models regardless')
+Write-Host 'Packaged OpenRouter account controls passed: disconnected state and paid-use limits shown; OAuth was not started'
+
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
 Set-DesktopValue 'Name' $connectionName

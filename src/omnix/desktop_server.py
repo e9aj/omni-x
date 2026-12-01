@@ -29,6 +29,7 @@ from .voice import VoiceService
 from .store import Store
 from .semantic_index import search_current_notes
 from .chatgpt_oauth import manager as chatgpt_oauth_manager
+from .openrouter_oauth import OpenRouterOAuthManager
 
 
 class DesktopState:
@@ -203,6 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
             self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid})
+        elif self.path == "/v1/openrouter/oauth/status":
+            self._json(200, self.server.openrouter_oauth.status())
         elif self.path == "/v1/models":
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
@@ -522,6 +525,33 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("ChatGPT account registration is invalid")
                 remote_revoked = self.server.chatgpt_oauth.disconnect(ident)
                 self._json(200, {"disconnected": True, "remote_revoked": remote_revoked})
+            elif self.path == "/v1/openrouter/oauth/start":
+                body = self._body()
+                if set(body) - {"replace_existing"} or not isinstance(body.get("replace_existing", False), bool):
+                    raise ValueError("OpenRouter authorisation request is invalid")
+                flow = self.server.openrouter_oauth.start(replace_existing=body.get("replace_existing", False))
+                import webbrowser
+                try:
+                    if not webbrowser.open(str(flow["authorization_url"]), new=1, autoraise=True):
+                        raise RuntimeError("no browser")
+                except Exception:
+                    self.server.openrouter_oauth.cancel(str(flow["flow_id"]))
+                    raise RuntimeError("Could not open the system browser for OpenRouter sign-in") from None
+                self._json(200, {key: value for key, value in flow.items() if key != "authorization_url"} | {"message": "Authorise OMNI-X in OpenRouter, then paste the one-time code here. This creates an API key, not a chat subscription."})
+            elif self.path == "/v1/openrouter/oauth/complete":
+                body = self._body()
+                if set(body) != {"flow_id", "code"} or not all(isinstance(body[key], str) for key in body):
+                    raise ValueError("OpenRouter sign-in completion is invalid")
+                self._json(200, self.server.openrouter_oauth.complete(body["flow_id"], body["code"]))
+            elif self.path == "/v1/openrouter/oauth/cancel":
+                body = self._body()
+                if set(body) != {"flow_id"} or not isinstance(body["flow_id"], str):
+                    raise ValueError("OpenRouter sign-in cancellation is invalid")
+                self._json(200, {"cancelled": self.server.openrouter_oauth.cancel(body["flow_id"])})
+            elif self.path == "/v1/openrouter/oauth/disconnect":
+                if self._body():
+                    raise ValueError("OpenRouter sign-out request is invalid")
+                self._json(200, self.server.openrouter_oauth.disconnect())
             elif self.path.startswith("/v1/connections/") and self.path.endswith("/chat-delegate"):
                 from .external_chat_agent import delegate_chat
                 parts = self.path.split("/")
@@ -793,6 +823,7 @@ class DesktopServer(ThreadingHTTPServer):
         super().__init__(address, handler)
         self.state = DesktopState()
         self.chatgpt_oauth = chatgpt_oauth_manager()
+        self.openrouter_oauth = OpenRouterOAuthManager()
         self.approvals = ApprovalManager()
         def current_task_settings() -> Settings:
             settings = load_settings()

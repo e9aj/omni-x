@@ -78,3 +78,74 @@ def test_oauth_declined_does_not_create_or_exchange(monkeypatch):
     monkeypatch.setattr(cli, "_approve", lambda _: False)
     monkeypatch.setattr(oauth, "new_authorisation", lambda: pytest.fail("authorisation started"))
     assert cli.main(["provider-auth", "oauth", "openrouter"]) == 1
+
+
+def test_desktop_oauth_manager_replaces_key_only_after_success(monkeypatch):
+    manager = oauth.OpenRouterOAuthManager()
+    monkeypatch.setattr(oauth, "has_secret", lambda _name: False)
+    monkeypatch.setattr(oauth, "new_authorisation", lambda: ("v" * 43, "https://openrouter.ai/auth?fixture=1"))
+    monkeypatch.setattr(oauth, "exchange_code", lambda code, verifier: "synthetic-new-key" if code == "synthetic-code" and verifier == "v" * 43 else pytest.fail("wrong PKCE exchange data"))
+    stored = []
+    monkeypatch.setattr(oauth, "set_secret", lambda name, value: stored.append((name, value)))
+    flow = manager.start()
+    assert manager.status()["credential_state"] == "not_connected"
+    result = manager.complete(flow["flow_id"], "synthetic-code")
+    assert result["connected"] is True
+    assert result["inference_eligibility"] == "unknown"
+    assert stored == [("OPENROUTER_API_KEY", "synthetic-new-key")]
+    with pytest.raises(oauth.OAuthError, match="expired or was already used"):
+        manager.complete(flow["flow_id"], "synthetic-code")
+
+
+def test_desktop_oauth_manager_requires_explicit_account_replacement(monkeypatch):
+    monkeypatch.setattr(oauth, "has_secret", lambda _name: True)
+    monkeypatch.setattr(oauth, "new_authorisation", lambda: pytest.fail("replacement confirmation was required"))
+    manager = oauth.OpenRouterOAuthManager()
+    with pytest.raises(oauth.OAuthError, match="confirm replacement"):
+        manager.start()
+    monkeypatch.setattr(oauth, "new_authorisation", lambda: ("v" * 43, "https://openrouter.ai/auth?fixture=1"))
+    flow = manager.start(replace_existing=True)
+    assert manager.cancel(flow["flow_id"]) is True
+    assert manager.cancel(flow["flow_id"]) is False
+
+
+def test_desktop_oauth_expiration_does_not_exchange_code(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(oauth, "time", type("Clock", (), {"time": staticmethod(lambda: clock[0])})())
+    monkeypatch.setattr(oauth, "has_secret", lambda _name: False)
+    monkeypatch.setattr(oauth, "new_authorisation", lambda: ("v" * 43, "https://openrouter.ai/auth?fixture=1"))
+    monkeypatch.setattr(oauth, "exchange_code", lambda *_args: pytest.fail("expired flow reached provider"))
+    manager = oauth.OpenRouterOAuthManager()
+    flow = manager.start()
+    clock[0] += 601
+    with pytest.raises(oauth.OAuthError, match="expired or was already used"):
+        manager.complete(flow["flow_id"], "synthetic-code")
+
+
+def test_desktop_oauth_status_and_signout_disclose_environment_and_remote_state(monkeypatch):
+    manager = oauth.OpenRouterOAuthManager()
+    monkeypatch.setattr(oauth, "has_secret", lambda _name: True)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "synthetic-env-key")
+    status = manager.status()
+    assert status == {
+        "credential_state": "connected",
+        "local_credential_present": True,
+        "environment_credential_present": True,
+        "inference_eligibility": "unknown",
+    }
+    monkeypatch.setattr(oauth, "delete_secret", lambda name: name == "OPENROUTER_API_KEY")
+    result = manager.disconnect()
+    assert result == {"local_credential_removed": True, "environment_credential_remains": True, "remote_revoked": False}
+
+
+def test_desktop_oauth_storage_failure_never_returns_or_logs_new_key(monkeypatch, capsys):
+    manager = oauth.OpenRouterOAuthManager()
+    monkeypatch.setattr(oauth, "has_secret", lambda _name: False)
+    monkeypatch.setattr(oauth, "new_authorisation", lambda: ("v" * 43, "https://openrouter.ai/auth?fixture=1"))
+    monkeypatch.setattr(oauth, "exchange_code", lambda *_args: "synthetic-secret-key")
+    monkeypatch.setattr(oauth, "set_secret", lambda *_args: (_ for _ in ()).throw(OSError("synthetic disk failure")))
+    flow = manager.start()
+    with pytest.raises(oauth.OAuthError, match="revoke it in OpenRouter") as captured:
+        manager.complete(flow["flow_id"], "synthetic-code")
+    assert "synthetic-secret-key" not in str(captured.value)
+    assert "synthetic-secret-key" not in capsys.readouterr().out

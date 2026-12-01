@@ -65,6 +65,7 @@ type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
 type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
 type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: false; inference_eligibility?: "unknown" } | null };
+type OpenRouterAuthStatus = { credential_state: "connected" | "environment" | "not_connected"; local_credential_present: boolean; environment_credential_present: boolean; inference_eligibility: "unknown" };
 type SkillItem = {
   name: string;
   path: string;
@@ -285,6 +286,11 @@ export function App() {
   const [chatGPTAccounts, setChatGPTAccounts] = useState<ChatGPTAccount[]>([]);
   const [chatGPTFlow, setChatGPTFlow] = useState<ChatGPTFlow>();
   const [chatGPTBusy, setChatGPTBusy] = useState(false);
+  const [openRouterAuth, setOpenRouterAuth] = useState<OpenRouterAuthStatus>();
+  const [openRouterFlowId, setOpenRouterFlowId] = useState("");
+  const [openRouterCode, setOpenRouterCode] = useState("");
+  const [openRouterAuthMessage, setOpenRouterAuthMessage] = useState("");
+  const [openRouterAuthBusy, setOpenRouterAuthBusy] = useState(false);
   const [connectionName, setConnectionName] = useState("");
   const [connectionEndpoint, setConnectionEndpoint] = useState("");
   const [connectionKind, setConnectionKind] = useState("model");
@@ -491,6 +497,17 @@ export function App() {
       } catch (error) { if (!stopped) setModelsError(String(error)); }
     }
     void loadAccounts();
+    return () => { stopped = true; };
+  }, [section, status.connected]);
+  useEffect(() => {
+    if (section !== "Integrations" || !status.connected) return;
+    let stopped = false;
+    void invoke<OpenRouterAuthStatus>("backend_openrouter_oauth_status")
+      .then((result) => {
+        if (!result || !["connected", "environment", "not_connected"].includes(result.credential_state) || typeof result.local_credential_present !== "boolean" || typeof result.environment_credential_present !== "boolean" || result.inference_eligibility !== "unknown") throw new Error("OpenRouter account status was invalid.");
+        if (!stopped) setOpenRouterAuth(result);
+      })
+      .catch((error) => { if (!stopped) setModelsError(String(error)); });
     return () => { stopped = true; };
   }, [section, status.connected]);
   useEffect(() => {
@@ -1091,6 +1108,60 @@ export function App() {
       setModelsError(result?.refresh_status === "reauthorization_required" ? "The renewable session ended. Reconnect this account to continue sign-in." : undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setChatGPTBusy(false); }
+  }
+  async function refreshOpenRouterAuth() {
+    const result = await invoke<OpenRouterAuthStatus>("backend_openrouter_oauth_status");
+    if (!result || !["connected", "environment", "not_connected"].includes(result.credential_state) || typeof result.local_credential_present !== "boolean" || typeof result.environment_credential_present !== "boolean" || result.inference_eligibility !== "unknown") throw new Error("OpenRouter account status was invalid.");
+    setOpenRouterAuth(result);
+  }
+  async function beginOpenRouterAuth() {
+    if (openRouterAuthBusy) return;
+    const replacing = Boolean(openRouterAuth?.local_credential_present || openRouterAuth?.environment_credential_present);
+    if (replacing && !window.confirm("OpenRouter will issue a new API key tied to the account you authorise. After successful exchange, it will replace OMNI-X's local OpenRouter key and take precedence over an environment key. This is API access, not a chat subscription; paid use remains a separate risk. Continue?")) return;
+    setOpenRouterAuthBusy(true);
+    setOpenRouterAuthMessage("");
+    setOpenRouterCode("");
+    try {
+      const result = await invoke<{ flow_id: string; message: string }>("backend_openrouter_oauth_start", { replaceExisting: replacing });
+      if (!result || typeof result.flow_id !== "string" || typeof result.message !== "string") throw new Error("Could not start OpenRouter sign-in.");
+      setOpenRouterFlowId(result.flow_id);
+      setOpenRouterAuthMessage(result.message);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setOpenRouterAuthBusy(false); }
+  }
+  async function completeOpenRouterAuth(event: FormEvent) {
+    event.preventDefault();
+    if (openRouterAuthBusy || !openRouterFlowId || !openRouterCode.trim()) return;
+    setOpenRouterAuthBusy(true);
+    try {
+      await invoke("backend_openrouter_oauth_complete", { flowId: openRouterFlowId, code: openRouterCode.trim() });
+      setOpenRouterCode("");
+      setOpenRouterFlowId("");
+      setOpenRouterAuthMessage("OpenRouter key stored in the OS-protected local credential store. Account billing and model eligibility were not verified.");
+      await refreshOpenRouterAuth();
+    } catch (error) { setModelsError(String(error)); }
+    finally { setOpenRouterAuthBusy(false); }
+  }
+  async function cancelOpenRouterAuth() {
+    if (!openRouterFlowId || openRouterAuthBusy) return;
+    setOpenRouterAuthBusy(true);
+    try {
+      await invoke("backend_openrouter_oauth_cancel", { flowId: openRouterFlowId });
+      setOpenRouterFlowId("");
+      setOpenRouterCode("");
+      setOpenRouterAuthMessage("OpenRouter sign-in cancelled. No API key was stored.");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setOpenRouterAuthBusy(false); }
+  }
+  async function disconnectOpenRouterAuth() {
+    if (openRouterAuthBusy || !window.confirm("Remove OMNI-X's locally stored OpenRouter key? This does not revoke the remote key. Revoke it in your OpenRouter account. Any environment key remains active.")) return;
+    setOpenRouterAuthBusy(true);
+    try {
+      const result = await invoke<{ local_credential_removed: boolean; environment_credential_remains: boolean; remote_revoked: boolean }>("backend_openrouter_oauth_disconnect");
+      await refreshOpenRouterAuth();
+      setOpenRouterAuthMessage(result?.environment_credential_remains ? "Local key removed; an environment credential remains active. Remote revocation was not confirmed." : "Local key removed. Remote revocation was not performed; revoke the key in OpenRouter account settings.");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setOpenRouterAuthBusy(false); }
   }
   async function saveConnection(event: FormEvent) {
     event.preventDefault();
@@ -1987,6 +2058,23 @@ export function App() {
             {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan-use scope {chatGPTFlow.account.inference_authorized ? "granted" : "not granted"} · actual inference eligibility unknown · Strict Free unavailable</small>}</div>}
             {chatGPTAccounts.map((account) => <article className="candidate" key={account.client_id}><strong>{account.name || account.email || "ChatGPT account"}</strong><span>{account.email || "Email not shared"} · {account.credential_state.replaceAll("_", " ")}{account.expires_at > 0 ? ` · access expires ${new Date(account.expires_at * 1000).toLocaleString()}` : ""}</span><small>Plan-use permission: {account.inference_authorized ? "granted" : "not granted"}. Eligibility cannot be verified here, no ChatGPT inference path is enabled, and Strict Free remains unavailable.</small><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect this account</button>{account.inference_authorized ? null : <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(true, account.client_id)}>Grant plan-use permission</button>}<button type="button" disabled={chatGPTBusy || !status.connected || !account.refresh_available || account.credential_state === "reauthorization_required" || account.expires_at > Math.floor(Date.now() / 1000) + 120} onClick={() => void refreshChatGPT(account.client_id)}>Refresh access near expiry</button><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void disconnectChatGPT(account.client_id)}>Sign out</button></article>)}
             <p className="muted">Requesting plan-use permission may let eligible requests use included allowances and, if your account settings permit it, credits. OMNI-X cannot inspect credit or automatic-purchase settings, and these controls never send inference. Review app limits and credit preferences in ChatGPT Settings → Usage.</p>
+            <h2>OpenRouter API account</h2>
+            <p className="muted">OpenRouter PKCE sign-in creates an API key tied to your OpenRouter account; it is not access to an OpenRouter chat subscription. The same key can access paid models. OMNI-X permits `:free` variants and `openrouter/free` without paid authorisation; other OpenRouter models remain blocked unless you explicitly enable paid use, and Strict Free blocks paid models regardless. No inference or billing check occurs during sign-in.</p>
+            <p className="muted" role="status">Credential: {openRouterAuth?.credential_state.replaceAll("_", " ") ?? "not loaded"} · inference eligibility: unknown</p>
+            {openRouterAuth?.local_credential_present && openRouterAuth.environment_credential_present && <p className="muted">The locally stored key takes precedence; signing out locally will expose the environment key again.</p>}
+            <div className="button-row">
+              <button type="button" disabled={!status.connected || openRouterAuthBusy} onClick={() => void beginOpenRouterAuth()}>{openRouterAuthBusy ? "Working…" : openRouterAuth?.credential_state === "connected" ? "Switch OpenRouter account" : "Connect OpenRouter account"}</button>
+              <button type="button" disabled={!status.connected || openRouterAuthBusy} onClick={() => void refreshOpenRouterAuth().catch((error) => setModelsError(String(error)))}>Refresh status</button>
+              {openRouterAuth?.local_credential_present && <button type="button" disabled={openRouterAuthBusy} onClick={() => void disconnectOpenRouterAuth()}>Remove local key</button>}
+            </div>
+            {openRouterFlowId && <form className="council-form" onSubmit={completeOpenRouterAuth}>
+              <p className="muted">{openRouterAuthMessage}</p>
+              <label>One-time OpenRouter authorisation code<input type="password" autoComplete="off" maxLength={2048} value={openRouterCode} onChange={(event) => setOpenRouterCode(event.target.value)} /></label>
+              <div className="button-row"><button disabled={openRouterAuthBusy || !openRouterCode.trim()}>Exchange code and store key securely</button><button type="button" disabled={openRouterAuthBusy} onClick={() => void cancelOpenRouterAuth()}>Cancel sign-in</button></div>
+            </form>}
+            {!openRouterFlowId && openRouterAuthMessage && <p className="muted" role="status">{openRouterAuthMessage}</p>}
+            {openRouterAuth?.environment_credential_present && !openRouterAuth.local_credential_present && <p className="muted">An environment key is active and cannot be removed here. Remove it from your system environment to disconnect that credential.</p>}
+            {(openRouterAuth?.local_credential_present || openRouterAuth?.environment_credential_present) && <p className="muted">Removing a local key does not revoke it remotely. Revoke OpenRouter keys in your OpenRouter account. Remote revocation and account billing cannot be verified by OMNI-X.</p>}
             <h2>Custom connections</h2>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
             <form className="council-form" onSubmit={saveConnection}>

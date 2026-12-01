@@ -601,7 +601,7 @@ async fn backend_chat_stream(stream_id: String, app: AppHandle) -> Result<Value,
 }
 
 macro_rules! blocking_backend_command {
-    ($name:ident ($($arg:ident: $kind:ty),* $(,)?) $state:ident $body:block) => {
+    ($name:ident ($($arg:ident: $kind:ty),* $(,)?) $state:ident $body:expr) => {
         #[tauri::command]
         async fn $name($($arg: $kind,)* app: AppHandle) -> Result<Value, String> {
             tauri::async_runtime::spawn_blocking(move || {
@@ -1041,6 +1041,34 @@ blocking_backend_command! {
         if client_id.len() > 256 || !client_id.starts_with("oaiapp_") || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') { return Err("invalid ChatGPT registration".into()); }
         request(&state, "POST", "/v1/chatgpt/disconnect", Some(json!({"client_id": client_id})))
     }
+}
+
+blocking_backend_command! {
+    backend_openrouter_oauth_status() state request(&state, "GET", "/v1/openrouter/oauth/status", None)
+}
+
+blocking_backend_command! {
+    backend_openrouter_oauth_start(replace_existing: bool) state {
+        request(&state, "POST", "/v1/openrouter/oauth/start", Some(json!({"replace_existing": replace_existing})))
+    }
+}
+
+blocking_backend_command! {
+    backend_openrouter_oauth_complete(flow_id: String, code: String) state {
+        if flow_id.len() != 32 || !flow_id.bytes().all(|b| b.is_ascii_hexdigit()) || code.is_empty() || code.len() > 2048 { return Err("invalid OpenRouter sign-in details".into()); }
+        request(&state, "POST", "/v1/openrouter/oauth/complete", Some(json!({"flow_id": flow_id, "code": code})))
+    }
+}
+
+blocking_backend_command! {
+    backend_openrouter_oauth_cancel(flow_id: String) state {
+        if flow_id.len() != 32 || !flow_id.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("invalid OpenRouter sign-in attempt".into()); }
+        request(&state, "POST", "/v1/openrouter/oauth/cancel", Some(json!({"flow_id": flow_id})))
+    }
+}
+
+blocking_backend_command! {
+    backend_openrouter_oauth_disconnect() state request(&state, "POST", "/v1/openrouter/oauth/disconnect", Some(json!({})))
 }
 
 blocking_backend_command! {
@@ -1491,6 +1519,11 @@ fn main() {
             backend_chatgpt_auth_start,
             backend_chatgpt_auth_status,
             backend_chatgpt_disconnect,
+            backend_openrouter_oauth_status,
+            backend_openrouter_oauth_start,
+            backend_openrouter_oauth_complete,
+            backend_openrouter_oauth_cancel,
+            backend_openrouter_oauth_disconnect,
             backend_connection_save,
             backend_connection_revoke,
             backend_connection_request,

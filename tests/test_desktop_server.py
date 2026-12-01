@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from omnix.desktop_server import DesktopServer, DesktopState, Handler
 from omnix.config import Settings, save_settings
 from omnix.store import Store
+from omnix import openrouter_oauth
 
 
 def test_desktop_server_requires_loopback_token(monkeypatch):
@@ -217,6 +218,43 @@ def test_chat_is_rejected_after_shutdown_begins(monkeypatch):
             urllib.request.urlopen(request, timeout=10)
         assert error.value.code == 503
         error.value.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_authenticated_openrouter_oauth_desktop_journey_stores_only_the_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    local_keys = []
+    monkeypatch.setattr(openrouter_oauth, "has_secret", lambda _name: bool(local_keys))
+    monkeypatch.setattr(openrouter_oauth, "set_secret", lambda name, key: local_keys.append((name, key)))
+    monkeypatch.setattr(openrouter_oauth, "new_authorisation", lambda: ("v" * 43, "https://openrouter.ai/auth?fixture=1"))
+    monkeypatch.setattr(openrouter_oauth, "exchange_code", lambda code, verifier: "synthetic-openrouter-key" if code == "synthetic-code" and verifier == "v" * 43 else pytest.fail("invalid exchange input"))
+    monkeypatch.setattr("webbrowser.open", lambda *_args, **_kwargs: True)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        start = urllib.request.Request(base + "/v1/openrouter/oauth/start", data=b'{"replace_existing":false}', headers=headers, method="POST")
+        with urllib.request.urlopen(start, timeout=5) as response:
+            started = json.loads(response.read())
+        assert "authorization_url" not in started and "flow_id" in started
+        assert "not a chat subscription" in started["message"]
+        complete = urllib.request.Request(base + "/v1/openrouter/oauth/complete", data=json.dumps({"flow_id": started["flow_id"], "code": "synthetic-code"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(complete, timeout=5) as response:
+            result = json.loads(response.read())
+        assert result["connected"] is True and result["inference_eligibility"] == "unknown"
+        assert "synthetic-openrouter-key" not in json.dumps(result)
+        assert local_keys == [("OPENROUTER_API_KEY", "synthetic-openrouter-key")]
+        status = urllib.request.Request(base + "/v1/openrouter/oauth/status", headers=headers)
+        with urllib.request.urlopen(status, timeout=5) as response:
+            account = json.loads(response.read())
+        assert account["credential_state"] == "connected"
+        assert "synthetic-openrouter-key" not in json.dumps(account)
     finally:
         server.shutdown()
         server.server_close()

@@ -157,12 +157,20 @@ def _posix_write_file(directory_fd: int, name: str, data: bytes, *, create_only:
 def _posix_read_file(directory_fd: int, name: str) -> bytes:
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     with os.fdopen(fd, "rb") as source:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise VaultError("Brain file must be a regular file")
+        _require_private_regular_file(source.fileno())
         data = source.read(5_000_001)
     if len(data) > 5_000_000:
         raise VaultError("Brain file exceeds the 5 MB read limit")
     return data
+
+
+def _require_private_regular_file(fd: int) -> None:
+    """Do not read or snapshot content also linked outside the vault."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise VaultError("Brain file must be a regular file")
+    if info.st_nlink != 1:
+        raise VaultError("Brain file has multiple links or an unverifiable link count")
 
 
 class MarkdownVault:
@@ -229,8 +237,7 @@ class MarkdownVault:
         else:
             fd = _open_posix_beneath(path, self.root)
         with os.fdopen(fd, "rb") as source:
-            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                raise VaultError("Brain file must be a regular file")
+            _require_private_regular_file(source.fileno())
             if os.name == "nt":
                 opened = _windows_final_path(source)
                 if not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):

@@ -205,6 +205,38 @@ def test_posix_rejects_parent_swapped_to_symlink_after_validation(tmp_path, monk
     assert sorted(path.name for path in outside.iterdir()) == ["note.md"]
 
 
+def test_note_hardlink_to_external_file_cannot_be_read_or_snapshotted(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    outside = tmp_path / "outside.md"
+    outside.write_text("synthetic external content", encoding="utf-8")
+    link = vault.root / "linked.md"
+    try:
+        os.link(outside, link)
+    except OSError as exc:
+        pytest.skip(f"hard links unavailable: {type(exc).__name__}")
+    with pytest.raises(VaultError, match="multiple links"):
+        vault.read("linked.md")
+    with pytest.raises(VaultError, match="multiple links"):
+        vault.write("linked.md", "replacement")
+    assert outside.read_text(encoding="utf-8") == "synthetic external content"
+    assert not list(vault.history_root.iterdir())
+
+
+def test_history_hardlink_to_external_file_cannot_be_read(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("note.md", "synthetic note")
+    outside = tmp_path / "outside.md"
+    outside.write_text("synthetic external content", encoding="utf-8")
+    version = f"{vault._history_key(vault.root / 'note.md')}.{'a' * 32}.md"
+    try:
+        os.link(outside, vault.history_root / version)
+    except OSError as exc:
+        pytest.skip(f"hard links unavailable: {type(exc).__name__}")
+    with pytest.raises(VaultError, match="multiple links"):
+        vault.read_history("note.md", version)
+    assert outside.read_text(encoding="utf-8") == "synthetic external content"
+
+
 def test_search_shows_match_context_beyond_start_of_note(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     vault.write("long.md", "x" * 600 + " important evidence " + "y" * 600)

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Allo";
+  src: url("./assets/fonts/Allo-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
   font-family: "Segoe UI", sans-serif;
   color: #ededed;
@@ -13,6 +21,7 @@ html { scrollbar-color: #666 #151515; }
 ::-webkit-scrollbar-track { background: #151515; }
 ::-webkit-scrollbar-thumb { background: #666; border: 2px solid #151515; border-radius: 8px; }
 body { margin: 0; min-width: 960px; min-height: 100vh; background: #111; }
+.workspace h1, .chat-intro h2, .panel h2, .recovery-screen h1 { font-family: "Allo", "Segoe UI", sans-serif; }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }

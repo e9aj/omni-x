@@ -177,6 +177,35 @@ def test_mixed_team_runs_through_authenticated_endpoint(tmp_path, monkeypatch):
         store.db.close()
 
 
+def test_external_specialist_stop_does_not_claim_remote_termination(tmp_path, monkeypatch):
+    import omnix.config as config
+    import omnix.external_chat_agent as external
+    store = Store(tmp_path / "state.sqlite")
+    service = TaskService(Settings(provider="omniroute"), store=store, approver=lambda _: True)
+    service.start = lambda: None
+    ident = store.save_connection("external", {"kind": "agent", "protocol": "openai-compatible", "endpoint": "https://agent.example/v1", "auth": "bearer", "billing": "unknown", "permissions": ["delegate"], "execution_policy": "external-delegation"})
+    monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="SMART"))
+    cancel = threading.Event()
+    calls = []
+    def delegate(_store, _id, _model, _prompt, _settings, approve):
+        assert approve("synthetic external request")
+        calls.append("sent")
+        cancel.set()
+        return {"answer": "remote response"}
+    monkeypatch.setattr(external, "delegate_chat", delegate)
+    try:
+        root = service.start_swarm([{"role": "remote", "prompt": "fixture", "model": "hermes-agent", "connection_id": ident}], 1, 1000, external_allowed=True)
+        policy = json.loads(service.status(root)["policy_json"])
+        policy.update({"specialist_connection_id": ident, "specialist_model": "hermes-agent", "specialist_tools": []})
+        policy.pop("swarm_tasks")
+        with pytest.raises(RuntimeError, match="external work may continue"):
+            service._run_omnix_job({"parent_job_id": root, "prompt": "fixture", "policy_json": json.dumps(policy)}, cancel, "child")
+        assert calls == ["sent"]
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_swarm_runs_as_durable_parent_and_returns_ordered_results(tmp_path):
     store = Store(tmp_path / "state.sqlite")
     service = TaskService(Settings(), store=store)

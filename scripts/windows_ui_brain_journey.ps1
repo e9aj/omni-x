@@ -75,8 +75,9 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'agent' { 0 }
       'text' { 1 }
       'external_agent' { 2 }
-      'integration' { 3 }
-      'approval' { 4 }
+      # The unavailable Integration option is disabled in the desktop UI, so
+      # it is not part of the keyboard-selectable sequence.
+      'approval' { 3 }
       default { throw "Unexpected workflow action in packaged UI fixture: $value" }
     }
     [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
@@ -86,24 +87,33 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
     if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
       throw 'Could not foreground the packaged desktop before selecting a workflow action'
     }
-    try { $element.SetFocus() } catch { throw "Could not focus workflow action control: $name ($($_.Exception.Message))" }
-    Start-Sleep -Milliseconds 100
-    # Open the native/WebView combo before moving; keyboard typeahead can leave
-    # the control's current selection untouched when the popup is closed.
-    [System.Windows.Forms.SendKeys]::SendWait('{F4}')
-    Start-Sleep -Milliseconds 50
-    [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
-    for ($index = 0; $index -lt $choice; $index++) {
-      [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
-    }
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    $selectedValue = Get-DesktopSelectedValue $element
     $expectedValue = switch ($value) {
       'agent' { 'Agent' }
       'text' { 'Local text' }
       'external_agent' { 'External agent' }
       'integration' { 'Integration' }
       'approval' { 'Approval' }
+    }
+    try { $element.SetFocus() } catch { throw "Could not focus workflow action control: $name ($($_.Exception.Message))" }
+    Start-Sleep -Milliseconds 150
+    # WebView2 processes native select keyboard messages asynchronously. Pace
+    # them and retry from a known first item; an unchecked rapid key burst can
+    # leave the old action selected while the later save still looks valid.
+    $selectedValue = $null
+    for ($retry = 0; $retry -lt 3; $retry++) {
+      [System.Windows.Forms.SendKeys]::SendWait('{F4}')
+      Start-Sleep -Milliseconds 150
+      [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+      Start-Sleep -Milliseconds 150
+      for ($index = 0; $index -lt $choice; $index++) {
+        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
+        Start-Sleep -Milliseconds 125
+      }
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      Start-Sleep -Milliseconds 200
+      $selectedValue = Get-DesktopSelectedValue $element
+      if ($selectedValue -and ([string]::Equals($selectedValue, $value, [System.StringComparison]::OrdinalIgnoreCase) -or
+          [string]::Equals($selectedValue, $expectedValue, [System.StringComparison]::OrdinalIgnoreCase))) { break }
     }
     $acceptedValues = @($value, $expectedValue)
     if ($selectedValue -and -not ($acceptedValues | Where-Object { [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase) })) {

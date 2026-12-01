@@ -72,7 +72,7 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not $reopened) { throw 'Saved note could not be reopened in the desktop editor' }
-$search = Find-DesktopControl 'Search Brain vault' ([System.Windows.Automation.ControlType]::Edit)
+$search = Find-DesktopControl 'Search the Brain vault' ([System.Windows.Automation.ControlType]::Edit)
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Packaged')
 Invoke-DesktopButton 'Search'
 if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.ControlType]::Text))) {

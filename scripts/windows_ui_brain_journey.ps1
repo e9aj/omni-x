@@ -156,8 +156,15 @@ Start-Sleep -Milliseconds 100
 [System.Windows.Forms.SendKeys]::SendWait('# Packaged UI fixture')
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 [System.Windows.Forms.SendKeys]::SendWait('Created and saved through desktop controls.')
-$editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-$normalisedEditorValue = ([string]$editorValue).Replace("`r`n", "`n")
+Start-Sleep -Milliseconds 150
+$editorValue = ''
+$normalisedEditorValue = ''
+for ($attempt = 0; $attempt -lt 20; $attempt++) {
+  $editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  $normalisedEditorValue = ([string]$editorValue).Replace("`r`n", "`n")
+  if ($normalisedEditorValue -ceq $fixture) { break }
+  Start-Sleep -Milliseconds 100
+}
 if ($normalisedEditorValue -cne $fixture) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
 Invoke-DesktopButton 'Save note'
 

@@ -75,6 +75,15 @@ def test_mismatched_closing_tag_does_not_reveal_template_content(tmp_path):
     assert "visible" in result
 
 
+def test_untrusted_hidden_nesting_is_bounded_for_all_inspectors(tmp_path):
+    (tmp_path / "nested.html").write_text("<template>" + "<div>" * 4096 + "private", encoding="utf-8")
+    registry = ToolRegistry(tmp_path)
+    for name in ("inspect_local_html", "inspect_local_html_outline", "inspect_local_html_forms"):
+        result = registry.call(name, {"path": "nested.html"})
+        assert "nesting exceeds limit" in result
+        assert "private" not in result
+
+
 def test_hidden_sections_are_excluded_from_text_outline_and_forms(tmp_path):
     (tmp_path / "visibility.html").write_text(
         '<div hidden="false"><div><h1>private heading</h1></div>private tail<form><input></form></div>'

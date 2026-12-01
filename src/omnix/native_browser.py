@@ -11,6 +11,7 @@ import stat
 
 MAX_DOCUMENT_BYTES = 1_000_000
 MAX_TEXT_CHARS = 100_000
+MAX_IGNORED_DEPTH = 4096
 
 
 class _VisibleText(HTMLParser):
@@ -28,6 +29,10 @@ class _VisibleText(HTMLParser):
         hidden = "hidden" in attributes or str(attributes.get("aria-hidden") or "").strip().lower() == "true"
         void = tag in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
         if not void and (self.ignored_tags or tag in {"script", "style", "template", "noscript"} or hidden):
+            # Untrusted documents can otherwise multiply memory use by
+            # nesting hundreds of thousands of tiny ignored elements.
+            if len(self.ignored_tags) >= MAX_IGNORED_DEPTH:
+                raise ValueError("HTML ignored-content nesting exceeds limit")
             self.ignored_tags.append(tag)
 
     def handle_endtag(self, tag):

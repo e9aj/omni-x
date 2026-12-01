@@ -48,7 +48,7 @@ The default tool policy is read-only. Shell execution and file writes require an
 ## Development
 
 ```powershell
-py -m pytest
+py scripts/run_isolated_tests.py
 omnix doctor
 ```
 

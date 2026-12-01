@@ -48,6 +48,15 @@ On CPython, cryptography also depends on cffi and pycparser; their distribution
 licence notices remain applicable. The installer build must retain the matching
 licence files/notices for the resolved dependencies.
 
+## Local document extraction
+
+OMNI-X uses pypdf 7.2.0 under BSD-3-Clause for bounded local PDF text
+extraction. Its use is limited to files selected from the configured workspace;
+OMNI-X also enforces file-size, page-count and extracted-text limits. The
+upstream release includes security fixes for parser memory consumption and
+publishes PyPI provenance; the packaged SBOM and licence review should include
+this version.
+
 ## Security handbook reference
 
 `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf` is a

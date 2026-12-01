@@ -363,12 +363,14 @@ class ChatGPTOAuth:
                         raise ChatGPTAuthError("ChatGPT did not grant identity sign-in")
                     access = result.get("access_token")
                     refresh = result.get("refresh_token")
-                    if result.get("token_type", "Bearer").casefold() != "bearer" or not isinstance(access, str) or not 1 <= len(access) <= 16384:
+                    token_type = result.get("token_type", "Bearer")
+                    if (not isinstance(token_type, str) or token_type.casefold() != "bearer"
+                            or not isinstance(access, str) or not 1 <= len(access) <= 16384):
                         raise ChatGPTAuthError("ChatGPT access token was invalid")
                     if refresh is not None and (not isinstance(refresh, str) or len(refresh) > 16384):
                         raise ChatGPTAuthError("ChatGPT refresh token was invalid")
-                    expires_in = int(result.get("expires_in", 0))
-                    if not 1 <= expires_in <= 3600:
+                    expires_in = result.get("expires_in")
+                    if type(expires_in) is not int or not 1 <= expires_in <= 3600:
                         raise ChatGPTAuthError("ChatGPT token lifetime was invalid")
                     profile = {"client_id": issued_client_id, "subject": claims["sub"],
                                "email": claims.get("email") if isinstance(claims.get("email"), str) else None,
@@ -551,14 +553,11 @@ class ChatGPTOAuth:
                 access = result.get("access_token")
                 replacement_refresh = result.get("refresh_token")
                 token_type = result.get("token_type", "Bearer")
-                try:
-                    expires_in = int(result.get("expires_in", 0))
-                except (TypeError, ValueError):
-                    expires_in = 0
+                expires_in = result.get("expires_in")
                 if (not isinstance(access, str) or not 1 <= len(access) <= 16384
                         or not isinstance(replacement_refresh, str) or not 1 <= len(replacement_refresh) <= 16384
                         or not isinstance(token_type, str) or token_type.casefold() != "bearer"
-                        or not 1 <= expires_in <= 3600):
+                        or type(expires_in) is not int or not 1 <= expires_in <= 3600):
                     raise ChatGPTAuthError("ChatGPT token refresh response was invalid")
                 scopes = account.get("scopes", [])
                 granted = result.get("scope")

@@ -47,6 +47,23 @@ def test_pdf_stops_accumulating_when_response_limit_reached(tmp_path: Path, monk
     assert len(calls) < 30
 
 
+def test_pdf_page_limit_rejects_before_extracting_pages(tmp_path: Path, monkeypatch):
+    import pypdf
+
+    class Page:
+        def extract_text(self):
+            raise AssertionError("page text must not be extracted after the document page limit")
+
+    class Reader:
+        def __init__(self, *_args, **_kwargs):
+            self.pages = [Page() for _ in range(1001)]
+
+    monkeypatch.setattr(pypdf, "PdfReader", Reader)
+    (tmp_path / "too-many-pages.pdf").write_bytes(b"synthetic fixture")
+    with pytest.raises(DocumentError, match="1000-page limit"):
+        DocumentExtractor(tmp_path).extract("too-many-pages.pdf")
+
+
 def test_docx_archive_limits_reject_zip_bomb_shape(tmp_path: Path):
     with ZipFile(tmp_path / "large.docx", "w", ZIP_DEFLATED) as archive:
         archive.writestr("word/document.xml", "x" * 10_000_001)

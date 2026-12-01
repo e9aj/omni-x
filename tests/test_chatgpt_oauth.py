@@ -149,6 +149,28 @@ def test_valid_callback_saves_tokens_only_to_protected_secret_store(monkeypatch)
         manager._expire(pending)
 
 
+@pytest.mark.parametrize("token_type,expires_in", [(7, 900), ("Bearer", True), ("Bearer", "900")])
+def test_callback_rejects_malformed_token_metadata(monkeypatch, token_type, expires_in):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: {
+        "id_token": "synthetic-signed-token", "access_token": "synthetic-access",
+        "token_type": token_type, "expires_in": expires_in, "scope": "openid profile email",
+    })
+    monkeypatch.setattr(oauth, "_validate_id_token", lambda _token, _client, nonce: {"sub": "test-subject", "nonce": nonce})
+    flow = manager.start()
+    pending = manager._pending[flow["flow_id"]]
+    try:
+        assert callback(pending, {"state": pending.state, "code": "synthetic-code", "client_id": "oaiapp_synthetic"}) == 400
+        assert manager.status(flow["flow_id"])["status"] == "failed"
+        assert oauth.ACCOUNT_INDEX not in records
+    finally:
+        timer = getattr(pending, "timer", None)
+        if timer:
+            timer.cancel()
+        manager._expire(pending)
+
+
 def test_mismatched_oauth_state_is_rejected_without_network_or_storage(monkeypatch):
     records = install_memory_secrets(monkeypatch)
     manager = oauth.ChatGPTOAuth()
@@ -256,6 +278,22 @@ def test_refresh_rotates_tokens_and_omits_scope_to_preserve_grant(monkeypatch):
     saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
     assert saved["access_token"] == "rotated-access" and saved["refresh_token"] == "rotated-refresh"
     assert "rotated-refresh" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("expires_in", [True, "3600", 0, 3601])
+def test_refresh_rejects_non_integer_or_out_of_range_expiry_without_rotating(monkeypatch, expires_in):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager)
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: {
+        "access_token": "uncommitted-access", "refresh_token": "uncommitted-refresh",
+        "token_type": "Bearer", "expires_in": expires_in,
+    })
+    with pytest.raises(oauth.ChatGPTAuthError, match="refresh response was invalid"):
+        manager.refresh_account("oaiapp_test")
+    saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+    assert saved["access_token"] == "synthetic-access"
+    assert saved["refresh_token"] == "synthetic-refresh"
 
 
 def test_concurrent_refresh_serializes_rotating_token_and_reuses_latest(monkeypatch):

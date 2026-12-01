@@ -161,7 +161,10 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
           [string]::Equals($selectedValue, $expectedValue, [System.StringComparison]::OrdinalIgnoreCase))) { break }
     }
     $acceptedValues = @($value, $expectedValue)
-    if ($selectedValue -and -not ($acceptedValues | Where-Object { [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase) })) {
+    if (-not $selectedValue) {
+      throw "Packaged desktop selection could not be read back: $name = $value (selected value was empty)"
+    }
+    if (-not ($acceptedValues | Where-Object { [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase) })) {
       throw "Packaged desktop selection did not read back: $name = $value (observed '$selectedValue')"
     }
     return
@@ -176,6 +179,32 @@ function Get-DesktopSelectedValue($element) {
     if ($selection.Count -gt 0) { return $selection[0].Current.Name }
   } catch { }
   return $element.Current.Name
+}
+
+function Select-WorkflowStep([string]$stepId, [switch]$ForcePointer) {
+  $button = Find-DesktopControl "Select $stepId" ([System.Windows.Automation.ControlType]::Button)
+  $toggle = $null
+  try { $toggle = $button.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern) } catch { }
+  $isSelected = {
+    if (-not $toggle) { return $false }
+    try { return $toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On } catch { return $false }
+  }
+  if (-not $ForcePointer -and (& $isSelected)) { return }
+  if (-not $ForcePointer) { try { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+  else { Invoke-DesktopButton "Select $stepId" -ForcePointer }
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (& $isSelected) { return }
+    Start-Sleep -Milliseconds 100
+  }
+  # Selection changes only the editor's active node. A pointer retry is safe
+  # because choosing the same step is idempotent, and runs only when UIA did
+  # not report aria-pressed=true after InvokePattern.
+  Invoke-DesktopButton "Select $stepId" -ForcePointer
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (& $isSelected) { return }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged workflow step selection did not become active: $stepId"
 }
 
 function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName) {
@@ -409,9 +438,24 @@ Set-DesktopValue 'Input text' '  deterministic local workflow  '
 Invoke-DesktopButton 'Add step'
 $secondWorkflowNode = Find-DesktopNamedElement 'step-2, use arrow keys to move'
 if (-not $secondWorkflowNode.Current.IsKeyboardFocusable) { throw 'Second workflow step is not keyboard-focusable in the desktop journey' }
-Invoke-DesktopButton 'Select step-2'
-Start-Sleep -Milliseconds 250
+Select-WorkflowStep 'step-2'
 Set-DesktopValue 'Action for step-2' 'approval' ([System.Windows.Automation.ControlType]::ComboBox)
+$approvalEditor = $null
+for ($attempt = 0; $attempt -lt 20; $attempt++) {
+  try { $approvalEditor = Find-DesktopControl 'Approval request' ([System.Windows.Automation.ControlType]::Edit) 1; break } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $approvalEditor) {
+  # The step selector is aria-pressed and selection is idempotent. Reassert the
+  # chosen node with pointer input if the action editor did not appear, then
+  # verify the editor's postcondition before filling or saving the workflow.
+  Select-WorkflowStep 'step-2' -ForcePointer
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    try { $approvalEditor = Find-DesktopControl 'Approval request' ([System.Windows.Automation.ControlType]::Edit) 1; break } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+}
+if (-not $approvalEditor) { throw 'Selecting the approval step did not expose its approval-request editor' }
 Set-DesktopValue 'Approval request' 'Synthetic UI workflow is awaiting local cancellation.'
 Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')

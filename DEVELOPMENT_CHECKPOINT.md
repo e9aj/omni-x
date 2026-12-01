@@ -1,14 +1,22 @@
 # OMNI-X Development Checkpoint
 
-Updated: 2026-12-01
+Updated: 2026-12-01 (latest evidence: `f4dd484`; follow-up changes are uncommitted)
 
 ## Current state — Critical Product Overhaul
 
-- Updated: 2026-11-30.
-- Branch: `codex/critical-overhaul`; this execution resumed from `4c7d47f` and pushed the lifecycle harness correction as `69a83cc`. ChatGPT sign-in cancellation is being completed on top of that head. Use `git log -1` for the exact current head.
+- Branch: `codex/critical-overhaul`; latest pushed head inspected in this continuation was `f4dd484`. Local changes are pending commit and hosted validation.
 - The user authorised continuous implementation, build, testing, commits and pushes on the overhaul branch. Do not merge or publish a production release.
-- Unrelated untracked directories `BotNest/` and `artifacts/` are preserved and must not be staged.
+- Unrelated untracked directories `BotNest/`, `artifacts/` and `desktop/src-tauri/binaries/` are preserved and must not be staged.
 - The earlier alpha-candidate notes below describe historical work and are not completion evidence for the current overhaul head.
+
+## Latest evidence and active changes — 1 December 2026
+
+- Hosted CI `46766980681` and Security/compliance `46766980752` passed on `f4dd4847bbe44e9ed440a70a255657d4ebba0d7f`. Windows Desktop run `46766980904` built and installed an unsigned installer (SHA-256 `7350503A400D71BBA04D445702608E0F657DE25D535A2A0784067D7459BA4113`) and uploaded installer/capture artifacts. Ten launch readiness samples passed: 2667, 2599, 2584, 2312, 2586, 2602, 2576, 2612, 2623 and 2337 ms; rapid-close/backend cleanup passed. Cold UIA input was 11,961 ms from process launch; app-side enabled-composer readiness was 7,252 ms; UIA value round-trip was 104 ms after readiness. Process-tree idle snapshot: 10 processes, 143,032,320 private bytes and 0 CPU seconds over at least two seconds (excludes GPU, transient processes and processes outside the tree). Synthetic ChatGPT account switching/expiry/sign-out, Workforce create/load/edit/revision/reload, Brain create/edit/save/reopen/search, fixture streaming, stalled-header/stream cancellation, crash recovery and task persistence passed. Packaged workflow UI still fails at `Approval request`; the local journey now verifies step-two `aria-pressed` and only reasserts that idempotent selection through bounded pointer input when necessary. No live account, provider request, paid inference or user data was used.
+- The f4 security job passed but `pip-audit`/licence review did not include OMNI-X's dependencies. `.github/workflows/security.yml` now installs the application before audit, licence and SBOM steps. The local isolated dependency-audit environment command was rejected by execution policy before it ran; it has not been retried through another local path. Hosted app-aware audit/license/SBOM coverage must confirm this change.
+- Upstream review found pypdf 5.1.0 below November 2026 parser-memory fixes: GHSA-q8xc-gmv4-62h9, GHSA-8228-3pmm-p2wh and GHSA-vxwm-8m4v-3m2w affect `<7.2.0`. The pin is updated to pypdf 7.2.0 (BSD-3-Clause, full PyPI provenance); OMNI-X keeps 25 MB file, 1,000-page and 10 MB text bounds. Added a regression that rejects over 1,000 pages before extracting page text. The local interpreter still has pypdf 5.1.0; hosted package and audit jobs are required to verify 7.2.0.
+- OAuth callback/refresh now rejects malformed token metadata (non-string token type; boolean/string/out-of-range expiry) without saving or rotating secrets. Synthetic regressions cover callback and refresh. ChatGPT inference eligibility remains unknown and unavailable in Strict Free; no inference route consumes the SIWC credential.
+- Local checks after these edits: isolated full Python suite exited 0 with documented Windows/POSIX/live-integration skips; focused OAuth, document-extraction and desktop-server modules exited 0; production Vite build passed (312.13 kB JS / 92.92 kB gzip); security/desktop workflow YAML, packaged PowerShell AST and `git diff --check` passed. Full local suite used the pre-existing pypdf 5.1.0 environment, not the updated pin.
+- Active blockers: packaged workflow editor journey; real ChatGPT OAuth rotation/revocation and inference eligibility remain unverified against a live account; startup app readiness 7.25 s and UIA input 11.96 s remain above target; enforceable Windows filesystem/network/credential sandbox is not verified; unsafe command/browser/MCP remain disabled; installer unsigned. No database migration, deployment or release.
 
 ## 2026-12-01 continuation from `4c7d47f`
 

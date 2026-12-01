@@ -470,10 +470,11 @@ $refreshButtonCondition = [System.Windows.Automation.AndCondition]::new(
   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Refresh access near expiry'),
   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
 $refreshButtons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $refreshButtonCondition)
-$refreshEnabled = $false
-foreach ($refreshButton in $refreshButtons) { if ($refreshButton.Current.IsEnabled) { $refreshEnabled = $true; break } }
-if (-not $refreshEnabled) { throw 'Expired synthetic account did not expose its enabled refresh control' }
-Write-Host 'Synthetic expired account exposes the refresh control; it is inspected but never invoked or sent to OpenAI'
+if ($refreshButtons.Count -ne 2) { throw "Expected one refresh control per synthetic account; observed $($refreshButtons.Count)" }
+$refreshEnabledCount = 0
+foreach ($refreshButton in $refreshButtons) { if ($refreshButton.Current.IsEnabled) { $refreshEnabledCount++ } }
+if ($refreshEnabledCount -ne 1) { throw "Only the expired synthetic account should allow refresh; enabled controls=$refreshEnabledCount" }
+Write-Host 'Synthetic account refresh controls match their expiry state; they are inspected but never invoked or sent to OpenAI'
 $addAccountButton = Find-DesktopControl 'Add another ChatGPT account' ([System.Windows.Automation.ControlType]::Button)
 if (-not $addAccountButton.Current.IsEnabled) { throw 'Packaged UI did not allow a separate ChatGPT account sign-in' }
 $reconnectCondition = [System.Windows.Automation.AndCondition]::new(

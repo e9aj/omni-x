@@ -194,7 +194,16 @@ jobs:
               if ($inputElement -and $inputElement.Current.IsEnabled) { break }
               Start-Sleep -Milliseconds 100
             }
-            if (-not $inputElement) { $automationStage = 'input-not-found'; throw 'Accessible chat input unavailable' }
+            if (-not $inputElement) {
+              $automationStage = 'input-not-found'
+              $editCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+              $editCandidates = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+              Write-Host "Accessible edit controls in chat window: $($editCandidates.Count)"
+              foreach ($candidate in $editCandidates) {
+                Write-Host "Accessible edit candidate: name=[$($candidate.Current.Name)] automation_id=[$($candidate.Current.AutomationId)] class=[$($candidate.Current.ClassName)] enabled=$($candidate.Current.IsEnabled)"
+              }
+              throw 'Accessible chat input unavailable'
+            }
             if (-not $inputElement.Current.IsEnabled) { $automationStage = 'input-disabled'; throw 'Chat input not enabled' }
             $inputReadyMs = $launchTimer.ElapsedMilliseconds
             Write-Host "Cold chat input readiness (ms): $inputReadyMs (process launch to accessible enabled input; includes earlier readiness checks)"

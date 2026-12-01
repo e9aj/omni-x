@@ -724,6 +724,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_create(path: String, content: String) state {
+        request(&state, "POST", "/v1/brain/notes/create", Some(json!({"path": path, "content": content})))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_attachments() state {
         request(&state, "GET", "/v1/brain/attachments", None)
     }
@@ -1279,6 +1285,7 @@ fn main() {
             backend_brain_inspect,
             backend_brain_note,
             backend_brain_save,
+            backend_brain_create,
             backend_brain_attachments,
             backend_brain_history,
             backend_brain_history_version,

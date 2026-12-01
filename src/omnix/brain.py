@@ -79,6 +79,21 @@ class MarkdownVault:
                 os.unlink(temporary)
         return path.relative_to(self.root).as_posix()
 
+    def create(self, relative: str, content: str) -> str:
+        """Create a new note without replacing an existing path."""
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 5_000_000:
+            raise VaultError("note exceeds the 5 MB write limit")
+        path = self._path(relative, allow_missing=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except FileExistsError:
+            raise VaultError("a note with this path already exists") from None
+        return path.relative_to(self.root).as_posix()
+
     def history(self, relative: str) -> list[dict[str, object]]:
         path = self._path(relative)
         prefix = self._history_key(path) + "."

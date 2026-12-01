@@ -148,8 +148,9 @@ function requireTasks(value: unknown): TaskItem[] {
 }
 
 function requireBrainGraph(value: BrainGraph): BrainGraph {
-  requireList(value?.nodes, "knowledge graph");
-  requireList(value?.edges, "knowledge graph");
+  const nodes = requireList<BrainGraph["nodes"][number]>(value?.nodes, "knowledge graph");
+  const edges = requireList<BrainGraph["edges"][number]>(value?.edges, "knowledge graph");
+  if (!nodes.every((item) => item && typeof item.path === "string") || !edges.every((item) => item && typeof item.source === "string" && typeof item.target === "string")) throw new Error("Could not load knowledge graph.");
   if (value.unresolved !== undefined && (!Array.isArray(value.unresolved) || !value.unresolved.every((item) => item && typeof item.source === "string" && typeof item.target === "string"))) throw new Error("Could not load knowledge graph.");
   return value;
 }
@@ -235,6 +236,8 @@ export function App() {
   const [notes, setNotes] = useState<BrainNote[]>([]);
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
+  const [savedNoteContent, setSavedNoteContent] = useState("");
+  const noteRequestRevision = useRef(0);
   const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
   const [newNotePath, setNewNotePath] = useState("note.md");
@@ -736,12 +739,16 @@ export function App() {
     }
   }
   async function openNote(path: string) {
+    if (selectedNote && noteContent !== savedNoteContent && !window.confirm("Discard unsaved changes to the current note?")) return;
+    const revision = ++noteRequestRevision.current;
     try {
       const result = await invoke<{ content: string }>("backend_brain_note", {
         path,
       });
+      if (revision !== noteRequestRevision.current) return;
       setSelectedNote(path);
       setNoteContent(result.content);
+      setSavedNoteContent(result.content);
       setNoteHistory([]);
       setHistoryPreview(undefined);
     } catch (error) {
@@ -750,11 +757,15 @@ export function App() {
   }
   async function saveNote() {
     if (!selectedNote) return;
+    const path = selectedNote;
+    const content = noteContent;
+    const revision = noteRequestRevision.current;
     try {
       await invoke("backend_brain_save", {
-        path: selectedNote,
-        content: noteContent,
+        path,
+        content,
       });
+      if (revision === noteRequestRevision.current) setSavedNoteContent(content);
       void refreshBrainGraph().catch(() => setModelsError("Note saved, but the knowledge graph could not be refreshed."));
     } catch (error) {
       setModelsError(String(error));
@@ -763,10 +774,14 @@ export function App() {
   async function createNote() {
     const path = newNotePath.trim();
     if (!path) return;
+    if (selectedNote && noteContent !== savedNoteContent && !window.confirm("Discard unsaved changes to the current note?")) return;
+    if (notes.some((note) => note.path === path)) { setModelsError("A note with this path already exists. Open it to edit."); return; }
     try {
-      await invoke("backend_brain_save", { path, content: "# New note\n" });
+      await invoke("backend_brain_create", { path, content: "# New note\n" });
       setSelectedNote(path);
       setNoteContent("# New note\n");
+      setSavedNoteContent("# New note\n");
+      noteRequestRevision.current++;
       setNotes((items) => [
         ...items.filter((item) => item.path !== path),
         { path, size: 12, updated: Date.now() / 1000 },
@@ -1529,7 +1544,7 @@ export function App() {
             </form>
             {brainResults.map((result) => (
               <article className="candidate" key={result.path}>
-                <strong>{result.path}</strong>
+                <button type="button" disabled={!status.connected} onClick={() => void openNote(result.path)}>{result.path}</button>
                 <small>{result.snippet}</small>
               </article>
             ))}
@@ -1544,6 +1559,15 @@ export function App() {
               {brainGraph.unresolved!.length > 30 && <p className="muted">Showing the first 30 references.</p>}
             </details>}
             {status.connected && !modelsError && brainGraph.truncated && <p className="muted">The graph reached its link limit and may be incomplete.</p>}
+            {selectedNote && <section aria-label="Related notes">
+              <h3>Related notes</h3>
+              <p className="muted">Links from and to {selectedNote}{brainGraph.truncated ? " · graph may be incomplete" : ""}</p>
+              {brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote).length === 0 ? <p className="muted">No resolved links for this note.</p> : brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote).map((edge) => {
+                const outgoing = edge.source === selectedNote;
+                const target = outgoing ? edge.target : edge.source;
+                return <div key={`${edge.source}\u0000${edge.target}`}><small>{outgoing ? "Links to" : "Linked from"}</small> <button type="button" disabled={!status.connected} onClick={() => void openNote(target)}>{target}</button></div>;
+              })}
+            </section>}
             <h3>Memory suggestions</h3>
             {memorySuggestions.length === 0 ? (
               <p className="muted">{!status.connected ? "Connect the local runtime to load memory suggestions." : modelsError ? "Memory suggestions may be incomplete." : "No pending suggestions. Suggestions always require approval."}</p>
@@ -1600,7 +1624,7 @@ export function App() {
                 <textarea
                   value={noteContent}
                   aria-label="Note content"
-                  onChange={(event) => setNoteContent(event.target.value)}
+                  onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); }}
                   rows={14}
                 />
                 <button disabled={!status.connected} onClick={() => void saveNote()}>Save note</button>
@@ -1613,7 +1637,7 @@ export function App() {
                   const path = selectedNote;
                   void invoke<{ content: string }>("backend_brain_history_version", { path, version: entry.path }).then((result) => setHistoryPreview({ note: path, version: entry.path, content: result.content })).catch((error) => setModelsError(String(error)));
                 }}>{new Date(entry.updated * 1000).toLocaleString()}{entry.restorable ? " · Preview" : " · Legacy version unavailable"}</button>)}
-                {historyPreview && historyPreview.note === selectedNote && <div><h3>History preview</h3><pre>{historyPreview.content}</pre><button type="button" onClick={() => { if (window.confirm("Replace the editor content with this version? Unsaved editor changes will be lost. The saved note will not change until you save.")) { setNoteContent(historyPreview.content); setHistoryPreview(undefined); } }}>Load into editor</button></div>}
+                {historyPreview && historyPreview.note === selectedNote && <div><h3>History preview</h3><pre>{historyPreview.content}</pre><button type="button" onClick={() => { if (window.confirm("Replace the editor content with this version? Unsaved editor changes will be lost. The saved note will not change until you save.")) { noteRequestRevision.current++; setNoteContent(historyPreview.content); setHistoryPreview(undefined); } }}>Load into editor</button></div>}
               </>
             )}
           </section>

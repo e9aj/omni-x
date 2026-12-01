@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
@@ -20,6 +21,24 @@ def test_vault_rejects_escape_and_non_markdown(tmp_path):
         vault.write("../outside.md", "no")
     with pytest.raises(VaultError):
         vault.write("unsafe.txt", "no")
+
+
+def test_create_never_replaces_existing_note_under_concurrency(tmp_path):
+    vault = MarkdownVault(tmp_path / "vault")
+    def create(content):
+        try:
+            vault.create("shared.md", content)
+            return True
+        except VaultError:
+            return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(create, ["first", "second"]))
+    assert sum(outcomes) == 1
+    original = vault.read("shared.md")
+    assert original in {"first", "second"}
+    with pytest.raises(VaultError, match="already exists"):
+        vault.create("shared.md", "replacement")
+    assert vault.read("shared.md") == original
 
 
 def test_search_shows_match_context_beyond_start_of_note(tmp_path):

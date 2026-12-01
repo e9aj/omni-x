@@ -311,6 +311,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(body.get("path", ""), body.get("content", ""))})
+            elif self.path == "/v1/brain/notes/create":
+                body = self._body()
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                self._json(200, {"path": vault.create(body.get("path", ""), body.get("content", ""))})
             elif self.path == "/v1/brain/attachments":
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))

@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Interface design reference
+
+The OMNI-X desktop spacing, grayscale-token and compact-layout review consulted
+[Unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky, licensed
+under CC BY 4.0. This is attribution for design guidance only; no Unslop source
+code, assets or bundled skill files are included in the application.
+
 ## Hermes Agent execution adapter
 
 OMNI-X includes an adapted execution boundary and tool-call bridge from the Hermes Agent

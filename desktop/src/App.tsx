@@ -1361,6 +1361,7 @@ export function App() {
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
   const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id) || task.prompt === "Specialist group") : tasks;
+  const activeNavigationGroup = navigation.find((group) => group.items.includes(section))?.label ?? "Workspace";
   const selectedStep = workflowNodes.find((node) => node.id === selectedWorkflowNode);
   const selectedStepIndex = workflowNodes.findIndex((node) => node.id === selectedWorkflowNode);
   const relatedBrainEdges = selectedNote ? brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote) : [];
@@ -1381,7 +1382,7 @@ export function App() {
           <img className="brand-mark" src={logo} alt="OMNI-X" />
           <span>
             <strong>OMNI-X</strong>
-            <small>One agent. Every AI.</small>
+            <small>Local agent runtime</small>
           </span>
         </div>
         <nav>
@@ -1411,7 +1412,7 @@ export function App() {
       <main className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
         <header>
           <div>
-            <p className="eyebrow">Workspace</p>
+            <p className="eyebrow">{activeNavigationGroup}</p>
             <h1>{section}</h1>
           </div>
           <div className="connection" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."} role="status">
@@ -1917,7 +1918,7 @@ export function App() {
             )}
           </section>
         ) : section === "Tasks" || section === "Agents" ? (
-          <section className="panel panel-tasks">
+          <section className={`panel panel-tasks${section === "Agents" ? " panel-mission-control" : ""}`}>
             <p className="eyebrow">Background work</p>
             <h2>{section}</h2>
             <p className="muted">
@@ -1975,7 +1976,9 @@ export function App() {
               {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { if (!window.confirm(`Load “${team.name}”? This replaces the current team editor contents.`)) return; setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
             </form>}
             {section === "Tasks" && <label>Workflow draft output steps<select value={workflowTaskTransforms} onChange={(event) => setWorkflowTaskTransforms(event.target.value)}><option value="none">Keep agent output</option><option value="trim">Trim whitespace</option><option value="uppercase">Trim and uppercase</option><option value="lowercase">Trim and lowercase</option></select></label>}
-            <div className="note-list">
+            <div className={section === "Agents" ? "mission-feed" : "note-list"}>
+              {section === "Agents" && <div className="mission-feed-heading"><h3>Recent execution</h3><span>Latest 50</span></div>}
+              <div className={section === "Agents" ? "mission-feed-list" : "note-list-content"}>
               {status.connected && tasksLoading ? (
                 <p className="muted">Loading tasks…</p>
               ) : visibleTasks.length === 0 ? (
@@ -2006,6 +2009,7 @@ export function App() {
                   </article>
                 ))
               )}
+              </div>
             </div>
           </section>
         ) : section === "Tools & Skills" ? (

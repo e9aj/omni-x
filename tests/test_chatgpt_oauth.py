@@ -80,7 +80,7 @@ def test_plan_inference_permission_is_a_separate_explicit_oauth_scope(monkeypatc
 
 def test_cancel_pending_flow_discards_pkce_state_and_stops_loopback_listener(monkeypatch):
     install_memory_secrets(monkeypatch)
-    monkeypatch.setattr(oauth, "_stop_loopback", lambda _server: None)
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: pytest.fail("cancelled callback must not exchange a code"))
     manager = oauth.ChatGPTOAuth()
     flow = manager.start(request_plan=True)
     pending = manager._pending[flow["flow_id"]]
@@ -93,12 +93,11 @@ def test_cancel_pending_flow_discards_pkce_state_and_stops_loopback_listener(mon
     assert manager.status(flow["flow_id"])["status"] == "cancelled"
     assert pending.state == pending.nonce == pending.verifier == ""
     assert original_state and original_verifier
-    # A callback arriving after local cancellation is rejected before token exchange.
-    assert callback(pending, {"state": original_state, "code": "synthetic-code", "client_id": "oaiapp_synthetic"}) == 400
-    pending.server.shutdown()
-    pending.server.server_close()
     pending.thread.join(2)
     assert not pending.thread.is_alive()
+    # The listener is stopped, so a late browser redirect cannot exchange a code.
+    with pytest.raises(urllib.error.URLError):
+        callback(pending, {"state": original_state, "code": "synthetic-code", "client_id": "oaiapp_synthetic"})
 
 
 def test_cancel_does_not_claim_to_stop_a_verifying_exchange(monkeypatch):

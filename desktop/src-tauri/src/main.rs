@@ -1095,7 +1095,7 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_workforce() state { request(&state, "GET", "/v1/workforce", None) }
+    backend_workforce() state request(&state, "GET", "/v1/workforce", None)
 }
 
 blocking_backend_command! {
@@ -1191,11 +1191,11 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_connections() state { request(&state, "GET", "/v1/connections", None) }
+    backend_connections() state request(&state, "GET", "/v1/connections", None)
 }
 
 blocking_backend_command! {
-    backend_chatgpt_accounts() state { request(&state, "GET", "/v1/chatgpt/accounts", None) }
+    backend_chatgpt_accounts() state request(&state, "GET", "/v1/chatgpt/accounts", None)
 }
 
 blocking_backend_command! {
@@ -1269,7 +1269,7 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_connection_save(connection: Value) state { request(&state, "POST", "/v1/connections", Some(connection)) }
+    backend_connection_save(connection: Value) state request(&state, "POST", "/v1/connections", Some(connection))
 }
 
 blocking_backend_command! {

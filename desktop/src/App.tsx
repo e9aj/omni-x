@@ -1403,10 +1403,11 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <span
-            className={status.connected ? "status-dot online" : "status-dot"}
-          />
-          {status.connected ? "Backend connected" : "Backend unavailable"}
+          <span className={status.connected ? "status-dot online" : "status-dot"} />
+          <span className="runtime-status" role="status" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."}>
+            <strong>{status.connected ? "Runtime online" : "Runtime offline"}</strong>
+            <small>{status.connected ? `OMNI-X ${status.version ?? "runtime"}` : "Retrying connection"}</small>
+          </span>
         </div>
       </aside>
       <main className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
@@ -1414,11 +1415,6 @@ export function App() {
           <div>
             <p className="eyebrow">{activeNavigationGroup}</p>
             <h1>{section}</h1>
-          </div>
-          <div className="connection" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."} role="status">
-            {status.connected
-              ? `OMNI-X ${status.version ?? "runtime"}`
-              : "Local runtime unavailable · retrying"}
           </div>
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (

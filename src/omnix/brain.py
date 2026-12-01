@@ -10,6 +10,7 @@ import base64
 import hashlib
 import posixpath
 import stat
+import errno
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -91,6 +92,79 @@ def _windows_pin_directories(root: Path, *directories: Path):
             close(handle)
 
 
+@contextmanager
+def _posix_directory(root: Path, directory: Path, *, create_root: bool = False):
+    """Open each component without following links, retaining the final dirfd.
+
+    A dirfd anchors operations to the opened directory. It does not prevent
+    another process moving that directory outside the vault after it is opened.
+    """
+    required = ("O_DIRECTORY", "O_NOFOLLOW")
+    if (not all(hasattr(os, name) for name in required) or os.open not in os.supports_dir_fd
+            or os.mkdir not in os.supports_dir_fd or os.unlink not in os.supports_dir_fd
+            or os.rename not in os.supports_dir_fd):
+        raise VaultError("secure Brain directory operations are unavailable")
+    if not directory.is_relative_to(root) or not root.is_absolute():
+        raise VaultError("Brain directory escapes the vault")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root.anchor, flags)
+    try:
+        parts = directory.parts[1:]
+        root_depth = len(root.parts) - 1
+        for index, component in enumerate(parts):
+            try:
+                try:
+                    next_fd = os.open(component, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if index < root_depth and not create_root:
+                        raise
+                    try:
+                        os.mkdir(component, mode=0o700, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                    next_fd = os.open(component, flags, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                    raise VaultError("Brain directory is redirected or not a directory") from exc
+                raise
+            os.close(fd)
+            fd = next_fd
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _posix_write_file(directory_fd: int, name: str, data: bytes, *, create_only: bool) -> None:
+    """Publish bytes under a directory handle, without following leaf links."""
+    name_to_open = name if create_only else f".omnix-{uuid.uuid4().hex}.tmp"
+    fd = os.open(name_to_open, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=directory_fd)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        if not create_only:
+            os.replace(name_to_open, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+    finally:
+        if not create_only:
+            try:
+                os.unlink(name_to_open, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+
+
+def _posix_read_file(directory_fd: int, name: str) -> bytes:
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise VaultError("Brain file must be a regular file")
+        data = source.read(5_000_001)
+    if len(data) > 5_000_000:
+        raise VaultError("Brain file exceeds the 5 MB read limit")
+    return data
+
+
 class MarkdownVault:
     """Keep Markdown as the source of truth with strict root containment."""
 
@@ -102,9 +176,10 @@ class MarkdownVault:
             with _windows_pin_directories(self.root, self.attachments, self.history_root):
                 pass
         else:
-            self.root.mkdir(parents=True, exist_ok=True)
-            self.attachments.mkdir(exist_ok=True)
-            self.history_root.mkdir(exist_ok=True)
+            with _posix_directory(self.root, self.attachments, create_root=True):
+                pass
+            with _posix_directory(self.root, self.history_root, create_root=True):
+                pass
         # Internal storage must not be redirected through a symlink or Windows
         # junction. These checks prevent an already-linked directory from
         # exposing external data; they do not eliminate later replacement races.
@@ -172,8 +247,17 @@ class MarkdownVault:
         if os.name == "nt":
             with _windows_pin_directories(self.root, path.parent, self.history_root):
                 return self._write_pinned(path, content)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return self._write_pinned(path, content)
+        with _posix_directory(self.root, path.parent) as directory:
+            try:
+                previous = _posix_read_file(directory, path.name)
+            except FileNotFoundError:
+                previous = None
+            if previous is not None:
+                history_name = f"{self._history_key(path)}.{uuid.uuid4().hex}.md"
+                with _posix_directory(self.root, self.history_root) as history:
+                    _posix_write_file(history, history_name, previous, create_only=True)
+            _posix_write_file(directory, path.name, content.encode("utf-8"), create_only=False)
+        return path.relative_to(self.root).as_posix()
 
     def _write_pinned(self, path: Path, content: str) -> str:
         if path.exists():
@@ -201,8 +285,12 @@ class MarkdownVault:
         if os.name == "nt":
             with _windows_pin_directories(self.root, path.parent):
                 return self._create_pinned(path, content)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return self._create_pinned(path, content)
+        try:
+            with _posix_directory(self.root, path.parent) as directory:
+                _posix_write_file(directory, path.name, content.encode("utf-8"), create_only=True)
+        except FileExistsError:
+            raise VaultError("a note with this path already exists") from None
+        return path.relative_to(self.root).as_posix()
 
     def _create_pinned(self, path: Path, content: str) -> str:
         try:
@@ -337,8 +425,9 @@ class MarkdownVault:
         if os.name == "nt":
             with _windows_pin_directories(self.root, target.parent):
                 return self._save_attachment_pinned(target, data)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return self._save_attachment_pinned(target, data)
+        with _posix_directory(self.root, target.parent) as directory:
+            _posix_write_file(directory, target.name, data, create_only=False)
+        return target.relative_to(self.attachments).as_posix()
 
     def _save_attachment_pinned(self, target: Path, data: bytes) -> str:
         fd, temporary = tempfile.mkstemp(prefix=f".omnix-attachment-{uuid.uuid4().hex}-", dir=target.parent)

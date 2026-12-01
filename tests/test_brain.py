@@ -166,6 +166,45 @@ def test_windows_rejects_junction_swapped_after_note_path_validation(tmp_path, m
     assert sorted(path.name for path in outside.iterdir()) == ["note.md"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor-relative protection")
+@pytest.mark.parametrize("operation", ["write", "create", "attachment", "history"])
+def test_posix_rejects_parent_swapped_to_symlink_after_validation(tmp_path, monkeypatch, operation):
+    import omnix.brain as brain
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("folder/note.md", "original")
+    (vault.attachments / "folder").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note.md").write_text("outside fixture", encoding="utf-8")
+    original_directory = brain._posix_directory
+    attacked = False
+
+    @contextmanager
+    def swap_then_open(root, directory):
+        nonlocal attacked
+        target = vault.history_root if operation == "history" else (
+            vault.attachments / "folder" if operation == "attachment" else vault.root / "folder"
+        )
+        if not attacked and directory == target:
+            attacked = True
+            target.rename(target.with_name(target.name + "-moved"))
+            target.symlink_to(outside, target_is_directory=True)
+        with original_directory(root, directory) as fd:
+            yield fd
+
+    monkeypatch.setattr(brain, "_posix_directory", swap_then_open)
+    with pytest.raises((VaultError, OSError)):
+        if operation in {"write", "history"}:
+            vault.write("folder/note.md", "revised")
+        elif operation == "create":
+            vault.create("folder/new.md", "revised")
+        else:
+            vault.save_attachment("folder/file.txt", base64.b64encode(b"revised").decode())
+    assert attacked
+    assert (outside / "note.md").read_text(encoding="utf-8") == "outside fixture"
+    assert sorted(path.name for path in outside.iterdir()) == ["note.md"]
+
+
 def test_search_shows_match_context_beyond_start_of_note(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     vault.write("long.md", "x" * 600 + " important evidence " + "y" * 600)

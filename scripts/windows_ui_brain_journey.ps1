@@ -34,7 +34,16 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
 
 function Invoke-DesktopButton([string]$name) {
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
-  $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  if ($button.Current.IsInvokePatternAvailable) {
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    return
+  }
+  # WebView2 does not expose InvokePattern for every native HTML button.
+  # Use the normal keyboard activation when UIA confirms it can receive focus.
+  if (-not $button.Current.IsKeyboardFocusable) { throw "Packaged desktop button cannot be activated: $name" }
+  try { $button.SetFocus() } catch { throw "Could not focus packaged desktop button '$name': $($_.Exception.Message)" }
+  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  Start-Sleep -Milliseconds 150
 }
 
 function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {

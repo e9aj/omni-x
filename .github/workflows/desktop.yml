@@ -179,12 +179,49 @@ jobs:
           }
           if ($frontendMarker) { Write-Host "Frontend frame marker: $($frontendMarker.Line) (does not measure input responsiveness)" } else { Write-Host 'Frontend frame marker unavailable' }
           if (Test-Path $supervisorLog) { Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=' | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class OmnixInputWindow {
+            public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int maxCount);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+            public static IntPtr FindVisibleProcessWindow(int processId, string expectedTitle) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
+                if (!IsWindowVisible(hwnd)) return true;
+                uint ownerProcessId;
+                GetWindowThreadProcessId(hwnd, out ownerProcessId);
+                if (ownerProcessId != (uint)processId) return true;
+                var title = new System.Text.StringBuilder(512);
+                GetWindowText(hwnd, title, title.Capacity);
+                if (!String.Equals(title.ToString(), expectedTitle, StringComparison.Ordinal)) return true;
+                found = hwnd;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          '@
           $valuePattern = $null
           $automationStage = 'load'
           try {
             Add-Type -AssemblyName UIAutomationClient
             $automationStage = 'window'
-            $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+            # Process.MainWindowHandle can lag behind WebView2's visible host
+            # HWND. Resolve the exact, visible OMNI-X window owned by this PID
+            # before asking UIA for its accessibility tree.
+            $inputWindowHandle = [IntPtr]::Zero
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+              $inputWindowHandle = [OmnixInputWindow]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
+              if ($inputWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 100
+            }
+            if ($inputWindowHandle -eq [IntPtr]::Zero) { throw 'Visible OMNI-X window unavailable for input measurement' }
+            Write-Host "Cold input measurement HWND resolved from visible process window: $inputWindowHandle"
+            $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($inputWindowHandle)
             $automationStage = 'condition'
             $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
             $automationStage = 'find-input'

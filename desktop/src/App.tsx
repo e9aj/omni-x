@@ -270,6 +270,10 @@ export function App() {
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [skillDraftName, setSkillDraftName] = useState("");
+  const [skillDraftDescription, setSkillDraftDescription] = useState("");
+  const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
+  const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [connections, setConnections] = useState<CustomConnection[]>([]);
   const [connectionName, setConnectionName] = useState("");
@@ -966,6 +970,18 @@ export function App() {
     } catch (error) {
       setModelsError(String(error));
     }
+  }
+  async function createSkillDraft(event: FormEvent) {
+    event.preventDefault();
+    if (skillDraftSaving) return;
+    setSkillDraftSaving(true);
+    try {
+      const result = await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions });
+      setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
+      setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setSkillDraftSaving(false); }
   }
   async function refreshConnections() {
     const result = await invoke<{ connections: CustomConnection[] }>("backend_connections");
@@ -1791,6 +1807,16 @@ export function App() {
               ))
             )}
             <h3>Skills catalogue</h3>
+            <details>
+              <summary>Create a local skill draft</summary>
+              <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>
+              <form className="council-form" onSubmit={createSkillDraft}>
+                <label>Skill name (lowercase, digits and hyphens)<input maxLength={64} value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} /></label>
+                <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>
+                <label>Instructions<textarea rows={6} maxLength={15000} value={skillDraftInstructions} onChange={(event) => setSkillDraftInstructions(event.target.value)} /></label>
+                <button type="submit" disabled={!status.connected || skillDraftSaving || !skillDraftName.trim() || !skillDraftDescription.trim() || !skillDraftInstructions.trim()}>{skillDraftSaving ? "Waiting for approval…" : "Request draft creation"}</button>
+              </form>
+            </details>
             <p className="muted">
               Skills are disabled by default. Review and install skills before
               enabling them here.

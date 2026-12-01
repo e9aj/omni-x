@@ -518,6 +518,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("task action must be cancel")
                 cancelled = self.server.tasks.cancel(task_id)
                 self._json(200, {"task_id": task_id, "cancelled": cancelled})
+            elif self.path == "/v1/skills/draft":
+                body = self._body()
+                if set(body) != {"name", "description", "instructions"}:
+                    raise ValueError("skill draft fields are invalid")
+                record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"], self.server.approvals.request)
+                self._json(200, {"skill": self.server.skill_payload(record)})
             elif self.path.startswith("/v1/skills/"):
                 name = self.path.rsplit("/", 1)[-1]
                 body = self._body()

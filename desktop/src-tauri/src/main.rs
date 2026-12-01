@@ -854,6 +854,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_draft(name: String, description: String, instructions: String) state {
+        request(&state, "POST", "/v1/skills/draft", Some(json!({"name": name, "description": description, "instructions": instructions})))
+    }
+}
+
+blocking_backend_command! {
     backend_skill_action(
         name: String,
         action: String,
@@ -1299,6 +1305,7 @@ fn main() {
             backend_workforce_delete,
             backend_task_action,
             backend_skills,
+            backend_skill_draft,
             backend_skill_action,
             backend_integrations,
             backend_connections,

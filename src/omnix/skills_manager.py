@@ -7,7 +7,9 @@ source; this module never downloads or executes skill code.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +104,44 @@ class SkillsManager:
         self.state[marker.parent.name] = {"installed": True, "enabled": False, "source": str(source)}
         self._save_state()
         return next(item for item in self.browse() if item.name == marker.parent.name)
+
+    def create_draft(self, name: str, description: str, instructions: str, approve) -> SkillRecord:
+        """Create user-authored instructions as a disabled local skill draft.
+
+        No task history is copied, code is executed or permission granted.
+        Approval identifies the exact content digest and target.
+        """
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or len(name) > 64:
+            raise ValueError("skill name must be lowercase letters, digits and hyphens")
+        if not isinstance(description, str) or not description.strip() or len(description) > 200 or any(ord(c) < 32 or ord(c) == 127 for c in description):
+            raise ValueError("skill description must be a single line of at most 200 characters")
+        if not isinstance(instructions, str) or not instructions.strip() or len(instructions) > 15000 or "\x00" in instructions:
+            raise ValueError("skill instructions must contain 1 to 15000 characters")
+        if any(item.name == name for item in self.browse()) or name in self.state:
+            raise FileExistsError("skill name is already in use")
+        content = f"---\nname: {name}\ndescription: {description.strip()}\n---\n\n{instructions.strip()}\n"
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if not approve(f"Create disabled skill draft {name} in workspace .omnix/skills/{name}/SKILL.md, SHA-256 {digest}"):
+            raise PermissionError("skill draft creation requires approval")
+        self.state = self._load_state()
+        if name in self.state or any(item.name == name for item in self.browse()):
+            raise FileExistsError("skill name is already in use")
+        # Reject existing redirected parents. This does not claim protection
+        # against concurrent parent replacement; OS-enforced workspace isolation
+        # remains an explicit project limitation.
+        parent = self.workspace
+        for part in (".omnix", "skills"):
+            parent = parent / part
+            if parent.is_symlink() or (parent.exists() and getattr(parent.lstat(), "st_file_attributes", 0) & 0x400):
+                raise PermissionError("skill directory cannot be a symbolic link")
+            parent.mkdir(exist_ok=True)
+            if parent.resolve().parent != parent.parent.resolve():
+                raise PermissionError("skill directory is outside the workspace")
+        destination = parent / name
+        destination.mkdir(exist_ok=False)
+        with (destination / "SKILL.md").open("x", encoding="utf-8", newline="\n") as file:
+            file.write(content)
+        return next(item for item in self.browse() if item.name == name)
 
     def set_enabled(self, name: str, enabled: bool) -> SkillRecord:
         record = next((item for item in self.browse() if item.name == name), None)

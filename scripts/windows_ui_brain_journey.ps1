@@ -6,6 +6,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class OmnixUiNativeWindow {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+'@
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
 if (-not $window) { throw 'Packaged desktop window is unavailable for UI journey' }
 
@@ -139,14 +148,17 @@ $selectedPath = Find-DesktopControl 'Selected note path' ([System.Windows.Automa
 $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 if ($selectedPattern.Current.Value -ne $notePath) { throw 'UI created a different note than requested' }
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
+[void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+Start-Sleep -Milliseconds 100
 $editor.SetFocus()
-Add-Type -AssemblyName System.Windows.Forms
+Start-Sleep -Milliseconds 100
 [System.Windows.Forms.SendKeys]::SendWait('^a')
 [System.Windows.Forms.SendKeys]::SendWait('# Packaged UI fixture')
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 [System.Windows.Forms.SendKeys]::SendWait('Created and saved through desktop controls.')
 $editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-if ($editorValue -cne $fixture) { throw 'Actual keyboard entry did not reach the controlled Brain editor' }
+$normalisedEditorValue = ([string]$editorValue).Replace("`r`n", "`n")
+if ($normalisedEditorValue -cne $fixture) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
 Invoke-DesktopButton 'Save note'
 
 $saved = $false

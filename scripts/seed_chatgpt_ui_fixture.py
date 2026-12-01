@@ -33,11 +33,13 @@ def main() -> int:
                            "expires_at": now + 3600, "saved_at": now})
     manager._save_account({**shared, "client_id": "oaiapp_ui_fixture_two", "subject": "synthetic-subject-two",
                            "name": "Synthetic ChatGPT account two", "access_token": "synthetic-access-two",
+                           "refresh_token": "synthetic-refresh-never-sent",
                            "expires_at": now - 30, "saved_at": now})
     set_secret(HOST_ID_NAME, shared["host_id"])
     # Read back through the public summary boundary. No token value is printed.
     accounts = manager.accounts()
-    if len(accounts) != 2 or {item["credential_state"] for item in accounts} != {"connected", "expired"}:
+    if (len(accounts) != 2 or {item["credential_state"] for item in accounts} != {"connected", "expired"}
+            or not next(item for item in accounts if item["client_id"] == "oaiapp_ui_fixture_two")["refresh_available"]):
         raise SystemExit("Synthetic ChatGPT account fixture did not initialise as expected")
     print(f"Seeded two synthetic account registrations in {root}; no external request was made")
     return 0

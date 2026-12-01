@@ -397,11 +397,19 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 }
 $firstSyntheticAccount = @($syntheticAccounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_one' } | Select-Object -First 1)[0]
 $secondSyntheticAccount = @($syntheticAccounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_two' } | Select-Object -First 1)[0]
-if (-not $firstSyntheticAccount -or -not $secondSyntheticAccount -or $firstSyntheticAccount.email -cne $secondSyntheticAccount.email -or $firstSyntheticAccount.credential_state -cne 'connected' -or $secondSyntheticAccount.credential_state -cne 'expired' -or $firstSyntheticAccount.inference_eligibility -cne 'unknown' -or $firstSyntheticAccount.inference_available_in_strict_free) {
+if (-not $firstSyntheticAccount -or -not $secondSyntheticAccount -or $firstSyntheticAccount.email -cne $secondSyntheticAccount.email -or $firstSyntheticAccount.credential_state -cne 'connected' -or $secondSyntheticAccount.credential_state -cne 'expired' -or -not $secondSyntheticAccount.refresh_available -or $firstSyntheticAccount.inference_eligibility -cne 'unknown' -or $firstSyntheticAccount.inference_available_in_strict_free) {
   throw 'Packaged account manager did not preserve independent synthetic accounts, expiry and unknown inference eligibility'
 }
 [void](Find-DesktopNamedElement 'Synthetic ChatGPT account one')
 [void](Find-DesktopNamedElement 'Synthetic ChatGPT account two')
+$refreshButtonCondition = [System.Windows.Automation.AndCondition]::new(
+  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Refresh access near expiry'),
+  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+$refreshButtons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $refreshButtonCondition)
+$refreshEnabled = $false
+foreach ($refreshButton in $refreshButtons) { if ($refreshButton.Current.IsEnabled) { $refreshEnabled = $true; break } }
+if (-not $refreshEnabled) { throw 'Expired synthetic account did not expose its enabled refresh control' }
+Write-Host 'Synthetic expired account exposes the refresh control; it is inspected but never invoked or sent to OpenAI'
 
 # The fixture has no refresh token, so sign-out clears only local synthetic
 # tokens and makes no revocation request to OpenAI.

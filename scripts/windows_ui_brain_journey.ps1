@@ -474,6 +474,13 @@ $refreshEnabled = $false
 foreach ($refreshButton in $refreshButtons) { if ($refreshButton.Current.IsEnabled) { $refreshEnabled = $true; break } }
 if (-not $refreshEnabled) { throw 'Expired synthetic account did not expose its enabled refresh control' }
 Write-Host 'Synthetic expired account exposes the refresh control; it is inspected but never invoked or sent to OpenAI'
+$addAccountButton = Find-DesktopControl 'Add another ChatGPT account' ([System.Windows.Automation.ControlType]::Button)
+if (-not $addAccountButton.Current.IsEnabled) { throw 'Packaged UI did not allow a separate ChatGPT account sign-in' }
+$reconnectCondition = [System.Windows.Automation.AndCondition]::new(
+  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Reconnect'),
+  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+$reconnectButtons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $reconnectCondition)
+if ($reconnectButtons.Count -lt 2) { throw 'Each stored ChatGPT registration did not expose its own reconnect control' }
 
 # The fixture has no refresh token, so sign-out clears only local synthetic
 # tokens and makes no revocation request to OpenAI.
@@ -489,8 +496,12 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not $signedOutAccount -or $signedOutAccount.refresh_available) { throw 'Packaged sign-out did not clear tokens while preserving the registration for reconnect' }
+$remainingSyntheticAccount = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_two' } | Select-Object -First 1)[0]
+if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.credential_state -cne 'expired' -or -not $remainingSyntheticAccount.refresh_available -or $remainingSyntheticAccount.inference_eligibility -cne 'unknown' -or $remainingSyntheticAccount.inference_available_in_strict_free) {
+  throw 'Signing out one synthetic ChatGPT registration affected the other account or changed its spending eligibility'
+}
 [void](Find-DesktopTextContaining 'remote revocation was not confirmed')
-Write-Host 'Packaged ChatGPT account journey passed: two isolated registrations, expiry/eligibility display and local sign-out without a remote request'
+Write-Host 'Packaged ChatGPT account journey passed: add/reconnect controls, expiry/eligibility, isolated local sign-out and unaffected second registration; no OAuth or remote request'
 }
 
 if ($ChatGPTOnly) { return }

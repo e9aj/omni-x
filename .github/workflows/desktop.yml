@@ -783,12 +783,14 @@ jobs:
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Upload Windows development installer
+        if: always() && hashFiles('desktop/src-tauri/target/release/bundle/nsis/*.exe') != ''
         uses: actions/upload-artifact@v4
         with:
           name: omnix-windows-installer-${{ github.sha }}
           path: desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
       - name: Upload Windows window capture
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: omnix-window-capture-${{ github.sha }}

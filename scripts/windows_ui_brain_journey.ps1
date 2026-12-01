@@ -46,6 +46,23 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop element unavailable: $name"
 }
 
+function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {
+  $condition = if ($type) {
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
+  } else {
+    [System.Windows.Automation.Condition]::TrueCondition
+  }
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    foreach ($element in $elements) {
+      $elementName = $element.Current.Name
+      if ($element.Current.IsEnabled -and $elementName -and $elementName.Contains($fragment)) { return $element }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop control containing text unavailable: $fragment"
+}
+
 function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {
   $element = Find-DesktopControl $name $type
   $displayValue = switch ($value) {
@@ -83,7 +100,7 @@ function Get-DesktopSelectedValue($element) {
 }
 
 function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName) {
-  $label = Find-DesktopNamedElement $nearText
+  $label = Find-DesktopControlContaining $nearText
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   $buttonCondition = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $buttonName),
@@ -244,7 +261,7 @@ if (-not $savedTeam -or $savedTeam.tasks.Count -ne 2 -or $savedTeam.tasks[0].rol
 }
 
 Invoke-DesktopButton 'Load saved teams'
-$savedTeamButton = Find-DesktopControl $teamName ([System.Windows.Automation.ControlType]::Button)
+$savedTeamButton = Find-DesktopControlContaining $teamName ([System.Windows.Automation.ControlType]::Button)
 $savedTeamButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 Confirm-DesktopDialog 'OK'
 $loadedName = Find-DesktopControl 'Team name' ([System.Windows.Automation.ControlType]::Edit)
@@ -270,7 +287,7 @@ if (-not $updatedTeam -or $updatedTeam.tasks[0].role -cne $role -or $updatedTeam
   throw 'Workforce UI update did not persist a new revision while preserving specialist settings'
 }
 Invoke-DesktopButton 'Load saved teams'
-$updatedTeamButton = Find-DesktopControl $teamName ([System.Windows.Automation.ControlType]::Button)
+$updatedTeamButton = Find-DesktopControlContaining $teamName ([System.Windows.Automation.ControlType]::Button)
 $updatedTeamButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 Confirm-DesktopDialog 'OK'
 $reloadedContext = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)

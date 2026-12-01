@@ -189,7 +189,11 @@ jobs:
             $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
             $automationStage = 'find-input'
             $inputElement = $null
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            # First WebView2 start on a fresh Windows runner can take longer
+            # than the backend's authenticated readiness probe. Give the
+            # accessible input a bounded 9-second poll window after that probe
+            # instead of classifying slow renderer startup as missing input.
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
               $inputElement = $windowElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
               if ($inputElement -and $inputElement.Current.IsEnabled) { break }
               Start-Sleep -Milliseconds 100

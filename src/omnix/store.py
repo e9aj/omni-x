@@ -118,9 +118,17 @@ class Store:
 
     @_locked
     def workforce(self) -> list[dict]:
-        return [{'id': row['id'], 'name': row['name'], **json.loads(row['definition_json']),
-                 'revision': self._workforce_revision(row['name'], row['definition_json'])}
-                for row in self.db.execute('SELECT * FROM workforce ORDER BY created DESC LIMIT 100')]
+        result = []
+        for row in self.db.execute('SELECT * FROM workforce ORDER BY created DESC LIMIT 100'):
+            definition = json.loads(row['definition_json'])
+            # This field is internal optimistic-lock metadata, not an editable
+            # team property; all other legacy definition fields are retained.
+            token = definition.get('_omnix_revision_token')
+            if isinstance(token, str) and len(token) == 32 and all(c in '0123456789abcdef' for c in token):
+                definition.pop('_omnix_revision_token')
+            result.append({'id': row['id'], 'name': row['name'], **definition,
+                           'revision': self._workforce_revision(row['name'], row['definition_json'])})
+        return result
 
     @staticmethod
     def _workforce_revision(name: str, definition: str) -> str:
@@ -137,7 +145,18 @@ class Store:
                 raise ValueError('Team not found; reload saved teams')
             if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
                 raise ValueError('Team changed since it was loaded; reload before updating')
-            definition = json.dumps({'tasks': tasks, 'shared_context': shared_context})
+            definition = json.loads(row['definition_json'])
+            if not isinstance(definition, dict):
+                raise ValueError('Invalid team definition; reload saved teams')
+            token = definition.get('_omnix_revision_token')
+            if '_omnix_revision_token' in definition and (not isinstance(token, str) or len(token) != 32 or any(c not in '0123456789abcdef' for c in token)):
+                raise ValueError('Team has conflicting internal revision metadata')
+            # Every successful write gets a fresh durable token, so changing a
+            # team away from and back to its original contents cannot revive an
+            # old editor's revision. Unknown legacy fields are preserved.
+            definition.update({'tasks': tasks, 'shared_context': shared_context,
+                               '_omnix_revision_token': uuid.uuid4().hex})
+            definition = json.dumps(definition)
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
 
     @_locked

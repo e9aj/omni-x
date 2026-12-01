@@ -440,3 +440,44 @@ def test_concurrent_workforce_edits_allow_only_one_writer(tmp_path):
     finally:
         first.db.close()
         second.db.close()
+
+
+def test_workforce_aba_does_not_revalidate_stale_revision_or_discard_unknown_fields(tmp_path):
+    store = Store(tmp_path / 'workforce-aba.sqlite')
+    tasks = [{'role': 'reviewer', 'prompt': 'Review'}]
+    try:
+        ident = store.save_workforce('Original', tasks, '')
+        row = store.db.execute('SELECT definition_json FROM workforce WHERE id=?', (ident,)).fetchone()
+        legacy = json.loads(row['definition_json'])
+        legacy['custom_extension_data'] = {'keep': 'unchanged'}
+        with store.db:
+            store.db.execute('UPDATE workforce SET definition_json=? WHERE id=?', (json.dumps(legacy), ident))
+        original = store.workforce()[0]
+        store.update_workforce(ident, 'Changed', tasks, '', original['revision'])
+        changed = store.workforce()[0]
+        store.update_workforce(ident, 'Original', tasks, '', changed['revision'])
+        restored = store.workforce()[0]
+        assert restored['revision'] != original['revision']
+        assert restored['custom_extension_data'] == {'keep': 'unchanged'}
+        assert '_omnix_revision_token' not in restored
+        with pytest.raises(ValueError, match='changed since'):
+            store.update_workforce(ident, 'Stale overwrite', tasks, '', original['revision'])
+        assert store.workforce()[0] == restored
+    finally:
+        store.db.close()
+
+
+def test_workforce_conflicting_reserved_metadata_fails_without_data_loss(tmp_path):
+    store = Store(tmp_path / 'workforce-collision.sqlite')
+    tasks = [{'role': 'reviewer', 'prompt': 'Review'}]
+    try:
+        ident = store.save_workforce('Original', tasks, '')
+        definition = {'tasks': tasks, 'shared_context': '', '_omnix_revision_token': {'legacy': 'keep'}}
+        with store.db:
+            store.db.execute('UPDATE workforce SET definition_json=? WHERE id=?', (json.dumps(definition), ident))
+        original = store.workforce()[0]
+        with pytest.raises(ValueError, match='conflicting internal'):
+            store.update_workforce(ident, 'Changed', tasks, '', original['revision'])
+        assert store.workforce()[0] == original
+    finally:
+        store.db.close()

@@ -93,6 +93,54 @@ def test_attachment_symlink_alias_cannot_redirect_a_write(tmp_path):
     assert alias.is_symlink()
 
 
+@pytest.mark.parametrize("operation", ["note", "attachment"])
+def test_atomic_brain_publish_does_not_follow_last_moment_hardlink_swap(tmp_path, monkeypatch, operation):
+    """A leaf swapped after validation must not redirect the final write."""
+    import omnix.brain as brain
+
+    vault = MarkdownVault(tmp_path / "vault")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("synthetic external fixture", encoding="utf-8")
+    if operation == "note":
+        relative = "note.md"
+        vault.write(relative, "original note")
+        target = vault.root / relative
+        expected = "revised note"
+        write = lambda: vault.write(relative, expected)
+        read = lambda: vault.read(relative)
+    else:
+        relative = "attachment.txt"
+        vault.save_attachment(relative, base64.b64encode(b"original attachment").decode())
+        target = vault.attachments / relative
+        expected = b"revised attachment"
+        write = lambda: vault.save_attachment(relative, base64.b64encode(expected).decode())
+        read = lambda: target.read_bytes()
+
+    original_replace = brain.os.replace
+    swapped = False
+
+    def swap_leaf_then_publish(source, destination, *args, **kwargs):
+        nonlocal swapped
+        if not swapped and Path(str(destination)).name == target.name:
+            target.unlink()
+            os.link(outside, target)
+            swapped = True
+        return original_replace(source, destination, *args, **kwargs)
+
+    from pathlib import Path
+    monkeypatch.setattr(brain.os, "replace", swap_leaf_then_publish)
+    write()
+
+    assert swapped
+    assert read() == expected
+    assert outside.read_text(encoding="utf-8") == "synthetic external fixture"
+    assert target.stat().st_nlink == 1
+    if operation == "note":
+        versions = vault.history("note.md")
+        assert len(versions) == 1
+        assert vault.read_history("note.md", versions[0]["path"]) == "original note"
+
+
 def test_vault_rejects_escape_and_non_markdown(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     with pytest.raises(VaultError):

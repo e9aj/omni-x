@@ -4,6 +4,7 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import jwt
@@ -79,10 +80,13 @@ def test_valid_callback_saves_tokens_only_to_protected_secret_store(monkeypatch)
         assert result["account"]["identity_authenticated"] is True
         assert result["account"]["inference_authorized"] is True
         assert result["account"]["inference_available_in_strict_free"] is False
+        assert result["account"]["inference_eligibility"] == "unknown"
         assert "synthetic-access" not in json.dumps(result)
         stored = json.loads(records[oauth.ACCOUNT_INDEX])
         assert stored["oaiapp_synthetic"]["access_token"] == "synthetic-access"
-        assert manager.accounts() == [result["account"]]
+        assert manager.accounts()[0]["client_id"] == "oaiapp_synthetic"
+        assert manager.accounts()[0]["credential_state"] == "connected"
+        assert manager.accounts()[0]["inference_eligibility"] == "unknown"
     finally:
         timer = getattr(pending, "timer", None)
         if timer:
@@ -149,8 +153,178 @@ def test_disconnect_clears_local_tokens_even_if_remote_revocation_is_unavailable
                            "scopes": ["openid"], "host_id": "urn:uuid:test", "saved_at": int(time.time())})
     monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("synthetic offline")))
     assert manager.disconnect("oaiapp_test") is False
-    assert manager.accounts() == []
-    assert json.loads(records[oauth.ACCOUNT_INDEX]) == {}
+    accounts = manager.accounts()
+    assert accounts[0]["client_id"] == "oaiapp_test"
+    assert accounts[0]["credential_state"] == "reauthorization_required"
+    saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+    assert saved["subject"] == "subject"
+    assert saved["client_id"] == "oaiapp_test"
+    assert saved["access_token"] is None and saved["refresh_token"] is None and saved["id_token"] is None
+
+
+def _saved_account(manager, *, client_id="oaiapp_test", expires_at=None, refresh="synthetic-refresh"):
+    manager._save_account({"client_id": client_id, "subject": "subject", "email": "same@example.invalid", "name": "Local Test",
+                           "access_token": "synthetic-access", "refresh_token": refresh, "id_token": "synthetic-id",
+                           "token_type": "Bearer", "expires_at": expires_at or int(time.time()) - 1,
+                           "scopes": ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"],
+                           "host_id": "urn:uuid:test", "saved_at": int(time.time()), "reauthorization_required": False})
+
+
+def test_refresh_rotates_tokens_and_omits_scope_to_preserve_grant(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager)
+    calls = []
+
+    def exchange(method, path, body, headers):
+        calls.append((method, path, urllib.parse.parse_qs(body.decode()), headers))
+        return {"access_token": "rotated-access", "refresh_token": "rotated-refresh", "token_type": "Bearer",
+                "expires_in": 3600, "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"}
+
+    monkeypatch.setattr(oauth, "_https_json", exchange)
+    result = manager.refresh_account("oaiapp_test")
+    assert result["refresh_status"] == "refreshed"
+    assert result["credential_state"] == "connected"
+    assert result["inference_eligibility"] == "unknown"
+    method, path, values, headers = calls[0]
+    assert (method, path) == ("POST", oauth.TOKEN_PATH)
+    assert values == {"grant_type": ["refresh_token"], "client_id": ["oaiapp_test"],
+                      "refresh_token": ["synthetic-refresh"], "resource": [oauth.RESOURCE]}
+    assert "scope" not in values
+    saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+    assert saved["access_token"] == "rotated-access" and saved["refresh_token"] == "rotated-refresh"
+    assert "rotated-refresh" not in json.dumps(result)
+
+
+def test_concurrent_refresh_serializes_rotating_token_and_reuses_latest(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager)
+    calls = []
+
+    def exchange(_method, _path, body, _headers):
+        calls.append(urllib.parse.parse_qs(body.decode())["refresh_token"][0])
+        return {"access_token": "rotated-access", "refresh_token": "rotated-refresh", "token_type": "Bearer", "expires_in": 3600}
+
+    monkeypatch.setattr(oauth, "_https_json", exchange)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _index: manager.refresh_account("oaiapp_test"), range(2)))
+    assert calls == ["synthetic-refresh"]
+    assert {result["refresh_status"] for result in results} == {"refreshed", "already_fresh"}
+
+
+def test_refresh_account_lock_is_shared_between_backend_processes(monkeypatch):
+    from omnix.config import data_dir
+    from omnix.worker_lock import WorkerLock
+
+    install_memory_secrets(monkeypatch)
+    client_id = "oaiapp_cross_process"
+    lock_name = "chatgpt-oauth-" + __import__("hashlib").sha256(("account:" + client_id).encode("ascii")).hexdigest()
+    other_process_lock = WorkerLock(data_dir() / lock_name)
+    assert other_process_lock.acquire()
+    try:
+        with pytest.raises(oauth.ChatGPTAuthError, match="updated elsewhere"):
+            with oauth._process_account_lock(client_id, timeout=0.02):
+                pytest.fail("refresh lock must not be acquired while another process owns it")
+    finally:
+        other_process_lock.close()
+    with oauth._process_account_lock(client_id, timeout=0.02):
+        pass
+
+
+def test_terminal_refresh_error_clears_tokens_but_keeps_registration_for_reconnect(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager)
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        oauth.ChatGPTAuthError("safe message", oauth_code="invalid_grant")))
+    result = manager.refresh_account("oaiapp_test")
+    assert result["refresh_status"] == "reauthorization_required"
+    saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+    assert saved["reauthorization_required"] is True
+    assert saved["subject"] == "subject" and saved["client_id"] == "oaiapp_test"
+    assert saved["access_token"] is None and saved["refresh_token"] is None
+    assert manager.accounts()[0]["credential_state"] == "reauthorization_required"
+
+
+def test_transient_refresh_failure_preserves_rotating_credentials(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager)
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        oauth.ChatGPTAuthError("temporarily unavailable", retryable=True)))
+    with pytest.raises(oauth.ChatGPTAuthError):
+        manager.refresh_account("oaiapp_test")
+    saved = json.loads(records[oauth.ACCOUNT_INDEX])["oaiapp_test"]
+    assert saved["refresh_token"] == "synthetic-refresh"
+    assert saved["access_token"] == "synthetic-access"
+
+
+def test_remote_revoke_retries_one_server_failure_with_bounded_backoff(monkeypatch):
+    monkeypatch.setattr(oauth, "_https_json", lambda method, path: {
+        "revocation_endpoint": "https://auth.openai.com/api/accounts/oauth/revoke"
+    })
+    statuses = iter([503, 200])
+    calls = []
+
+    class Response:
+        def __init__(self, status):
+            self.status = status
+
+        def read(self, _limit):
+            return b""
+
+    class Connection:
+        def __init__(self, host, timeout):
+            assert host == oauth.AUTH_HOST and timeout == 10
+
+        def request(self, method, path, body, headers):
+            calls.append((method, path, urllib.parse.parse_qs(body.decode()), headers))
+
+        def getresponse(self):
+            return Response(next(statuses))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", Connection)
+    monkeypatch.setattr(oauth.time, "sleep", lambda _seconds: None)
+    assert oauth._revoke_refresh_token("oaiapp_test", "synthetic-refresh") is True
+    assert len(calls) == 2
+    assert calls[0][2] == {"token": ["synthetic-refresh"], "token_type_hint": ["refresh_token"], "client_id": ["oaiapp_test"]}
+
+
+def test_revocation_metadata_cannot_redirect_tokens_to_another_host(monkeypatch):
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: {
+        "revocation_endpoint": "https://attacker.invalid/revoke"
+    })
+    monkeypatch.setattr(oauth.http.client, "HTTPSConnection", lambda *_args, **_kwargs: pytest.fail("untrusted endpoint must not be called"))
+    assert oauth._revoke_refresh_token("oaiapp_test", "synthetic-refresh") is False
+
+
+def test_account_switch_keeps_distinct_registrations_even_for_same_email(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    manager._save_account({"client_id": "oaiapp_first", "subject": "first-subject", "email": "same@example.invalid",
+                           "access_token": "first-access", "refresh_token": None, "id_token": "first-id", "scopes": ["openid"]})
+    manager._save_account({"client_id": "oaiapp_second", "subject": "second-subject", "email": "same@example.invalid",
+                           "access_token": "second-access", "refresh_token": None, "id_token": "second-id", "scopes": ["openid"]})
+    assert {item["client_id"] for item in manager.accounts()} == {"oaiapp_first", "oaiapp_second"}
+    assert len(json.loads(records[oauth.ACCOUNT_INDEX])) == 2
+
+
+def test_concurrent_account_registration_preserves_shared_credential_index(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+
+    def save(client_id):
+        manager._save_account({"client_id": client_id, "subject": client_id, "email": None,
+                               "access_token": "synthetic-access", "refresh_token": None,
+                               "id_token": "synthetic-id", "scopes": ["openid"]})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(save, ("oaiapp_parallel_one", "oaiapp_parallel_two")))
+    assert set(json.loads(records[oauth.ACCOUNT_INDEX])) == {"oaiapp_parallel_one", "oaiapp_parallel_two"}
 
 
 def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatch, tmp_path):
@@ -177,6 +351,10 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
             assert client_id == "oaiapp_synthetic"
             return False
 
+        def refresh_account(self, client_id):
+            assert client_id == "oaiapp_synthetic"
+            return {"client_id": client_id, "refresh_status": "refreshed"}
+
     monkeypatch.setattr("webbrowser.open", lambda url, **_kwargs: url.startswith("https://auth.openai.com/"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
     server.chatgpt_oauth = FakeOAuth()
@@ -194,6 +372,7 @@ def test_authenticated_desktop_routes_keep_account_tokens_server_side(monkeypatc
 
     try:
         assert request("/v1/chatgpt/accounts")["accounts"][0]["client_id"] == "oaiapp_synthetic"
+        assert request("/v1/chatgpt/refresh", {"client_id": "oaiapp_synthetic"})["refresh_status"] == "refreshed"
         assert request("/v1/chatgpt/auth/start", {"request_plan": False, "client_id": None})["flow_id"] == "synthetic-flow"
         assert request("/v1/chatgpt/auth/status?flow_id=synthetic-flow")["status"] == "waiting"
         assert request("/v1/chatgpt/disconnect", {"client_id": "oaiapp_synthetic"}) == {"disconnected": True, "remote_revoked": False}

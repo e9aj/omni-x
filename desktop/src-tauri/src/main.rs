@@ -934,6 +934,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_chatgpt_refresh(client_id: String) state {
+        if client_id.len() > 256 || !client_id.starts_with("oaiapp_") || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') { return Err("invalid ChatGPT registration".into()); }
+        request(&state, "POST", "/v1/chatgpt/refresh", Some(json!({"client_id": client_id})))
+    }
+}
+
+blocking_backend_command! {
     backend_chatgpt_auth_start(request_plan: bool, client_id: Option<String>) state {
         if client_id.as_ref().is_some_and(|id| id.len() > 256 || !id.starts_with("oaiapp_")) { return Err("invalid ChatGPT registration".into()); }
         request(&state, "POST", "/v1/chatgpt/auth/start", Some(json!({"request_plan": request_plan, "client_id": client_id})))
@@ -1398,6 +1405,7 @@ fn main() {
             backend_integrations,
             backend_connections,
             backend_chatgpt_accounts,
+            backend_chatgpt_refresh,
             backend_chatgpt_auth_start,
             backend_chatgpt_auth_status,
             backend_chatgpt_disconnect,

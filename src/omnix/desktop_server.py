@@ -508,6 +508,11 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.chatgpt_oauth._expire(pending)
                     raise ChatGPTAuthError("Could not open the system browser for ChatGPT sign-in") from None
                 self._json(200, {"flow_id": flow["flow_id"], "message": flow["message"]})
+            elif self.path == "/v1/chatgpt/refresh":
+                body = self._body()
+                if set(body) != {"client_id"} or not isinstance(body.get("client_id"), str):
+                    raise ValueError("ChatGPT refresh request is invalid")
+                self._json(200, self.server.chatgpt_oauth.refresh_account(body["client_id"]))
             elif self.path == "/v1/chatgpt/disconnect":
                 body = self._body()
                 if set(body) != {"client_id"}:

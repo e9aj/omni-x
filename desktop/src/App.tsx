@@ -63,8 +63,8 @@ type SwarmDetails = { budget: { used: number; limit_count: number }; token_budge
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
-type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: boolean };
-type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: ChatGPTAccount | null };
+type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
+type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: false; inference_eligibility?: "unknown" } | null };
 type SkillItem = {
   name: string;
   path: string;
@@ -486,7 +486,7 @@ export function App() {
       try {
         const result = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
         const loaded = requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts");
-        if (!loaded.every((item) => item && typeof item.client_id === "string" && typeof item.identity_authenticated === "boolean" && typeof item.inference_authorized === "boolean")) throw new Error("ChatGPT account list was invalid.");
+        if (!loaded.every((item) => item && typeof item.client_id === "string" && typeof item.identity_authenticated === "boolean" && typeof item.inference_authorized === "boolean" && ["connected", "expired", "reauthorization_required"].includes(item.credential_state) && typeof item.expires_at === "number" && typeof item.refresh_available === "boolean" && item.inference_eligibility === "unknown" && item.inference_available_in_strict_free === false)) throw new Error("ChatGPT account list was invalid.");
         if (!stopped) setChatGPTAccounts(loaded);
       } catch (error) { if (!stopped) setModelsError(String(error)); }
     }
@@ -1070,13 +1070,25 @@ export function App() {
     finally { setChatGPTBusy(false); }
   }
   async function disconnectChatGPT(clientId: string) {
-    if (!window.confirm("Disconnect this ChatGPT account from OMNI-X? This removes its locally stored tokens and requests remote refresh-token revocation.")) return;
+    if (!window.confirm("Sign out this ChatGPT account from OMNI-X? Its local tokens will be cleared, its registration retained for reconnect, and remote refresh-token revocation will be attempted.")) return;
     setChatGPTBusy(true);
     try {
       const result = await invoke<{ disconnected: boolean; remote_revoked: boolean }>("backend_chatgpt_disconnect", { clientId });
-      if (!result?.disconnected) throw new Error("The ChatGPT connection was not removed.");
-      setChatGPTAccounts((items) => items.filter((item) => item.client_id !== clientId));
-      setModelsError(result.remote_revoked ? undefined : "The local account was removed, but remote revocation was not confirmed. You can disconnect OMNI-X under ChatGPT Settings → Security and login.");
+      if (!result?.disconnected) throw new Error("The ChatGPT account registration was not found.");
+      const accounts = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
+      setChatGPTAccounts(requireList<ChatGPTAccount>(accounts?.accounts, "ChatGPT accounts"));
+      setModelsError(result.remote_revoked ? undefined : "Local tokens were cleared, but remote revocation was not confirmed. You can also remove OMNI-X under ChatGPT Settings → Security and login.");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setChatGPTBusy(false); }
+  }
+  async function refreshChatGPT(clientId: string) {
+    if (chatGPTBusy) return;
+    setChatGPTBusy(true);
+    try {
+      const result = await invoke<{ refresh_status: string }>("backend_chatgpt_refresh", { clientId });
+      const accounts = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
+      setChatGPTAccounts(requireList<ChatGPTAccount>(accounts?.accounts, "ChatGPT accounts"));
+      setModelsError(result?.refresh_status === "reauthorization_required" ? "The renewable session ended. Reconnect this account to continue sign-in." : undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setChatGPTBusy(false); }
   }
@@ -1968,12 +1980,12 @@ export function App() {
             <h2>ChatGPT account</h2>
             <p className="muted">OMNI-X uses the official open-source Sign in with ChatGPT loopback and PKCE flow. Sign-in authenticates your account only. A separate request can ask for ChatGPT plan-inference permission; it never changes OMNI-X's routing or FREE policy by itself.</p>
             <div className="button-row">
-              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(false)}>{chatGPTBusy ? "Starting…" : "Continue with ChatGPT"}</button>
-              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(true)}>Request ChatGPT plan-use permission</button>
+              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(false)}>{chatGPTBusy ? "Starting…" : "Add another ChatGPT account"}</button>
+              <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(true)}>Add account with plan-use permission</button>
               <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts").then((result) => setChatGPTAccounts(requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts"))).catch((error) => setModelsError(String(error)))}>Refresh accounts</button>
             </div>
-            {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan inference {chatGPTFlow.account.inference_authorized ? "authorised by account" : "not authorised"} · Strict Free inference remains disabled</small>}</div>}
-            {chatGPTAccounts.map((account) => <article className="candidate" key={account.client_id}><strong>{account.name || account.email || "ChatGPT account"}</strong><span>{account.email || "Email not shared"} · identity sign-in connected</span><small>Inference permission: {account.inference_authorized ? "granted" : "not granted"}. This does not enable inference while Strict Free is selected.</small><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect account</button><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void disconnectChatGPT(account.client_id)}>Disconnect account</button></article>)}
+            {chatGPTFlow && <div className="candidate" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan-use scope {chatGPTFlow.account.inference_authorized ? "granted" : "not granted"} · actual inference eligibility unknown · Strict Free unavailable</small>}</div>}
+            {chatGPTAccounts.map((account) => <article className="candidate" key={account.client_id}><strong>{account.name || account.email || "ChatGPT account"}</strong><span>{account.email || "Email not shared"} · {account.credential_state.replaceAll("_", " ")}{account.expires_at > 0 ? ` · access expires ${new Date(account.expires_at * 1000).toLocaleString()}` : ""}</span><small>Plan-use permission: {account.inference_authorized ? "granted" : "not granted"}. Eligibility cannot be verified here, no ChatGPT inference path is enabled, and Strict Free remains unavailable.</small><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect this account</button>{account.inference_authorized ? null : <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(true, account.client_id)}>Grant plan-use permission</button>}<button type="button" disabled={chatGPTBusy || !status.connected || !account.refresh_available || account.credential_state === "reauthorization_required" || account.expires_at > Math.floor(Date.now() / 1000) + 120} onClick={() => void refreshChatGPT(account.client_id)}>Refresh access near expiry</button><button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void disconnectChatGPT(account.client_id)}>Sign out</button></article>)}
             <p className="muted">Requesting plan-use permission may let eligible requests use included allowances and, if your account settings permit it, credits. OMNI-X cannot inspect credit or automatic-purchase settings, and these controls never send inference. Review app limits and credit preferences in ChatGPT Settings → Usage.</p>
             <h2>Custom connections</h2>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>

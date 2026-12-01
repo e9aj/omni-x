@@ -11,15 +11,19 @@ import base64
 import hashlib
 import http.client
 import json
+import re
 import secrets
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .config import data_dir
 from .secrets import get_secret, set_secret
+from .worker_lock import WorkerLock
 
 AUTH_HOST = "auth.openai.com"
 ISSUER = "https://auth.openai.com"
@@ -32,8 +36,39 @@ HOST_ID_NAME = "chatgpt_oauth_host_id_v1"
 MAX_RESPONSE = 128 * 1024
 
 
+@contextmanager
+def _process_lock(name: str, *, timeout: float = 5.0):
+    """Serialize OAuth store changes across OMNI-X backend processes."""
+    lock_name = "chatgpt-oauth-" + hashlib.sha256(name.encode("ascii")).hexdigest()
+    lock = WorkerLock(data_dir() / lock_name)
+    deadline = time.monotonic() + timeout
+    try:
+        while not lock.acquire():
+            if time.monotonic() >= deadline:
+                raise ChatGPTAuthError("This ChatGPT account is being updated elsewhere; try again shortly")
+            time.sleep(0.05)
+        yield
+    finally:
+        lock.close()
+
+
+def _process_account_lock(client_id: str, *, timeout: float = 5.0):
+    """Serialize rotating refresh-token use for one account across processes."""
+    return _process_lock("account:" + client_id, timeout=timeout)
+
+
+def _process_index_lock():
+    """Protect read-modify-write updates to the shared credential index."""
+    return _process_lock("index")
+
+
 class ChatGPTAuthError(RuntimeError):
     """A safe OAuth error without upstream bodies or token values."""
+
+    def __init__(self, message: str, *, oauth_code: str | None = None, retryable: bool = False):
+        super().__init__(message)
+        self.oauth_code = oauth_code
+        self.retryable = retryable
 
 
 def _valid_client_id(value: str) -> bool:
@@ -104,13 +139,22 @@ def _https_json(method: str, path: str, body: bytes | None = None, headers: dict
     try:
         connection.request(method, path, body=body, headers={"Accept": "application/json", "Connection": "close", **(headers or {})})
         response = connection.getresponse()
+        try:
+            value = _bounded_json(response)
+        except ChatGPTAuthError:
+            if response.status >= 500:
+                raise ChatGPTAuthError("ChatGPT authorisation service is temporarily unavailable", retryable=True) from None
+            raise
         if response.status != 200:
-            raise ChatGPTAuthError("ChatGPT authorisation request failed")
-        return _bounded_json(response)
+            raw_code = value.get("error")
+            code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", raw_code) else None
+            raise ChatGPTAuthError("ChatGPT authorisation request failed", oauth_code=code, retryable=response.status >= 500)
+        return value
     except ChatGPTAuthError:
         raise
-    except (OSError, http.client.HTTPException, ValueError, UnicodeError):
-        raise ChatGPTAuthError("ChatGPT authorisation request failed") from None
+    except (OSError, http.client.HTTPException, ValueError, UnicodeError) as exc:
+        retryable = isinstance(exc, (OSError, http.client.HTTPException))
+        raise ChatGPTAuthError("ChatGPT authorisation request failed", retryable=retryable) from None
     finally:
         connection.close()
 
@@ -170,6 +214,11 @@ class ChatGPTOAuth:
     def __init__(self):
         self._lock = threading.RLock()
         self._pending: dict[str, _Pending] = {}
+        self._account_locks: dict[str, threading.Lock] = {}
+
+    def _account_lock(self, client_id: str) -> threading.Lock:
+        with self._lock:
+            return self._account_locks.setdefault(client_id, threading.Lock())
 
     @staticmethod
     def _host_id() -> str:
@@ -315,18 +364,20 @@ class ChatGPTOAuth:
                     if refresh is not None and (not isinstance(refresh, str) or len(refresh) > 16384):
                         raise ChatGPTAuthError("ChatGPT refresh token was invalid")
                     expires_in = int(result.get("expires_in", 0))
-                    if not 1 <= expires_in <= 86400:
+                    if not 1 <= expires_in <= 3600:
                         raise ChatGPTAuthError("ChatGPT token lifetime was invalid")
                     profile = {"client_id": issued_client_id, "subject": claims["sub"],
                                "email": claims.get("email") if isinstance(claims.get("email"), str) else None,
                                "name": claims.get("name") if isinstance(claims.get("name"), str) else None,
                                "access_token": access, "refresh_token": refresh, "id_token": id_token,
                                "token_type": "Bearer", "expires_at": int(time.time()) + expires_in,
-                               "scopes": scopes, "host_id": pending.host_id, "saved_at": int(time.time())}
+                               "scopes": scopes, "host_id": pending.host_id, "saved_at": int(time.time()),
+                               "reauthorization_required": False}
                     self.server.manager._save_account(profile)  # type: ignore[attr-defined]
                     pending.account = {"client_id": issued_client_id, "email": profile["email"], "name": profile["name"],
                                        "identity_authenticated": True,
                                        "inference_authorized": "chatgpt.tokens.use.direct" in scopes,
+                                       "inference_eligibility": "unknown",
                                        "inference_available_in_strict_free": False}
                     pending.status, pending.message = "complete", "ChatGPT account connected. Inference remains subject to OMNI-X spending policy."
                     self._reply(200, "ChatGPT sign-in complete. Return to OMNI-X.")
@@ -362,12 +413,16 @@ class ChatGPTOAuth:
             threading.Thread(target=_stop_loopback, args=(pending.server,), daemon=True).start()
 
     def _save_account(self, account: dict) -> None:
-        with self._lock:
-            index = self._accounts_raw()
-            index[account["client_id"]] = account
-            if len(index) > 10:
-                raise ChatGPTAuthError("At most ten ChatGPT account registrations may be stored")
-            set_secret(ACCOUNT_INDEX, json.dumps(index, separators=(",", ":"), ensure_ascii=True))
+        client_id = account["client_id"]
+        with self._account_lock(client_id):
+            with _process_account_lock(client_id):
+                with _process_index_lock():
+                    with self._lock:
+                        index = self._accounts_raw()
+                        index[client_id] = account
+                        if len(index) > 10:
+                            raise ChatGPTAuthError("At most ten ChatGPT account registrations may be stored")
+                        set_secret(ACCOUNT_INDEX, json.dumps(index, separators=(",", ":"), ensure_ascii=True))
 
     @staticmethod
     def _accounts_raw() -> dict:
@@ -391,49 +446,173 @@ class ChatGPTOAuth:
     def accounts(self) -> list[dict]:
         with self._lock:
             rows = list(self._accounts_raw().values())
-        return [{"client_id": row["client_id"], "email": row.get("email"), "name": row.get("name"),
-                 "identity_authenticated": True,
-                 "inference_authorized": "chatgpt.tokens.use.direct" in row.get("scopes", []),
-                 "inference_available_in_strict_free": False}
-                for row in rows]
+        now = int(time.time())
+        result = []
+        for row in rows:
+            expires_at = row.get("expires_at", 0)
+            expires_at = expires_at if isinstance(expires_at, int) and not isinstance(expires_at, bool) else 0
+            reauthorization_required = row.get("reauthorization_required", False) is True
+            result.append({"client_id": row["client_id"], "email": row.get("email"), "name": row.get("name"),
+                           "identity_authenticated": True,
+                           "inference_authorized": "chatgpt.tokens.use.direct" in row.get("scopes", []),
+                           "inference_eligibility": "unknown",
+                           "inference_available_in_strict_free": False,
+                           "credential_state": "reauthorization_required" if reauthorization_required else "expired" if expires_at <= now else "connected",
+                           "expires_at": expires_at,
+                           "refresh_available": bool(row.get("refresh_token")) and not reauthorization_required})
+        return result
+
+    def refresh_account(self, client_id: str) -> dict:
+        """Rotate one account's refresh token under a per-registration lock.
+
+        Refresh is explicit in the desktop. It is never attempted during app
+        startup, account-list rendering, or as an inference billing fallback.
+        """
+        if not _valid_client_id(client_id):
+            raise ChatGPTAuthError("ChatGPT account registration is invalid")
+        with self._lock:
+            if client_id not in self._accounts_raw():
+                raise ChatGPTAuthError("Saved ChatGPT account registration was not found")
+        with self._account_lock(client_id):
+            with _process_account_lock(client_id):
+                with _process_index_lock():
+                    accounts = self._accounts_raw()
+                    account = accounts.get(client_id)
+                if not isinstance(account, dict):
+                    raise ChatGPTAuthError("Saved ChatGPT account registration was not found")
+                if account.get("reauthorization_required") is True or not isinstance(account.get("refresh_token"), str):
+                    raise ChatGPTAuthError("This account needs sign-in again; no renewable session is available")
+                expires_at = account.get("expires_at", 0)
+                if isinstance(expires_at, int) and expires_at > int(time.time()) + 120:
+                    return self._account_summary(account, refresh_status="already_fresh")
+
+                previous_refresh = account["refresh_token"]
+                payload = urlencode({"grant_type": "refresh_token", "client_id": client_id,
+                                     "refresh_token": previous_refresh, "resource": RESOURCE}).encode()
+                try:
+                    result = _https_json("POST", TOKEN_PATH, payload,
+                                         {"Content-Type": "application/x-www-form-urlencoded"})
+                except ChatGPTAuthError as exc:
+                    terminal = {"invalid_grant", "invalid_refresh_token", "token_expired",
+                                "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"}
+                    if exc.oauth_code in terminal:
+                        with _process_index_lock():
+                            accounts = self._accounts_raw()
+                            account = accounts.get(client_id, account)
+                            account.update({"access_token": None, "refresh_token": None, "id_token": None,
+                                            "expires_at": 0, "reauthorization_required": True})
+                            accounts[client_id] = account
+                            set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
+                        return self._account_summary(account, refresh_status="reauthorization_required")
+                    raise
+
+                access = result.get("access_token")
+                replacement_refresh = result.get("refresh_token")
+                token_type = result.get("token_type", "Bearer")
+                try:
+                    expires_in = int(result.get("expires_in", 0))
+                except (TypeError, ValueError):
+                    expires_in = 0
+                if (not isinstance(access, str) or not 1 <= len(access) <= 16384
+                        or not isinstance(replacement_refresh, str) or not 1 <= len(replacement_refresh) <= 16384
+                        or not isinstance(token_type, str) or token_type.casefold() != "bearer"
+                        or not 1 <= expires_in <= 3600):
+                    raise ChatGPTAuthError("ChatGPT token refresh response was invalid")
+                scopes = account.get("scopes", [])
+                granted = result.get("scope")
+                if granted is not None:
+                    if not isinstance(granted, str) or len(granted) > 4096:
+                        raise ChatGPTAuthError("ChatGPT token refresh permissions were invalid")
+                    refreshed_scopes = sorted(set(granted.split()))
+                    if not set(refreshed_scopes).issubset(set(scopes)):
+                        raise ChatGPTAuthError("ChatGPT token refresh changed permissions unexpectedly")
+                    scopes = refreshed_scopes
+
+                # Persist the replacement rotating token before returning success.
+                with _process_index_lock():
+                    accounts = self._accounts_raw()
+                    account = accounts.get(client_id, account)
+                    account.update({"access_token": access, "refresh_token": replacement_refresh,
+                                    "token_type": "Bearer", "expires_at": int(time.time()) + expires_in,
+                                    "scopes": scopes, "reauthorization_required": False,
+                                    "refreshed_at": int(time.time())})
+                    accounts[client_id] = account
+                    set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
+                return self._account_summary(account, refresh_status="refreshed")
+
+    @staticmethod
+    def _account_summary(account: dict, *, refresh_status: str) -> dict:
+        now = int(time.time())
+        expires_at = account.get("expires_at", 0)
+        expires_at = expires_at if isinstance(expires_at, int) and not isinstance(expires_at, bool) else 0
+        return {"client_id": account["client_id"], "refresh_status": refresh_status,
+                "credential_state": "reauthorization_required" if account.get("reauthorization_required") else "expired" if expires_at <= now else "connected",
+                "expires_at": expires_at, "refresh_available": bool(account.get("refresh_token")),
+                "inference_authorized": "chatgpt.tokens.use.direct" in account.get("scopes", []),
+                "inference_eligibility": "unknown", "inference_available_in_strict_free": False}
 
     def disconnect(self, client_id: str) -> bool:
         if not _valid_client_id(client_id):
             raise ChatGPTAuthError("ChatGPT account registration is invalid")
         with self._lock:
-            accounts = self._accounts_raw()
-            if client_id not in accounts:
+            if client_id not in self._accounts_raw():
                 return False
-            account = accounts[client_id]
-            refresh = account.get("refresh_token")
-            revoked = _revoke_refresh_token(client_id, refresh)
-            del accounts[client_id]
-            set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
-        return revoked
+        with self._account_lock(client_id):
+            with _process_account_lock(client_id):
+                with _process_index_lock():
+                    accounts = self._accounts_raw()
+                    account = accounts.get(client_id)
+                if not isinstance(account, dict):
+                    return False
+                revoked = _revoke_refresh_token(client_id, account.get("refresh_token"))
+                # Keep the registration and verified account mapping for a later
+                # sign-in, but stop using every old token even if the network is
+                # unavailable. The returned boolean discloses remote status.
+                with _process_index_lock():
+                    accounts = self._accounts_raw()
+                    if client_id in accounts:
+                        account = accounts[client_id]
+                        accounts[client_id] = account
+                        # Keep the refreshed registration fields while applying
+                        # the sign-out token clear to the latest shared index.
+                        account.update({"access_token": None, "refresh_token": None, "id_token": None,
+                                        "expires_at": 0, "reauthorization_required": True})
+                        set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
+                return revoked
 
 
 def _revoke_refresh_token(client_id: str, refresh: object) -> bool:
     if not isinstance(refresh, str) or not refresh:
         return False
-    try:
-        metadata = _https_json("GET", DISCOVERY_PATH)
-        endpoint = urlsplit(metadata.get("revocation_endpoint", ""))
-        if endpoint.scheme != "https" or endpoint.hostname != AUTH_HOST or endpoint.path != "/api/accounts/oauth/revoke":
-            return False
-        payload = urlencode({"token": refresh, "token_type_hint": "refresh_token", "client_id": client_id}).encode()
-        # Revocation commonly returns an empty 200 body. It has no token data.
-        connection = http.client.HTTPSConnection(AUTH_HOST, timeout=10)
+    for attempt in range(2):
         try:
-            connection.request("POST", endpoint.path, body=payload, headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded", "Connection": "close"})
-            response = connection.getresponse()
-            response.read(1024)
-            return response.status == 200
-        finally:
-            connection.close()
-    except Exception:
-        # Sign-out is local-first: clear stored bearer tokens even when network
-        # revocation cannot be confirmed, and report that fact.
-        return False
+            metadata = _https_json("GET", DISCOVERY_PATH)
+            endpoint = urlsplit(metadata.get("revocation_endpoint", ""))
+            if (endpoint.scheme != "https" or endpoint.hostname != AUTH_HOST or endpoint.port is not None
+                    or endpoint.username is not None or endpoint.password is not None
+                    or endpoint.query or endpoint.fragment or endpoint.path != "/api/accounts/oauth/revoke"):
+                return False
+            payload = urlencode({"token": refresh, "token_type_hint": "refresh_token", "client_id": client_id}).encode()
+            # Revocation commonly returns an empty 200 body. It has no token data.
+            connection = http.client.HTTPSConnection(AUTH_HOST, timeout=10)
+            try:
+                connection.request("POST", endpoint.path, body=payload, headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded", "Connection": "close"})
+                response = connection.getresponse()
+                response.read(1024)
+                if response.status == 200:
+                    return True
+                if response.status < 500 or attempt == 1:
+                    return False
+            finally:
+                connection.close()
+        except ChatGPTAuthError as exc:
+            if not exc.retryable or attempt == 1:
+                return False
+        except (OSError, http.client.HTTPException, ValueError):
+            if attempt == 1:
+                return False
+        time.sleep(0.25 * (attempt + 1))
+    return False
 
 
 _DEFAULT: ChatGPTOAuth | None = None

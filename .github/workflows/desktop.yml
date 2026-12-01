@@ -81,6 +81,8 @@ jobs:
           $env:OMNIX_VAULT_DIR = Join-Path $env:RUNNER_TEMP "omnix-smoke-vault-$fixtureId"
           New-Item -ItemType Directory -Force $env:OMNIX_DATA_DIR,$env:OMNIX_VAULT_DIR | Out-Null
           Write-Host "Synthetic desktop data root: $env:OMNIX_DATA_DIR"
+          python scripts/seed_chatgpt_ui_fixture.py
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic ChatGPT account fixture could not be seeded' }
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
           Write-Host "Installer: $($installer.FullName)"
           if (-not $installer) { throw 'NSIS installer was not produced' }

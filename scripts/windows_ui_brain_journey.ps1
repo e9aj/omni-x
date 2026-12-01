@@ -379,6 +379,41 @@ Write-Host "Packaged skill UI journey passed: approved local fixture creation an
 # Save provider configuration only. The reserved .invalid hostname cannot
 # resolve publicly, and this path never probes it, opens OAuth or sends prompts.
 Invoke-DesktopButton 'Integrations'
+$accountsUrl = "$Base/v1/chatgpt/accounts"
+$syntheticAccounts = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $accountsUrl -Headers $Headers -TimeoutSec 2
+    $syntheticAccounts = @($response.accounts | Where-Object { $_.client_id -in @('oaiapp_ui_fixture_one', 'oaiapp_ui_fixture_two') })
+    if ($syntheticAccounts.Count -eq 2) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+$firstSyntheticAccount = @($syntheticAccounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_one' } | Select-Object -First 1)[0]
+$secondSyntheticAccount = @($syntheticAccounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_two' } | Select-Object -First 1)[0]
+if (-not $firstSyntheticAccount -or -not $secondSyntheticAccount -or $firstSyntheticAccount.email -cne $secondSyntheticAccount.email -or $firstSyntheticAccount.credential_state -cne 'connected' -or $secondSyntheticAccount.credential_state -cne 'expired' -or $firstSyntheticAccount.inference_eligibility -cne 'unknown' -or $firstSyntheticAccount.inference_available_in_strict_free) {
+  throw 'Packaged account manager did not preserve independent synthetic accounts, expiry and unknown inference eligibility'
+}
+[void](Find-DesktopNamedElement 'Synthetic ChatGPT account one')
+[void](Find-DesktopNamedElement 'Synthetic ChatGPT account two')
+
+# The fixture has no refresh token, so sign-out clears only local synthetic
+# tokens and makes no revocation request to OpenAI.
+Invoke-DesktopScopedButton 'Synthetic ChatGPT account one' 'Sign out'
+Confirm-DesktopDialog 'OK'
+$signedOutAccount = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $accountsUrl -Headers $Headers -TimeoutSec 2
+    $signedOutAccount = @($response.accounts | Where-Object { $_.client_id -ceq 'oaiapp_ui_fixture_one' } | Select-Object -First 1)[0]
+    if ($signedOutAccount -and $signedOutAccount.credential_state -ceq 'reauthorization_required') { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $signedOutAccount -or $signedOutAccount.refresh_available) { throw 'Packaged sign-out did not clear tokens while preserving the registration for reconnect' }
+[void](Find-DesktopTextContaining 'remote revocation was not confirmed')
+Write-Host 'Packaged ChatGPT account journey passed: two isolated registrations, expiry/eligibility display and local sign-out without a remote request'
+
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
 Set-DesktopValue 'Name' $connectionName

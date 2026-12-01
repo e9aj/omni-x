@@ -101,6 +101,38 @@ def test_brain_attachment_is_contained_and_bounded(tmp_path):
         vault.save_attachment("../escape.txt", base64.b64encode(b"no").decode())
 
 
+def test_history_cannot_be_used_as_an_editable_note(tmp_path):
+    vault = MarkdownVault(tmp_path / "brain")
+    with pytest.raises(VaultError, match="history"):
+        vault.write(".history/forged.md", "forged")
+    assert not (vault.history_root / "forged.md").exists()
+
+
+@pytest.mark.parametrize("internal", ["attachments", ".history"])
+def test_vault_rejects_redirected_internal_directories(tmp_path, internal):
+    root = tmp_path / "brain"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    try:
+        (root / internal).symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+    with pytest.raises(VaultError, match="redirected"):
+        MarkdownVault(root)
+
+
+def test_attachment_listing_does_not_report_external_symlink(tmp_path):
+    vault = MarkdownVault(tmp_path / "brain")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("fixture", encoding="utf-8")
+    try:
+        (vault.attachments / "external.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    assert vault.list_attachments() == []
+
+
 def test_brain_note_history_is_portable_and_excludes_history_from_notes(tmp_path):
     vault = MarkdownVault(tmp_path / "brain")
     vault.write("note.md", "first")

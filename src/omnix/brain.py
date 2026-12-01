@@ -27,6 +27,13 @@ class MarkdownVault:
         self.attachments.mkdir(exist_ok=True)
         self.history_root = self.root / ".history"
         self.history_root.mkdir(exist_ok=True)
+        # Internal storage must not be redirected through a symlink or Windows
+        # junction. These checks prevent an already-linked directory from
+        # exposing external data; they do not eliminate later replacement races.
+        for internal in (self.attachments, self.history_root):
+            is_junction = getattr(internal, "is_junction", lambda: False)
+            if internal.is_symlink() or is_junction() or internal.resolve().parent != self.root:
+                raise VaultError("Brain internal directory is redirected")
 
     def _path(self, relative: str, *, allow_missing: bool = False) -> Path:
         if not isinstance(relative, str) or not relative.strip() or len(relative) > 400:
@@ -36,6 +43,8 @@ class MarkdownVault:
             candidate.relative_to(self.root)
         except ValueError as exc:
             raise VaultError("note path escapes the Brain vault") from exc
+        if candidate.is_relative_to(self.history_root):
+            raise VaultError("Brain history is not a note path")
         if not allow_missing and not candidate.is_file():
             raise FileNotFoundError(relative)
         if candidate.suffix.lower() != ".md":
@@ -188,9 +197,17 @@ class MarkdownVault:
                 "word_count": len(content.split()), "character_count": len(content)}
 
     def list_attachments(self) -> list[dict[str, object]]:
-        return [{"path": path.relative_to(self.attachments).as_posix(), "size": path.stat().st_size,
-                 "updated": path.stat().st_mtime} for path in sorted(self.attachments.rglob("*"))
-                if path.is_file()][:500]
+        result = []
+        for path in sorted(self.attachments.rglob("*")):
+            resolved = path.resolve()
+            if path.is_symlink() or not resolved.is_relative_to(self.attachments) or not path.is_file():
+                continue
+            metadata = path.stat()
+            result.append({"path": path.relative_to(self.attachments).as_posix(), "size": metadata.st_size,
+                           "updated": metadata.st_mtime})
+            if len(result) >= 500:
+                break
+        return result
 
     def save_attachment(self, relative: str, encoded: str) -> str:
         if not isinstance(relative, str) or not relative.strip() or len(relative) > 300 or relative.startswith("attachments/"):

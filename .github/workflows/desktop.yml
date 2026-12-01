@@ -286,9 +286,6 @@ jobs:
               } finally { $bitmap.Dispose() }
             } catch { Write-Host "Installed view capture unavailable: $view ($($_.Exception.GetType().Name))" }
           }
-          # Exercise an actual desktop journey against the runner's isolated vault.
-          # The script receives the token in-process, never as a command-line value.
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers
           $ownedBackendIds = @($ownedBackend | ForEach-Object { [int]$_.ProcessId })
           function Test-ProcessDescendant([int]$processId, [int]$ancestorId) {
             if ($processId -eq $ancestorId) { return $true }
@@ -724,6 +721,10 @@ jobs:
             $launchSamples += $repeatTimer.ElapsedMilliseconds
           }
           Write-Host "Ten consecutive packaged launches passed; readiness ms=$($launchSamples -join ',')"
+          # Run the interactive journey after lifecycle checks so a UIA control
+          # issue cannot suppress independent repeated-launch evidence. The
+          # original app stays open and the token remains in process memory.
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Upload Windows development installer

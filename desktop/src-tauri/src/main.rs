@@ -168,6 +168,110 @@ fn terminate_authenticated_orphan(pid: u32) -> Result<(), String> {
     }
 }
 
+// A dual-stack exclusive wildcard bind covers both IP stacks. It never
+// listens, and remains open until just before spawn. Releasing the socket
+// cannot eliminate the race before the child binds; authenticated PID ancestry
+// verification remains mandatory before trusting the backend.
+#[cfg(windows)]
+struct DualStackReservation(windows_sys::Win32::Networking::WinSock::SOCKET);
+
+#[cfg(windows)]
+impl Drop for DualStackReservation {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::closesocket(self.0);
+            windows_sys::Win32::Networking::WinSock::WSACleanup();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn reserve_startup_port_with<F>(port: u16, configure: F) -> Option<DualStackReservation>
+where
+    F: FnOnce(windows_sys::Win32::Networking::WinSock::SOCKET) -> bool,
+{
+    use windows_sys::Win32::Networking::WinSock::{
+        bind, WSASocketW, WSAStartup, AF_INET6, INVALID_SOCKET, IPPROTO_TCP, SOCKADDR,
+        SOCKADDR_IN6, SOCKET_ERROR, SOCK_STREAM, WSADATA, WSA_FLAG_NO_HANDLE_INHERIT,
+    };
+    unsafe {
+        let mut data = WSADATA::default();
+        if WSAStartup(0x0202, &mut data) != 0 {
+            return None;
+        }
+        let socket = WSASocketW(
+            AF_INET6 as i32,
+            SOCK_STREAM,
+            IPPROTO_TCP,
+            std::ptr::null(),
+            0,
+            WSA_FLAG_NO_HANDLE_INHERIT,
+        );
+        if socket == INVALID_SOCKET {
+            windows_sys::Win32::Networking::WinSock::WSACleanup();
+            return None;
+        }
+        let reservation = DualStackReservation(socket);
+        if !configure(socket) {
+            return None;
+        }
+        let address = SOCKADDR_IN6 {
+            sin6_family: AF_INET6,
+            sin6_port: port.to_be(),
+            ..Default::default()
+        };
+        if bind(
+            socket,
+            (&address as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+            std::mem::size_of_val(&address) as i32,
+        ) == SOCKET_ERROR
+        {
+            return None;
+        }
+        Some(reservation)
+    }
+}
+
+#[cfg(windows)]
+fn reserve_startup_port(port: u16) -> Option<DualStackReservation> {
+    use windows_sys::Win32::Networking::WinSock::{
+        getsockopt, setsockopt, IPPROTO_IPV6, IPV6_V6ONLY, SOCKET_ERROR, SOL_SOCKET,
+        SO_EXCLUSIVEADDRUSE,
+    };
+    reserve_startup_port_with(port, |socket| unsafe {
+        for (level, option, value) in [
+            (IPPROTO_IPV6, IPV6_V6ONLY, 0i32),
+            (SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1i32),
+        ] {
+            if setsockopt(
+                socket,
+                level,
+                option,
+                (&value as *const i32).cast(),
+                std::mem::size_of_val(&value) as i32,
+            ) == SOCKET_ERROR
+            {
+                return false;
+            }
+            let mut observed = -1i32;
+            let mut length = std::mem::size_of_val(&observed) as i32;
+            if getsockopt(
+                socket,
+                level,
+                option,
+                (&mut observed as *mut i32).cast(),
+                &mut length,
+            ) == SOCKET_ERROR
+                || length != std::mem::size_of_val(&observed) as i32
+                || observed != value
+            {
+                return false;
+            }
+        }
+        true
+    })
+}
+
 #[cfg(windows)]
 fn process_parent_pid(pid: u32) -> Option<u32> {
     use std::mem::{size_of, zeroed};
@@ -254,36 +358,48 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     {
         return Ok(());
     }
-    let preflight_started = Instant::now();
-    let existing_health = request(state, "GET", "/v1/health", None);
+    let reservation_started = Instant::now();
+    #[cfg(windows)]
+    let reservation = reserve_startup_port(PORT);
+    #[cfg(not(windows))]
+    let reservation: Option<()> = None;
     supervisor_log(&format!(
-        "startup health probe elapsed_ms={}",
-        preflight_started.elapsed().as_millis()
+        "startup dual-stack reservation available={} elapsed_ms={}",
+        reservation.is_some(),
+        reservation_started.elapsed().as_millis()
     ));
-    if let Ok(value) = existing_health {
-        if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
-            supervisor_log(&format!(
-                "authenticated orphan detected pid={pid}; terminating exact PID"
-            ));
-            terminate_authenticated_orphan(pid)?;
-            for _ in 0..20 {
-                if request(state, "GET", "/v1/health", None).is_err() {
-                    break;
+    if reservation.is_none() {
+        let preflight_started = Instant::now();
+        let existing_health = request(state, "GET", "/v1/health", None);
+        supervisor_log(&format!(
+            "startup health probe elapsed_ms={}",
+            preflight_started.elapsed().as_millis()
+        ));
+        if let Ok(value) = existing_health {
+            if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
+                supervisor_log(&format!(
+                    "authenticated orphan detected pid={pid}; terminating exact PID"
+                ));
+                terminate_authenticated_orphan(pid)?;
+                for _ in 0..20 {
+                    if request(state, "GET", "/v1/health", None).is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
                 }
-                thread::sleep(Duration::from_millis(100));
+            } else {
+                return Err("authenticated backend is reachable without a verifiable PID".into());
             }
-        } else {
-            return Err("authenticated backend is reachable without a verifiable PID".into());
         }
-    }
-    let occupancy_started = Instant::now();
-    let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
-    supervisor_log(&format!(
-        "startup occupancy probe elapsed_ms={}",
-        occupancy_started.elapsed().as_millis()
-    ));
-    if occupied {
-        return Err("loopback backend port is occupied by an unauthorised process".into());
+        let occupancy_started = Instant::now();
+        let occupied = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
+        supervisor_log(&format!(
+            "startup occupancy probe elapsed_ms={}",
+            occupancy_started.elapsed().as_millis()
+        ));
+        if occupied {
+            return Err("loopback backend port is occupied by an unauthorised process".into());
+        }
     }
     let resource_dir = app
         .path()
@@ -335,6 +451,8 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     if state.stopping.load(Ordering::SeqCst) {
         return Err("backend is stopping".into());
     }
+    // Release just before spawn; the child cannot inherit this socket.
+    drop(reservation);
     let child = command
         .env("OMNIX_IPC_TOKEN", &state.token)
         .spawn()
@@ -1370,6 +1488,227 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{pid_is_in_ancestry, random_token, terminate_authenticated_orphan};
+
+    #[cfg(windows)]
+    fn ipv6_listener(dual: bool, reuse: bool) -> Option<(super::DualStackReservation, u16)> {
+        use windows_sys::Win32::Networking::WinSock::{
+            bind, getsockname, listen, setsockopt, WSASocketW, WSAStartup, AF_INET6,
+            INVALID_SOCKET, IPPROTO_IPV6, IPPROTO_TCP, IPV6_V6ONLY, SOCKADDR, SOCKADDR_IN6,
+            SOCKET_ERROR, SOCK_STREAM, SOL_SOCKET, SO_REUSEADDR, WSADATA,
+            WSA_FLAG_NO_HANDLE_INHERIT,
+        };
+        unsafe {
+            let mut data = WSADATA::default();
+            if WSAStartup(0x0202, &mut data) != 0 {
+                return None;
+            }
+            let socket = WSASocketW(
+                AF_INET6 as i32,
+                SOCK_STREAM,
+                IPPROTO_TCP,
+                std::ptr::null(),
+                0,
+                WSA_FLAG_NO_HANDLE_INHERIT,
+            );
+            if socket == INVALID_SOCKET {
+                windows_sys::Win32::Networking::WinSock::WSACleanup();
+                return None;
+            }
+            let guard = super::DualStackReservation(socket);
+            if reuse {
+                let enabled: i32 = 1;
+                if setsockopt(
+                    socket,
+                    SOL_SOCKET,
+                    SO_REUSEADDR,
+                    (&enabled as *const i32).cast(),
+                    std::mem::size_of_val(&enabled) as i32,
+                ) == SOCKET_ERROR
+                {
+                    return None;
+                }
+            }
+            let only: i32 = if dual { 0 } else { 1 };
+            if setsockopt(
+                socket,
+                IPPROTO_IPV6,
+                IPV6_V6ONLY,
+                (&only as *const i32).cast(),
+                std::mem::size_of_val(&only) as i32,
+            ) == SOCKET_ERROR
+            {
+                return None;
+            }
+            let mut address = SOCKADDR_IN6 {
+                sin6_family: AF_INET6,
+                ..Default::default()
+            };
+            if bind(
+                socket,
+                (&address as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+                std::mem::size_of_val(&address) as i32,
+            ) == SOCKET_ERROR
+                || listen(socket, 1) == SOCKET_ERROR
+            {
+                return None;
+            }
+            let mut length = std::mem::size_of_val(&address) as i32;
+            if getsockname(
+                socket,
+                (&mut address as *mut SOCKADDR_IN6).cast::<SOCKADDR>(),
+                &mut length,
+            ) == SOCKET_ERROR
+            {
+                return None;
+            }
+            Some((guard, u16::from_be(address.sin6_port)))
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_reservation_rejects_ipv4_listener_variants() {
+        for address in ["127.0.0.1", "0.0.0.0"] {
+            let listener = std::net::TcpListener::bind((address, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(
+                super::reserve_startup_port(port).is_none(),
+                "conflict missed for {address}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_reservation_rejects_reuse_enabled_ipv4_listeners() {
+        use windows_sys::Win32::Networking::WinSock::{
+            bind, getsockname, listen, setsockopt, WSASocketW, WSAStartup, AF_INET, INVALID_SOCKET,
+            IN_ADDR, IN_ADDR_0, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN, SOCKET_ERROR, SOCK_STREAM,
+            SOL_SOCKET, SO_REUSEADDR, WSADATA, WSA_FLAG_NO_HANDLE_INHERIT,
+        };
+        for address in [[127, 0, 0, 1], [0, 0, 0, 0]] {
+            unsafe {
+                let mut data = WSADATA::default();
+                assert_eq!(WSAStartup(0x0202, &mut data), 0);
+                let socket = WSASocketW(
+                    AF_INET as i32,
+                    SOCK_STREAM,
+                    IPPROTO_TCP,
+                    std::ptr::null(),
+                    0,
+                    WSA_FLAG_NO_HANDLE_INHERIT,
+                );
+                assert_ne!(socket, INVALID_SOCKET);
+                let listener = super::DualStackReservation(socket);
+                let enabled: i32 = 1;
+                assert_ne!(
+                    setsockopt(
+                        socket,
+                        SOL_SOCKET,
+                        SO_REUSEADDR,
+                        (&enabled as *const i32).cast(),
+                        std::mem::size_of_val(&enabled) as i32
+                    ),
+                    SOCKET_ERROR
+                );
+                let mut endpoint = SOCKADDR_IN {
+                    sin_family: AF_INET,
+                    sin_port: 0,
+                    sin_addr: IN_ADDR {
+                        S_un: IN_ADDR_0 {
+                            S_addr: u32::from_ne_bytes(address),
+                        },
+                    },
+                    sin_zero: [0; 8],
+                };
+                assert_ne!(
+                    bind(
+                        socket,
+                        (&endpoint as *const SOCKADDR_IN).cast::<SOCKADDR>(),
+                        std::mem::size_of_val(&endpoint) as i32
+                    ),
+                    SOCKET_ERROR
+                );
+                assert_ne!(listen(socket, 1), SOCKET_ERROR);
+                let mut size = std::mem::size_of_val(&endpoint) as i32;
+                assert_ne!(
+                    getsockname(
+                        socket,
+                        (&mut endpoint as *mut SOCKADDR_IN).cast::<SOCKADDR>(),
+                        &mut size
+                    ),
+                    SOCKET_ERROR
+                );
+                assert!(super::reserve_startup_port(u16::from_be(endpoint.sin_port)).is_none());
+                drop(listener);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_reservation_rejects_ipv6_listener_variants() {
+        for dual in [true, false] {
+            let (listener, port) = ipv6_listener(dual, false)
+                .unwrap_or_else(|| panic!("IPv6 listener unavailable (dual={dual})"));
+            if dual {
+                let endpoint = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                assert!(std::net::TcpStream::connect_timeout(
+                    &endpoint,
+                    std::time::Duration::from_secs(2)
+                )
+                .is_ok());
+            }
+            assert!(
+                super::reserve_startup_port(port).is_none(),
+                "IPv6 conflict missed (dual={dual})"
+            );
+            drop(listener);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_reservation_rejects_reuse_enabled_dual_listener() {
+        let (listener, port) =
+            ipv6_listener(true, true).expect("reuse-enabled dual-stack listener unavailable");
+        assert!(super::reserve_startup_port(port).is_none());
+        drop(listener);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_reservation_is_noninheritable_and_releases() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let reservation = super::reserve_startup_port(port)
+            .expect("dual-stack reservation unavailable on test host");
+        let mut flags = 0;
+        assert_ne!(
+            unsafe {
+                windows_sys::Win32::Foundation::GetHandleInformation(reservation.0 as _, &mut flags)
+            },
+            0
+        );
+        assert_eq!(
+            flags & windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT,
+            0
+        );
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err());
+        drop(reservation);
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dual_stack_option_failure_returns_no_reservation_for_legacy_checks() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(super::reserve_startup_port_with(port, |_| false).is_none());
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+    }
 
     #[test]
     fn chat_error_preserves_session_without_changing_other_errors() {

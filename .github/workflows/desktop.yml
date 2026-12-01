@@ -774,7 +774,10 @@ jobs:
             $connect = $socket.BeginConnect('127.0.0.1', 27451, $null, $null)
             if ($connect.AsyncWaitHandle.WaitOne(1000) -and $socket.Connected) { throw 'Backend port remained open after rapid close' }
           } finally { $socket.Dispose() }
+          $nativeCloseEvidence = Select-String -LiteralPath $supervisorLog -SimpleMatch -Pattern "pid=$($earlyDesktop.Id) native WM_CLOSE intercepted by OMNI-X shutdown handler" -ErrorAction SilentlyContinue
+          if (-not $nativeCloseEvidence) { throw 'Rapid-close exited without observing the native Windows close hook' }
           Write-Host 'Rapid-close backend cleanup passed'
+          Write-Host 'Rapid-close native WM_CLOSE interception passed'
           # Run the interactive journey after lifecycle checks so a UIA control
           # issue cannot suppress independent repeated-launch evidence. The
           # original app stays open and the token remains in process memory.

@@ -29,6 +29,45 @@ fn supervisor_log(message: &str) {
     }
 }
 
+#[cfg(windows)]
+const WM_CLOSE_MESSAGE: u32 = 0x0010;
+#[cfg(windows)]
+const WM_NCDESTROY_MESSAGE: u32 = 0x0082;
+#[cfg(windows)]
+const WINDOW_CLOSE_SUBCLASS_ID: usize = 0x4F4D_4E49; // "OMNI"
+
+/// Handles a Windows close message before WebView2's WndProc can hide the
+/// window without notifying Tauri during its early native startup path.
+#[cfg(windows)]
+unsafe extern "system" fn native_window_subclass_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+    subclass_id: usize,
+    ref_data: usize,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+
+    if message == WM_CLOSE_MESSAGE && ref_data != 0 {
+        let app = &*(ref_data as *const AppHandle);
+        if should_prevent_native_close(app.state::<BackendState>().exiting.load(Ordering::SeqCst)) {
+            supervisor_log("native WM_CLOSE intercepted by OMNI-X shutdown handler");
+            begin_backend_shutdown(app.clone());
+            return 0;
+        }
+    }
+
+    if message == WM_NCDESTROY_MESSAGE {
+        let _ = RemoveWindowSubclass(hwnd, Some(native_window_subclass_proc), subclass_id);
+        if ref_data != 0 {
+            drop(Box::from_raw(ref_data as *mut AppHandle));
+        }
+    }
+
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
 struct BackendState {
     child: Mutex<Option<Child>>,
     token: String,
@@ -510,14 +549,25 @@ fn begin_backend_shutdown(app: AppHandle) {
         .swap(true, Ordering::SeqCst);
     supervisor_log("native window close requested; stopping backend startup and shutdown path");
     if first_close {
-        thread::spawn(move || {
-            shutdown_backend(&app.state::<BackendState>());
-            supervisor_log("requesting Tauri application exit after backend shutdown");
+        let shutdown_app = app.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("omnix-desktop-shutdown".into())
+            .spawn(move || {
+                shutdown_backend(&shutdown_app.state::<BackendState>());
+                supervisor_log("requesting Tauri application exit after backend shutdown");
+                shutdown_app
+                    .state::<BackendState>()
+                    .exiting
+                    .store(true, Ordering::SeqCst);
+                shutdown_app.exit(0);
+            })
+        {
+            supervisor_log(&format!("could not start shutdown worker: {error}"));
             app.state::<BackendState>()
                 .exiting
                 .store(true, Ordering::SeqCst);
-            app.exit(0);
-        });
+            app.exit(1);
+        }
     }
 }
 
@@ -1483,13 +1533,41 @@ fn main() {
             // Keep the HWND hidden until the native event loop has processed
             // its Ready event and can dispatch close messages normally.
             .and_then(|builder| builder.visible(false).build());
-            match window_result {
-                Ok(_) => {}
+            let window = match window_result {
+                Ok(window) => window,
                 Err(error) => {
                     shutdown_backend(&app.state::<BackendState>());
                     return Err(error.into());
                 }
             };
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+                let hwnd = match window.hwnd() {
+                    Ok(hwnd) => hwnd.0,
+                    Err(error) => {
+                        shutdown_backend(&app.state::<BackendState>());
+                        return Err(error.into());
+                    }
+                };
+                let app_reference = Box::into_raw(Box::new(app.handle().clone()));
+                let installed = unsafe {
+                    SetWindowSubclass(
+                        hwnd,
+                        Some(native_window_subclass_proc),
+                        WINDOW_CLOSE_SUBCLASS_ID,
+                        app_reference as usize,
+                    )
+                };
+                if installed == 0 {
+                    unsafe { drop(Box::from_raw(app_reference)) };
+                    shutdown_backend(&app.state::<BackendState>());
+                    return Err("could not install the native Windows close handler".into());
+                }
+                supervisor_log("native Windows close handler installed on hidden main window");
+            }
+            #[cfg(not(windows))]
+            let _ = window;
             supervisor_log(&format!(
                 "window build completed hidden elapsed_ms={}",
                 app.state::<BackendState>()

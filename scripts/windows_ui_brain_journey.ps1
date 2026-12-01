@@ -341,6 +341,10 @@ Set-DesktopValue 'Workflow name' $workflowName
 Set-DesktopValue 'Action for step-1' 'text' ([System.Windows.Automation.ControlType]::ComboBox)
 Set-DesktopValue 'Input text' '  deterministic local workflow  '
 Invoke-DesktopButton 'Add step'
+$secondWorkflowNode = Find-DesktopNamedElement 'step-2, use arrow keys to move'
+if (-not $secondWorkflowNode.Current.IsKeyboardFocusable) { throw 'Second workflow step is not keyboard-focusable in the desktop journey' }
+try { $secondWorkflowNode.SetFocus() } catch { throw "Could not select the second workflow step: $($_.Exception.Message)" }
+Start-Sleep -Milliseconds 150
 Set-DesktopValue 'Action for step-2' 'approval' ([System.Windows.Automation.ControlType]::ComboBox)
 Set-DesktopValue 'Approval request' 'Synthetic UI workflow is awaiting local cancellation.'
 Invoke-DesktopButton 'Preview order'

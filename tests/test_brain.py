@@ -1,5 +1,6 @@
 import base64
 import os
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 
@@ -62,6 +63,18 @@ def test_vault_rejects_escape_and_non_markdown(tmp_path):
         vault.write("unsafe.txt", "no")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows device names and alternate streams")
+@pytest.mark.parametrize("name", ["CON.md", "COM1.md", "note:secret.md"])
+def test_windows_rejects_devices_and_alternate_streams_before_writing(tmp_path, name):
+    vault = MarkdownVault(tmp_path / "vault")
+    with pytest.raises(VaultError, match="invalid"):
+        vault.write(name, "no")
+    with pytest.raises(VaultError, match="invalid"):
+        vault.create(name, "no")
+    with pytest.raises(VaultError, match="invalid"):
+        vault.save_attachment(name, base64.b64encode(b"no").decode())
+
+
 def test_create_never_replaces_existing_note_under_concurrency(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     def create(content):
@@ -78,6 +91,79 @@ def test_create_never_replaces_existing_note_under_concurrency(tmp_path):
     with pytest.raises(VaultError, match="already exists"):
         vault.create("shared.md", "replacement")
     assert vault.read("shared.md") == original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory-handle protection")
+def test_windows_note_write_pins_note_history_and_vault_directories(tmp_path, monkeypatch):
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("folder/note.md", "original")
+    original = vault._write_pinned
+
+    def attempt_replacement(path, content):
+        for directory in (vault.root, vault.root / "folder", vault.history_root):
+            with pytest.raises(OSError):
+                directory.rename(directory.with_name(directory.name + "-moved"))
+        return original(path, content)
+
+    monkeypatch.setattr(vault, "_write_pinned", attempt_replacement)
+    vault.write("folder/note.md", "revised")
+    assert vault.read("folder/note.md") == "revised"
+    assert vault.read_history("folder/note.md", vault.history("folder/note.md")[0]["path"]) == "original"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory-handle protection")
+def test_windows_create_and_attachment_pin_parent_directories(tmp_path, monkeypatch):
+    vault = MarkdownVault(tmp_path / "vault")
+    original_create = vault._create_pinned
+    original_save = vault._save_attachment_pinned
+
+    def attack_create(path, content):
+        with pytest.raises(OSError):
+            path.parent.rename(path.parent.with_name("stolen"))
+        return original_create(path, content)
+
+    def attack_attachment(path, data):
+        with pytest.raises(OSError):
+            vault.attachments.rename(vault.root / "stolen-attachments")
+        with pytest.raises(OSError):
+            path.parent.rename(path.parent.with_name("stolen-subdir"))
+        return original_save(path, data)
+
+    monkeypatch.setattr(vault, "_create_pinned", attack_create)
+    monkeypatch.setattr(vault, "_save_attachment_pinned", attack_attachment)
+    vault.create("folder/note.md", "text")
+    vault.save_attachment("nested/file.txt", base64.b64encode(b"data").decode())
+    assert vault.read("folder/note.md") == "text"
+    assert (vault.attachments / "nested/file.txt").read_bytes() == b"data"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction protection")
+@pytest.mark.parametrize("redirect_history", [False, True])
+def test_windows_rejects_junction_swapped_after_note_path_validation(tmp_path, monkeypatch, redirect_history):
+    import _winapi
+    import omnix.brain as brain
+    if not hasattr(_winapi, "CreateJunction"):
+        pytest.skip("this Python does not expose junction creation")
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("folder/note.md", "original")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note.md").write_text("outside fixture", encoding="utf-8")
+    original_pin = brain._windows_pin_directories
+
+    @contextmanager
+    def swap_then_pin(root, *directories):
+        target = vault.history_root if redirect_history else vault.root / "folder"
+        target.rename(target.with_name(target.name + "-moved"))
+        _winapi.CreateJunction(str(outside), str(target))
+        with original_pin(root, *directories):
+            yield
+
+    monkeypatch.setattr(brain, "_windows_pin_directories", swap_then_pin)
+    with pytest.raises((VaultError, OSError)):
+        vault.write("folder/note.md", "revised")
+    assert (outside / "note.md").read_text(encoding="utf-8") == "outside fixture"
+    assert sorted(path.name for path in outside.iterdir()) == ["note.md"]
 
 
 def test_search_shows_match_context_beyond_start_of_note(tmp_path):

@@ -7,10 +7,10 @@ import tempfile
 import uuid
 import re
 import base64
-import shutil
 import hashlib
 import posixpath
 import stat
+from contextlib import contextmanager
 from pathlib import Path
 
 from .native_browser import _open_posix_beneath, _windows_final_path
@@ -20,16 +20,91 @@ class VaultError(ValueError):
     pass
 
 
+def _reject_windows_devices(path: Path) -> None:
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{p}{d}" for p in ("COM", "LPT") for d in "123456789¹²³")}
+    for component in (path.parts[1:] if path.anchor else path.parts):
+        if ":" in component or component.rstrip(" .").split(".", 1)[0].upper() in reserved:
+            raise VaultError("invalid Brain file path")
+
+
+@contextmanager
+def _windows_pin_directories(root: Path, *directories: Path):
+    """Prevent ancestor replacement while pathname-based writes are in flight.
+
+    Each ancestor is opened without FILE_SHARE_DELETE and checked using the
+    opened handle. Windows therefore refuses directory rename/deletion until
+    the last handle closes. Reparse points are rejected, never traversed.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    information = kernel.GetFileInformationByHandleEx
+    information.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    information.restype = wintypes.BOOL
+
+    class AttributeTagInfo(ctypes.Structure):
+        _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
+
+    # Build all paths before acquiring handles. Open parents before children;
+    # all handles remain open until every read, write and rename is finished.
+    paths = set()
+    for directory in directories:
+        if not directory.is_relative_to(root):
+            raise VaultError("Brain directory escapes the vault")
+        current = directory
+        while True:
+            paths.add(current)
+            if current == current.parent:
+                break
+            current = current.parent
+    handles = []
+    try:
+        for directory in sorted(paths, key=lambda p: (len(p.parts), str(p).casefold())):
+            if directory != directory.parent:
+                try:
+                    directory.mkdir(exist_ok=True)
+                except FileExistsError:
+                    pass
+            # Attribute-only access is exempt from Windows sharing checks;
+            # include FILE_LIST_DIRECTORY so denying FILE_SHARE_DELETE binds.
+            handle = create(str(directory), 0x1 | 0x80, 0x1 | 0x2, None, 3,
+                            0x02000000 | 0x00200000, None)
+            if handle == ctypes.c_void_p(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            handles.append(handle)
+            info = AttributeTagInfo()
+            if not information(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if not (info.attributes & 0x10) or info.attributes & 0x400:
+                raise VaultError("Brain directory is redirected or not a directory")
+        yield
+    finally:
+        for handle in reversed(handles):
+            close(handle)
+
+
 class MarkdownVault:
     """Keep Markdown as the source of truth with strict root containment."""
 
     def __init__(self, root: Path):
         self.root = root.expanduser().resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
         self.attachments = self.root / "attachments"
-        self.attachments.mkdir(exist_ok=True)
         self.history_root = self.root / ".history"
-        self.history_root.mkdir(exist_ok=True)
+        if os.name == "nt":
+            with _windows_pin_directories(self.root, self.attachments, self.history_root):
+                pass
+        else:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self.attachments.mkdir(exist_ok=True)
+            self.history_root.mkdir(exist_ok=True)
         # Internal storage must not be redirected through a symlink or Windows
         # junction. These checks prevent an already-linked directory from
         # exposing external data; they do not eliminate later replacement races.
@@ -41,6 +116,8 @@ class MarkdownVault:
     def _path(self, relative: str, *, allow_missing: bool = False) -> Path:
         if not isinstance(relative, str) or not relative.strip() or len(relative) > 400:
             raise VaultError("note path is invalid")
+        if os.name == "nt":
+            _reject_windows_devices(Path(relative))
         candidate = (self.root / relative).resolve()
         try:
             candidate.relative_to(self.root)
@@ -72,10 +149,7 @@ class MarkdownVault:
     def _read_opened(self, path: Path, *, history: bool) -> str:
         """Read only a bounded regular file whose opened handle stays in the vault."""
         if os.name == "nt":
-            reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{p}{d}" for p in ("COM", "LPT") for d in "123456789¹²³")}
-            for component in path.parts[1:]:
-                if ":" in component or component.rstrip(" .").split(".", 1)[0].upper() in reserved:
-                    raise VaultError("invalid Brain file path")
+            _reject_windows_devices(path)
             fd = os.open(path, os.O_RDONLY | os.O_BINARY | getattr(os, "O_NOINHERIT", 0))
         else:
             fd = _open_posix_beneath(path, self.root)
@@ -95,10 +169,18 @@ class MarkdownVault:
         if not isinstance(content, str) or len(content.encode("utf-8")) > 5_000_000:
             raise VaultError("note exceeds the 5 MB write limit")
         path = self._path(relative, allow_missing=True)
+        if os.name == "nt":
+            with _windows_pin_directories(self.root, path.parent, self.history_root):
+                return self._write_pinned(path, content)
         path.parent.mkdir(parents=True, exist_ok=True)
+        return self._write_pinned(path, content)
+
+    def _write_pinned(self, path: Path, content: str) -> str:
         if path.exists():
             history_path = self.history_root / f"{self._history_key(path)}.{uuid.uuid4().hex}.md"
-            shutil.copy2(path, history_path)
+            previous = self._read_opened(path, history=False)
+            with history_path.open("x", encoding="utf-8", newline="") as history:
+                history.write(previous)
         fd, temporary = tempfile.mkstemp(prefix=f".omnix-{uuid.uuid4().hex}-", suffix=".tmp", dir=path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
@@ -116,7 +198,13 @@ class MarkdownVault:
         if not isinstance(content, str) or len(content.encode("utf-8")) > 5_000_000:
             raise VaultError("note exceeds the 5 MB write limit")
         path = self._path(relative, allow_missing=True)
+        if os.name == "nt":
+            with _windows_pin_directories(self.root, path.parent):
+                return self._create_pinned(path, content)
         path.parent.mkdir(parents=True, exist_ok=True)
+        return self._create_pinned(path, content)
+
+    def _create_pinned(self, path: Path, content: str) -> str:
         try:
             with path.open("x", encoding="utf-8", newline="") as handle:
                 handle.write(content)
@@ -233,6 +321,8 @@ class MarkdownVault:
     def save_attachment(self, relative: str, encoded: str) -> str:
         if not isinstance(relative, str) or not relative.strip() or len(relative) > 300 or relative.startswith("attachments/"):
             raise VaultError("attachment path is invalid")
+        if os.name == "nt":
+            _reject_windows_devices(Path(relative))
         target = (self.attachments / relative).resolve()
         try:
             target.relative_to(self.attachments)
@@ -244,7 +334,13 @@ class MarkdownVault:
             raise VaultError("attachment data is invalid") from exc
         if len(data) > 10_000_000:
             raise VaultError("attachment exceeds the 10 MB limit")
+        if os.name == "nt":
+            with _windows_pin_directories(self.root, target.parent):
+                return self._save_attachment_pinned(target, data)
         target.parent.mkdir(parents=True, exist_ok=True)
+        return self._save_attachment_pinned(target, data)
+
+    def _save_attachment_pinned(self, target: Path, data: bytes) -> str:
         fd, temporary = tempfile.mkstemp(prefix=f".omnix-attachment-{uuid.uuid4().hex}-", dir=target.parent)
         try:
             with os.fdopen(fd, "wb") as handle:

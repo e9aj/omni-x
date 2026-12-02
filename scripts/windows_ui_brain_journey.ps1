@@ -1025,6 +1025,11 @@ Write-Host "Packaged skill UI journey passed: approved local fixture creation an
 }
 
 if (-not $SkipChatGPT) {
+if ($ChatGPTOnly) {
+  # Seed the cross-restart profile check before any independent account UI
+  # assertion can stop this first invocation.
+  Test-DesktopSettingsPersistence
+}
 # Verify provider/model and routing controls without selecting ChatGPT or
 # making any remote catalogue request. Live plan use remains separately gated.
 Invoke-DesktopButton 'Models'
@@ -1126,12 +1131,14 @@ $remainingSyntheticAccount = @($response.accounts | Where-Object { $_.client_id 
 if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.active -or $remainingSyntheticAccount.credential_state -cne 'expired' -or -not $remainingSyntheticAccount.refresh_available -or $remainingSyntheticAccount.inference_eligibility -cne 'unknown' -or $remainingSyntheticAccount.inference_available_in_strict_free) {
   throw 'Signing out one synthetic ChatGPT registration affected the other account or changed its spending eligibility'
 }
+Invoke-DesktopButton 'Models'
+Assert-DesktopHeading 'Models'
+Expand-DesktopDetails 'Technical details'
 [void](Find-DesktopTextContaining 'remote revocation was not confirmed')
 Write-Host 'Packaged ChatGPT account journey passed: add/reconnect controls, expiry/eligibility, isolated local sign-out and unaffected second registration; no OAuth or remote request'
 }
 
 if ($ChatGPTOnly) {
-  Test-DesktopSettingsPersistence
   return
 }
 

@@ -1497,6 +1497,16 @@ if ($SkipChatGPT) {
   if ($localVoicePlayback) {
     Set-DesktopValue 'Transcription or text to speak' 'Synthetic local speech acceptance check.'
     Invoke-DesktopButton 'Speak with local Windows voice' -ForcePointer
+    $stopSpeechEnabled = $false
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+      Refresh-DesktopWindow
+      $stopSpeechControl = Find-DesktopNamedElement 'Stop local speech' 1
+      if ($stopSpeechControl.Current.IsEnabled) { $stopSpeechEnabled = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $stopSpeechEnabled) {
+      throw "Packaged local speech did not enter a cancellable state: $(Get-DesktopNamedControlEvidence 'Stop local speech')"
+    }
     Invoke-DesktopButton 'Stop local speech' -ForcePointer
     [void](Find-DesktopTextContaining 'Speech stopped.' 10)
   } else {

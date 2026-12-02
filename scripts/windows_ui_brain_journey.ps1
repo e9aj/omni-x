@@ -303,19 +303,21 @@ function Assert-ThreeColumnChatLayout {
   }
   Write-Host "Packaged three-column chat layout passed: sidebar=$([int]$bounds[0].Width)px; conversation=$([int]$bounds[1].Width)px; Mission-Control=$([int]$bounds[2].Width)px"
 
-  Invoke-DesktopButton 'Collapse sidebar'
+  # These are toggles, not idempotent route links. Use one pointer action so
+  # a delayed UIA label cannot cause a second click that reverses the state.
+  Invoke-DesktopButton 'Collapse sidebar' -ForcePointer
   [void](Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button))
   $collapsedSidebar = (Find-ColumnRegion 'Primary navigation').Rect
   if ($collapsedSidebar.Width -ge $bounds[0].Width) { throw 'Sidebar control changed its label but did not reduce the navigation column width' }
-  Invoke-DesktopButton 'Expand sidebar'
+  Invoke-DesktopButton 'Expand sidebar' -ForcePointer
   [void](Find-DesktopControl 'Collapse sidebar' ([System.Windows.Automation.ControlType]::Button))
 
   [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
-  Invoke-DesktopButton 'Collapse Mission Control panel'
+  Invoke-DesktopButton 'Collapse Mission Control panel' -ForcePointer
   [void](Find-DesktopControl 'Expand Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
   $collapsedMissionControl = (Find-ColumnRegion 'Mission Control' 0.45).Rect
   if ($collapsedMissionControl.Width -ge $bounds[2].Width) { throw 'Mission Control collapse control changed state without reducing the panel width' }
-  Invoke-DesktopButton 'Expand Mission Control panel'
+  Invoke-DesktopButton 'Expand Mission Control panel' -ForcePointer
   [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
 
   foreach ($tabName in @('Mission Control', 'Team', 'Activity')) {

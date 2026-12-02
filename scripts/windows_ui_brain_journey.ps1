@@ -873,7 +873,13 @@ $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.Va
 if ($selectedPattern.Current.Value -ne $notePath) { throw 'UI created a different note than requested' }
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-Start-Sleep -Milliseconds 100
+$editorBounds = $editor.Current.BoundingRectangle
+if ($editorBounds.IsEmpty -or $editorBounds.Width -lt 20 -or $editorBounds.Height -lt 20) { throw 'Brain editor is not visibly available for keyboard input' }
+if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($editorBounds.Left + [Math]::Min(40, $editorBounds.Width / 2)), [int]($editorBounds.Top + [Math]::Min(30, $editorBounds.Height / 2)))) { throw 'Could not position pointer in the Brain editor' }
+[OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 150
+$editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 $editor.SetFocus()
 Start-Sleep -Milliseconds 100
 [System.Windows.Forms.SendKeys]::SendWait('^a')

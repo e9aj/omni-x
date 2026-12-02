@@ -290,7 +290,10 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
             on_event("Thinking")
             on_delta("first ")
             sent.set()
-            assert release.wait(3)
+            # Hosted Windows runners can be heavily loaded while the full
+            # isolated suite is running; keep the fixture bounded without
+            # treating scheduler latency as a stream failure.
+            assert release.wait(15)
             on_delta("second")
             return "first second", "session-1"
 
@@ -306,19 +309,19 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
     result = []
     def chat():
         request = urllib.request.Request(base + "/v1/chat", data=json.dumps({"prompt": "hello", "stream_id": "abc-123"}).encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:
             result.append(json.loads(response.read()))
     worker = threading.Thread(target=chat)
     worker.start()
     try:
-        assert sent.wait(3)
+        assert sent.wait(15)
         def poll(stream_id):
-            with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=" + stream_id, headers=headers), timeout=2) as response:
+            with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=" + stream_id, headers=headers), timeout=5) as response:
                 return json.loads(response.read())["text"]
         assert poll("abc-123") == "first "
         assert poll("other") == ""
         request = urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers)
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with urllib.request.urlopen(request, timeout=5) as response:
             stream = json.loads(response.read())
             assert stream["status"] == "Thinking"
             assert len(stream["events"]) == 50
@@ -326,20 +329,20 @@ def test_desktop_stream_is_incremental_scoped_and_cleared(monkeypatch, tmp_path)
             assert stream["events"][-1] == "Thinking"
             assert stream["session_id"]
         request = urllib.request.Request(base + "/v1/chat/stream?id=other", headers=headers)
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with urllib.request.urlopen(request, timeout=5) as response:
             other = json.loads(response.read())
             assert other["session_id"] is None
             assert other["events"] == []
         release.set()
-        worker.join(3)
+        worker.join(15)
         assert result[0]["answer"] == "first second"
         assert result[0]["activity"] == stream["events"]
         assert poll("abc-123") == ""
-        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers), timeout=2) as response:
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=abc-123", headers=headers), timeout=5) as response:
             assert json.loads(response.read())["events"] == []
     finally:
         release.set()
-        worker.join(3)
+        worker.join(15)
         server.shutdown()
         server_thread.join(3)
         server.server_close()

@@ -164,6 +164,65 @@ def _posix_read_file(directory_fd: int, name: str) -> bytes:
     return data
 
 
+def _windows_open_pinned_regular_file(path: Path) -> int:
+    """Open a note without reparse traversal and block rename while reading.
+
+    Python's pathname-based ``os.open`` shares delete access on Windows, so a
+    checked file can otherwise be moved after its final path is inspected.
+    The Win32 handle denies delete sharing for the duration of the read.
+    """
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class FileTime(ctypes.Structure):
+        _fields_ = [("low", wintypes.DWORD), ("high", wintypes.DWORD)]
+
+    class ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("attributes", wintypes.DWORD), ("creation", FileTime),
+            ("access", FileTime), ("write", FileTime),
+            ("volume", wintypes.DWORD), ("size_high", wintypes.DWORD),
+            ("size_low", wintypes.DWORD), ("links", wintypes.DWORD),
+            ("index_high", wintypes.DWORD), ("index_low", wintypes.DWORD),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                       ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    get_info = kernel.GetFileInformationByHandle
+    get_info.argtypes = (wintypes.HANDLE, ctypes.POINTER(ByHandleFileInformation))
+    get_info.restype = wintypes.BOOL
+    get_type = kernel.GetFileType
+    get_type.argtypes = (wintypes.HANDLE,)
+    get_type.restype = wintypes.DWORD
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+
+    invalid = ctypes.c_void_p(-1).value
+    handle = create(str(path), 0x80000000, 0x1 | 0x2, None, 3,
+                    0x00200000 | 0x08000000, None)
+    handle_value = handle.value if hasattr(handle, "value") else handle
+    if handle_value == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        info = ByHandleFileInformation()
+        if not get_info(handle, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if get_type(handle) != 1 or info.attributes & (0x10 | 0x40 | 0x400) or info.links != 1:
+            raise VaultError("Brain file is redirected or has multiple links")
+        fd = msvcrt.open_osfhandle(handle_value, os.O_RDONLY | os.O_BINARY)
+        handle = None
+        return fd
+    finally:
+        if handle is not None:
+            close(handle)
+
+
 def _require_private_regular_file(fd: int) -> None:
     """Do not read or snapshot content also linked outside the vault."""
     info = os.fstat(fd)
@@ -245,7 +304,7 @@ class MarkdownVault:
         """Read only a bounded regular file whose opened handle stays in the vault."""
         if os.name == "nt":
             _reject_windows_devices(path)
-            fd = os.open(path, os.O_RDONLY | os.O_BINARY | getattr(os, "O_NOINHERIT", 0))
+            fd = _windows_open_pinned_regular_file(path)
         else:
             fd = _open_posix_beneath(path, self.root)
         with os.fdopen(fd, "rb") as source:

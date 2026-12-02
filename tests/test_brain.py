@@ -65,6 +65,21 @@ def test_windows_rejects_opened_sibling_alias_inside_vault(tmp_path, monkeypatch
         vault.read("first.md")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows file-handle delete sharing")
+def test_windows_pins_final_note_against_relocation_while_open(tmp_path):
+    import omnix.brain as brain
+
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("note.md", "bounded synthetic content")
+    path = vault.root / "note.md"
+    fd = brain._windows_open_pinned_regular_file(path)
+    with os.fdopen(fd, "rb") as source:
+        with pytest.raises(OSError):
+            path.rename(path.with_name("moved-note.md"))
+        assert source.read() == b"bounded synthetic content"
+    assert path.read_text(encoding="utf-8") == "bounded synthetic content"
+
+
 def test_note_symlink_alias_cannot_redirect_a_write(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     vault.write("original.md", "original")

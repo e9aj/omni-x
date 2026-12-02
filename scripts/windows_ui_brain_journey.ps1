@@ -105,7 +105,7 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
   for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
     $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-    if ($element -and $element.Current.IsEnabled) { return $element }
+    if ($element) { return $element }
     Start-Sleep -Milliseconds 100
   }
   throw "Packaged desktop element unavailable: $name"
@@ -722,7 +722,8 @@ if ($openRouterStatus.credential_state -cne 'not_connected' -or $openRouterStatu
   throw 'Isolated OpenRouter account status did not remain unconnected and unverified'
 }
 [void](Find-DesktopNamedElement 'OpenRouter API account')
-[void](Find-DesktopNamedElement 'Connect OpenRouter account')
+$openRouterConnect = Find-DesktopControl 'Connect OpenRouter account' ([System.Windows.Automation.ControlType]::Button)
+if (-not $openRouterConnect.Current.IsEnabled) { throw 'Packaged UI did not allow an explicitly user-started OpenRouter account authorisation flow' }
 [void](Find-DesktopTextContaining 'not access to an OpenRouter chat subscription')
 [void](Find-DesktopTextContaining 'paid models regardless')
 Write-Host 'Packaged OpenRouter account controls passed: disconnected state and paid-use limits shown; OAuth was not started'

@@ -62,7 +62,7 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
     stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
     stdout = io.StringIO()
     class FakeClient:
-        def __init__(self, _settings):
+        def __init__(self, _settings, **_kwargs):
             pass
         def stream(self, _messages, _tools, _parameters, on_delta):
             on_delta("partial")
@@ -77,6 +77,27 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
     events = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert events[0] == {"type": "delta", "text": "partial"}
     assert events[1]["result"]["choices"][0]["message"]["content"] == "complete"
+
+
+def test_worker_protocol_preserves_chatgpt_account_pin(monkeypatch):
+    request = {"parent_pid": 123, "settings": asdict(Settings(provider="chatgpt", model="fixture", mode="SMART")),
+               "messages": [], "tools": [], "stream": False, "plan_account_id": "oaiapp_fixture"}
+    stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
+    stdout = io.StringIO()
+    observed = []
+
+    class FakeClient:
+        def __init__(self, _settings, *, plan_account_id=None):
+            observed.append(plan_account_id)
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "fixture"}}]}
+
+    monkeypatch.setattr("omnix.provider_worker.ModelClient", FakeClient)
+    monkeypatch.setattr("omnix.provider_worker._watch_parent", lambda *_args: None)
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    assert worker_main() == 0
+    assert observed == ["oaiapp_fixture"]
 
 
 def test_worker_protocol_rejects_invalid_input_without_echoing_it(monkeypatch):
@@ -131,6 +152,33 @@ def test_worker_request_uses_only_core_settings(monkeypatch):
     monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
     execute_provider(ExtendedSettings(provider="omniroute"), [], None, None, None, threading.Event())
     assert "custom_note" not in json.loads(processes[0].stdin.sent)["settings"]
+
+
+def test_provider_worker_request_carries_only_the_pinned_chatgpt_account(monkeypatch):
+    class CapturePipe(io.BytesIO):
+        def close(self):
+            self.sent = self.getvalue()
+            super().close()
+
+    processes = []
+    class FakeProcess:
+        def __init__(self, _command, **_kwargs):
+            self.stdin = CapturePipe()
+            self.stdout = io.BytesIO(b'{"type":"result","result":{}}\n')
+            self.pid = 123
+            processes.append(self)
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    execute_provider(Settings(provider="chatgpt", model="fixture", mode="SMART"), [], None, None,
+                     None, threading.Event(), plan_account_id="oaiapp_fixture")
+    assert json.loads(processes[0].stdin.sent)["plan_account_id"] == "oaiapp_fixture"
+    with pytest.raises(ProviderError, match="account selection is invalid"):
+        execute_provider(Settings(provider="omniroute"), [], None, None, None, threading.Event(),
+                         plan_account_id="oaiapp_fixture")
 
 
 def test_already_cancelled_request_never_starts_worker(monkeypatch):

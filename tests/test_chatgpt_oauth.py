@@ -295,6 +295,17 @@ def test_inference_token_requires_active_account_scope_and_returns_no_summary_se
         manager.inference_access_token()
 
 
+def test_pinned_inference_token_does_not_follow_later_account_switch(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager, client_id="oaiapp_test", expires_at=int(time.time()) + 1800)
+    _saved_account(manager, client_id="oaiapp_other", expires_at=int(time.time()) + 1800)
+    oauth.set_secret(oauth.ACTIVE_ACCOUNT_NAME, "oaiapp_other")
+
+    assert manager.active_account_client_id() == "oaiapp_other"
+    assert manager.inference_access_token("oaiapp_test") == ("synthetic-access", "oaiapp_test")
+
+
 def test_inference_token_refreshes_near_expiry_and_rejects_expired_without_refresh(monkeypatch):
     install_memory_secrets(monkeypatch)
     manager = oauth.ChatGPTOAuth()

@@ -786,6 +786,17 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("plan_usage_confirmed") is not True:
                 self._json(403, {"error": "ChatGPT plan use requires explicit per-request confirmation"})
                 return
+            try:
+                from .chatgpt_oauth import ChatGPTAuthError, manager
+                plan_account_id = manager().active_account_client_id()
+            except ChatGPTAuthError:
+                self._json(403, {"error": "Select an authorised ChatGPT account before using plan inference"})
+                return
+            if body.get("plan_account_id") != plan_account_id:
+                self._json(409, {"error": "The selected ChatGPT account changed. Review the account and confirm again."})
+                return
+        else:
+            plan_account_id = None
         cancel = threading.Event()
         rejected: tuple[int, str] | None = None
         with self.server.state.lock:
@@ -818,7 +829,8 @@ class Handler(BaseHTTPRequestHandler):
             # loading; no Hermes process is started from the desktop shell.
             runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel,
                                    plan_usage_authorized=(settings.provider == "chatgpt"
-                                                          and body.get("plan_usage_confirmed") is True))
+                                                          and body.get("plan_usage_confirmed") is True),
+                                   plan_account_id=plan_account_id)
             session_id = session_id or store.new_session(prompt[:80])
             session_ready = True
             with self.server.state.lock:

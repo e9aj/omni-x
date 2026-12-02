@@ -19,9 +19,10 @@ class Route:
 
 
 class Router:
-    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, plan_usage_authorized: bool = False):
+    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
         self.settings = settings
         self.plan_usage_authorized = plan_usage_authorized is True
+        self.plan_account_id = plan_account_id
         self.health_provider = health_provider or (lambda: {})
         self.health_recorder = health_recorder
         self.failure_recorder = failure_recorder
@@ -142,10 +143,14 @@ class Router:
                     route_settings["base_url"] = ""
                 selected_settings = self.settings.__class__(**route_settings)
                 if cancel_event is not None:
+                    provider_args = {"deadline": deadline}
+                    if chatgpt_plan:
+                        provider_args["plan_account_id"] = self.plan_account_id
                     result = execute_provider(selected_settings, messages, tools, parameters,
-                                              emit if on_delta is not None else None, cancel_event, deadline=deadline)
+                                              emit if on_delta is not None else None, cancel_event, **provider_args)
                 else:
-                    client = ModelClient(selected_settings)
+                    client = (ModelClient(selected_settings, plan_account_id=self.plan_account_id)
+                              if chatgpt_plan else ModelClient(selected_settings))
                     if on_delta is not None:
                         result = client.stream(messages, tools, parameters, emit, None)
                     else:

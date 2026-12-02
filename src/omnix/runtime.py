@@ -37,7 +37,7 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
         self.settings = settings
         self.store = store or Store()
         self.workspace = Path(workspace or Path.cwd()).resolve()
@@ -48,6 +48,7 @@ class AgentRuntime:
             # against the original one-argument constructor.
             self.router = Router(settings)
         self.router.plan_usage_authorized = plan_usage_authorized is True
+        self.router.plan_account_id = plan_account_id
         if strict_model:
             if not hasattr(self.router, "routes"):
                 raise RuntimeError("Router does not support restricted model selection")

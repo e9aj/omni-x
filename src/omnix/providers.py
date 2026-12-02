@@ -81,11 +81,12 @@ def _validate_http_url(url: str) -> str:
 
 
 class ModelClient:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, plan_account_id: str | None = None):
         if settings.provider not in PROVIDERS:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
+        self.plan_account_id = plan_account_id
         # Provider credentials must not follow a user-supplied endpoint to a
         # different origin. OmniRoute is an explicitly configured gateway with
         # its own credential; direct providers use their canonical origin.
@@ -103,8 +104,10 @@ class ModelClient:
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import stream
+            account = {"account_id": self.plan_account_id} if self.plan_account_id is not None else {}
             return stream(self.settings.model, messages, tools, parameters,
-                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))))
+                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))),
+                          **account)
         if self.provider.kind == "anthropic":
             return self._anthropic(messages, tools or [], parameters)
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions"
@@ -124,9 +127,11 @@ class ModelClient:
         """
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import stream
+            account = {"account_id": self.plan_account_id} if self.plan_account_id is not None else {}
             return stream(self.settings.model, messages, tools, parameters, on_delta=on_delta,
                           cancel_event=cancel_event,
-                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))))
+                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))),
+                          **account)
         if self.provider.kind == "anthropic":
             return self._anthropic_stream(messages, tools or [], parameters, on_delta, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
@@ -201,7 +206,7 @@ class ModelClient:
     def list_models(self) -> list[dict[str, Any]]:
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import list_models
-            return list_models()
+            return list_models(self.plan_account_id) if self.plan_account_id is not None else list_models()
         if self.provider.kind == "anthropic":
             return []
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/models"

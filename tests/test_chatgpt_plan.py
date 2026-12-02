@@ -73,6 +73,24 @@ def test_responses_api_streaming_is_account_scoped_and_no_storage(monkeypatch):
     assert "synthetic-access" not in json.dumps(result)
 
 
+def test_chatgpt_request_uses_one_pinned_account_for_model_check_and_token(monkeypatch):
+    _install_transport(monkeypatch, [_event("response.completed", response={"usage": {}})])
+    seen = []
+
+    def models(account_id):
+        seen.append(("models", account_id))
+        return [{"id": "fixture-model"}]
+
+    def token(account_id):
+        seen.append(("token", account_id))
+        return "synthetic-access", account_id
+
+    monkeypatch.setattr(plan, "list_models", models)
+    monkeypatch.setattr(plan, "_token", token)
+    plan.stream("fixture-model", [{"role": "user", "content": "synthetic"}], account_id="oaiapp_fixture")
+    assert seen == [("models", "oaiapp_fixture"), ("token", "oaiapp_fixture")]
+
+
 def test_responses_stream_maps_function_call_and_tool_output(monkeypatch):
     calls = _install_transport(monkeypatch, [
         _event("response.output_item.added", output_index=0,

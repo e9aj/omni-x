@@ -852,11 +852,12 @@ def test_chatgpt_confirmation_only_authorizes_the_in_memory_chat_task(monkeypatc
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     save_settings(Settings(provider="chatgpt", model="fixture-model", mode="SMART", allow_paid=False))
     authorizations = []
+    monkeypatch.setattr("omnix.chatgpt_oauth.manager", lambda: type("Auth", (), {"active_account_client_id": lambda _self: "oaiapp_fixture"})())
 
     class FakeRuntime:
         last_task_id = None
-        def __init__(self, settings, _store, _workspace, *, approver, cancel_event, plan_usage_authorized=False):
-            authorizations.append((settings.provider, settings.allow_paid, plan_usage_authorized))
+        def __init__(self, settings, _store, _workspace, *, approver, cancel_event, plan_usage_authorized=False, plan_account_id=None):
+            authorizations.append((settings.provider, settings.allow_paid, plan_usage_authorized, plan_account_id))
         def run(self, prompt, session_id, *, on_delta=None, on_event=None):
             if on_delta:
                 on_delta("synthetic")
@@ -868,15 +869,39 @@ def test_chatgpt_confirmation_only_authorizes_the_in_memory_chat_task(monkeypatc
     thread.start()
     try:
         headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
-        body = {"prompt": "synthetic", "stream_id": "fixture", "plan_usage_confirmed": True}
+        body = {"prompt": "synthetic", "stream_id": "fixture", "plan_usage_confirmed": True, "plan_account_id": "oaiapp_fixture"}
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/chat", data=json.dumps(body).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=3) as response:
             result = json.loads(response.read())
         assert result["answer"] == "synthetic answer"
         assert result["allow_paid"] is False
-        assert authorizations == [("chatgpt", False, True)]
+        assert authorizations == [("chatgpt", False, True, "oaiapp_fixture")]
         persisted = Settings(**json.loads((tmp_path / "config.json").read_text()))
         assert persisted.allow_paid is False
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_chatgpt_request_rejects_account_switch_after_consent(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    save_settings(Settings(provider="chatgpt", model="fixture-model", mode="SMART", allow_paid=False))
+    monkeypatch.setattr("omnix.chatgpt_oauth.manager", lambda: SimpleNamespace(active_account_client_id=lambda: "oaiapp_new"))
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", lambda *_args, **_kwargs: pytest.fail("account mismatch reached runtime"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        body = {"prompt": "synthetic", "stream_id": "fixture", "plan_usage_confirmed": True, "plan_account_id": "oaiapp_old"}
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/chat", data=json.dumps(body).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as changed:
+            urllib.request.urlopen(request, timeout=3)
+        assert changed.value.code == 409
+        assert "account changed" in changed.value.read().decode()
     finally:
         server.shutdown()
         thread.join(timeout=2)

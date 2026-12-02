@@ -694,7 +694,12 @@ export function App() {
     event.preventDefault();
     const text = prompt.trim();
     if (!text || running || sessionLoading || sessionLoadError) return;
-    if (provider === "chatgpt" && !window.confirm("This request uses the selected ChatGPT account's shared plan allowance. If you separately enabled app access to ChatGPT credits, credits may be consumed. OMNI-X cannot inspect those settings or balances and will not fall back to API billing. Continue?")) return;
+    const selectedPlanAccount = provider === "chatgpt" ? chatGPTAccounts.find((account) => account.active) : undefined;
+    if (provider === "chatgpt" && !selectedPlanAccount) {
+      setMessages((items) => [...items, { role: "error", content: "Select a connected ChatGPT account before sending this request." }]);
+      return;
+    }
+    if (selectedPlanAccount && !window.confirm(`This request uses the shared plan allowance for ${selectedPlanAccount.email || selectedPlanAccount.name || "the selected ChatGPT account"}. If you separately enabled app access to ChatGPT credits, credits may be consumed. OMNI-X cannot inspect those settings or balances and will not fall back to API billing. Continue?`)) return;
     let streamId: string;
     try {
       streamId = typeof crypto.randomUUID === "function"
@@ -742,6 +747,7 @@ export function App() {
         sessionId,
         streamId,
         planUsageConfirmed: provider === "chatgpt",
+        planAccountId: selectedPlanAccount?.client_id ?? null,
       });
       setSessionId(result.session_id);
       setSessionRestoreUnavailable(!rememberSession(result.session_id));

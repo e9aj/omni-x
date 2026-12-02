@@ -581,13 +581,25 @@ class ChatGPTOAuth:
                     set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
                 return self._account_summary(account, refresh_status="refreshed")
 
-    def inference_access_token(self) -> tuple[str, str]:
-        """Return the active account's plan-authorised token, refreshing near expiry.
+    def active_account_client_id(self) -> str:
+        """Return the opaque active registration identifier for request pinning."""
+        client_id = get_secret(ACTIVE_ACCOUNT_NAME)
+        if not _valid_client_id(client_id):
+            raise ChatGPTAuthError("Select a connected ChatGPT account before using its plan")
+        with _process_index_lock():
+            if client_id not in self._accounts_raw():
+                raise ChatGPTAuthError("Select a connected ChatGPT account before using its plan")
+        return client_id
+
+    def inference_access_token(self, client_id: str | None = None) -> tuple[str, str]:
+        """Return the pinned or active account's plan-authorised token.
 
         The token remains in-process and in the protected credential store; it
         is never copied to frontend storage, a subprocess argument, or an env var.
+        A caller may pin a confirmed client ID so account switching cannot
+        redirect an already-approved request to another profile.
         """
-        client_id = get_secret(ACTIVE_ACCOUNT_NAME)
+        client_id = client_id if client_id is not None else get_secret(ACTIVE_ACCOUNT_NAME)
         if not _valid_client_id(client_id):
             raise ChatGPTAuthError("Select a connected ChatGPT account before using its plan")
         with _process_index_lock():

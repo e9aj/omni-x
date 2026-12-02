@@ -48,15 +48,16 @@ def _safe_error(payload: object, status: int | None = None) -> str:
     return f"ChatGPT plan request failed (HTTP {status}). No API billing fallback was attempted." if status else "ChatGPT plan request failed. No API billing fallback was attempted."
 
 
-def _token() -> tuple[str, str]:
+def _token(account_id: str | None = None) -> tuple[str, str]:
     try:
-        return manager().inference_access_token()
+        auth = manager()
+        return auth.inference_access_token(account_id) if account_id is not None else auth.inference_access_token()
     except ChatGPTAuthError as exc:
         raise ChatGPTPlanError(str(exc)) from None
 
 
-def list_models() -> list[dict[str, Any]]:
-    token, _client_id = _token()
+def list_models(account_id: str | None = None) -> list[dict[str, Any]]:
+    token, _client_id = _token(account_id) if account_id is not None else _token()
     try:
         status, raw = PinnedHTTP(f"https://{API_HOST}{MODELS_PATH}", (API_HOST,), timeout=30).request(
             "GET", headers={"Authorization": f"Bearer {token}"}, max_bytes=MAX_CATALOG
@@ -157,18 +158,19 @@ def _responses_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]
 
 def stream(model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
            parameters: dict[str, Any] | None = None, *, on_delta=None, cancel_event=None,
-           timeout: int = 180) -> dict[str, Any]:
+           timeout: int = 180, account_id: str | None = None) -> dict[str, Any]:
     if not isinstance(model, str) or not model or len(model) > 200:
         raise ChatGPTPlanError("The selected ChatGPT model identifier is invalid")
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Task cancelled")
     try:
-        available = {item["id"] for item in list_models()}
+        catalogue = list_models(account_id) if account_id is not None else list_models()
+        available = {item["id"] for item in catalogue}
     except (ChatGPTPlanError, KeyError, TypeError):
         raise ChatGPTPlanError("Could not verify the selected model for this ChatGPT account") from None
     if model not in available:
         raise ChatGPTPlanError("The selected model is not available for this ChatGPT account")
-    token, _client_id = _token()
+    token, _client_id = _token(account_id) if account_id is not None else _token()
     body: dict[str, Any] = {"model": model, "input": _responses_input(messages),
                             "store": False, "stream": True}
     converted_tools = _responses_tools(tools)

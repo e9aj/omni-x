@@ -751,6 +751,7 @@ async fn backend_chat(
     session_id: Option<String>,
     stream_id: String,
     plan_usage_confirmed: bool,
+    plan_account_id: Option<String>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if prompt.trim().is_empty() {
@@ -764,7 +765,7 @@ async fn backend_chat(
             "/v1/chat",
             Some(
                 json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id,
-                        "plan_usage_confirmed": plan_usage_confirmed}),
+                        "plan_usage_confirmed": plan_usage_confirmed, "plan_account_id": plan_account_id}),
             ),
         )
     })

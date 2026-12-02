@@ -29,7 +29,7 @@ def test_free_mode_rejects_paid_requested_provider(provider):
 def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fallback(monkeypatch):
     attempts = []
     class FakeClient:
-        def __init__(self, settings):
+        def __init__(self, settings, **_kwargs):
             attempts.append(settings.provider)
         def complete(self, *_args):
             return {"choices": [{"message": {"content": "fixture"}}], "usage": {}}

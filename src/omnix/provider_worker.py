@@ -58,7 +58,13 @@ def worker_main() -> int:
         request = json.loads(raw)
         _watch_parent(request["parent_pid"], request.get("parent_created"))
         settings = Settings(**request["settings"])
-        client = ModelClient(settings)
+        plan_account_id = request.get("plan_account_id")
+        if plan_account_id is not None and (settings.provider != "chatgpt"
+                or not isinstance(plan_account_id, str) or not plan_account_id.startswith("oaiapp_")
+                or not 8 <= len(plan_account_id) <= 256
+                or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in plan_account_id)):
+            raise ProviderError("ChatGPT account selection is invalid")
+        client = ModelClient(settings, plan_account_id=plan_account_id)
         if request.get("stream"):
             result = client.stream(request["messages"], request.get("tools"), request.get("parameters"),
                                    lambda text: emit({"type": "delta", "text": text}))

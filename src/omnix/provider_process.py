@@ -72,7 +72,8 @@ def _stop_worker(process: subprocess.Popen) -> bool:
 
 
 def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
-                     parameters: dict[str, Any] | None, on_delta, cancel_event, *, deadline: float | None = None) -> dict[str, Any]:
+                     parameters: dict[str, Any] | None, on_delta, cancel_event, *, deadline: float | None = None,
+                     plan_account_id: str | None = None) -> dict[str, Any]:
     """Run network I/O in an owned child so cancellation can stop blocked reads."""
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Task cancelled")
@@ -81,13 +82,19 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     try:
         core_fields = {field.name for field in fields(Settings)}
         core_settings = {key: value for key, value in asdict(settings).items() if key in core_fields}
+        if plan_account_id is not None and (settings.provider != "chatgpt"
+                or not isinstance(plan_account_id, str) or not plan_account_id.startswith("oaiapp_")
+                or not 8 <= len(plan_account_id) <= 256
+                or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in plan_account_id)):
+            raise ProviderError("ChatGPT account selection is invalid")
         parent_created = None
         if os.name == "nt":
             from .process_identity import current_windows_creation_time
             parent_created = current_windows_creation_time()
         payload = json.dumps({"parent_pid": os.getpid(), "parent_created": parent_created,
                               "settings": core_settings, "messages": messages, "tools": tools,
-                              "parameters": parameters, "stream": on_delta is not None}, ensure_ascii=True).encode() + b"\n"
+                              "parameters": parameters, "stream": on_delta is not None,
+                              "plan_account_id": plan_account_id}, ensure_ascii=True).encode() + b"\n"
         timeout = max(1.0, float(settings.agent_execution_timeout_seconds))
     except (OSError, TypeError, ValueError) as exc:
         raise ProviderError("Provider request is invalid") from exc

@@ -455,7 +455,20 @@ if (-not $approvalEditor) {
     Start-Sleep -Milliseconds 100
   }
 }
-if (-not $approvalEditor) { throw 'Selecting the approval step did not expose its approval-request editor' }
+if (-not $approvalEditor) {
+  # Preserve just the workflow editor's accessible control labels and choices
+  # so a hosted failure tells us whether selection, React rendering or label
+  # exposure failed. This fixture contains no credentials or user content.
+  $actionAfterRetry = Get-DesktopSelectedValue (Find-DesktopControl 'Action for step-2' ([System.Windows.Automation.ControlType]::ComboBox))
+  $stepTwoAfterRetry = Find-DesktopControl 'Select step-2' ([System.Windows.Automation.ControlType]::Button)
+  $stepTwoPressed = 'unavailable'
+  try { $stepTwoPressed = [string]$stepTwoAfterRetry.Current.ToggleState } catch { }
+  $workflowEditors = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^(Approval request|Agent instruction|Workflow name|Input text)$' })
+  Write-Host "Workflow UI diagnosis: action=$actionAfterRetry; step2_toggle=$stepTwoPressed; visible_editors=$($workflowEditors -join ',')"
+  throw 'Selecting the approval step did not expose its approval-request editor'
+}
 Set-DesktopValue 'Approval request' 'Synthetic UI workflow is awaiting local cancellation.'
 Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')

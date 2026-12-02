@@ -28,7 +28,7 @@ def _is_windows() -> bool:
 
 
 @contextmanager
-def _secret_write_lock(path: Path):
+def _secret_store_lock(path: Path):
     with _secret_thread_lock:
         lock = WorkerLock(path)
         try:
@@ -135,7 +135,7 @@ def set_secret(name: str, value: str) -> None:
         tag = hashlib.sha256(key + nonce + ciphertext).digest()
         record = {"kind": "fallback", "nonce": base64.b64encode(nonce).decode(), "value": base64.b64encode(ciphertext).decode(), "tag": base64.b64encode(tag).decode()}
     path = _secret_path()
-    with _secret_write_lock(path):
+    with _secret_store_lock(path):
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         data[name] = record
         _write_records(path, data)
@@ -143,9 +143,10 @@ def set_secret(name: str, value: str) -> None:
 
 def get_secret(name: str) -> str | None:
     path = _secret_path()
-    if not path.exists():
-        return None
-    record = json.loads(path.read_text(encoding="utf-8")).get(name)
+    with _secret_store_lock(path):
+        if not path.exists():
+            return None
+        record = json.loads(path.read_text(encoding="utf-8")).get(name)
     if not record:
         return None
     if record["kind"] == "dpapi":
@@ -167,12 +168,13 @@ def get_secret(name: str) -> str | None:
 def has_secret(name: str) -> bool:
     """Check for a stored record without decrypting or validating its value."""
     path = _secret_path()
-    if not path.exists():
-        return False
-    records = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(records, dict):
-        raise RuntimeError("Invalid secret store")
-    return name in records
+    with _secret_store_lock(path):
+        if not path.exists():
+            return False
+        records = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(records, dict):
+            raise RuntimeError("Invalid secret store")
+        return name in records
 
 
 def delete_secret(name: str) -> bool:
@@ -180,7 +182,7 @@ def delete_secret(name: str) -> bool:
     if not name:
         raise ValueError("secret name is required")
     path = _secret_path()
-    with _secret_write_lock(path):
+    with _secret_store_lock(path):
         if not path.exists():
             return False
         data = json.loads(path.read_text(encoding="utf-8"))

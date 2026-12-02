@@ -303,22 +303,51 @@ function Assert-ThreeColumnChatLayout {
   }
   Write-Host "Packaged three-column chat layout passed: sidebar=$([int]$bounds[0].Width)px; conversation=$([int]$bounds[1].Width)px; Mission-Control=$([int]$bounds[2].Width)px"
 
-  # These are toggles, not idempotent route links. Use one pointer action so
-  # a delayed UIA label cannot cause a second click that reverses the state.
-  Invoke-DesktopButton 'Collapse sidebar' -ForcePointer
+  # These are toggles, not idempotent route links. Invoke each once, then
+  # verify the rendered geometry. A delayed accessible-name update must not
+  # cause a second activation that reverses an already successful toggle.
+  $collapseSidebarButton = Find-DesktopControl 'Collapse sidebar' ([System.Windows.Automation.ControlType]::Button)
+  $collapseSidebarButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $collapsedSidebar = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    $candidate = (Find-ColumnRegion 'Primary navigation').Rect
+    if ($candidate.Width -lt $bounds[0].Width) { $collapsedSidebar = $candidate; break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $collapsedSidebar) { throw 'Sidebar toggle did not reduce the navigation column width' }
   [void](Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button))
-  $collapsedSidebar = (Find-ColumnRegion 'Primary navigation').Rect
-  if ($collapsedSidebar.Width -ge $bounds[0].Width) { throw 'Sidebar control changed its label but did not reduce the navigation column width' }
-  Invoke-DesktopButton 'Expand sidebar' -ForcePointer
-  [void](Find-DesktopControl 'Collapse sidebar' ([System.Windows.Automation.ControlType]::Button))
+  $expandSidebarButton = Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button)
+  $expandSidebarButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $restoredSidebar = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    $candidate = (Find-ColumnRegion 'Primary navigation').Rect
+    if ($candidate.Width -ge $bounds[0].Width) { $restoredSidebar = $candidate; break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $restoredSidebar) { throw 'Sidebar toggle did not restore the expanded navigation width' }
 
-  [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
-  Invoke-DesktopButton 'Collapse Mission Control panel' -ForcePointer
-  [void](Find-DesktopControl 'Expand Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
-  $collapsedMissionControl = (Find-ColumnRegion 'Mission Control' 0.45).Rect
-  if ($collapsedMissionControl.Width -ge $bounds[2].Width) { throw 'Mission Control collapse control changed state without reducing the panel width' }
-  Invoke-DesktopButton 'Expand Mission Control panel' -ForcePointer
-  [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
+  $collapseContextButton = Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button)
+  $collapseContextButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $collapsedMissionControl = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    try { $candidate = (Find-ColumnRegion 'Mission Control' 0.45).Rect } catch { $candidate = $null }
+    if ($candidate -and $candidate.Width -lt $bounds[2].Width) { $collapsedMissionControl = $candidate; break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $collapsedMissionControl) { throw 'Mission Control toggle did not reduce the context panel width' }
+  $expandContextButton = Find-DesktopControl 'Expand Mission Control panel' ([System.Windows.Automation.ControlType]::Button)
+  $expandContextButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $restoredMissionControl = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    $candidate = (Find-ColumnRegion 'Mission Control' 0.45).Rect
+    if ($candidate.Width -ge $bounds[2].Width) { $restoredMissionControl = $candidate; break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $restoredMissionControl) { throw 'Mission Control toggle did not restore the expanded context panel' }
 
   foreach ($tabName in @('Mission Control', 'Team', 'Activity')) {
     Select-DesktopTab $tabName

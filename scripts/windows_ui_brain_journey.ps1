@@ -224,6 +224,32 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     $headingEvidence = Get-DesktopNamedControlEvidence $expectedHeading
     $controlEvidence = if ($expectedControl) { Get-DesktopNamedControlEvidence $expectedControl } else { 'heading only' }
     Write-Host "Packaged navigation UIA evidence (fixed labels only): heading=$headingEvidence; control=$controlEvidence"
+    # Navigation destinations are idempotent. If UIA Invoke and pointer input
+    # did not transition the page, focus the current navigation button and use
+    # its native keyboard activation once before failing the unchanged route
+    # assertion.
+    Refresh-DesktopWindow
+    try { $keyboardButton = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 2 } catch { $keyboardButton = $null }
+    if ($keyboardButton -and $keyboardButton.Current.IsKeyboardFocusable) {
+      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+        Start-Sleep -Milliseconds 50
+      }
+      if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle) {
+        $keyboardButton.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [System.Windows.Forms.SendKeys]::SendWait(' ')
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+          Refresh-DesktopWindow
+          $headingVisible = -not $expectedHeading -or
+            (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+            (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+          $destinationVisible = -not $expectedControl -or (Test-DesktopControlPresent $expectedControl $expectedControlType)
+          if ($headingVisible -and $destinationVisible) { return }
+          Start-Sleep -Milliseconds 100
+        }
+      }
+    }
     throw "Packaged desktop navigation did not reach its expected page control: $name"
   }
 }

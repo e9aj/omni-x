@@ -500,10 +500,12 @@ function Test-DesktopSettingsPersistence {
   Invoke-DesktopButton 'Workforce'
   if (-not (Find-DesktopTextContaining $teamName)) { throw 'Applying the workspace profile did not restore its selected Workforce team' }
   Invoke-DesktopButton 'Workflows'
-  $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
   $restoredWorkflowName = ''
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     Refresh-DesktopWindow
+    # Reacquire after React replaces the editor when a saved profile loads a
+    # workflow. A previous WebView2 UIA node can retain its former value.
+    $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit) 1
     $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
     if ($restoredWorkflowName -ceq "$workflowName copy") { break }
     Start-Sleep -Milliseconds 100

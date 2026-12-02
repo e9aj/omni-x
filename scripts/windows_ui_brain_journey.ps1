@@ -1171,6 +1171,42 @@ if (-not $activeWorkflowRun) {
     Start-Sleep -Milliseconds 100
   }
 }
+if (-not $activeWorkflowRun) {
+  # UIA and a visible pointer click both failed to produce a run. Re-read the
+  # authoritative history before trying keyboard activation; this prevents a
+  # delayed first click from being duplicated.
+  $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 5
+  $observedNewRuns = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) })
+  $activeWorkflowRun = @($observedNewRuns | Where-Object { $_.state -ceq 'running' } | Select-Object -First 1)[0]
+  if ($observedNewRuns.Count -gt 0 -and -not $activeWorkflowRun) {
+    throw "A workflow run appeared before the keyboard retry; refusing to launch a duplicate: $((@($observedNewRuns | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))"
+  }
+  if (-not $activeWorkflowRun) {
+    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+      Start-Sleep -Milliseconds 50
+    }
+    if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for the verified keyboard retry' }
+    $label = Find-DesktopControlContaining $workflowName
+    $buttonCondition = [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Run workflow'),
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+    $runButton = $label.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    if (-not $runButton -or -not $runButton.Current.IsEnabled -or -not $runButton.Current.IsKeyboardFocusable) {
+      throw 'Packaged Run workflow button does not expose an enabled keyboard-focusable target'
+    }
+    $runButton.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+      try {
+        $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+        $activeWorkflowRun = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) -and $_.state -ceq 'running' } | Select-Object -First 1)[0]
+        if ($activeWorkflowRun) { break }
+      } catch { }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+}
 if (-not $activeWorkflowRun) { throw "Desktop Run workflow did not start a new active run: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
 $runResponse = @{ runs = @() }
 for ($attempt = 0; $attempt -lt 100; $attempt++) {

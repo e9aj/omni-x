@@ -847,6 +847,42 @@ def test_chatgpt_inference_requires_explicit_request_confirmation(monkeypatch, t
         server.server_close()
 
 
+def test_chatgpt_confirmation_only_authorizes_the_in_memory_chat_task(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    save_settings(Settings(provider="chatgpt", model="fixture-model", mode="SMART", allow_paid=False))
+    authorizations = []
+
+    class FakeRuntime:
+        last_task_id = None
+        def __init__(self, settings, _store, _workspace, *, approver, cancel_event, plan_usage_authorized=False):
+            authorizations.append((settings.provider, settings.allow_paid, plan_usage_authorized))
+        def run(self, prompt, session_id, *, on_delta=None, on_event=None):
+            if on_delta:
+                on_delta("synthetic")
+            return "synthetic answer", session_id
+
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", FakeRuntime)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        body = {"prompt": "synthetic", "stream_id": "fixture", "plan_usage_confirmed": True}
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/chat", data=json.dumps(body).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=3) as response:
+            result = json.loads(response.read())
+        assert result["answer"] == "synthetic answer"
+        assert result["allow_paid"] is False
+        assert authorizations == [("chatgpt", False, True)]
+        persisted = Settings(**json.loads((tmp_path / "config.json").read_text()))
+        assert persisted.allow_paid is False
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_desktop_brain_vault_endpoint_is_contained_and_persistent(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

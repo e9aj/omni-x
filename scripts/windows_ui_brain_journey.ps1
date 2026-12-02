@@ -31,6 +31,21 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
     if ($element -and $element.Current.IsEnabled) { return $element }
     Start-Sleep -Milliseconds 100
   }
+  if ($name -eq 'Jump to custom connection form') {
+    $candidates = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    $diagnostics = @()
+    foreach ($candidate in $candidates) {
+      try {
+        $candidateName = $candidate.Current.Name
+        if ($candidateName -and $candidateName -match 'custom connection|provider hub|^name$|^endpoint$') {
+          $rect = $candidate.Current.BoundingRectangle
+          $diagnostics += "$($candidate.Current.ControlType.ProgrammaticName)|$candidateName|enabled=$($candidate.Current.IsEnabled)|offscreen=$($candidate.Current.IsOffscreen)|bounds=$([int]$rect.X),$([int]$rect.Y),$([int]$rect.Width),$([int]$rect.Height)"
+        }
+      } catch { }
+    }
+    Write-Host "Provider Hub UIA control diagnostics (synthetic labels only): $($diagnostics -join '; ')"
+  }
   throw "Packaged desktop control unavailable: $name"
 }
 

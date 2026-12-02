@@ -66,6 +66,23 @@ function Test-DesktopVisibleControl([string]$name, $type) {
   return $false
 }
 
+function Test-DesktopControlPresent([string]$name, $type) {
+  # Some real page controls (notably Workforce team fields) are below the fold.
+  # The visible page heading guards against stale WebView2 nodes; the target
+  # control only needs to exist, be enabled and have real bounds.
+  $condition = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type))
+  $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+  foreach ($element in $elements) {
+    try {
+      $bounds = $element.Current.BoundingRectangle
+      if ($element.Current.IsEnabled -and $bounds.Width -gt 0 -and $bounds.Height -gt 0) { return $true }
+    } catch { }
+  }
+  return $false
+}
+
 function Get-DesktopNamedControlEvidence([string]$name) {
   $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -140,7 +157,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
-          (Test-DesktopVisibleControl $expectedControl $expectedControlType)) { return }
+          (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
       Start-Sleep -Milliseconds 100
     }
     # A page transition did not occur. This fallback is restricted to the
@@ -167,7 +184,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
-          (Test-DesktopVisibleControl $expectedControl $expectedControlType)) { return }
+          (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
       Start-Sleep -Milliseconds 100
     }
     $headingEvidence = Get-DesktopNamedControlEvidence $expectedHeading

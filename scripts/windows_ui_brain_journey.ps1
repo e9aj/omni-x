@@ -270,6 +270,29 @@ function Select-DesktopTab([string]$name) {
   throw "Packaged desktop tab did not become selected: $name"
 }
 
+function Invoke-DesktopToggleOnce([string]$name) {
+  Refresh-DesktopWindow
+  $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
+  $pattern = $null
+  try { $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) }
+  catch { }
+  if ($pattern) {
+    # Do not fall back to another activation if Invoke throws: its result may
+    # be ambiguous and a second toggle could undo the first.
+    $pattern.Invoke()
+    return
+  }
+  if (-not $button.Current.IsKeyboardFocusable) { throw "Packaged toggle has neither InvokePattern nor keyboard focus: $name" }
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not foreground the packaged desktop for toggle: $name" }
+  $button.SetFocus()
+  Start-Sleep -Milliseconds 80
+  [System.Windows.Forms.SendKeys]::SendWait('{SPACE}')
+}
+
 function Assert-ThreeColumnChatLayout {
   Invoke-DesktopButton 'Chat'
   Assert-DesktopHeading 'New task'
@@ -306,8 +329,7 @@ function Assert-ThreeColumnChatLayout {
   # These are toggles, not idempotent route links. Invoke each once, then
   # verify the rendered geometry. A delayed accessible-name update must not
   # cause a second activation that reverses an already successful toggle.
-  $collapseSidebarButton = Find-DesktopControl 'Collapse sidebar' ([System.Windows.Automation.ControlType]::Button)
-  $collapseSidebarButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopToggleOnce 'Collapse sidebar'
   $collapsedSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -317,8 +339,7 @@ function Assert-ThreeColumnChatLayout {
   }
   if (-not $collapsedSidebar) { throw 'Sidebar toggle did not reduce the navigation column width' }
   [void](Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button))
-  $expandSidebarButton = Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button)
-  $expandSidebarButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopToggleOnce 'Expand sidebar'
   $restoredSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -328,8 +349,7 @@ function Assert-ThreeColumnChatLayout {
   }
   if (-not $restoredSidebar) { throw 'Sidebar toggle did not restore the expanded navigation width' }
 
-  $collapseContextButton = Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button)
-  $collapseContextButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopToggleOnce 'Collapse Mission Control panel'
   $collapsedMissionControl = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -338,8 +358,7 @@ function Assert-ThreeColumnChatLayout {
     Start-Sleep -Milliseconds 100
   }
   if (-not $collapsedMissionControl) { throw 'Mission Control toggle did not reduce the context panel width' }
-  $expandContextButton = Find-DesktopControl 'Expand Mission Control panel' ([System.Windows.Automation.ControlType]::Button)
-  $expandContextButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopToggleOnce 'Expand Mission Control panel'
   $restoredMissionControl = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow

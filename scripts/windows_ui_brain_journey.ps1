@@ -111,6 +111,24 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop element unavailable: $name"
 }
 
+function Scroll-DesktopPageDown([int]$ticks = 12) {
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop before scrolling' }
+  $bounds = $window.Current.BoundingRectangle
+  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for packaged desktop scrolling' }
+  # MOUSEEVENTF_WHEEL with a signed -120 delta encoded as a DWORD. This only
+  # scrolls the visible page; no control is activated and no data is changed.
+  for ($tick = 0; $tick -lt $ticks; $tick++) {
+    [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 25
+  }
+}
+
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {
   $condition = if ($type) {
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -721,6 +739,7 @@ $openRouterStatus = Invoke-RestMethod -Uri "$Base/v1/openrouter/oauth/status" -H
 if ($openRouterStatus.credential_state -cne 'not_connected' -or $openRouterStatus.inference_eligibility -cne 'unknown') {
   throw 'Isolated OpenRouter account status did not remain unconnected and unverified'
 }
+Scroll-DesktopPageDown
 [void](Find-DesktopNamedElement 'OpenRouter API account')
 $openRouterConnect = Find-DesktopControl 'Connect OpenRouter account' ([System.Windows.Automation.ControlType]::Button)
 if (-not $openRouterConnect.Current.IsEnabled) { throw 'Packaged UI did not allow an explicitly user-started OpenRouter account authorisation flow' }

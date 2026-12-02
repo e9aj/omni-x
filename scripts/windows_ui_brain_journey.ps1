@@ -143,6 +143,30 @@ function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$a
   throw "Packaged desktop control containing text unavailable: $fragment"
 }
 
+function Invoke-ProviderHubShortcut {
+  try {
+    $button = Find-DesktopControl 'Jump to custom connection form' ([System.Windows.Automation.ControlType]::Button) 1
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    return
+  } catch { }
+  # Hosted WebView2 omits this rendered HTML button from UIA even though the
+  # packaged capture shows it. Use its right-aligned sticky-header location,
+  # scaled against the captured, fixed-layout desktop window, as a real click.
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground desktop for Provider Hub shortcut' }
+  $bounds = $window.Current.BoundingRectangle
+  if ($bounds.Width -lt 900 -or $bounds.Height -lt 700) { throw 'Packaged desktop window is outside the Provider Hub UI fixture layout bounds' }
+  $x = [int][Math]::Round($bounds.Left + ($bounds.Width * 0.892))
+  $y = [int][Math]::Round($bounds.Top + ($bounds.Height * 0.126))
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for Provider Hub shortcut' }
+  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 250
+}
+
 function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {
   $element = Find-DesktopControl $name $type
   if ($type -eq [System.Windows.Automation.ControlType]::ComboBox) {
@@ -740,7 +764,7 @@ Write-Host 'Packaged OpenRouter account state passed: disconnected and eligibili
 
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
-Invoke-DesktopButton 'Jump to custom connection form'
+Invoke-ProviderHubShortcut
 Set-DesktopValue 'Name' $connectionName
 Set-DesktopValue 'Endpoint' $connectionEndpoint
 Invoke-DesktopButton 'Save connection details'

@@ -1477,6 +1477,30 @@ if ($SkipChatGPT) {
     }
   }
   Write-Host 'Packaged redesigned navigation passed: every destination opened its page heading or interactive Council prompt'
+  Invoke-DesktopButton 'Voice'
+  if (-not (Test-DesktopVisibleControl 'Speak with local Windows voice' ([System.Windows.Automation.ControlType]::Button))) {
+    throw 'Packaged Voice page did not expose local WebView speech playback'
+  }
+  if (-not (Test-DesktopVisibleControl 'Stop local speech' ([System.Windows.Automation.ControlType]::Button))) {
+    throw 'Packaged Voice page did not expose local speech cancellation'
+  }
+  if (-not (Test-DesktopVisibleControl 'Local Windows voice' ([System.Windows.Automation.ControlType]::Text)) -and
+      -not (Test-DesktopVisibleControl 'Local Windows voice' ([System.Windows.Automation.ControlType]::ComboBox))) {
+    throw 'Packaged Voice page did not expose the local voice selector'
+  }
+  $localVoicePlayback = $null
+  try { $localVoicePlayback = Find-DesktopTextContaining 'Playback stays on this device' 10 } catch { }
+  if ($localVoicePlayback) {
+    Set-DesktopValue 'Transcription or text to speak' 'Synthetic local speech acceptance check.'
+    Invoke-DesktopButton 'Speak with local Windows voice' -ForcePointer
+    Invoke-DesktopButton 'Stop local speech' -ForcePointer
+    [void](Find-DesktopTextContaining 'Speech stopped.' 10)
+  } else {
+    [void](Find-DesktopTextContaining 'No device-local WebView voice is exposed' 10)
+    $playButton = Find-DesktopNamedElement 'Speak with local Windows voice' 10
+    if ($playButton.Current.IsEnabled) { throw 'Packaged UI enabled local speech while no device-local voice was exposed' }
+  }
+  Write-Host 'Packaged Voice page passed: local-only WebView voice selection, speak and cancellation controls are accessible'
 }
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no

@@ -12,9 +12,9 @@ This roadmap is the execution index for the Master Development Directive V2.0. I
 | P0-01 | Native runtime stability and recovery | In progress | Reproduce packaged crash or close the evidence gap with repeated hosted lifecycle runs. |
 | P0-02 | Single TaskService ownership | Implemented with residual risks | Maintain hosted multi-process, cancellation and recovery coverage. |
 | P0-03 | Genuine provider streaming | Fixture-tested; live-provider blocked | Run only with an explicitly authorised provider and bounded test budget. |
-| P0-04 | Windows installer lifecycle | Passed at `70b8371`; current Tauri 2.13 dependency refresh awaits exact-head package validation | Rebuild and validate current-head installer, then retain checksum and ten-launch evidence. |
+| P0-04 | Windows installer lifecycle | Passed for `d73051e` in Desktop run `46985060077`; rerun for current `b4f49bb` is in progress (`46987061743`) | Prior unsigned installer SHA-256 `BFCD07D5B5CEA2108288857439D1D70ABB70971AF0E0B16E924634B0EEA842C4`; ten launches and workflow cancellation passed. Record current-head checksum/launch evidence after run `46987061743`. |
 | P0-05 | Secure execution boundaries | Partially implemented | Guardian/Vault/Sandbox gaps remain; do not claim full isolation. |
-| P0-06 | Three-second interactivity target | Not met; hosted cold accessible input last measured at 21.895 s (`70b8371`) | Profile cold WebView/window startup and UI Automation separately; do not weaken process lifecycle safety. |
+| P0-06 | Three-second interactivity target | Not met; cold accessible input was 12.499 s in Desktop run `46985060077` at `d73051e` | Prior markers: process spawn 414 ms, authenticated health 1426 ms, window build 6915 ms, first frame 7579 ms, composer ready 7611 ms. Keep profiling WebView/UI Automation separately; do not weaken process lifecycle safety. |
 
 ## P1 — core product
 
@@ -30,6 +30,8 @@ This roadmap is the execution index for the Master Development Directive V2.0. I
 Continue independent P2–P4 work while release blockers remain open. Browser/computer execution remains disabled until OS-enforced isolation passes; advanced voice and creative providers remain optional and capability-gated. Prioritise end-to-end features that do not depend on those blocked capabilities.
 
 Current product increment: saved deterministic workflows now support in-place editing without changing the record ID or losing run history, plus an explicit copy-as-new path. The API, native desktop editor and packaged Windows journey cover editing, reloading, copying, preview and approval cancellation. Hosted exact-head confirmation is pending.
+
+Current voice increment: the Voice page now supports optional WebView speech playback using only voices marked device-local, with explicit start and stop and a text-size bound. Package validation is pending. This adds output only; local STT still requires an owner-supplied Whisper model, and no heavy speech engine or download is bundled.
 
 Workflow runs now refresh in the visible Workflows page while known runs remain active, bounded to five records at 1.5-second intervals. The Stop control gives immediate “Stopping” feedback and still relies on the local TaskService for authoritative cancellation. The Windows journey verifies the exact run it started; the previous hosted run exposed that its older selector only looked for any cancelled run. Current packaged revalidation is pending.
 

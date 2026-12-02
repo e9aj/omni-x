@@ -461,6 +461,9 @@ export function App() {
   const [voiceModel, setVoiceModel] = useState("");
   const [voiceText, setVoiceText] = useState("");
   const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
+  const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [localSpeechVoice, setLocalSpeechVoice] = useState("");
+  const [localSpeechStatus, setLocalSpeechStatus] = useState("");
   const [voiceNotePath, setVoiceNotePath] = useState("voice-notes/recording.wav");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
@@ -479,6 +482,26 @@ export function App() {
   const workflowRevision = useRef(0);
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
+  useEffect(() => {
+    const speech = window.speechSynthesis;
+    if (!speech) return;
+    const refreshVoices = () => {
+      const voices = speech.getVoices().filter((voice) => voice.localService);
+      setLocalSpeechVoices(voices);
+      setLocalSpeechVoice((current) => voices.some((voice) => voice.voiceURI === current) ? current : (voices[0]?.voiceURI ?? ""));
+    };
+    refreshVoices();
+    speech.addEventListener("voiceschanged", refreshVoices);
+    return () => {
+      speech.removeEventListener("voiceschanged", refreshVoices);
+      speech.cancel();
+    };
+  }, []);
+  useEffect(() => {
+    if (section === "Voice") return;
+    window.speechSynthesis?.cancel();
+    setLocalSpeechStatus("");
+  }, [section]);
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
@@ -1311,6 +1334,26 @@ export function App() {
     try { await invoke("backend_voice_speak", { text: voiceText, outputPath: null }); }
     catch (error) { setModelsError(String(error)); }
   }
+  function speakWithLocalWindowsVoice() {
+    const text = voiceText.trim();
+    const voice = localSpeechVoices.find((item) => item.voiceURI === localSpeechVoice);
+    if (!text || text.length > 20_000 || !voice || !window.speechSynthesis) {
+      setLocalSpeechStatus(!voice ? "No local Windows voice is available in this WebView." : "Enter up to 20,000 characters to speak.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.voice = voice;
+    utterance.onstart = () => setLocalSpeechStatus("Speaking with a local Windows voice.");
+    utterance.onend = () => setLocalSpeechStatus("Speech finished.");
+    utterance.onerror = (event) => setLocalSpeechStatus(event.error === "canceled" ? "Speech stopped." : "Local speech playback failed.");
+    setLocalSpeechStatus("Starting local speech.");
+    window.speechSynthesis.speak(utterance);
+  }
+  function stopLocalWindowsSpeech() {
+    window.speechSynthesis?.cancel();
+    setLocalSpeechStatus("Speech stopped.");
+  }
   async function listVoiceDevices() {
     try { const result = await invoke<{ devices: Array<{ name: string }> }>("backend_voice_devices"); setVoiceDevices(result.devices.map((item) => item.name)); }
     catch (error) { setModelsError(String(error)); }
@@ -2062,6 +2105,12 @@ export function App() {
             <section>
             <h3>Speech and voice notes</h3>
             <label>Transcription or text to speak<textarea value={voiceText} onChange={(event) => setVoiceText(event.target.value)} rows={4} /></label>
+            <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>
+              {localSpeechVoices.length === 0 ? <option value="">No local voices available</option> : localSpeechVoices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}
+            </select></label>
+            <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || localSpeechVoices.length === 0} onClick={speakWithLocalWindowsVoice}>Speak with local Windows voice</button>
+            <button type="button" disabled={!localSpeechStatus.startsWith("Starting") && !localSpeechStatus.startsWith("Speaking")} onClick={stopLocalWindowsSpeech}>Stop local speech</button>
+            <p className="muted" role="status" aria-live="polite">{localSpeechStatus || (localSpeechVoices.length === 0 ? "No device-local WebView voice is exposed. Install a Windows speech voice to use this path." : "Playback stays on this device and starts only when you select Speak. Text is not sent to a speech service.")}</p>
             <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
             {voiceDevices.map((device) => <small key={device}>{device}</small>)}
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>

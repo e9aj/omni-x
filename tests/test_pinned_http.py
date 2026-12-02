@@ -128,7 +128,7 @@ def test_tls_uses_pinned_address_and_original_hostname(monkeypatch):
     observed = {}
     monkeypatch.setattr("omnix.pinned_http.socket.getaddrinfo", lambda *_a, **_k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 443))])
     class Socket:
-        def settimeout(self, timeout): observed["timeout"] = timeout
+        def settimeout(self, timeout): observed.setdefault("timeouts", []).append(timeout)
         def connect(self, target): observed["target"] = target
         def close(self): pass
     class Context:
@@ -136,6 +136,11 @@ def test_tls_uses_pinned_address_and_original_hostname(monkeypatch):
     class Response:
         status = 200
         def read(self, _size): return b"ok"
+        def read1(self, _size):
+            if observed.get("body_read"):
+                return b""
+            observed["body_read"] = True
+            return b"ok"
     class Connection:
         def __init__(self, host, port, timeout): observed["host"] = host; self.sock = None
         def request(self, method, path, body, headers): observed["path"] = path
@@ -144,7 +149,8 @@ def test_tls_uses_pinned_address_and_original_hostname(monkeypatch):
     monkeypatch.setattr("omnix.pinned_http.socket.socket", lambda *_: Socket())
     monkeypatch.setattr("omnix.pinned_http.ssl.create_default_context", lambda: Context())
     monkeypatch.setattr("omnix.pinned_http.http.client.HTTPConnection", Connection)
-    assert PinnedHTTP("https://example.com/mcp", ("example.com",)).request("POST", b"{}") == (200, b"ok")
+    assert PinnedHTTP("https://example.com/mcp", ("example.com",), timeout=7).request("POST", b"{}") == (200, b"ok")
+    assert observed["timeouts"] == [7, 0.1]
     assert observed["target"] == ("93.184.216.34", 443)
     assert observed["sni"] == observed["host"] == "example.com"
 

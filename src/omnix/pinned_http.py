@@ -163,9 +163,9 @@ class PinnedHTTP:
         watchdog.start()
         watcher.start()
         try:
-            # Short read polling lets cancellation and the absolute deadline be
-            # observed even when an HTTPResponse file wrapper buffers socket IO.
-            sock.settimeout(min(self.timeout, 0.1))
+            # Preserve the configured deadline for connect, TLS and request
+            # headers; short polling is applied only after headers are parsed.
+            sock.settimeout(self.timeout)
             sock.connect((ip, self.port))
             if self.scheme == "https":
                 sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
@@ -183,6 +183,9 @@ class PinnedHTTP:
             if not hasattr(response, "read1"):
                 raw = response.read(max_bytes + 1)
             else:
+                # Poll the body read so cancellation is observed even when an
+                # HTTPResponse file wrapper buffers socket IO.
+                sock.settimeout(min(self.timeout, 0.1))
                 chunks = bytearray()
                 while True:
                     if cancel_event is not None and cancel_event.is_set():

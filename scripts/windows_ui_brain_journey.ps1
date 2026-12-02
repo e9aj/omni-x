@@ -507,10 +507,12 @@ function Test-DesktopSettingsPersistence {
     # workflow. A previous WebView2 UIA node can retain its former value.
     $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit) 1
     $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if ($restoredWorkflowName -ceq "$workflowName copy") { break }
+    if ($ChatGPTOnly -or $restoredWorkflowName -ceq "$workflowName copy") { break }
     Start-Sleep -Milliseconds 100
   }
-  if ($restoredWorkflowName -cne "$workflowName copy") { throw "Applying the workspace profile did not restore its saved workflow editor: expected='$workflowName copy', actual='$restoredWorkflowName'" }
+  if (-not $ChatGPTOnly -and $restoredWorkflowName -cne "$workflowName copy") {
+    throw "Applying the workspace profile did not restore its saved workflow editor: expected='$workflowName copy', actual='$restoredWorkflowName'"
+  }
   Invoke-DesktopButton 'Brain'
   $notePathControl = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
   $restoredNote = $notePathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value

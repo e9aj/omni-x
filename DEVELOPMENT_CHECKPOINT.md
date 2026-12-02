@@ -772,3 +772,8 @@ remain unverified.
 - Cold start: spawn 392 ms; backend health 1400 ms; hidden window build 7556 ms; frontend first frame 8058 ms; composer ready 8079 ms; accessible input 12297 ms. Cold input remains slow and variable; no optimization is claimed.
 - Current test-only fix is locally checked by PowerShell AST and `git diff --check`; exact-head Windows revalidation is pending. UI runtime labels target workflow rows/actions by stable workflow ID, and hosted evidence confirms the start/cancel journey passed with those names.
 - No user data, credentials, paid inference, schema migration, dependency, production release or authorization changes. Windows sandbox remains a release blocker. Rollback only the UI journey assertions and accessible labels; no data rollback. Preserve untracked user files/folders.
+
+### Follow-up correction to the ChatGPT-only profile failure
+
+- The hosted rerun after the cached-element fix still failed with the same `expected=' copy'` value. Review of the script control flow showed the real cause: `-ChatGPTOnly` deliberately skips the synthetic workflow setup, but the shared profile test expected the dynamically named synthetic workflow from that skipped branch. Reacquiring UIA did not address that assumption.
+- The ChatGPT-only profile check now skips only the workflow-editor name assertion because that path does not seed a workflow. The full `-SkipChatGPT` packaged journey still creates a deterministic workflow copy and strictly verifies profile save/apply/reload. That full journey passed previously in the same hosted job; exact-head revalidation is pending.

@@ -51,6 +51,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       'Chat' { 'Message OMNI-X' }
       'Agents' { 'Team name' }
       'Workflows' { 'Workflow name' }
+      'Models' { 'Inference provider' }
       default { $null }
     }
     if (-not $expectedControl) { return }
@@ -590,6 +591,17 @@ Write-Host "Packaged skill UI journey passed: approved local fixture creation an
 }
 
 if (-not $SkipChatGPT) {
+# Verify provider/model and routing controls without selecting ChatGPT or
+# making any remote catalogue request. Live plan use remains separately gated.
+Invoke-DesktopButton 'Models'
+$providerSelector = Find-DesktopControl 'Inference provider' ([System.Windows.Automation.ControlType]::ComboBox)
+$routingSelector = Find-DesktopControl 'Routing mode' ([System.Windows.Automation.ControlType]::ComboBox)
+if (-not $providerSelector.Current.IsEnabled -or -not $routingSelector.Current.IsEnabled) {
+  throw 'Packaged provider and routing controls are not enabled'
+}
+[void](Find-DesktopTextContaining 'Strict Free selects only verified free models')
+Write-Host 'Packaged Provider Hub UI controls passed accessibility inspection; no provider selection, catalogue request or inference was made'
+
 # Save provider configuration only. The reserved .invalid hostname cannot
 # resolve publicly, and this path never probes it, opens OAuth or sends prompts.
 Invoke-DesktopButton 'Integrations'

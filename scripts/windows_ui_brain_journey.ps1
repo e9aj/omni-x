@@ -128,6 +128,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $expectedControl = switch ($name) {
     'Brain' { 'New note path' }
     'Chat' { 'Message OMNI-X' }
+    'Council' { 'Council prompt' }
     'Workforce' { 'Team name' }
     'Swarms' { 'Team name' }
     'Workflows' { 'Workflow name' }
@@ -149,7 +150,10 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Workflows' { 'Workflows' }
     'Models' { 'Models' }
     'Connections' { 'Connections' }
-    'Council' { 'Council' }
+    # The breadcrumb can remain above the viewport after opening a long
+    # conversation. Assert the page's interactive prompt instead of its
+    # off-screen breadcrumb label.
+    'Council' { $null }
     'Task Queue' { 'Task Queue' }
     'Hands' { 'Hands' }
     'Extensions' { 'Extensions' }
@@ -159,7 +163,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     default { $null }
   }
   $expectedControlType = switch ($name) {
-    { $_ -in @('Brain', 'Chat', 'Workforce', 'Swarms', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
+    { $_ -in @('Brain', 'Chat', 'Council', 'Workforce', 'Swarms', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
     'Models' { [System.Windows.Automation.ControlType]::ComboBox }
     'Connections' { [System.Windows.Automation.ControlType]::Button }
     { $_ -in @('Collapse sidebar', 'Expand sidebar', 'Collapse Mission Control panel', 'Expand Mission Control panel') } { [System.Windows.Automation.ControlType]::Button }

@@ -893,6 +893,9 @@ Write-Host 'Packaged OpenRouter account state passed: disconnected and eligibili
 
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
+# Skill review leaves the desktop on Tools & Skills. Re-enter Provider Hub
+# explicitly before activating its page-specific custom-connection shortcut.
+Invoke-DesktopButton 'Integrations'
 Invoke-ProviderHubShortcut
 Set-DesktopValue 'Name' $connectionName
 Set-DesktopValue 'Endpoint' $connectionEndpoint

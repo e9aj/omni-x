@@ -1478,6 +1478,10 @@ if ($SkipChatGPT) {
   }
   Write-Host 'Packaged redesigned navigation passed: every destination opened its page heading or interactive Council prompt'
   Invoke-DesktopButton 'Voice'
+  $voiceSpeakControl = Find-DesktopNamedElement 'Speak with local Windows voice' 10
+  try { $voiceSpeakControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
   if (-not (Test-DesktopVisibleControl 'Speak with local Windows voice' ([System.Windows.Automation.ControlType]::Button))) {
     throw 'Packaged Voice page did not expose local WebView speech playback'
   }

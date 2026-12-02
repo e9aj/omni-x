@@ -24,7 +24,10 @@ class VoiceService:
         self.permission, self.audit = permission, audit
 
     def _allow(self, action: str) -> None:
-        if self.permission and not self.permission(action):
+        if self.permission is None:
+            self._record("denied", action)
+            raise PermissionError("voice permission authoriser is unavailable")
+        if not self.permission(action):
             self._record("denied", action)
             raise PermissionError("voice permission denied")
 

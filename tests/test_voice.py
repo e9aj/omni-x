@@ -22,6 +22,20 @@ def test_voice_requires_permission_before_transcription(tmp_path: Path):
         service.transcribe(source)
 
 
+@pytest.mark.parametrize("operation", ["devices", "record", "transcribe", "speak"])
+def test_voice_operations_fail_closed_without_authoriser(operation: str, tmp_path: Path):
+    service = VoiceService()
+    with pytest.raises(PermissionError, match="authoriser is unavailable"):
+        if operation == "devices":
+            service.devices()
+        elif operation == "record":
+            service.record(tmp_path / "recording.wav", duration_seconds=1)
+        elif operation == "transcribe":
+            service.transcribe(tmp_path / "recording.wav")
+        else:
+            service.speak("synthetic test")
+
+
 def test_voice_reports_missing_local_engine_without_upload(tmp_path: Path, monkeypatch):
     source = tmp_path / "sample.wav"
     with wave.open(str(source), "wb") as handle:
@@ -31,14 +45,14 @@ def test_voice_reports_missing_local_engine_without_upload(tmp_path: Path, monke
         handle.writeframes(b"\x00\x00" * 160)
     monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda name: None)
     with pytest.raises(VoiceUnavailable, match="not installed"):
-        VoiceService().transcribe(source)
+        VoiceService(permission=lambda _action: True).transcribe(source)
 
 
 def test_voice_rejects_non_wav_before_optional_engine_lookup(tmp_path: Path):
     source = tmp_path / "sample.mp3"
     source.write_bytes(b"audio")
     with pytest.raises(ValueError, match="WAV"):
-        VoiceService().transcribe(source)
+        VoiceService(permission=lambda _action: True).transcribe(source)
 
 
 def test_record_requires_permission_before_optional_microphone(tmp_path: Path):
@@ -50,4 +64,4 @@ def test_record_requires_permission_before_optional_microphone(tmp_path: Path):
 def test_record_reports_missing_audio_engine_without_access(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda name: None)
     with pytest.raises(VoiceUnavailable, match="sounddevice"):
-        VoiceService().record(tmp_path / "voice-note.wav", duration_seconds=1)
+        VoiceService(permission=lambda _action: True).record(tmp_path / "voice-note.wav", duration_seconds=1)

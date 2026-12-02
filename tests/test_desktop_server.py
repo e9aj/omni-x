@@ -976,6 +976,21 @@ def test_desktop_workflow_definition_persists_in_sqlite(monkeypatch, tmp_path):
         with urllib.request.urlopen(request, timeout=2) as response:
             workflows = json.loads(response.read())["workflows"]
         assert any(item["id"] == workflow_id and item["definition"] == definition for item in workflows)
+
+        updated_definition = {"nodes": [{"id": "step-1", "action": "text", "payload": {"operation": "uppercase", "text": "reviewed"}}]}
+        update = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/workflows",
+            data=json.dumps({"id": workflow_id, "name": "Approval flow updated", "definition": updated_definition}).encode(),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(update, timeout=2) as response:
+            assert json.loads(response.read())["workflow_id"] == workflow_id
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/workflows", headers=headers)
+        with urllib.request.urlopen(request, timeout=2) as response:
+            workflows = json.loads(response.read())["workflows"]
+        assert len([item for item in workflows if item["id"] == workflow_id]) == 1
+        assert any(item["id"] == workflow_id and item["name"] == "Approval flow updated" and item["definition"] == updated_definition for item in workflows)
     finally:
         server.shutdown()
         thread.join(timeout=2)

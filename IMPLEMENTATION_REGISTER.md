@@ -1,6 +1,6 @@
 # OMNI-X Implementation Register
 
-Updated: 2026-11-30
+Updated: 2026-12-02
 
 | ID | Priority | Implementation | Status | Security requirements | Evidence / commit | Limitation / next action |
 |---|---|---|---|---|---|---|
@@ -20,5 +20,7 @@ Updated: 2026-11-30
 | IMP-013 | P0 | Disposable profile and direct-network command restrictions | Implemented locally | Approved commands receive isolated profile paths and common network utilities are denied | `tests/test_tools.py` passes | Python/other arbitrary binaries can still open network sockets; OS firewall/AppContainer policy remains required. |
 | IMP-013 | P0 | Cold input responsiveness measurement | Instrumented in hosted workflow; evidence pending | Measures accessible chat input readiness from process launch without synthetic typing claims | `.github/workflows/desktop.yml` logs cold chat input readiness | Current-head Windows run must report the marker; no target claim is made yet. |
 | IMP-014 | P1 | Exact duplicate tool-result context reduction | Implemented | Deduplicates only identical older tool results; retains system instructions, user turns and order | `tests/test_governor.py` passes | Heuristic avoids repeated context but does not establish provider billing savings. |
+| IMP-015 | P1 | Tauri dependency warning remediation | Implemented locally; exact-head hosted validation pending | Keep stable Tauri 2 API/CLI/runtime versions aligned; retain the single-instance plugin until a compatible stable upstream path exists | Tauri 2.13.0 update; local Rust 17/17, formatting, frontend production build, npm audit (0 vulnerabilities), local cargo-audit (0 vulnerabilities) | Four unmaintained RustSec notices remain; exact-head Windows package and hosted security workflow are required. Roll back only the four dependency files if packaging regresses. |
+| IMP-016 | P1 | Saved workflow edit and copy lifecycle | Implemented locally; packaged validation pending | Preserve workflow identity/run history for in-place edits; copy-as-new is explicit; execution still uses existing policy, approvals and cancellation | `desktop/src/App.tsx`, workflow endpoint regression test and `scripts/windows_ui_brain_journey.ps1`; isolated suite 539 passed/49 skipped, frontend build and PS parser pass | Exact-head Windows packaged journey must verify update, copy, reload and cancellation; no schema change. Roll back the UI, endpoint assertion and workflow journey changes together if regression occurs. |
 
 Statuses are evidence states, not product marketing claims. New items must include a test reference and rollback approach before being marked implemented.

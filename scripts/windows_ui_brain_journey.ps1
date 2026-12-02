@@ -1007,9 +1007,43 @@ if ($reloadedFirstAction -cnotin @('text', 'Local text') -or $reloadedSecondActi
 if ((Find-DesktopControl 'Input text' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '  deterministic local workflow  ') {
   throw 'Saved synthetic workflow did not reload its deterministic local input'
 }
+Set-DesktopValue 'Input text' '  edited workflow remains the same record  '
+Invoke-DesktopButton 'Save workflow changes'
+$updatedWorkflow = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workflowUrl -Headers $Headers -TimeoutSec 2
+    $updatedWorkflow = @($response.workflows | Where-Object { $_.id -ceq $savedWorkflow.id } | Select-Object -First 1)[0]
+    if ($updatedWorkflow -and $updatedWorkflow.definition.nodes[0].payload.text -ceq '  edited workflow remains the same record  ') { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $updatedWorkflow -or $updatedWorkflow.id -cne $savedWorkflow.id -or $updatedWorkflow.name -cne $workflowName) {
+  throw 'Editing a saved workflow created a duplicate or failed to persist its updated definition'
+}
+Invoke-DesktopButton 'Chat'
+Invoke-DesktopButton 'Workflows'
+Invoke-DesktopScopedButton $workflowName 'Edit'
+if ((Find-DesktopControl 'Input text' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '  edited workflow remains the same record  ') {
+  throw 'Updated saved workflow did not reload the edited deterministic input'
+}
+Set-DesktopValue 'Workflow name' "$workflowName copy"
+Invoke-DesktopButton 'Save as new workflow'
+$workflowCopy = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workflowUrl -Headers $Headers -TimeoutSec 2
+    $workflowCopy = @($response.workflows | Where-Object { $_.name -ceq "$workflowName copy" } | Select-Object -First 1)[0]
+    if ($workflowCopy) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $workflowCopy -or $workflowCopy.id -ceq $savedWorkflow.id -or $workflowCopy.definition.nodes[0].payload.text -cne '  edited workflow remains the same record  ') {
+  throw 'Save as new did not create an independently editable workflow copy'
+}
 Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
-Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, database reload and dependency preview'
+Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, database reload, in-place edit and dependency preview'
 
 # Execute only the synthetic local text step followed by an approval wait, then
 # cancel through the packaged Workflow Stop control (not by mutating the API).

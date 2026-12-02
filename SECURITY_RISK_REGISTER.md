@@ -2,7 +2,7 @@
 
 MCP transport review: the prior DNS comparison did not pin the actual connection. The replacement binds sockets to validated addresses and verifies TLS hostname, with rebinding regression tests. DNS waits are bounded with at most four outstanding OS resolver threads; four stuck lookups fail subsequent lookups closed. DNS and socket phases have separate deadlines. Live public TLS interoperability remains unverified; loopback is not inherently trusted.
 
-Updated: 2026-11-30  
+Updated: 2026-12-02
 Baseline: `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf`, `SECURITY.md`, `docs/security/`
 
 | ID | Severity | Risk | Current control | Residual risk / owner decision |
@@ -21,5 +21,6 @@ Baseline: `docs/security/SOFTWARE_SECURITY_LEGAL_COMPLIANCE_HANDBOOK.pdf`, `SECU
 | RISK-012 | High | Upstream agent ecosystems have documented approval-scope and credential-routing failures | OMNI-X uses authenticated loopback, provider-scoped routing, exact approval callbacks, secret filtering and bounded network-command controls | Continue adversarial regression coverage; upstream advisories are not proof of equivalent OMNI-X exposure or complete remediation. |
 | RISK-012 | Medium | Context token estimates are approximate and do not prove provider billing or quota usage | Governor applies deterministic local ceilings before each provider turn | Live provider accounting remains unverified; no paid fallback is enabled by default. |
 | RISK-012 | High | Arbitrary binaries may bypass utility-name network denial or read secrets through OS APIs | Disposable profile variables, direct-network utility denial and close-on-exec handles reduce exposure | Requires OS-enforced restricted token/AppContainer and explicit per-process network policy; do not claim complete isolation. |
+| RISK-014 | Medium | RustSec reports unmaintained crates in the all-target lockfile | Stable Tauri 2.13.0 update removes `glib` 0.18 and `proc-macro-error`, and lockfile no longer selects yanked `pin-project-lite` 0.2.17; local cargo-audit reports zero known vulnerabilities | `chrono` is listed in lock metadata but `cargo tree -i chrono` finds no active dependency path. `zbus_names`, `zvariant` and `zvariant_derive` are reachable for Linux through the Tauri single-instance plugin and are absent from the Windows target graph. These are informational maintenance notices, not known vulnerabilities. No compatible stable Tauri 2 replacement verified; reassess on stable upstream updates and do not jump to Tauri 3 alpha. |
 
 No public upstream vulnerability is recorded here without primary evidence. See the threat model and security test plan for test scope.

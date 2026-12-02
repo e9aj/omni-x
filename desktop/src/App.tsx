@@ -447,6 +447,7 @@ export function App() {
   const [voiceNotePath, setVoiceNotePath] = useState("voice-notes/recording.wav");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
   const [workflowFromTask, setWorkflowFromTask] = useState(false);
   const [workflowTaskTransforms, setWorkflowTaskTransforms] = useState("none");
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
@@ -1491,13 +1492,16 @@ export function App() {
       setModelsError(String(error));
     }
   }
-  async function saveWorkflow() {
+  async function saveWorkflow(asNew = false) {
     try {
       const definition = workflowDefinition(workflowNodes);
+      const id = asNew ? null : selectedWorkflowId;
       const result = await invoke<{ workflow_id: string }>(
         "backend_workflow_save",
-        { name: workflowName, definition, id: null },
+        { name: workflowName, definition, id },
       );
+      setSelectedWorkflowId(result.workflow_id);
+      setWorkflowFromTask(false);
       setWorkflows((items) => [
         {
           id: result.workflow_id,
@@ -1519,6 +1523,7 @@ export function App() {
   }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
     setWorkflowFromTask(false);
+    setSelectedWorkflowId(workflow.id || null);
     const nodes = workflow.definition.nodes.filter((node) => node && typeof node.id === "string" && (node.action === "agent" || node.action === "approval" || node.action === "integration" || node.action === "external_agent" || node.action === "text"))
       .map((node, index) => ({
         id: node.id,
@@ -1915,8 +1920,9 @@ export function App() {
                 onChange={(event) => setWorkflowName(event.target.value)}
               />
             </label>
+            {selectedWorkflowId && <p className="muted" role="status">Editing a saved workflow. Saving updates this workflow and preserves its run history.</p>}
             <div className="canvas-toolbar">
-              <div><button disabled={workflowNodes.length >= 100} onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected} onClick={() => void previewWorkflow()}>Preview order</button><button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow()}>Save workflow</button></div>
+              <div><button disabled={workflowNodes.length >= 100} onClick={addWorkflowNode}>Add step</button><button disabled={!status.connected} onClick={() => void previewWorkflow()}>Preview order</button><button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow()}>{selectedWorkflowId ? "Save workflow changes" : "Save workflow"}</button>{selectedWorkflowId && <button disabled={!status.connected || !workflowReady} onClick={() => void saveWorkflow(true)}>Save as new workflow</button>}</div>
               <span>Select a step to edit it; drag or use arrow keys to move it</span>
             </div>
             {!workflowReady && <p className="muted">Give the workflow a name and provide an instruction for each step before saving.</p>}

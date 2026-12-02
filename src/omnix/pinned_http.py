@@ -7,6 +7,7 @@ import re
 import socket
 import ssl
 import threading
+import time
 from urllib.parse import urlsplit
 
 
@@ -62,7 +63,7 @@ class PinnedHTTP:
             raise ValueError("invalid endpoint") from exc
         if parts.scheme not in {"http", "https"} or not host or host not in allowed_hosts or parts.username is not None or parts.password is not None or parts.fragment or parts.query or (port is not None and not 1 <= port <= 65535):
             raise PermissionError("endpoint is not permitted")
-        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 60:
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 300:
             raise ValueError("invalid timeout")
         try:
             numeric = ipaddress.ip_address(host)
@@ -147,5 +148,92 @@ class PinnedHTTP:
             raise PinnedTransportError("endpoint request failed") from None
         finally:
             watchdog.cancel()
+            connection.close()
+            sock.close()
+
+    def stream(self, method: str, body: bytes, headers: dict[str, str], *, on_chunk,
+               cancel_event=None, max_bytes: int = 8_000_000) -> tuple[int, bytes]:
+        """Read a bounded pinned response incrementally; cancellation closes its socket."""
+        if (method != "POST" or not isinstance(body, bytes) or len(body) > 2_000_000
+                or not callable(on_chunk) or isinstance(max_bytes, bool)
+                or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 16_000_000):
+            raise ValueError("invalid streaming request")
+        supplied = dict(headers or {})
+        if any(not isinstance(k, str) or not isinstance(v, str)
+               or re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", k) is None
+               or k.lower() in {"host", "connection", "content-length", "transfer-encoding", "proxy-authorization"}
+               or any(c in v for c in "\r\n") for k, v in supplied.items()):
+            raise ValueError("invalid streaming request headers")
+        if cancel_event is not None and cancel_event.is_set():
+            raise PinnedTransportError("request cancelled")
+        addresses = self._resolve()
+        family, ip = addresses[0]
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        stopped = threading.Event()
+        expired = threading.Event()
+
+        def interrupt() -> None:
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        def watch_cancel() -> None:
+            if cancel_event is None:
+                return
+            while not stopped.wait(0.05):
+                if cancel_event.is_set():
+                    interrupt()
+                    return
+
+        watchdog = threading.Timer(self.timeout, interrupt)
+        watchdog.daemon = True
+        watcher = threading.Thread(target=watch_cancel, name="omnix-http-cancel", daemon=True)
+        watchdog.start()
+        watcher.start()
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect((ip, self.port))
+            if self.scheme == "https":
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+            connection.sock = sock
+            connection.request(method, self.path, body=body,
+                               headers={**supplied, "Connection": "close"})
+            response = connection.getresponse()
+            if expired.is_set():
+                raise PinnedTransportError("endpoint request timed out")
+            if 300 <= response.status < 400:
+                raise PinnedTransportError("redirects are not permitted")
+            total = 0
+            if not 200 <= response.status < 300:
+                raw = response.read(min(max_bytes, 128 * 1024) + 1)
+                if len(raw) > min(max_bytes, 128 * 1024):
+                    raise PinnedTransportError("error response exceeds size limit")
+                return response.status, raw
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise PinnedTransportError("request cancelled")
+                chunk = response.read1(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise PinnedTransportError("stream exceeds size limit")
+                on_chunk(chunk)
+                if expired.is_set():
+                    raise PinnedTransportError("endpoint request timed out")
+            return response.status, b""
+        except PinnedTransportError:
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise PinnedTransportError("request cancelled") from None
+            raise PinnedTransportError("streaming request failed") from None
+        finally:
+            stopped.set()
+            watchdog.cancel()
+            watcher.join(timeout=0.1)
             connection.close()
             sock.close()

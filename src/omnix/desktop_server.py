@@ -210,6 +210,22 @@ class Handler(BaseHTTPRequestHandler):
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+            if settings.provider == "chatgpt":
+                from .chatgpt_plan import ChatGPTPlanError
+                started = time.perf_counter()
+                try:
+                    from .chatgpt_plan import list_models
+                    models = list_models()
+                    self._json(200, {"reachable": True, "error": None,
+                                     "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                                     "provider": settings.provider, "selected": settings.model,
+                                     "mode": settings.mode, "models": models})
+                except ChatGPTPlanError as exc:
+                    self._json(200, {"reachable": False, "error": str(exc),
+                                     "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                                     "provider": settings.provider, "selected": settings.model,
+                                     "mode": settings.mode, "models": []})
+                return
             discovery = discover_omniroute(settings)
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {}}
@@ -352,12 +368,20 @@ class Handler(BaseHTTPRequestHandler):
                 preference = body.get("content_preference")
                 runtime = body.get("runtime")
                 model = body.get("model")
+                provider = body.get("provider")
+                mode = body.get("mode")
                 if preference is not None and preference not in {"standard", "creative", "open"}:
                     raise ValueError("content_preference must be standard, creative or open")
                 if runtime is not None and runtime != "omnix":
                     raise ValueError("OMNI-X has one native runtime")
                 if model is not None and (not isinstance(model, str) or not model.strip() or len(model) > 200):
                     raise ValueError("model must be a non-empty identifier under 200 characters")
+                if provider is not None:
+                    from .providers import PROVIDERS
+                    if not isinstance(provider, str) or provider not in PROVIDERS:
+                        raise ValueError("provider is not supported")
+                if mode is not None and mode not in {"FREE", "SMART", "PERFORMANCE"}:
+                    raise ValueError("mode must be FREE, SMART or PERFORMANCE")
                 settings = load_settings()
                 if not config_path().exists() and settings.provider == "openai":
                     settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
@@ -365,12 +389,50 @@ class Handler(BaseHTTPRequestHandler):
                     settings.content_preference = preference
                 if runtime is not None:
                     settings.runtime = runtime
+                if mode is not None:
+                    settings.mode = mode
+                if provider is not None and provider != settings.provider:
+                    if provider == "chatgpt":
+                        if settings.mode == "FREE":
+                            raise ValueError("Strict Free mode blocks ChatGPT plan use. Change mode explicitly before selecting it.")
+                        from .chatgpt_oauth import ChatGPTAuthError, manager
+                        from .chatgpt_plan import ChatGPTPlanError, list_models
+                        try:
+                            manager().inference_access_token()
+                            available = list_models()
+                        except (ChatGPTAuthError, ChatGPTPlanError) as exc:
+                            raise ValueError(str(exc)) from None
+                        if not available:
+                            raise ValueError("No models are available for the selected ChatGPT account")
+                        if settings.model not in {item["id"] for item in available}:
+                            settings.model = available[0]["id"]
+                        settings.provider = provider
+                        settings.base_url = ""
+                    elif settings.provider == "chatgpt" and provider != "chatgpt":
+                        settings.provider = provider
+                        settings.base_url = ""
+                    else:
+                        settings.provider = provider
+                        if provider != "omniroute":
+                            settings.base_url = ""
                 if model is not None:
-                    if settings.mode == "FREE" and model not in settings.free_models and ":free" not in model.lower() and not model.lower().endswith("-free") and not model.lower().startswith("auto/"):
+                    if settings.provider == "chatgpt":
+                        from .chatgpt_plan import ChatGPTPlanError, list_models
+                        try:
+                            allowed_models = {item["id"] for item in list_models()}
+                        except ChatGPTPlanError as exc:
+                            raise ValueError(str(exc)) from None
+                        if model not in allowed_models:
+                            raise ValueError("model is not available for the selected ChatGPT account")
+                    elif settings.mode == "FREE" and model not in settings.free_models and ":free" not in model.lower() and not model.lower().endswith("-free") and not model.lower().startswith("auto/"):
                         raise ValueError("FREE mode only permits a discovered free model")
                     settings.model = model.strip()
+                if settings.mode == "FREE" and settings.provider == "chatgpt":
+                    raise ValueError("Strict Free mode blocks ChatGPT plan use; choose another provider before changing mode")
                 save_settings(settings)
-                self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime, "model": settings.model})
+                self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime,
+                                 "model": settings.model, "provider": settings.provider,
+                                 "mode": settings.mode, "allow_paid": settings.allow_paid})
             elif self.path == "/v1/brain/notes":
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
@@ -705,6 +767,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("session_id is invalid")
         if stream_id is not None and (not isinstance(stream_id, str) or not 1 <= len(stream_id) <= 80 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in stream_id)):
             raise ValueError("stream_id is invalid")
+        settings = load_settings()
+        if not config_path().exists() and settings.provider == "openai":
+            settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+        if settings.provider == "chatgpt":
+            if settings.mode == "FREE":
+                self._json(403, {"error": "Strict Free mode blocks ChatGPT plan use"})
+                return
+            if body.get("plan_usage_confirmed") is not True:
+                self._json(403, {"error": "ChatGPT plan use requires explicit per-request confirmation"})
+                return
+            # This is task-scoped only. The confirmation is not persisted and
+            # does not authorise later background jobs or workflows.
+            settings.allow_paid = True
         cancel = threading.Event()
         rejected: tuple[int, str] | None = None
         with self.server.state.lock:
@@ -725,9 +800,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         session_ready = False
         try:
-            settings = load_settings()
-            if not config_path().exists() and settings.provider == "openai":
-                settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
             # Reuse the server-owned SQLite connection.  Opening a second
             # connection and replaying migrations for every chat can block on
             # Windows file locks while the durable TaskService is active.

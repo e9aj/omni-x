@@ -33,6 +33,10 @@ class Router:
 
     def _routes(self) -> list[Route]:
         requested = Route(self.settings.provider, self.settings.model)
+        # ChatGPT plan usage is an explicit, account-scoped route. It must not
+        # fall through to an API key or a different provider after any failure.
+        if requested.provider == "chatgpt":
+            return [requested]
         candidates = [requested]
         if self.settings.mode == "FREE" and self.settings.provider == "omniroute":
             health = self.model_health_provider()
@@ -77,6 +81,7 @@ class Router:
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
+            chatgpt_plan = provider.kind == "chatgpt"
             openrouter_free_model = (
                 route.provider == "openrouter"
                 and (route.model == "openrouter/free" or route.model.lower().endswith(":free"))
@@ -91,7 +96,10 @@ class Router:
                 if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):
                     errors.append(f"{route.model}: tool calling is not verified")
                     continue
-            if not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
+            if chatgpt_plan and (self.settings.mode == "FREE" or not self.settings.allow_paid):
+                errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")
+                continue
+            if not chatgpt_plan and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
             if self.settings.mode == "FREE" and route.provider == "omniroute":
@@ -102,7 +110,7 @@ class Router:
             if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
                 errors.append("openrouter: model is not explicitly marked :free")
                 continue
-            if provider.name != "omniroute" and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
+            if provider.name not in {"omniroute", "chatgpt"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue
             if self.reserve_attempt is not None and not self.reserve_attempt():

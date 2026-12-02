@@ -45,6 +45,8 @@ type ModelInfo = {
   id: string;
   owned_by: string;
   free: boolean;
+  display_name?: string;
+  billing_source?: string;
   context_length?: number;
   capabilities: Record<string, boolean>;
 };
@@ -692,6 +694,7 @@ export function App() {
     event.preventDefault();
     const text = prompt.trim();
     if (!text || running || sessionLoading || sessionLoadError) return;
+    if (provider === "chatgpt" && !window.confirm("This request uses the selected ChatGPT account's shared plan allowance. If you separately enabled app access to ChatGPT credits, credits may be consumed. OMNI-X cannot inspect those settings or balances and will not fall back to API billing. Continue?")) return;
     let streamId: string;
     try {
       streamId = typeof crypto.randomUUID === "function"
@@ -738,6 +741,7 @@ export function App() {
         prompt: text,
         sessionId,
         streamId,
+        planUsageConfirmed: provider === "chatgpt",
       });
       setSessionId(result.session_id);
       setSessionRestoreUnavailable(!rememberSession(result.session_id));
@@ -1599,9 +1603,30 @@ export function App() {
           <section className="panel panel-models">
             <p className="eyebrow">Model discovery</p>
             <h2>Available models</h2>
+            <div className="settings-grid">
+              <label>Provider<select aria-label="Inference provider" value={provider} disabled={!status.connected || modelsLoading} onChange={(event) => {
+                const next = event.target.value;
+                if (next === "chatgpt") {
+                  if (routingMode === "FREE") { setModelsError("Strict Free mode blocks ChatGPT plan use. Choose Smart or Performance first."); return; }
+                  if (!window.confirm("ChatGPT plan use shares your account's plan allowance. If you separately enabled app access to credits, those may be consumed. Review ChatGPT Settings → Usage. OMNI-X will ask before each request and will never fall back to API billing. Continue to connect this provider?")) return;
+                }
+                void invoke<{ provider: string; mode: string; model: string }>("backend_set_provider", { provider: next })
+                  .then((result) => { setProvider(result.provider); setModel(result.model); setRoutingMode(result.mode); setModelsError(undefined); setModelsRefresh((value) => value + 1); })
+                  .catch((error) => setModelsError(String(error)));
+              }}>
+                {["omniroute", "openai", "anthropic", "gemini", "openrouter", "groq", "cerebras", "mistral", "together", "deepseek", "chatgpt"].map((item) => <option key={item} value={item}>{item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : item}</option>)}
+              </select></label>
+              <label>Routing mode<select aria-label="Routing mode" value={routingMode} disabled={!status.connected} onChange={(event) => {
+                const next = event.target.value;
+                if (next === "FREE" && provider === "chatgpt") { setModelsError("Switch to a different provider before enabling Strict Free mode."); return; }
+                void invoke<{ mode: string }>("backend_set_mode", { mode: next })
+                  .then((result) => { setRoutingMode(result.mode); setModelsError(undefined); })
+                  .catch((error) => setModelsError(String(error)));
+              }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
+            </div>
+            {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
             <p className="muted">
-              Discovery reports what the configured gateway currently exposes. A
-              model is selectable only when the backend verifies it as free.
+              Discovery reports models exposed by the selected provider. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
             {modelsError && (
@@ -1617,12 +1642,12 @@ export function App() {
             )}
             {models.map((item) => (
               <article className="candidate" key={item.id}>
-                <strong>{item.id}</strong>
+                <strong>{item.display_name || item.id}</strong>
                 <span>
-                  {item.owned_by} · {item.free ? "FREE" : "paid/unverified"} ·
+                  {item.billing_source === "chatgpt-plan" ? "ChatGPT plan · eligibility unknown" : `${item.owned_by} · ${item.free ? "FREE" : "paid/unverified"}`} ·
                   context {item.context_length ?? "unknown"}
                 </span>
-                {item.free && (
+                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")) && (
                   <button
                     disabled={!status.connected}
                     onClick={() =>
@@ -2119,7 +2144,7 @@ export function App() {
               </div>
               <small className="integration-permission">Plan-use consent: {account.inference_authorized ? "granted" : "not granted"}</small>
               <small className="integration-permission">{account.active ? "Selected identity profile" : "Saved identity profile"} · selection does not enable inference</small>
-              <p className="integration-note">Inference eligibility is unknown. OMNI-X does not route ChatGPT inference, and this account is not available in Strict Free.</p>
+              <p className="integration-note">Eligibility remains unknown until the official Responses API confirms a request. After granting plan-use consent, select ChatGPT under Models. Strict Free blocks this account. Each request prompts first because ChatGPT app-credit settings are not visible to OMNI-X.</p>
               <div className="integration-actions">
                 <button type="button" disabled={account.active || chatGPTBusy || !status.connected} onClick={() => void selectChatGPTAccount(account.client_id)}>{account.active ? "Selected profile" : "Select profile"}</button>
                 <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void beginChatGPTAuth(account.inference_authorized, account.client_id)}>Reconnect</button>

@@ -581,6 +581,53 @@ class ChatGPTOAuth:
                     set_secret(ACCOUNT_INDEX, json.dumps(accounts, separators=(",", ":"), ensure_ascii=True))
                 return self._account_summary(account, refresh_status="refreshed")
 
+    def inference_access_token(self) -> tuple[str, str]:
+        """Return the active account's plan-authorised token, refreshing near expiry.
+
+        The token remains in-process and in the protected credential store; it
+        is never copied to frontend storage, a subprocess argument, or an env var.
+        """
+        client_id = get_secret(ACTIVE_ACCOUNT_NAME)
+        if not _valid_client_id(client_id):
+            raise ChatGPTAuthError("Select a connected ChatGPT account before using its plan")
+        with _process_index_lock():
+            account = self._accounts_raw().get(client_id)
+        required = {"openid", "chatgpt.tokens.use.direct"}
+        scopes = account.get("scopes") if isinstance(account, dict) else None
+        if (not isinstance(account, dict) or account.get("reauthorization_required") is True
+                or not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes)
+                or not required.issubset(set(scopes))):
+            raise ChatGPTAuthError("The selected ChatGPT account has not authorised plan use")
+        expires_at = account.get("expires_at")
+        access = account.get("access_token")
+        if type(expires_at) is not int or not isinstance(access, str) or not access:
+            raise ChatGPTAuthError("The selected ChatGPT account needs to sign in again")
+        if expires_at <= int(time.time()) + 120:
+            if not isinstance(account.get("refresh_token"), str):
+                raise ChatGPTAuthError("The selected ChatGPT account needs to sign in again")
+            try:
+                self.refresh_account(client_id)
+            except ChatGPTAuthError:
+                # A still-valid access token may be used if a transient refresh
+                # outage occurs. Never use it after its recorded expiry.
+                with _process_index_lock():
+                    account = self._accounts_raw().get(client_id)
+                expires_at = account.get("expires_at") if isinstance(account, dict) else 0
+                access = account.get("access_token") if isinstance(account, dict) else None
+                if type(expires_at) is not int or expires_at <= int(time.time()) or not isinstance(access, str):
+                    raise ChatGPTAuthError("The selected ChatGPT account needs to sign in again") from None
+        with _process_index_lock():
+            account = self._accounts_raw().get(client_id)
+        scopes = account.get("scopes") if isinstance(account, dict) else None
+        access = account.get("access_token") if isinstance(account, dict) else None
+        expires_at = account.get("expires_at") if isinstance(account, dict) else 0
+        if (not isinstance(access, str) or not access or type(expires_at) is not int
+                or expires_at <= int(time.time()) or account.get("reauthorization_required") is True
+                or not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes)
+                or not required.issubset(set(scopes))):
+            raise ChatGPTAuthError("The selected ChatGPT account is not authorised for plan use")
+        return access, client_id
+
     @staticmethod
     def _account_summary(account: dict, *, refresh_status: str) -> dict:
         now = int(time.time())

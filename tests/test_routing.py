@@ -26,6 +26,28 @@ def test_free_mode_rejects_paid_requested_provider(provider):
         raise AssertionError("FREE mode accepted a paid-only route")
 
 
+def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fallback(monkeypatch):
+    attempts = []
+    class FakeClient:
+        def __init__(self, settings):
+            attempts.append(settings.provider)
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "fixture"}}], "usage": {}}
+
+    monkeypatch.setattr("omnix.routing.ModelClient", FakeClient)
+    monkeypatch.setattr("omnix.routing.get_secret", lambda *_args: pytest.fail("OAuth token must remain in its manager"))
+    blocked = Router(Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=False))
+    with pytest.raises(ProviderError, match="financial authorisation"):
+        blocked.complete([{"role": "user", "content": "synthetic"}])
+    assert attempts == []
+
+    allowed = Router(Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=True))
+    _, route = allowed.complete([{"role": "user", "content": "synthetic"}])
+    assert route == Route("chatgpt", "fixture")
+    assert attempts == ["chatgpt"]
+    assert allowed._routes() == [Route("chatgpt", "fixture")]
+
+
 @pytest.mark.parametrize("mode", ["FREE", "SMART"])
 @pytest.mark.parametrize("model", ["vendor/free-model:free", "openrouter/free"])
 def test_openrouter_zero_price_models_work_without_paid_authorisation(monkeypatch, mode, model):

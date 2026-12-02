@@ -750,6 +750,7 @@ async fn backend_chat(
     prompt: String,
     session_id: Option<String>,
     stream_id: String,
+    plan_usage_confirmed: bool,
     app: AppHandle,
 ) -> Result<Value, String> {
     if prompt.trim().is_empty() {
@@ -761,7 +762,10 @@ async fn backend_chat(
             &state,
             "POST",
             "/v1/chat",
-            Some(json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id})),
+            Some(
+                json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id,
+                        "plan_usage_confirmed": plan_usage_confirmed}),
+            ),
         )
     })
     .await
@@ -888,6 +892,28 @@ blocking_backend_command! {
             "/v1/settings",
             Some(json!({"model": model})),
         )
+    }
+}
+
+blocking_backend_command! {
+    backend_set_provider(
+        provider: String,
+    ) state {
+        if provider.trim().is_empty() || provider.len() > 80 {
+            return Err("provider is invalid".into());
+        }
+        request(&state, "POST", "/v1/settings", Some(json!({"provider": provider})))
+    }
+}
+
+blocking_backend_command! {
+    backend_set_mode(
+        mode: String,
+    ) state {
+        if !["FREE", "SMART", "PERFORMANCE"].contains(&mode.as_str()) {
+            return Err("mode is invalid".into());
+        }
+        request(&state, "POST", "/v1/settings", Some(json!({"mode": mode})))
     }
 }
 
@@ -1724,6 +1750,8 @@ fn main() {
             backend_settings,
             backend_models,
             backend_set_model,
+            backend_set_provider,
+            backend_set_mode,
             backend_brain_notes,
             backend_brain_graph,
             backend_brain_canvas,

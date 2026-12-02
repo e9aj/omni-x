@@ -33,6 +33,7 @@ PROVIDERS = {
     "together": Provider("together", "https://api.together.xyz/v1", "TOGETHER_API_KEY"),
     "deepseek": Provider("deepseek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
     "anthropic": Provider("anthropic", "https://api.anthropic.com", "ANTHROPIC_API_KEY", "anthropic"),
+    "chatgpt": Provider("chatgpt", "https://api.openai.com/v1", "", "chatgpt"),
 }
 
 
@@ -93,12 +94,17 @@ class ModelClient:
             canonical = urlparse(self.provider.base_url)
             if (configured.scheme.lower(), configured.hostname, configured.port) != (canonical.scheme.lower(), canonical.hostname, canonical.port):
                 raise ProviderError("custom provider endpoint must use the provider's official origin")
-        self.api_key = get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name)
-        if not self.api_key and self.provider.name != "omniroute":
+        self.api_key = (None if self.provider.kind == "chatgpt" else
+                        get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name))
+        if not self.api_key and self.provider.name not in {"omniroute", "chatgpt"}:
             raise ProviderError(f"No credential configured for {self.provider.name}; use 'omnix config set-key {self.provider.key_name}'")
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+        if self.provider.kind == "chatgpt":
+            from .chatgpt_plan import stream
+            return stream(self.settings.model, messages, tools, parameters,
+                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))))
         if self.provider.kind == "anthropic":
             return self._anthropic(messages, tools or [], parameters)
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions"
@@ -116,6 +122,11 @@ class ModelClient:
         No retry is attempted here: replaying a partially displayed response can
         duplicate output or actions. The runtime still owns all tool dispatch.
         """
+        if self.provider.kind == "chatgpt":
+            from .chatgpt_plan import stream
+            return stream(self.settings.model, messages, tools, parameters, on_delta=on_delta,
+                          cancel_event=cancel_event,
+                          timeout=min(300, max(1, int(self.settings.provider_request_timeout_seconds))))
         if self.provider.kind == "anthropic":
             return self._anthropic_stream(messages, tools or [], parameters, on_delta, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
@@ -188,6 +199,9 @@ class ModelClient:
         return {"model": model, "choices": [{"message": {"role": "assistant", "content": "".join(chunks), "tool_calls": [calls[i] for i in sorted(calls)]}}], "usage": usage}
 
     def list_models(self) -> list[dict[str, Any]]:
+        if self.provider.kind == "chatgpt":
+            from .chatgpt_plan import list_models
+            return list_models()
         if self.provider.kind == "anthropic":
             return []
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/models"

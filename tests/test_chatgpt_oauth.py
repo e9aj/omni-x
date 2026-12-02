@@ -280,6 +280,38 @@ def test_refresh_rotates_tokens_and_omits_scope_to_preserve_grant(monkeypatch):
     assert "rotated-refresh" not in json.dumps(result)
 
 
+def test_inference_token_requires_active_account_scope_and_returns_no_summary_secret(monkeypatch):
+    records = install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager, expires_at=int(time.time()) + 1800)
+    oauth.set_secret(oauth.ACTIVE_ACCOUNT_NAME, "oaiapp_test")
+    token, client_id = manager.inference_access_token()
+    assert (token, client_id) == ("synthetic-access", "oaiapp_test")
+    assert "synthetic-access" not in json.dumps(manager.accounts())
+    saved = manager._accounts_raw()["oaiapp_test"]
+    saved["scopes"] = ["openid"]
+    records[oauth.ACCOUNT_INDEX] = json.dumps({"oaiapp_test": saved})
+    with pytest.raises(oauth.ChatGPTAuthError, match="not authorised"):
+        manager.inference_access_token()
+
+
+def test_inference_token_refreshes_near_expiry_and_rejects_expired_without_refresh(monkeypatch):
+    install_memory_secrets(monkeypatch)
+    manager = oauth.ChatGPTOAuth()
+    _saved_account(manager, expires_at=int(time.time()) + 60)
+    oauth.set_secret(oauth.ACTIVE_ACCOUNT_NAME, "oaiapp_test")
+    monkeypatch.setattr(oauth, "_https_json", lambda *_args, **_kwargs: {
+        "access_token": "refreshed-access", "refresh_token": "refreshed-refresh",
+        "token_type": "Bearer", "expires_in": 3600,
+    })
+    assert manager.inference_access_token()[0] == "refreshed-access"
+
+    manager._save_account({**manager._accounts_raw()["oaiapp_test"], "expires_at": int(time.time()) - 1,
+                           "access_token": "expired-access", "refresh_token": None})
+    with pytest.raises(oauth.ChatGPTAuthError, match="sign in again"):
+        manager.inference_access_token()
+
+
 @pytest.mark.parametrize("expires_in", [True, "3600", 0, 3601])
 def test_refresh_rejects_non_integer_or_out_of_range_expiry_without_rotating(monkeypatch, expires_in):
     records = install_memory_secrets(monkeypatch)

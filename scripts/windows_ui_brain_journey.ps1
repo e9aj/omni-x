@@ -419,6 +419,21 @@ function Assert-ThreeColumnChatLayout {
   }
   Select-DesktopTab 'Mission Control'
   [void](Find-DesktopTextContaining 'Task progress')
+  $resourceSummary = Find-DesktopTextContaining 'OMNI-X process tree' 80
+  if ($resourceSummary.Current.Name -notmatch '\d+ processes · sampled every 3 seconds') {
+    throw "Packaged Mission Control did not report the sampled OMNI-X process tree: $($resourceSummary.Current.Name)"
+  }
+  $resourcesReady = $false
+  for ($attempt = 0; $attempt -lt 80; $attempt++) {
+    Refresh-DesktopWindow
+    $resourceValues = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    $names = @($resourceValues | ForEach-Object { $_.Current.Name })
+    if (($names | Where-Object { $_ -match '^\d+(?:\.\d+)?%$' }) -and
+        ($names | Where-Object { $_ -match '^\d+\.\d+ GB$' })) { $resourcesReady = $true; break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $resourcesReady) { throw 'Packaged Mission Control did not expose live CPU and working-set RAM values' }
   Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection and content checks'
 }
 

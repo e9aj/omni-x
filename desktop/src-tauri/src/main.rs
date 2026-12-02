@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        Mutex,
+        Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -194,6 +194,199 @@ struct BackendStatus {
     endpoint: String,
     version: Option<String>,
     error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct LocalResourceMetrics {
+    cpu_percent: Option<f64>,
+    memory_bytes: u64,
+    process_count: u32,
+    sampled_at_ms: u128,
+    gpu_available: bool,
+}
+
+#[cfg(windows)]
+struct ResourceBaseline {
+    sampled_at: Instant,
+    processes: std::collections::HashMap<u32, (u64, u64)>,
+}
+
+#[cfg(windows)]
+static RESOURCE_BASELINE: OnceLock<Mutex<Option<ResourceBaseline>>> = OnceLock::new();
+
+#[tauri::command]
+fn local_resource_metrics() -> LocalResourceMetrics {
+    #[cfg(windows)]
+    {
+        return windows_process_tree_metrics();
+    }
+    #[cfg(not(windows))]
+    {
+        LocalResourceMetrics {
+            cpu_percent: None,
+            memory_bytes: 0,
+            process_count: 0,
+            sampled_at_ms: 0,
+            gpu_available: false,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_process_tree_metrics() -> LocalResourceMetrics {
+    use std::{collections::HashMap, mem::size_of};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                TH32CS_SNAPPROCESS,
+            },
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::{
+                GetCurrentProcessId, GetProcessTimes, OpenProcess,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+            },
+        },
+    };
+
+    let mut memory_bytes = 0u64;
+    let mut process_count = 0u32;
+    let mut samples = HashMap::new();
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot != INVALID_HANDLE_VALUE {
+        let mut parents = HashMap::new();
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        unsafe {
+            if Process32FirstW(snapshot, &mut entry) != 0 {
+                loop {
+                    parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                    if Process32NextW(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+        }
+
+        let root = unsafe { GetCurrentProcessId() };
+        let process_ids: Vec<u32> = parents
+            .keys()
+            .copied()
+            .filter(|pid| {
+                if *pid == root {
+                    return true;
+                }
+                let mut current = *pid;
+                for _ in 0..32 {
+                    let Some(parent) = parents.get(&current).copied() else {
+                        return false;
+                    };
+                    if parent == root {
+                        return true;
+                    }
+                    if parent == 0 || parent == current {
+                        return false;
+                    }
+                    current = parent;
+                }
+                false
+            })
+            .collect();
+
+        for pid in process_ids {
+            let handle =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+            if handle.is_null() {
+                continue;
+            }
+            let mut creation = Default::default();
+            let mut exit = Default::default();
+            let mut kernel = Default::default();
+            let mut user = Default::default();
+            let times_ok = unsafe {
+                GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+            } != 0;
+            let mut counters = PROCESS_MEMORY_COUNTERS::default();
+            counters.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let memory_ok =
+                unsafe { GetProcessMemoryInfo(handle, &mut counters, counters.cb) } != 0;
+            unsafe {
+                CloseHandle(handle);
+            }
+            if times_ok {
+                let creation_ticks =
+                    filetime_ticks(creation.dwHighDateTime, creation.dwLowDateTime);
+                let cpu_ticks = filetime_ticks(kernel.dwHighDateTime, kernel.dwLowDateTime)
+                    .saturating_add(filetime_ticks(user.dwHighDateTime, user.dwLowDateTime));
+                samples.insert(pid, (creation_ticks, cpu_ticks));
+            }
+            if memory_ok {
+                memory_bytes = memory_bytes.saturating_add(counters.WorkingSetSize as u64);
+                process_count = process_count.saturating_add(1);
+            }
+        }
+    }
+
+    let now = Instant::now();
+    let baseline = RESOURCE_BASELINE.get_or_init(|| Mutex::new(None));
+    let cpu_percent = baseline
+        .lock()
+        .ok()
+        .map(|mut previous| {
+            let elapsed = previous
+                .as_ref()
+                .map(|sample| sample.sampled_at.elapsed().as_secs_f64());
+            let mut delta = 0u64;
+            if let Some(previous) = previous.as_ref() {
+                for (pid, (creation, cpu)) in &samples {
+                    if let Some((old_creation, old_cpu)) = previous.processes.get(pid) {
+                        if creation == old_creation {
+                            delta = delta.saturating_add(cpu.saturating_sub(*old_cpu));
+                        }
+                    }
+                }
+            }
+            let result = elapsed.and_then(|seconds| {
+                let cores = std::thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(1);
+                cpu_usage_percent(delta, seconds, cores)
+            });
+            *previous = Some(ResourceBaseline {
+                sampled_at: now,
+                processes: samples,
+            });
+            result
+        })
+        .flatten();
+
+    LocalResourceMetrics {
+        cpu_percent,
+        memory_bytes,
+        process_count,
+        sampled_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default(),
+        gpu_available: false,
+    }
+}
+
+#[cfg(windows)]
+fn filetime_ticks(high: u32, low: u32) -> u64 {
+    (u64::from(high) << 32) | u64::from(low)
+}
+
+fn cpu_usage_percent(delta_ticks: u64, elapsed_seconds: f64, logical_cores: usize) -> Option<f64> {
+    if !elapsed_seconds.is_finite() || elapsed_seconds <= 0.0 || logical_cores == 0 {
+        return None;
+    }
+    Some(
+        ((delta_ticks as f64 / 10_000_000.0 / elapsed_seconds / logical_cores as f64) * 100.0)
+            .clamp(0.0, 100.0),
+    )
 }
 
 fn token() -> String {
@@ -1739,6 +1932,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            local_resource_metrics,
             frontend_ready,
             frontend_chat_ready,
             backend_status,
@@ -1907,6 +2101,32 @@ mod tests {
             restart_attempts: std::sync::atomic::AtomicU32::new(0),
             launched_at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn resource_cpu_normalisation_uses_cores_and_rejects_invalid_samples() {
+        assert_eq!(super::cpu_usage_percent(10_000_000, 1.0, 1), Some(100.0));
+        assert_eq!(super::cpu_usage_percent(10_000_000, 1.0, 4), Some(25.0));
+        assert_eq!(super::cpu_usage_percent(0, 0.0, 4), None);
+        assert_eq!(super::cpu_usage_percent(10_000_000, 1.0, 0), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resource_filetime_combines_high_and_low_words() {
+        assert_eq!(
+            super::filetime_ticks(0x1234_5678, 0x9abc_def0),
+            0x1234_5678_9abc_def0
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resource_monitor_reports_this_process_without_enumerating_other_apps() {
+        let sample = super::windows_process_tree_metrics();
+        assert!(sample.process_count >= 1);
+        assert!(sample.memory_bytes > 0);
+        assert!(!sample.gpu_available);
     }
 
     #[test]

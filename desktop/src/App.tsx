@@ -9,6 +9,7 @@ type BackendStatus = {
   version?: string;
   error?: string;
 };
+type LocalResourceMetrics = { cpu_percent: number | null; memory_bytes: number; process_count: number; sampled_at_ms: number; gpu_available: boolean };
 type ChatResult = {
   answer: string;
   session_id: string;
@@ -271,6 +272,7 @@ export function App() {
   const [navigationSelection, setNavigationSelection] = useState("Chat");
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences">("Profile");
+  const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
@@ -424,6 +426,23 @@ export function App() {
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
+  useEffect(() => {
+    if (!appearance.contextVisible || missionTab !== "Mission Control") return;
+    let disposed = false;
+    let inFlight = false;
+    const sample = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await invoke<LocalResourceMetrics>("local_resource_metrics");
+        if (!disposed && result && typeof result.memory_bytes === "number") setLocalResources(result);
+      } catch { if (!disposed) setLocalResources(undefined); }
+      finally { inFlight = false; }
+    };
+    void sample();
+    const timer = window.setInterval(() => void sample(), 3000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [appearance.contextVisible, missionTab]);
   useEffect(() => {
     // Each destination starts at its own heading. Reusing the previous
     // section's scroll position can strand new controls outside the viewport.
@@ -2484,7 +2503,7 @@ export function App() {
                 {lastUsage.length ? lastUsage.map((item) => <div className="context-usage-row" key={`${item.provider}/${item.model}`}><span>{item.provider} · {item.model}</span><strong>{(item.input_tokens + item.output_tokens).toLocaleString()} tokens</strong></div>) : <p className="context-muted">No provider token report for the latest response.</p>}
                 {Object.entries(swarmDetails).slice(0, 3).map(([id, details]) => <div className="context-swarm-budget" key={id}><strong>Shared swarm allowance</strong><span>Provider attempts · {details.budget.used} / {details.budget.limit_count}</span>{details.token_budget && <span>Tokens · {details.token_budget.reported.toLocaleString()} reported · {details.token_budget.reserved.toLocaleString()} reserved / {details.token_budget.limit_count.toLocaleString()}</span>}<small>Admission limit only; not a provider billing cap.</small></div>)}
               </section>
-              <section className="context-section"><h2><Icon name="models" />Local resources</h2><div className="resource-row"><span>CPU</span><strong>Unavailable</strong></div><div className="resource-row"><span>RAM</span><strong>Unavailable</strong></div><div className="resource-row"><span>GPU</span><strong>Unavailable</strong></div><p className="context-muted">The current runtime does not expose process-tree resource measurements.</p></section>
+              <section className="context-section"><h2><Icon name="models" />Local resources</h2><div className="resource-row"><span>CPU</span><strong>{localResources?.cpu_percent == null ? "Sampling…" : `${localResources.cpu_percent.toFixed(1)}%`}</strong></div><div className="resource-row"><span>RAM</span><strong>{localResources ? `${(localResources.memory_bytes / (1024 ** 3)).toFixed(2)} GB` : "Unavailable"}</strong></div><div className="resource-row"><span>GPU</span><strong>Unavailable</strong></div><p className="context-muted">{localResources ? `OMNI-X process tree · ${localResources.process_count} processes · sampled every 3 seconds. GPU counters are not exposed by this monitor.` : "Waiting for the local Windows process monitor."}</p></section>
               <section className="context-section"><h2><Icon name="extension" />Pending approvals <span className="count-badge">{approvalsState === "ready" ? approvals.length : "—"}</span></h2>
                 {approvalsState === "ready" && approvals.length > 0 ? approvals.slice(0, 3).map((approval) => <button type="button" className="context-approval" key={approval.id} onClick={() => navigateTo("Tools & Skills", "Hands")}><strong>{approval.action}</strong><span>Review and approve in Hands</span></button>) : <p className="context-muted">{approvalsState === "loading" ? "Checking approvals…" : approvalsState === "error" ? "Approval status unavailable" : "No pending approvals"}</p>}
                 <button className="context-link" type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review tools and approvals <span aria-hidden="true">→</span></button>

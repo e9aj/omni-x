@@ -141,3 +141,24 @@ def test_stream_cancellation_and_subscription_errors_do_not_fallback(monkeypatch
 
     assert "limit was reached" in plan._safe_error({"error": {"code": "subscription_sharing_usage_limit_exceeded"}})
     assert "No API billing fallback" in plan._safe_error({"error": {"code": "unknown"}}, 429)
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    (401, "did not accept this account grant"),
+    (403, "account, route, model or policy may not permit it"),
+    (429, "app-specific usage limit"),
+    (503, "temporarily unavailable"),
+])
+def test_admission_errors_explain_status_without_echoing_remote_detail(status, expected):
+    message = plan._safe_error({"detail": "synthetic private request content", "error": {"code": "safe_code"}}, status)
+    assert expected in message
+    assert "Provider code: safe_code" in message
+    assert "No API billing fallback was attempted" in message
+    assert "synthetic private request content" not in message
+
+
+def test_temporary_account_lookup_failure_does_not_clear_credentials():
+    message = plan._safe_error({"error": {"code": "subscription_sharing_user_unavailable"}}, 503)
+    assert "account or workspace" in message
+    assert "Retry later" in message
+    assert "no other billing route was tried" in message

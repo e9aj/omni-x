@@ -37,6 +37,7 @@ def _safe_error(payload: object, status: int | None = None) -> str:
         "subscription_sharing_user_not_eligible": "This ChatGPT account or workspace is not eligible for plan use.",
         "subscription_sharing_usage_limit_exceeded": "The ChatGPT plan-use limit was reached. Review the app limit in ChatGPT Usage settings.",
         "subscription_sharing_usage_unavailable": "ChatGPT plan usage is temporarily unavailable. No other billing route was tried.",
+        "subscription_sharing_user_unavailable": "ChatGPT could not load the selected account or workspace. Retry later; no other billing route was tried.",
         "subscription_sharing_unsupported_capability": "The selected ChatGPT plan does not support a requested capability.",
         "subscription_sharing_route_not_supported": "This request route is not available for ChatGPT plan use.",
         "subscription_sharing_invalid_user": "The selected ChatGPT account could not be validated. Reconnect it if the account was revoked.",
@@ -45,6 +46,19 @@ def _safe_error(payload: object, status: int | None = None) -> str:
     }
     if code in messages:
         return messages[code]
+    # Admission failures can use a {"detail": ...} payload instead of the
+    # Responses API error object. Do not echo provider text, which may include
+    # request data; classify only the HTTP status and keep billing behavior
+    # explicit. A 403 alone does not prove subscription ineligibility.
+    status_messages = {
+        401: "ChatGPT did not accept this account grant (HTTP 401). Check the selected account and plan-use permission.",
+        403: "ChatGPT refused this plan-use request (HTTP 403). The account, route, model or policy may not permit it.",
+        429: "ChatGPT refused this plan-use request (HTTP 429). Check the app-specific usage limit before retrying.",
+        503: "ChatGPT plan use is temporarily unavailable (HTTP 503). Retry later with bounded backoff.",
+    }
+    if status in status_messages:
+        suffix = f" Provider code: {code}." if code else ""
+        return f"{status_messages[status]}{suffix} No API billing fallback was attempted."
     return f"ChatGPT plan request failed (HTTP {status}). No API billing fallback was attempted." if status else "ChatGPT plan request failed. No API billing fallback was attempted."
 
 

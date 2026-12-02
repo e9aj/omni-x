@@ -450,6 +450,12 @@ button:disabled { cursor: not-allowed; }
 .profile-settings .muted, .appearance-settings .muted { font-size: 11px; }
 .profile-settings .primary-action { margin-top: 12px; color: #111; background: #eee; border-color: #eee; }
 .appearance-settings input[type=range] { padding: 0; accent-color: var(--accent); }
+.workspace-profile-manager { display: grid; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--hairline); }
+.workspace-profile-manager > h3, .workspace-profile-manager > p { margin: 0; }
+.workspace-profile-card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface-1); }
+.workspace-profile-card > span { color: var(--text-secondary); font-size: 11px; }
+.workspace-profile-card > div { display: flex; gap: 6px; }
+.workspace-profile-card button { padding: 5px 9px; font-size: 11px; }
 .checkbox-row { display: flex !important; align-items: center; gap: 9px !important; }
 .checkbox-row input { width: 15px !important; height: 15px; accent-color: var(--accent); }
 .density-compact .nav-item { min-height: 29px; padding-block: 4px; }

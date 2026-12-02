@@ -439,6 +439,7 @@ function Assert-ThreeColumnChatLayout {
 
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'
+  $workspaceProfileName = 'OMNI-X workspace fixture'
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
   $profileTab = Find-DesktopTab 'Profile'
@@ -457,13 +458,24 @@ function Test-DesktopSettingsPersistence {
   if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }
   [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
   if ($SkipChatGPT) {
+    $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
+    $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  } else {
+    Set-DesktopValue 'Workspace profile name' $workspaceProfileName
+    Invoke-DesktopButton 'Save workspace profile'
+    $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
+    Invoke-DesktopButton 'Collapse navigation sidebar'
+    $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
+  }
+  if ($SkipChatGPT) {
     Select-DesktopTab 'Profile'
     $persisted = Find-DesktopControl 'Display name' ([System.Windows.Automation.ControlType]::Edit)
     if ($persisted.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixtureProfileName) {
       throw 'Returning from Appearance lost the locally stored packaged profile'
     }
   }
-  Write-Host 'Packaged Profile and Appearance controls passed; local profile persistence was verified across launches'
+  Write-Host 'Packaged Profile and Appearance controls passed; workspace preset save/apply persisted across launches'
 }
 
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {

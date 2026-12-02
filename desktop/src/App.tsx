@@ -187,8 +187,41 @@ type ProfilePreferences = {
   defaultMode: string; avatar: string; avatarBackground: string; picture: string;
 };
 type AppearancePreferences = { theme: "dark" | "light" | "system"; density: "comfortable" | "compact"; fontSize: number; sidebarWidth: number; contextWidth: number; contextVisible: boolean; reducedMotion: boolean; accent: "white" | "silver" | "grey" };
+type WorkspaceProfile = { id: string; name: string; appearance: AppearancePreferences; sidebarCollapsed: boolean };
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
+function loadWorkspaceProfiles(): WorkspaceProfile[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem("omnix-workspace-profiles") ?? "[]");
+    if (!Array.isArray(value)) return [];
+    const profiles = value.flatMap((entry): WorkspaceProfile[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const candidate = entry as Partial<WorkspaceProfile>;
+      const appearance = candidate.appearance;
+      if (typeof candidate.id !== "string" || candidate.id.length > 80 || typeof candidate.name !== "string" || !candidate.name.trim() || candidate.name.length > 50 || !appearance || typeof appearance !== "object") return [];
+      const a = appearance as Partial<AppearancePreferences>;
+      const theme = a.theme;
+      const density = a.density;
+      const accent = a.accent;
+      if ((theme !== "dark" && theme !== "light" && theme !== "system") || (density !== "comfortable" && density !== "compact") || (accent !== "white" && accent !== "silver" && accent !== "grey")) return [];
+      if (typeof a.fontSize !== "number" || !Number.isFinite(a.fontSize) || typeof a.sidebarWidth !== "number" || !Number.isFinite(a.sidebarWidth) || typeof a.contextWidth !== "number" || !Number.isFinite(a.contextWidth)) return [];
+      if (typeof a.contextVisible !== "boolean" || typeof a.reducedMotion !== "boolean" || typeof candidate.sidebarCollapsed !== "boolean") return [];
+      return [{ id: candidate.id, name: candidate.name.trim(), appearance: {
+        theme, density, accent,
+        fontSize: Math.min(18, Math.max(12, Math.round(a.fontSize))),
+        sidebarWidth: Math.min(300, Math.max(208, Math.round(a.sidebarWidth / 4) * 4)),
+        contextWidth: Math.min(440, Math.max(280, Math.round(a.contextWidth / 4) * 4)),
+        contextVisible: a.contextVisible, reducedMotion: a.reducedMotion,
+      }, sidebarCollapsed: candidate.sidebarCollapsed }];
+    }).slice(0, 12);
+    const ids = new Set<string>();
+    return profiles.filter((item) => {
+      if (!item.id || ids.has(item.id)) return false;
+      ids.add(item.id);
+      return true;
+    });
+  } catch { return []; }
+}
 function localPreferences<T>(key: string, fallback: T): T {
   try { const value = localStorage.getItem(key); return value ? { ...(fallback as object), ...(JSON.parse(value) as object) } as T : fallback; }
   catch { return fallback; }
@@ -273,6 +306,9 @@ export function App() {
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences">("Profile");
   const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
+  const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>(loadWorkspaceProfiles);
+  const [workspaceProfileName, setWorkspaceProfileName] = useState("");
+  const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
@@ -426,6 +462,7 @@ export function App() {
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
+  useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
   useEffect(() => {
     if (!appearance.contextVisible || missionTab !== "Mission Control") return;
     let disposed = false;
@@ -965,6 +1002,21 @@ export function App() {
   }
   function updateAppearance<K extends keyof AppearancePreferences>(key: K, value: AppearancePreferences[K]) {
     setAppearance((current) => ({ ...current, [key]: value }));
+  }
+  function saveWorkspaceProfile() {
+    const name = workspaceProfileName.trim();
+    if (!name || name.length > 50) { setWorkspaceProfileNotice("Enter a workspace profile name up to 50 characters."); return; }
+    if (workspaceProfiles.length >= 12) { setWorkspaceProfileNotice("Delete a saved workspace profile before adding another; the local limit is 12."); return; }
+    const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const item: WorkspaceProfile = { id, name, appearance: { ...appearance }, sidebarCollapsed };
+    setWorkspaceProfiles((items) => [...items, item]);
+    setWorkspaceProfileName("");
+    setWorkspaceProfileNotice(`Saved “${name}” on this device.`);
+  }
+  function applyWorkspaceProfile(item: WorkspaceProfile) {
+    setAppearance({ ...item.appearance });
+    setSidebarCollapsed(item.sidebarCollapsed);
+    setWorkspaceProfileNotice(`Applied “${item.name}”.`);
   }
   function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
   function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
@@ -2463,6 +2515,12 @@ export function App() {
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.contextVisible} onChange={(event) => updateAppearance("contextVisible", event.target.checked)} /> Show Mission Control panel by default</label>
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.reducedMotion} onChange={(event) => updateAppearance("reducedMotion", event.target.checked)} /> Reduce interface motion</label>
                 <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
+                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save local appearance and layout settings. Provider connections and permissions are never included.</p>
+                  <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
+                  <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
+                  {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                </section>
               </div>
             </section> : <div className="settings-workbench">
               <section><h3>Runtime preferences</h3>

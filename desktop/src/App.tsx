@@ -464,6 +464,7 @@ export function App() {
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localSpeechVoice, setLocalSpeechVoice] = useState("");
   const [localSpeechStatus, setLocalSpeechStatus] = useState("");
+  const [localSpeechActive, setLocalSpeechActive] = useState(false);
   const [voiceNotePath, setVoiceNotePath] = useState("voice-notes/recording.wav");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
@@ -500,6 +501,7 @@ export function App() {
   useEffect(() => {
     if (section === "Voice") return;
     window.speechSynthesis?.cancel();
+    setLocalSpeechActive(false);
     setLocalSpeechStatus("");
   }, [section]);
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
@@ -1342,16 +1344,18 @@ export function App() {
       return;
     }
     window.speechSynthesis.cancel();
+    setLocalSpeechActive(false);
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.voice = voice;
-    utterance.onstart = () => setLocalSpeechStatus("Speaking with a local Windows voice.");
-    utterance.onend = () => setLocalSpeechStatus("Speech finished.");
-    utterance.onerror = (event) => setLocalSpeechStatus(event.error === "canceled" ? "Speech stopped." : "Local speech playback failed.");
+    utterance.onstart = () => { setLocalSpeechActive(true); setLocalSpeechStatus("Speaking with a local Windows voice."); };
+    utterance.onend = () => { setLocalSpeechActive(false); setLocalSpeechStatus("Speech finished."); };
+    utterance.onerror = (event) => { setLocalSpeechActive(false); setLocalSpeechStatus(event.error === "canceled" ? "Speech stopped." : "Local speech playback failed."); };
     setLocalSpeechStatus("Starting local speech.");
     window.speechSynthesis.speak(utterance);
   }
   function stopLocalWindowsSpeech() {
     window.speechSynthesis?.cancel();
+    setLocalSpeechActive(false);
     setLocalSpeechStatus("Speech stopped.");
   }
   async function listVoiceDevices() {
@@ -2109,7 +2113,7 @@ export function App() {
               {localSpeechVoices.length === 0 ? <option value="">No local voices available</option> : localSpeechVoices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}
             </select></label>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || localSpeechVoices.length === 0} onClick={speakWithLocalWindowsVoice}>Speak with local Windows voice</button>
-            <button type="button" disabled={!localSpeechStatus.startsWith("Starting") && !localSpeechStatus.startsWith("Speaking")} onClick={stopLocalWindowsSpeech}>Stop local speech</button>
+            <button type="button" disabled={!localSpeechActive && !localSpeechStatus.startsWith("Starting")} onClick={stopLocalWindowsSpeech}>Stop local speech</button>
             <p className="muted" role="status" aria-live="polite">{localSpeechStatus || (localSpeechVoices.length === 0 ? "No device-local WebView voice is exposed. Install a Windows speech voice to use this path." : "Playback stays on this device and starts only when you select Speak. Text is not sent to a speech service.")}</p>
             <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
             {voiceDevices.map((device) => <small key={device}>{device}</small>)}

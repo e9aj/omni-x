@@ -1495,7 +1495,7 @@ if ($SkipChatGPT) {
   $localVoicePlayback = $null
   try { $localVoicePlayback = Find-DesktopTextContaining 'Playback stays on this device' 10 } catch { }
   if ($localVoicePlayback) {
-    Set-DesktopValue 'Transcription or text to speak' 'Synthetic local speech acceptance check.'
+    Set-DesktopValue 'Transcription or text to speak' ('Synthetic local speech acceptance check. ' * 80)
     Invoke-DesktopButton 'Speak with local Windows voice' -ForcePointer
     $stopSpeechEnabled = $false
     for ($attempt = 0; $attempt -lt 100; $attempt++) {

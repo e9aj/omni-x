@@ -599,7 +599,7 @@ $skillInspection = Invoke-RestMethod -Uri "$Base/v1/skills/$([uri]::EscapeDataSt
 if (-not $skillInspection.sha256 -or $skillInspection.content -notlike "*$skillInstruction*" -or @($skillInspection.external_skill_references).Count -gt 0) {
   throw 'Synthetic local skill inspection did not return its expected package manifest and instructions'
 }
-[void](Find-DesktopTextContaining "Package manifest SHA-256 $($skillInspection.sha256)")
+[void](Find-DesktopNamedElement "Package manifest SHA-256 $($skillInspection.sha256)")
 [void](Find-DesktopTextContaining $skillInstruction)
 if ($skill.enabled) { throw 'Skill inspection unexpectedly enabled the synthetic package' }
 Invoke-DesktopButton 'Close review'
@@ -639,6 +639,9 @@ if (-not $firstSyntheticAccount -or -not $secondSyntheticAccount -or $firstSynth
 }
 [void](Find-DesktopNamedElement 'Synthetic ChatGPT account one')
 [void](Find-DesktopNamedElement 'Synthetic ChatGPT account two')
+[void](Find-DesktopNamedElement 'Identity')
+[void](Find-DesktopNamedElement 'Plan-use permission')
+[void](Find-DesktopNamedElement 'Inference eligibility')
 $refreshButtonCondition = [System.Windows.Automation.AndCondition]::new(
   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Refresh access near expiry'),
   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))

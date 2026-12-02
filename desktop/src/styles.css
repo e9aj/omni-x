@@ -219,6 +219,20 @@ button:disabled { cursor: not-allowed; }
 .panel-integrations .integration-note { grid-column: 1 / -1; max-width: 66ch; margin: 0; color: #b4b4b4; line-height: 1.5; }
 .panel-integrations .integration-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .panel-integrations .integration-actions button { margin: 0; }
+/* Layout principles informed by Unslop by Damir Sokolovsky, CC BY 4.0. */
+.panel-integrations .account-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 16px 0 24px; }
+.panel-integrations .account-controls button { margin: 0; }
+.panel-integrations .auth-flow { display: grid; justify-items: start; gap: 8px; max-width: 1100px; margin: 0 0 16px; }
+.panel-integrations .auth-flow p { margin: 0; line-height: 1.5; }
+.panel-integrations .account-identity { position: relative; padding-inline-start: 12px; }
+.panel-integrations .account-identity.is-selected::before { position: absolute; inset-block: 0; inset-inline-start: 0; width: 2px; background: #ededed; content: ""; }
+.panel-integrations .account-identity strong { font-size: 15px; font-weight: 500; }
+.panel-integrations .account-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)); gap: 8px 20px; max-width: 720px; padding: 12px 0; border-block: 1px solid #333; }
+.panel-integrations .account-facts div { display: grid; gap: 4px; min-width: 0; }
+.panel-integrations .account-facts small { color: #a5a5a5; font-size: 12px; }
+.panel-integrations .account-facts strong { color: #ededed; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.skill-manifest-digest { max-width: 100%; margin: 0; color: #b4b4b4; overflow-wrap: anywhere; }
+.skill-manifest-digest code { color: #ededed; font-variant-numeric: tabular-nums; }
 .panel-settings { max-width: 900px; }
 .settings-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr); gap: 28px; align-items: start; }
 .settings-workbench > section { min-width: 0; }
@@ -234,6 +248,7 @@ button:disabled { cursor: not-allowed; }
   .session-rail { padding-left: 16px; }
   .panel-integrations .integration-card { grid-template-columns: minmax(0, 1fr); }
   .panel-integrations .integration-permission { justify-self: start; }
+  .panel-integrations .account-facts { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
   .panel-mission-control { grid-template-columns: minmax(0, 1fr); }
   .panel-mission-control > .mission-feed { grid-column: 1; margin-top: 20px; }
   .mission-feed-list { max-height: 520px; }

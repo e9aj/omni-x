@@ -49,6 +49,23 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   throw "Packaged desktop control unavailable: $name"
 }
 
+function Test-DesktopVisibleControl([string]$name, $type) {
+  $condition = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type))
+  $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+  $windowBounds = $window.Current.BoundingRectangle
+  foreach ($element in $elements) {
+    try {
+      $bounds = $element.Current.BoundingRectangle
+      if (-not $element.Current.IsOffscreen -and $bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+          $bounds.Right -gt $windowBounds.Left -and $bounds.Left -lt $windowBounds.Right -and
+          $bounds.Bottom -gt $windowBounds.Top -and $bounds.Top -lt $windowBounds.Bottom) { return $true }
+    } catch { }
+  }
+  return $false
+}
+
 function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -76,6 +93,15 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Integrations' { 'Add another ChatGPT account' }
     default { $null }
   }
+  $expectedHeading = switch ($name) {
+    'Memory' { 'Memory' }
+    'Chat' { 'Chat' }
+    'Agents' { 'Agents' }
+    'Workflows' { 'Workflows' }
+    'Models' { 'Models' }
+    'Integrations' { 'Integrations' }
+    default { $null }
+  }
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
   $invokePattern = $null
   if (-not $ForcePointer) { try {
@@ -88,11 +114,9 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     $script:LastDesktopButtonActivation = 'InvokePattern'
     $invokePattern.Invoke()
     if (-not $expectedControl) { return }
-    $expectedCondition = [System.Windows.Automation.PropertyCondition]::new(
-      [System.Windows.Automation.AutomationElement]::NameProperty, $expectedControl)
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
-      $expectedElement = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expectedCondition)
-      if ($expectedElement -and $expectedElement.Current.IsEnabled) { return }
+      if ((Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -and
+          (Test-DesktopVisibleControl $expectedControl ([System.Windows.Automation.ControlType]::Button))) { return }
       Start-Sleep -Milliseconds 100
     }
     # A page transition did not occur. This fallback is restricted to the
@@ -115,11 +139,9 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $script:LastDesktopButtonActivation = 'pointer'
   Start-Sleep -Milliseconds 150
   if ($expectedControl) {
-    $expectedCondition = [System.Windows.Automation.PropertyCondition]::new(
-      [System.Windows.Automation.AutomationElement]::NameProperty, $expectedControl)
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
-      $expectedElement = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expectedCondition)
-      if ($expectedElement -and $expectedElement.Current.IsEnabled) { return }
+      if ((Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -and
+          (Test-DesktopVisibleControl $expectedControl ([System.Windows.Automation.ControlType]::Button))) { return }
       Start-Sleep -Milliseconds 100
     }
     throw "Packaged desktop navigation did not reach its expected page control: $name"

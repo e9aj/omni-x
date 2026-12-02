@@ -73,6 +73,39 @@ def test_running_job_rechecks_revoked_tool_and_model_policy(monkeypatch, tmp_pat
         service.store.db.close()
 
 
+def test_background_task_cannot_inherit_chatgpt_plan_confirmation(monkeypatch, tmp_path: Path):
+    from types import SimpleNamespace
+
+    settings = Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=True, max_cost_usd=1.0)
+    service = TaskService(settings, Store(tmp_path / "plan-consent.sqlite3"), tmp_path)
+    authorizations = []
+
+    class FakeRuntime:
+        def __init__(self, *_args, **kwargs):
+            authorizations.append(kwargs.get("plan_usage_authorized", False))
+            self.tools = SimpleNamespace(policy_guard=None)
+            self.router = SimpleNamespace(route_guard=None)
+            self.last_task_id = "fixture-task"
+
+        def run(self, *_args):
+            return "synthetic result", None
+
+    monkeypatch.setattr("omnix.task_service.AgentRuntime", FakeRuntime)
+    row = {
+        "prompt": "synthetic background task",
+        "parent_job_id": None,
+        "session_id": None,
+        "policy_json": '{"mode":"SMART","allow_paid":true,"max_cost_usd":1,"tool_policy":"ask"}',
+    }
+    try:
+        result = service._run_omnix_job(row, threading.Event(), "fixture-job")
+        assert result == ("synthetic result", None)
+        assert authorizations == [False]
+    finally:
+        service.close()
+        service.store.db.close()
+
+
 def test_task_approval_forwards_deadline_and_supports_legacy_callbacks(tmp_path: Path):
     seen = []
     service = TaskService(Settings(), Store(tmp_path / "approval.sqlite3"), tmp_path,

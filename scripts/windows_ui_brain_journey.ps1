@@ -725,7 +725,7 @@ Write-Host 'Packaged OpenRouter account state passed: disconnected and eligibili
 
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
-Invoke-DesktopButton 'Custom connections'
+Invoke-DesktopButton 'Jump to custom connection form'
 Set-DesktopValue 'Name' $connectionName
 Set-DesktopValue 'Endpoint' $connectionEndpoint
 Invoke-DesktopButton 'Save connection details'

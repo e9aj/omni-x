@@ -2144,7 +2144,7 @@ export function App() {
         ) : section === "Integrations" ? (
           <section className="panel panel-integrations">
             <div className="button-row provider-hub-shortcuts" aria-label="Provider Hub shortcuts">
-              <button type="button" onClick={() => customConnectionsFormRef.current?.scrollIntoView({ block: "start" })}>Custom connections</button>
+              <button type="button" aria-label="Jump to custom connection form" onClick={() => customConnectionsFormRef.current?.scrollIntoView({ block: "start" })}>Custom connections</button>
             </div>
             <h2>ChatGPT account</h2>
             <p className="muted">Official Sign in with ChatGPT uses a local loopback and PKCE. Identity and plan-use consent are separate. Consent does not enable routing or override FREE mode.</p>

@@ -397,17 +397,17 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, []);
   useEffect(() => {
-    if (chatReadyLogged.current || booting || section !== "Chat" || !status.connected || running || sessionLoading || sessionLoadError) return;
-    // This marker runs after React commits the enabled composer to the DOM.
-    // It measures application readiness independently from Windows UIA, whose
-    // accessibility tree can appear later than the actual interactive page.
+    if (chatReadyLogged.current || booting || section !== "Chat" || !status.connected || running) return;
+    // Draft input is available as soon as the authenticated runtime is ready.
+    // Sending remains disabled until the selected conversation has loaded.
+    // Measure input readiness independently from history restoration and UIA.
     const frame = window.requestAnimationFrame(() => {
       if (chatReadyLogged.current) return;
       chatReadyLogged.current = true;
       void invoke("frontend_chat_ready").catch(() => undefined);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [booting, section, status.connected, running, sessionLoading, sessionLoadError]);
+  }, [booting, section, status.connected, running]);
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
@@ -1510,7 +1510,7 @@ export function App() {
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="Ask OMNI-X anything…"
-                disabled={!status.connected || running || sessionLoading || sessionLoadError}
+                disabled={!status.connected || running}
               />
               <button
                 type={running ? "button" : "submit"}

@@ -19,8 +19,9 @@ class Route:
 
 
 class Router:
-    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None):
+    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, plan_usage_authorized: bool = False):
         self.settings = settings
+        self.plan_usage_authorized = plan_usage_authorized is True
         self.health_provider = health_provider or (lambda: {})
         self.health_recorder = health_recorder
         self.failure_recorder = failure_recorder
@@ -96,7 +97,7 @@ class Router:
                 if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):
                     errors.append(f"{route.model}: tool calling is not verified")
                     continue
-            if chatgpt_plan and (self.settings.mode == "FREE" or not self.settings.allow_paid):
+            if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
                 errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")
                 continue
             if not chatgpt_plan and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:

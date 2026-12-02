@@ -41,7 +41,14 @@ def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fa
         blocked.complete([{"role": "user", "content": "synthetic"}])
     assert attempts == []
 
-    allowed = Router(Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=True))
+    # Global paid-provider permission must never authorise background ChatGPT
+    # plan use on its own; only the request-scoped confirmation crosses this gate.
+    background = Router(Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match="financial authorisation"):
+        background.complete([{"role": "user", "content": "synthetic"}])
+    assert attempts == []
+
+    allowed = Router(Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=False), plan_usage_authorized=True)
     _, route = allowed.complete([{"role": "user", "content": "synthetic"}])
     assert route == Route("chatgpt", "fixture")
     assert attempts == ["chatgpt"]

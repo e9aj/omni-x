@@ -777,9 +777,6 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("plan_usage_confirmed") is not True:
                 self._json(403, {"error": "ChatGPT plan use requires explicit per-request confirmation"})
                 return
-            # This is task-scoped only. The confirmation is not persisted and
-            # does not authorise later background jobs or workflows.
-            settings.allow_paid = True
         cancel = threading.Event()
         rejected: tuple[int, str] | None = None
         with self.server.state.lock:
@@ -810,7 +807,9 @@ class Handler(BaseHTTPRequestHandler):
             # OMNI-X is the sole desktop execution authority. Legacy Hermes
             # settings are migrated to the native runtime by configuration
             # loading; no Hermes process is started from the desktop shell.
-            runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel)
+            runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel,
+                                   plan_usage_authorized=(settings.provider == "chatgpt"
+                                                          and body.get("plan_usage_confirmed") is True))
             session_id = session_id or store.new_session(prompt[:80])
             session_ready = True
             with self.server.state.lock:

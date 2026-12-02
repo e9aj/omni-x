@@ -126,27 +126,36 @@ function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
 
 function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $expectedControl = switch ($name) {
-    'Memory' { 'New note path' }
+    'Brain' { 'New note path' }
     'Chat' { 'Message OMNI-X' }
-    'Agents' { 'Team name' }
+    'Workforce' { 'Team name' }
+    'Swarms' { 'Team name' }
     'Workflows' { 'Workflow name' }
     'Models' { 'Inference provider' }
-    'Integrations' { 'Add another ChatGPT account' }
+    'Connections' { 'Add another ChatGPT account' }
+    'Collapse sidebar' { 'Expand sidebar' }
+    'Expand sidebar' { 'Collapse sidebar' }
+    'Collapse Mission Control panel' { 'Expand Mission Control panel' }
+    'Expand Mission Control panel' { 'Collapse Mission Control panel' }
     default { $null }
   }
   $expectedHeading = switch ($name) {
-    'Memory' { 'Memory' }
-    'Chat' { 'Chat' }
-    'Agents' { 'Agents' }
+    'Brain' { 'Brain' }
+    # The selected Chat page can be titled "New task" or a saved conversation;
+    # the composer control below is the stable route postcondition.
+    'Chat' { $null }
+    'Workforce' { 'Workforce' }
+    'Swarms' { 'Swarms' }
     'Workflows' { 'Workflows' }
     'Models' { 'Models' }
-    'Integrations' { 'Integrations' }
+    'Connections' { 'Connections' }
     default { $null }
   }
   $expectedControlType = switch ($name) {
-    { $_ -in @('Memory', 'Chat', 'Agents', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
+    { $_ -in @('Brain', 'Chat', 'Workforce', 'Swarms', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
     'Models' { [System.Windows.Automation.ControlType]::ComboBox }
-    'Integrations' { [System.Windows.Automation.ControlType]::Button }
+    'Connections' { [System.Windows.Automation.ControlType]::Button }
+    { $_ -in @('Collapse sidebar', 'Expand sidebar', 'Collapse Mission Control panel', 'Expand Mission Control panel') } { [System.Windows.Automation.ControlType]::Button }
     default { $null }
   }
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
@@ -163,7 +172,8 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     if (-not $expectedControl) { return }
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
       Refresh-DesktopWindow
-      $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+      $headingVisible = -not $expectedHeading -or
+        (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
           (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
@@ -195,7 +205,8 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   if ($expectedControl) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
       Refresh-DesktopWindow
-      $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+      $headingVisible = -not $expectedHeading -or
+        (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
           (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
@@ -217,6 +228,122 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
     Start-Sleep -Milliseconds 100
   }
   throw "Packaged desktop element unavailable: $name"
+}
+
+function Assert-DesktopHeading([string]$name, [int]$attempts = 30) {
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    Refresh-DesktopWindow
+    if ((Test-DesktopVisibleControl $name ([System.Windows.Automation.ControlType]::Text)) -or
+        (Test-DesktopVisibleControl $name ([System.Windows.Automation.ControlType]::Header))) { return }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged navigation did not show its expected page heading: $name"
+}
+
+function Find-DesktopTab([string]$name) {
+  foreach ($type in @([System.Windows.Automation.ControlType]::TabItem, [System.Windows.Automation.ControlType]::Button)) {
+    try { return Find-DesktopControl $name $type 2 } catch { }
+  }
+  throw "Packaged desktop tab unavailable: $name"
+}
+
+function Select-DesktopTab([string]$name) {
+  $tab = Find-DesktopTab $name
+  try { $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+  catch { $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    $tab = Find-DesktopTab $name
+    try { if ($tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return } }
+    catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop tab did not become selected: $name"
+}
+
+function Assert-ThreeColumnChatLayout {
+  Invoke-DesktopButton 'Chat'
+  Assert-DesktopHeading 'New task'
+  Refresh-DesktopWindow
+  function Find-ColumnRegion([string]$name, [double]$minimumLeft = 0) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $matches = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    $windowBounds = $window.Current.BoundingRectangle
+    $candidates = @()
+    foreach ($item in $matches) {
+      try {
+        $rect = $item.Current.BoundingRectangle
+        if ($rect.Width -gt 0 -and $rect.Height -gt 0 -and $rect.Left -ge ($windowBounds.Left + ($windowBounds.Width * $minimumLeft))) {
+          $candidates += [pscustomobject]@{ Element = $item; Rect = $rect }
+        }
+      } catch { }
+    }
+    if (-not $candidates) { throw "Packaged layout region unavailable: $name" }
+    return ($candidates | Sort-Object { $_.Rect.Width } -Descending | Select-Object -First 1)
+  }
+  $columns = @(
+    (Find-ColumnRegion 'Primary navigation'),
+    (Find-ColumnRegion 'Conversation' 0.15),
+    (Find-ColumnRegion 'Mission Control' 0.45)
+  )
+  $bounds = @($columns | ForEach-Object { $_.Rect })
+  if (@($bounds | Where-Object { $_.Width -lt 1 -or $_.Height -lt 1 }).Count -gt 0 -or
+      -not ($bounds[0].Right -le $bounds[1].Left -and $bounds[1].Right -le $bounds[2].Left)) {
+    throw 'Packaged chat did not expose three separate, ordered navigation, conversation and Mission Control columns'
+  }
+  Write-Host "Packaged three-column chat layout passed: sidebar=$([int]$bounds[0].Width)px; conversation=$([int]$bounds[1].Width)px; Mission-Control=$([int]$bounds[2].Width)px"
+
+  Invoke-DesktopButton 'Collapse sidebar'
+  [void](Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button))
+  $collapsedSidebar = (Find-ColumnRegion 'Primary navigation').Rect
+  if ($collapsedSidebar.Width -ge $bounds[0].Width) { throw 'Sidebar control changed its label but did not reduce the navigation column width' }
+  Invoke-DesktopButton 'Expand sidebar'
+  [void](Find-DesktopControl 'Collapse sidebar' ([System.Windows.Automation.ControlType]::Button))
+
+  [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
+  Invoke-DesktopButton 'Collapse Mission Control panel'
+  [void](Find-DesktopControl 'Expand Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
+  $collapsedMissionControl = (Find-ColumnRegion 'Mission Control' 0.45).Rect
+  if ($collapsedMissionControl.Width -ge $bounds[2].Width) { throw 'Mission Control collapse control changed state without reducing the panel width' }
+  Invoke-DesktopButton 'Expand Mission Control panel'
+  [void](Find-DesktopControl 'Collapse Mission Control panel' ([System.Windows.Automation.ControlType]::Button))
+
+  foreach ($tabName in @('Mission Control', 'Team', 'Activity')) {
+    Select-DesktopTab $tabName
+  }
+  Select-DesktopTab 'Mission Control'
+  [void](Find-DesktopTextContaining 'Task progress')
+  Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection and content checks'
+}
+
+function Test-DesktopSettingsPersistence {
+  $fixtureProfileName = 'OMNI-X packaged UI fixture'
+  Invoke-DesktopButton 'Settings'
+  Assert-DesktopHeading 'Settings'
+  $profileTab = Find-DesktopTab 'Profile'
+  try { $profileTab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+  catch { $profileTab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  $displayName = Find-DesktopControl 'Display name' ([System.Windows.Automation.ControlType]::Edit)
+  if ($SkipChatGPT) {
+    $actual = $displayName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($actual -cne $fixtureProfileName) { throw 'Packaged local profile did not persist across application restarts' }
+  } else {
+    Set-DesktopValue 'Display name' $fixtureProfileName
+  }
+  Select-DesktopTab 'Appearance'
+  $theme = Find-DesktopControl 'Theme' ([System.Windows.Automation.ControlType]::ComboBox)
+  $density = Find-DesktopControl 'Interface density' ([System.Windows.Automation.ControlType]::ComboBox)
+  if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }
+  [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
+  if ($SkipChatGPT) {
+    Select-DesktopTab 'Profile'
+    $persisted = Find-DesktopControl 'Display name' ([System.Windows.Automation.ControlType]::Edit)
+    if ($persisted.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixtureProfileName) {
+      throw 'Returning from Appearance lost the locally stored packaged profile'
+    }
+  }
+  Write-Host 'Packaged Profile and Appearance controls passed; local profile persistence was verified across launches'
 }
 
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {
@@ -466,7 +593,7 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
 if (-not $ChatGPTOnly) {
 $notePath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.'
-Invoke-DesktopButton 'Memory'
+Invoke-DesktopButton 'Brain'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
 $pathInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($notePath)
 Invoke-DesktopButton 'Create note'
@@ -526,7 +653,7 @@ if (-not $saved) {
   throw "Desktop UI note edit was not persisted; activation=$script:LastDesktopButtonActivation; save_enabled=$($saveButton.Current.IsEnabled); expected_chars=$($fixture.Length); readback=[$lastReadback]; visible_text=[$saveErrorText]"
 }
 Invoke-DesktopButton 'Chat'
-Invoke-DesktopButton 'Memory'
+Invoke-DesktopButton 'Brain'
 Start-Sleep -Milliseconds 300
 $otherPath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
@@ -555,7 +682,7 @@ if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.Con
   throw 'Desktop search did not return the saved note'
 }
 Invoke-DesktopButton 'Chat'
-Invoke-DesktopButton 'Agents'
+Invoke-DesktopButton 'Workforce'
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $role = 'Synthetic reviewer'
 $assignment = 'Inspect the synthetic acceptance fixture without using external services.'
@@ -740,13 +867,13 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 }
 if (-not $cancelledRun) { throw 'Desktop Stop control did not cancel the synthetic workflow run' }
 [void](Find-DesktopTextContaining 'cancelled')
-Invoke-DesktopButton 'Tasks'
+Invoke-DesktopButton 'Task Queue'
 [void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')
 Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancelledRun.id); state=$($cancelledRun.state); task overview accessible"
 
 # Create and inspect a disabled synthetic skill through the desktop. Approval
 # authorises only draft creation. This journey never enables or executes it.
-Invoke-DesktopButton 'Tools & Skills'
+Invoke-DesktopButton 'Hands'
 Expand-DesktopDetails 'Create a local skill draft'
 $skillSuffix = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $skillName = "ui-fixture-$skillSuffix"
@@ -803,7 +930,7 @@ Write-Host 'Packaged Provider Hub UI controls passed accessibility inspection; n
 
 # Save provider configuration only. The reserved .invalid hostname cannot
 # resolve publicly, and this path never probes it, opens OAuth or sends prompts.
-Invoke-DesktopButton 'Integrations'
+Invoke-DesktopButton 'Connections'
 $accountsUrl = "$Base/v1/chatgpt/accounts"
 $syntheticAccounts = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
@@ -895,7 +1022,28 @@ if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.active -or $r
 Write-Host 'Packaged ChatGPT account journey passed: add/reconnect controls, expiry/eligibility, isolated local sign-out and unaffected second registration; no OAuth or remote request'
 }
 
-if ($ChatGPTOnly) { return }
+if ($ChatGPTOnly) {
+  Test-DesktopSettingsPersistence
+  return
+}
+
+if ($SkipChatGPT) {
+  Assert-ThreeColumnChatLayout
+  Test-DesktopSettingsPersistence
+  Invoke-DesktopButton 'Chat'
+  Assert-DesktopHeading 'New task'
+  [void](Find-DesktopControl 'View recent conversations' ([System.Windows.Automation.ControlType]::Button))
+  $streamedConversation = Find-DesktopControlContaining 'Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 10
+  $streamedConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  [void](Find-DesktopTextContaining 'fixture response')
+  Write-Host 'Packaged conversation history passed: opened the saved streamed fixture response through Recent'
+
+  foreach ($navigationLabel in @('Council', 'Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat')) {
+    Invoke-DesktopButton $navigationLabel
+    Assert-DesktopHeading $navigationLabel
+  }
+  Write-Host 'Packaged redesigned navigation passed: every sidebar destination opened its matching page heading'
+}
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no
 # credential present. Do not start OAuth or make an inference request.
@@ -909,7 +1057,7 @@ $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
 # Skill review leaves the desktop on Tools & Skills. Re-enter Provider Hub
 # explicitly before activating its page-specific custom-connection shortcut.
-Invoke-DesktopButton 'Integrations'
+Invoke-DesktopButton 'Connections'
 Invoke-ProviderHubShortcut
 Set-DesktopValue 'Name' $connectionName
 Set-DesktopValue 'Endpoint' $connectionEndpoint

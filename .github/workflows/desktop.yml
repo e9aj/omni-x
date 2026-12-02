@@ -184,6 +184,9 @@ jobs:
           public static class OmnixInputWindow {
             public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
             [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int maxCount);
             [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
@@ -229,7 +232,13 @@ jobs:
             # than the backend's authenticated readiness probe. Give the
             # accessible input a bounded 9-second poll window after that probe
             # instead of classifying slow renderer startup as missing input.
+            # Reacquire the root periodically because a WebView2 AutomationElement
+            # captured before document load can retain an empty/stale subtree.
             for ($attempt = 0; $attempt -lt 90; $attempt++) {
+              if ($attempt % 5 -eq 0) {
+                $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($inputWindowHandle)
+                if (-not $windowElement) { throw 'Packaged window root disappeared during input readiness measurement' }
+              }
               $inputElement = $windowElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
               if ($inputElement -and $inputElement.Current.IsEnabled) { break }
               Start-Sleep -Milliseconds 100
@@ -274,7 +283,7 @@ jobs:
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           if (Test-Path $supervisorLog) {
-            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed) elapsed_ms=|frontend chat composer ready elapsed_ms=')
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|frontend animation frame elapsed_ms=|frontend chat composer ready elapsed_ms=')
             if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
             if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
           } else { Write-Host 'Startup supervisor log unavailable' }
@@ -366,8 +375,30 @@ jobs:
             }
           }
           # Capture each installed view when UI Automation exposes its button.
-          # A missing automation pattern is recorded, not treated as a visual pass.
-          foreach ($view in @('Council', 'Agents', 'Tasks', 'Workflows', 'Memory', 'Models', 'Tools & Skills', 'Integrations', 'Voice', 'Settings', 'Chat')) {
+          # A screenshot is retained only after a fresh UIA tree confirms the
+          # requested route; a failed InvokePattern gets an idempotent real click.
+          function Test-PackagedViewVisible([string]$view, [IntPtr]$handle) {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            if (-not $root) { return $false }
+            if ($view -eq 'Chat') {
+              $condition = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X'),
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
+              $composer = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+              return [bool]($composer -and $composer.Current.IsEnabled)
+            }
+            $nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $view)
+            foreach ($type in @([System.Windows.Automation.ControlType]::Text, [System.Windows.Automation.ControlType]::Header)) {
+              $condition = [System.Windows.Automation.AndCondition]::new($nameCondition,
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type))
+              foreach ($heading in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                $rect = $heading.Current.BoundingRectangle
+                if (-not $heading.Current.IsOffscreen -and $rect.Width -gt 0 -and $rect.Height -gt 0) { return $true }
+              }
+            }
+            return $false
+          }
+          foreach ($view in @('Council', 'Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat')) {
             try {
               $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
               $nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $view)
@@ -377,7 +408,29 @@ jobs:
               if (-not $button) { throw 'Navigation button unavailable' }
               $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
               $pattern.Invoke()
-              Start-Sleep -Milliseconds 600
+              $settled = $false
+              for ($attempt = 0; $attempt -lt 30; $attempt++) {
+                if (Test-PackagedViewVisible $view $desktop.MainWindowHandle) { $settled = $true; break }
+                Start-Sleep -Milliseconds 100
+              }
+              if (-not $settled) {
+                [void][OmnixWindowCapture]::SetForegroundWindow($desktop.MainWindowHandle)
+                $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+                $button = $windowElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                if (-not $button) { throw 'Navigation button disappeared before idempotent click fallback' }
+                $bounds = $button.Current.BoundingRectangle
+                if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'Navigation button has no real clickable bounds' }
+                $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+                $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+                if (-not [OmnixWindowCapture]::SetCursorPos($x, $y)) { throw 'Could not place pointer for navigation fallback' }
+                [OmnixWindowCapture]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+                [OmnixWindowCapture]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+                for ($attempt = 0; $attempt -lt 30; $attempt++) {
+                  if (Test-PackagedViewVisible $view $desktop.MainWindowHandle) { $settled = $true; break }
+                  Start-Sleep -Milliseconds 100
+                }
+              }
+              if (-not $settled) { throw "Navigation did not reach verified page: $view" }
               # Gateway discovery may take several seconds on an offline runner.
               if ($view -eq 'Models') { Start-Sleep -Seconds 5 }
               $bitmap = [System.Drawing.Bitmap]::new($captureWidth, $captureHeight)

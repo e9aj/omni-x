@@ -406,8 +406,10 @@ jobs:
               $condition = [System.Windows.Automation.AndCondition]::new($nameCondition, $buttonCondition)
               $button = $windowElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
               if (-not $button) { throw 'Navigation button unavailable' }
-              $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-              $pattern.Invoke()
+              try {
+                $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $pattern.Invoke()
+              } catch { }
               $settled = $false
               for ($attempt = 0; $attempt -lt 30; $attempt++) {
                 if (Test-PackagedViewVisible $view $desktop.MainWindowHandle) { $settled = $true; break }

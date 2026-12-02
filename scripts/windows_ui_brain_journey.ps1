@@ -149,6 +149,13 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Workflows' { 'Workflows' }
     'Models' { 'Models' }
     'Connections' { 'Connections' }
+    'Council' { 'Council' }
+    'Task Queue' { 'Task Queue' }
+    'Hands' { 'Hands' }
+    'Extensions' { 'Extensions' }
+    'Mission Control' { 'Mission Control' }
+    'Voice' { 'Voice' }
+    'Settings' { 'Settings' }
     default { $null }
   }
   $expectedControlType = switch ($name) {
@@ -169,14 +176,15 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   if ($invokePattern) {
     $script:LastDesktopButtonActivation = 'InvokePattern'
     $invokePattern.Invoke()
-    if (-not $expectedControl) { return }
+    if (-not $expectedControl -and -not $expectedHeading) { return }
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
       Refresh-DesktopWindow
       $headingVisible = -not $expectedHeading -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+      $destinationVisible = -not $expectedControl -or (Test-DesktopControlPresent $expectedControl $expectedControlType)
       if ($headingVisible -and
-          (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
+          $destinationVisible) { return }
       Start-Sleep -Milliseconds 100
     }
     # A page transition did not occur. This fallback is restricted to the
@@ -202,18 +210,19 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   $script:LastDesktopButtonActivation = 'pointer'
   Start-Sleep -Milliseconds 150
-  if ($expectedControl) {
+  if ($expectedControl -or $expectedHeading) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
       Refresh-DesktopWindow
       $headingVisible = -not $expectedHeading -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+      $destinationVisible = -not $expectedControl -or (Test-DesktopControlPresent $expectedControl $expectedControlType)
       if ($headingVisible -and
-          (Test-DesktopControlPresent $expectedControl $expectedControlType)) { return }
+          $destinationVisible) { return }
       Start-Sleep -Milliseconds 100
     }
     $headingEvidence = Get-DesktopNamedControlEvidence $expectedHeading
-    $controlEvidence = Get-DesktopNamedControlEvidence $expectedControl
+    $controlEvidence = if ($expectedControl) { Get-DesktopNamedControlEvidence $expectedControl } else { 'heading only' }
     Write-Host "Packaged navigation UIA evidence (fixed labels only): heading=$headingEvidence; control=$controlEvidence"
     throw "Packaged desktop navigation did not reach its expected page control: $name"
   }

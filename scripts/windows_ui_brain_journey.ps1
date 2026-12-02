@@ -1187,11 +1187,15 @@ if ($SkipChatGPT) {
   [void](Find-DesktopTextContaining 'fixture response')
   Write-Host 'Packaged conversation history passed: opened the saved streamed fixture response through Recent'
 
-  foreach ($navigationLabel in @('Council', 'Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat')) {
+  foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
     Invoke-DesktopButton $navigationLabel
-    Assert-DesktopHeading $navigationLabel
+    if ($navigationLabel -eq 'Council') {
+      [void](Find-DesktopControl 'Council prompt' ([System.Windows.Automation.ControlType]::Edit))
+    } else {
+      Assert-DesktopHeading $navigationLabel
+    }
   }
-  Write-Host 'Packaged redesigned navigation passed: every sidebar destination opened its matching page heading'
+  Write-Host 'Packaged redesigned navigation passed: every destination opened its page heading or interactive Council prompt'
 }
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no

@@ -136,7 +136,14 @@ function Scroll-DesktopPageDown([int]$ticks = 12) {
   }
   if ($scrollable.Count -gt 0) {
     foreach ($element in $scrollable) {
-      try { $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).Scroll($noScroll, $scrollAmount) } catch { }
+      for ($step = 0; $step -lt 6; $step++) {
+        try {
+          $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+          if (-not $pattern.Current.VerticallyScrollable -or $pattern.Current.VerticalScrollPercent -ge 100) { break }
+          $pattern.Scroll($noScroll, $scrollAmount)
+          Start-Sleep -Milliseconds 50
+        } catch { break }
+      }
     }
     return
   }

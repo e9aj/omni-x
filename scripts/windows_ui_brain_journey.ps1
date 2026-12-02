@@ -1191,7 +1191,14 @@ if (-not $activeWorkflowRun) {
     $buttonCondition = [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Run workflow'),
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
-    $runButton = $label.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $current = $label
+    $runButton = $null
+    for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
+      $runButton = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+      if ($runButton -and $runButton.Current.IsEnabled) { break }
+      $current = $walker.GetParent($current)
+    }
     if (-not $runButton -or -not $runButton.Current.IsEnabled -or -not $runButton.Current.IsKeyboardFocusable) {
       throw 'Packaged Run workflow button does not expose an enabled keyboard-focusable target'
     }

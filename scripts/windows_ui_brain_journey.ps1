@@ -1127,6 +1127,12 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 }
 if (-not $stopButton -or -not $stopButton.Current.IsEnabled) { throw 'Running synthetic workflow did not expose the desktop Stop control' }
 $stopButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+$stoppingIndicator = $null
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  try { $stoppingIndicator = Find-DesktopTextContaining 'Stopping' 2; if ($stoppingIndicator) { break } } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $stoppingIndicator) { throw 'Desktop Stop control did not show its pending cancellation state' }
 $cancelledRun = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {

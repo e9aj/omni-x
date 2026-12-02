@@ -472,6 +472,7 @@ export function App() {
   const [selectedWorkflowNode, setSelectedWorkflowNode] = useState("step-1");
   const workflowSequence = useRef(1);
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
+  const [workflowCancelling, setWorkflowCancelling] = useState<Record<string, boolean>>({});
   const [workflowPreview, setWorkflowPreview] = useState<{ stages: string[][]; unavailable_actions: string[] }>();
   const workflowRevision = useRef(0);
 
@@ -825,6 +826,31 @@ export function App() {
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
   }, [section, status.connected]);
+  const activeWorkflowKey = workflows
+    .filter((workflow) => (workflowRuns[workflow.id] ?? []).some((run) => run.state === "running"))
+    .map((workflow) => workflow.id)
+    .slice(0, 5)
+    .join("|");
+  useEffect(() => {
+    if (section !== "Workflows" || !status.connected || !activeWorkflowKey) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const workflowIds = activeWorkflowKey.split("|").filter(Boolean);
+    const refresh = async () => {
+      await Promise.all(workflowIds.map(async (id) => {
+        try {
+          const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id });
+          const runs = requireList<WorkflowRun>(result?.runs, "workflow runs");
+          if (current) setWorkflowRuns((items) => ({ ...items, [id]: runs }));
+        } catch (error) {
+          if (current) setModelsError(String(error));
+        }
+      }));
+      if (current) timer = setTimeout(() => void refresh(), 1500);
+    };
+    timer = setTimeout(() => void refresh(), 1500);
+    return () => { current = false; if (timer) clearTimeout(timer); };
+  }, [section, status.connected, activeWorkflowKey]);
   useEffect(() => {
     if (!status.connected || (missionTab !== "Team" && section !== "Agents")) return;
     void refreshWorkforce().catch((error) => setModelsError(String(error)));
@@ -1649,8 +1675,17 @@ export function App() {
     catch (error) { setModelsError(String(error)); }
   }
   async function cancelWorkflow(runId: string, workflowId: string) {
-    try { await invoke("backend_workflow_cancel", { runId }); await loadWorkflowRuns(workflowId); }
-    catch (error) { setModelsError(String(error)); }
+    setWorkflowCancelling((items) => ({ ...items, [runId]: true }));
+    try {
+      await invoke("backend_workflow_cancel", { runId });
+      await loadWorkflowRuns(workflowId);
+      setModelsError(undefined);
+    } catch (error) {
+      setModelsError(String(error));
+      await loadWorkflowRuns(workflowId);
+    } finally {
+      setWorkflowCancelling((items) => { const next = { ...items }; delete next[runId]; return next; });
+    }
   }
   async function scheduleWorkflow(id: string) {
     try { const schedule = window.prompt("Schedule (for example: every 1h)", "every 1h"); if (schedule) await invoke("backend_workflow_schedule", { id, schedule }); }
@@ -2130,7 +2165,7 @@ export function App() {
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
                 <button onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
-                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected} onClick={() => void cancelWorkflow(run.id, workflow.id)}>Stop</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
+                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{workflowCancelling[run.id] ? "stopping" : run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected || Boolean(workflowCancelling[run.id])} onClick={() => void cancelWorkflow(run.id, workflow.id)}>{workflowCancelling[run.id] ? "Stopping" : "Stop"}</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
               </article>
             ))}
           </section>

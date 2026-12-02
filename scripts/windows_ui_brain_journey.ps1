@@ -325,15 +325,29 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'integration' { 'Integration' }
       'approval' { 'Approval' }
     }
-    try { $element.SetFocus() } catch { throw "Could not focus workflow action control: $name ($($_.Exception.Message))" }
-    Start-Sleep -Milliseconds 150
-    # WebView2 processes native select keyboard messages asynchronously. Pace
-    # them and retry from a known first item; an unchecked rapid key burst can
-    # leave the old action selected while the later save still looks valid.
+    # WebView2 may report focus through UIA without assigning native keyboard
+    # focus to its HTML select. Scroll the real control into view and click its
+    # bounds before driving the bounded native option list.
     $selectedValue = $null
     for ($retry = 0; $retry -lt 3; $retry++) {
-      [System.Windows.Forms.SendKeys]::SendWait('{F4}')
-      Start-Sleep -Milliseconds 150
+      Refresh-DesktopWindow
+      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 20
+      if ($element.Current.IsOffscreen) {
+        try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+        Start-Sleep -Milliseconds 150
+        Refresh-DesktopWindow
+        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 20
+      }
+      $bounds = $element.Current.BoundingRectangle
+      if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Workflow action control has no clickable bounds: $name" }
+      $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+      $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+      if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for workflow action: $name" }
+      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 175
+      # A mouse click opens the select. HOME then walks a known, bounded option
+      # list, and the selected value must be read back before proceeding.
       [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
       Start-Sleep -Milliseconds 150
       for ($index = 0; $index -lt $choice; $index++) {

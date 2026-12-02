@@ -66,6 +66,22 @@ function Test-DesktopVisibleControl([string]$name, $type) {
   return $false
 }
 
+function Get-DesktopNamedControlEvidence([string]$name) {
+  $condition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+  $items = @()
+  foreach ($element in $elements) {
+    if ($items.Count -ge 6) { break }
+    try {
+      $bounds = $element.Current.BoundingRectangle
+      $items += "$($element.Current.ControlType.ProgrammaticName)|offscreen=$($element.Current.IsOffscreen)|enabled=$($element.Current.IsEnabled)|bounds=$([int]$bounds.X),$([int]$bounds.Y),$([int]$bounds.Width),$([int]$bounds.Height)"
+    } catch { }
+  }
+  if ($items.Count) { return ($items -join '; ') }
+  return 'no matching UIA element'
+}
+
 function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -102,6 +118,12 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Integrations' { 'Integrations' }
     default { $null }
   }
+  $expectedControlType = switch ($name) {
+    { $_ -in @('Memory', 'Chat', 'Agents', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
+    'Models' { [System.Windows.Automation.ControlType]::ComboBox }
+    'Integrations' { [System.Windows.Automation.ControlType]::Button }
+    default { $null }
+  }
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
   $invokePattern = $null
   if (-not $ForcePointer) { try {
@@ -115,8 +137,10 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     $invokePattern.Invoke()
     if (-not $expectedControl) { return }
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
-      if ((Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -and
-          (Test-DesktopVisibleControl $expectedControl ([System.Windows.Automation.ControlType]::Button))) { return }
+      $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+        (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+      if ($headingVisible -and
+          (Test-DesktopVisibleControl $expectedControl $expectedControlType)) { return }
       Start-Sleep -Milliseconds 100
     }
     # A page transition did not occur. This fallback is restricted to the
@@ -140,10 +164,15 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   Start-Sleep -Milliseconds 150
   if ($expectedControl) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
-      if ((Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -and
-          (Test-DesktopVisibleControl $expectedControl ([System.Windows.Automation.ControlType]::Button))) { return }
+      $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+        (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+      if ($headingVisible -and
+          (Test-DesktopVisibleControl $expectedControl $expectedControlType)) { return }
       Start-Sleep -Milliseconds 100
     }
+    $headingEvidence = Get-DesktopNamedControlEvidence $expectedHeading
+    $controlEvidence = Get-DesktopNamedControlEvidence $expectedControl
+    Write-Host "Packaged navigation UIA evidence (fixed labels only): heading=$headingEvidence; control=$controlEvidence"
     throw "Packaged desktop navigation did not reach its expected page control: $name"
   }
 }

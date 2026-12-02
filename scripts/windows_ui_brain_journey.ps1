@@ -707,8 +707,14 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
   for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
     Refresh-DesktopWindow
     $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
-    foreach ($text in $texts) { if ($text.Current.Name.Contains($fragment)) { return $text } }
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($text in $texts) {
+      # WebView2 exposes some preformatted technical details as Document rather
+      # than Text controls. Keep the text assertion while accepting either
+      # semantic text-bearing control type.
+      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and
+          $text.Current.Name.Contains($fragment)) { return $text }
+    }
     Start-Sleep -Milliseconds 100
   }
   throw "Packaged desktop text unavailable: $fragment"

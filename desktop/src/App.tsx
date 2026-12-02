@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import logo from "./assets/website-logo-256.png";
@@ -137,14 +137,72 @@ type WorkflowItem = {
   definition: { nodes: WorkflowNode[] };
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
-const navigation = [
-  { label: "Workspace", items: ["Chat", "Council", "Agents", "Tasks", "Workflows", "Memory"] },
-  { label: "Configure", items: ["Models", "Tools & Skills", "Integrations", "Voice", "Settings"] },
+type NavigationItem = { label: string; section: string; icon: string };
+const navigation: Array<{ label: string; items: NavigationItem[] }> = [
+  { label: "Workspace", items: [
+    { label: "Chat", section: "Chat", icon: "chat" },
+    { label: "Workforce", section: "Agents", icon: "team" },
+    { label: "Swarms", section: "Agents", icon: "layers" },
+    { label: "Workflows", section: "Workflows", icon: "workflow" },
+    { label: "Brain", section: "Memory", icon: "brain" },
+    { label: "Hands", section: "Tools & Skills", icon: "hand" },
+    { label: "Connections", section: "Integrations", icon: "plug" },
+    { label: "Extensions", section: "Tools & Skills", icon: "extension" },
+    { label: "Mission Control", section: "Agents", icon: "control" },
+  ] },
+  { label: "More", items: [
+    { label: "Task Queue", section: "Tasks", icon: "workflow" },
+    { label: "Council", section: "Council", icon: "council" },
+    { label: "Models", section: "Models", icon: "models" },
+    { label: "Voice", section: "Voice", icon: "voice" },
+    { label: "Settings", section: "Settings", icon: "settings" },
+  ] },
 ];
+
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    chat: <><path d="M4 5.5h16v11H9l-5 3v-14Z"/><path d="M8 9h8M8 13h5"/></>,
+    team: <><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.5-3.3 2.3-5 5.5-5s5 1.7 5.5 5M16 5.5a3 3 0 0 1 0 5.8M17 15c2.2.3 3.4 1.9 3.7 4.5"/></>,
+    layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
+    workflow: <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10m2 2h8M8 5h5a5 5 0 0 1 5 5v7"/></>,
+    brain: <><path d="M12 4a3 3 0 0 0-5.8 1.2A3.5 3.5 0 0 0 5 12a3.5 3.5 0 0 0 2.3 6.8A3 3 0 0 0 12 20V4Zm0 0a3 3 0 0 1 5.8 1.2A3.5 3.5 0 0 1 19 12a3.5 3.5 0 0 1-2.3 6.8A3 3 0 0 1 12 20"/><path d="M8 9h2m4 4h2m-7 3h2"/></>,
+    hand: <><path d="M5 12V7a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v7c0 4-2 6-6 6h-1c-2 0-3.5-1-5-3l-2-3a1.5 1.5 0 0 1 2-2l2 2"/></>,
+    plug: <><path d="M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-5 5v5m-4-14v4a4 4 0 0 0 8 0V7"/></>,
+    extension: <><path d="M4 4h6v4a2 2 0 1 0 4 0V4h6v6h-4a2 2 0 1 0 0 4h4v6h-6v-4a2 2 0 1 0-4 0v4H4v-6h4a2 2 0 1 0 0-4H4V4Z"/></>,
+    control: <><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="m12 12 6-6m-3 0h3v3"/></>,
+    council: <><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5m-18 4 9 5 9-5"/></>,
+    models: <><path d="M3 18V6m6 12V9m6 9V4m6 14v-7"/></>,
+    voice: <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></>,
+    settings: <><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.3 1-1.4 2.4-1.6-.6a8 8 0 0 1-1.5.9L16 20.5h-3l-.4-1.7a8 8 0 0 1-1.5-.9l-1.6.6-1.4-2.4 1.3-1a7 7 0 0 1 0-1.8l-1.3-1 1.4-2.4 1.6.6a8 8 0 0 1 1.5-.9L13 4.5h3l.4 1.7a8 8 0 0 1 1.5.9l1.6-.6 1.4 2.4-1.3 1a7 7 0 0 1-.2 1.8Z" transform="translate(-1 -1)"/></>,
+    plus: <><path d="M12 5v14M5 12h14"/></>,
+    chevron: <path d="m8 10 4 4 4-4"/>,
+  };
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name] ?? paths.chat}</svg>;
+}
+
+type ProfilePreferences = {
+  displayName: string; nickname: string; description: string; language: string; timeZone: string;
+  communication: string; assistantBehaviour: string; defaultModel: string; defaultReasoning: string;
+  defaultMode: string; avatar: string; avatarBackground: string; picture: string;
+};
+type AppearancePreferences = { theme: "dark" | "light" | "system"; density: "comfortable" | "compact"; fontSize: number; sidebarWidth: number; contextWidth: number; contextVisible: boolean; reducedMotion: boolean; accent: "white" | "silver" | "grey" };
+const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
+const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
+function localPreferences<T>(key: string, fallback: T): T {
+  try { const value = localStorage.getItem(key); return value ? { ...(fallback as object), ...(JSON.parse(value) as object) } as T : fallback; }
+  catch { return fallback; }
+}
 
 function requireList<T>(value: unknown, label: string): T[] {
   if (!Array.isArray(value)) throw new Error(`Could not load ${label}.`);
   return value as T[];
+}
+
+function readableModelError(error: string): string {
+  if (/WinError\s*10061|actively refused|connection refused/i.test(error)) {
+    return "The configured local model gateway is not running. Start the gateway to load models; other local runtime features remain available.";
+  }
+  return "Model discovery could not complete. Check the provider connection and try again.";
 }
 
 function workflowDefinition(nodes: WorkflowNode[]) {
@@ -210,6 +268,12 @@ function sameTasks(a: TaskItem[], b: TaskItem[]): boolean {
 
 export function App() {
   const [section, setSection] = useState("Chat");
+  const [navigationSelection, setNavigationSelection] = useState("Chat");
+  const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
+  const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences">("Profile");
+  const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
+  const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
   const workspaceRef = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<BackendStatus>({
     connected: false,
@@ -240,6 +304,7 @@ export function App() {
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [booting, setBooting] = useState(true);
   const [usage, setUsage] = useState<string>();
+  const [lastUsage, setLastUsage] = useState<NonNullable<ChatResult["usage"]>>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [approvalsState, setApprovalsState] = useState<"loading" | "ready" | "error">("loading");
   const [contentPreference, setContentPreference] = useState("creative");
@@ -355,11 +420,22 @@ export function App() {
   const workflowRevision = useRef(0);
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
+  useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
+  useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
+  useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
   useEffect(() => {
     // Each destination starts at its own heading. Reusing the previous
     // section's scroll position can strand new controls outside the viewport.
     if (workspaceRef.current) workspaceRef.current.scrollTop = 0;
   }, [section]);
+
+  function navigateTo(target: string, label?: string) {
+    const display = label ?? navigation.flatMap((group) => group.items).find((item) => item.section === target)?.label ?? target;
+    setSection(target);
+    setNavigationSelection(display);
+    if (["Workforce", "Swarms", "Mission Control"].includes(display)) setMissionTab(display === "Workforce" ? "Team" : display === "Swarms" ? "Activity" : "Mission Control");
+    if (target === "Settings" && !label) setSettingsTab("Preferences");
+  }
 
   function refreshStatus(): Promise<boolean | undefined> {
     if (statusInFlight.current) return statusInFlight.current;
@@ -465,7 +541,8 @@ export function App() {
     return () => { current = false; };
   }, [section, status.connected, sessionId, running, sessionsRefresh]);
   useEffect(() => {
-    if (section !== "Tools & Skills" || !status.connected) {
+    const missionApprovalsVisible = appearance.contextVisible && missionTab === "Mission Control";
+    if ((section !== "Tools & Skills" && !missionApprovalsVisible) || !status.connected) {
       setApprovalsState("loading");
       return;
     }
@@ -488,7 +565,7 @@ export function App() {
     }
     void refresh();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [section, status.connected]);
+  }, [section, status.connected, appearance.contextVisible, missionTab]);
   useEffect(() => {
     if (!status.connected) return;
     let current = true;
@@ -564,7 +641,7 @@ export function App() {
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [chatGPTFlow?.flow_id, chatGPTFlow?.status, status.connected]);
   useEffect(() => {
-    if (section !== "Models" || !status.connected) return;
+    if ((section !== "Models" && !(section === "Settings" && settingsTab === "Profile")) || !status.connected) return;
     let current = true;
     setModelsLoading(true);
     void invoke<{ models: ModelInfo[]; error?: string }>("backend_models")
@@ -576,7 +653,7 @@ export function App() {
       .catch((error) => { if (current) setModelsError(String(error)); })
       .finally(() => { if (current) setModelsLoading(false); });
     return () => { current = false; };
-  }, [section, status.connected, modelsRefresh]);
+  }, [section, settingsTab, status.connected, modelsRefresh]);
   useEffect(() => {
     if (section !== "Memory" || !status.connected) return;
     let current = true;
@@ -611,7 +688,7 @@ export function App() {
     return () => { current = false; };
   }, [section, status.connected]);
   useEffect(() => {
-    if ((section !== "Tasks" && section !== "Agents") || !status.connected) return;
+    if ((section !== "Tasks" && section !== "Agents" && !(section === "Chat" && appearance.contextVisible)) || !status.connected) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setModelsError(undefined);
@@ -634,7 +711,7 @@ export function App() {
     };
     void refresh();
     return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [section, status.connected]);
+  }, [section, status.connected, appearance.contextVisible]);
   useEffect(() => {
     if (section !== "Tools & Skills" || !status.connected) return;
     let current = true;
@@ -674,6 +751,10 @@ export function App() {
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
   }, [section, status.connected]);
+  useEffect(() => {
+    if (!status.connected || (missionTab !== "Team" && section !== "Agents")) return;
+    void refreshWorkforce().catch((error) => setModelsError(String(error)));
+  }, [status.connected, missionTab, section]);
 
   function newChat() {
     if (runningRef.current) return;
@@ -760,6 +841,7 @@ export function App() {
       setModel(result.model ?? model);
       setProvider(result.provider ?? provider);
       setRoutingMode(result.mode);
+      setLastUsage(Array.isArray(result.usage) ? result.usage.filter((item) => item && typeof item.provider === "string" && typeof item.model === "string" && Number.isFinite(item.input_tokens) && Number.isFinite(item.output_tokens)) : []);
       setUsage(
         result.usage
           ?.map(
@@ -837,6 +919,46 @@ export function App() {
         { role: "error", content: String(error) },
       ]);
     }
+  }
+  async function applyProfileDefaults() {
+    if (!status.connected) return;
+    try {
+      const nextBehaviour = ["standard", "creative", "open"].includes(profile.assistantBehaviour) ? profile.assistantBehaviour : "creative";
+      await invoke("backend_set_content_preference", { preference: nextBehaviour });
+      setContentPreference(nextBehaviour);
+      if (["FREE", "SMART", "PERFORMANCE"].includes(profile.defaultMode)) {
+        if (profile.defaultMode === "FREE" && provider === "chatgpt") throw new Error("Switch away from ChatGPT plan inference before applying Strict Free mode.");
+        const result = await invoke<{ mode: string }>("backend_set_mode", { mode: profile.defaultMode });
+        setRoutingMode(result.mode);
+      }
+      if (profile.defaultModel) {
+        const candidate = models.find((item) => item.id === profile.defaultModel);
+        if (!candidate || !(candidate.free || (provider === "chatgpt" && candidate.billing_source === "chatgpt-plan"))) throw new Error("The saved model is unavailable or not verified as eligible under the current provider policy.");
+        await invoke("backend_set_model", { model: candidate.id });
+        setModel(candidate.id);
+      }
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+  }
+  function updateProfile<K extends keyof ProfilePreferences>(key: K, value: ProfilePreferences[K]) {
+    setProfile((current) => ({ ...current, [key]: value }));
+  }
+  function updateAppearance<K extends keyof AppearancePreferences>(key: K, value: AppearancePreferences[K]) {
+    setAppearance((current) => ({ ...current, [key]: value }));
+  }
+  function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
+  function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!/^(image\/png|image\/jpeg|image\/webp)$/.test(file.type) || file.size > 512 * 1024) {
+      setModelsError("Choose a PNG, JPEG or WebP profile image up to 512 KB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => { if (typeof reader.result === "string") updateProfile("picture", reader.result); };
+    reader.onerror = () => setModelsError("The profile image could not be read.");
+    reader.readAsDataURL(file);
   }
   async function runCouncil(event: FormEvent) {
     event.preventDefault();
@@ -1353,7 +1475,7 @@ export function App() {
       const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_task", { taskId: id, transforms });
       loadWorkflowDefinition({ ...draft, id: "" });
       setWorkflowFromTask(true);
-      setSection("Workflows");
+      navigateTo("Workflows", "Workflows");
     } catch (error) { setModelsError(String(error)); }
   }
   async function runWorkflow(id: string) {
@@ -1390,7 +1512,12 @@ export function App() {
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
   const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id) || task.prompt === "Specialist group") : tasks;
-  const activeNavigationGroup = navigation.find((group) => group.items.includes(section))?.label ?? "Workspace";
+  const activeNavigationGroup = navigation.find((group) => group.items.some((item) => item.label === navigationSelection))?.label ?? "Workspace";
+  const pageTitle = navigation.flatMap((group) => group.items).find((item) => item.label === navigationSelection)?.label ?? section;
+  const currentConversationTitle = sessions.find((item) => item.id === sessionId)?.title || "New task";
+  const selectedTeam = workforce.find((item) => item.id === workforceEditing?.id);
+  const teamToInspect = selectedTeam ?? workforce[0];
+  const activeTasks = tasks.filter((item) => item.state === "running" || item.state === "queued");
   const selectedStep = workflowNodes.find((node) => node.id === selectedWorkflowNode);
   const selectedStepIndex = workflowNodes.findIndex((node) => node.id === selectedWorkflowNode);
   const relatedBrainEdges = selectedNote ? brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote) : [];
@@ -1398,7 +1525,7 @@ export function App() {
     node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : node.action === "text" ? (!node.payload?.source_step || node.depends_on.includes(node.payload.source_step)) && (node.payload?.operation !== "replace" || Boolean(node.payload?.find)) : false);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell theme-${appearance.theme} density-${appearance.density} accent-${appearance.accent}${appearance.reducedMotion ? " reduced-motion" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}${appearance.contextVisible ? "" : " context-collapsed"}`} style={{ "--sidebar-width": `${sidebarCollapsed ? 68 : appearance.sidebarWidth}px`, "--context-width": `${appearance.contextVisible ? appearance.contextWidth : 48}px`, "--ui-font-size": `${appearance.fontSize}px` } as CSSProperties}>
       {booting && (
         <div className="boot-screen" role="status" aria-live="polite">
           <img src={logo} alt="OMNI-X" />
@@ -1406,48 +1533,53 @@ export function App() {
           <span>Starting local runtime</span>
         </div>
       )}
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
-          <img className="brand-mark" src={logo} alt="OMNI-X" />
-          <span>
-            <strong>OMNI-X</strong>
-            <small>Local agent runtime</small>
-          </span>
+          <img className="brand-mark" src={logo} alt="" />
+          <span><strong>OMNI-X</strong><small>Local agent runtime</small></span>
+          <button className="sidebar-collapse" type="button" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}><span aria-hidden="true">{sidebarCollapsed ? "›" : "‹"}</span></button>
         </div>
-        <nav>
-          {navigation.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <p className="nav-label">{group.label}</p>
-              {group.items.map((item) => (
-                <button
-                  className={section === item ? "nav-item active" : "nav-item"}
-                  onClick={() => setSection(item)}
-                  aria-current={section === item ? "page" : undefined}
-                  key={item}
-                >
-                  {item}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
+        <button className="new-task-button" type="button" onClick={() => { navigateTo("Chat", "Chat"); newChat(); }} title="New task"><Icon name="plus" /><span>New task</span></button>
+        <div className="sidebar-content">
+          <nav aria-label="Workspace sections">
+            {navigation.map((group) => (
+              <div className="nav-group" key={group.label}>
+                <p className="nav-label">{group.label}</p>
+                {group.items.map((item) => (
+                  <button
+                    className={navigationSelection === item.label ? "nav-item active" : "nav-item"}
+                    onClick={() => { navigateTo(item.section, item.label); if (item.label === "Settings") setSettingsTab("Profile"); }}
+                    aria-current={navigationSelection === item.label ? "page" : undefined}
+                    title={item.label}
+                    key={item.label}
+                  ><Icon name={item.icon} /><span className="nav-text">{item.label}</span></button>
+                ))}
+              </div>
+            ))}
+          </nav>
+          {!sidebarCollapsed && <section className="sidebar-recent" aria-label="Recent conversations">
+            <div className="sidebar-recent-heading"><span>Recent</span><button type="button" onClick={() => navigateTo("Chat", "Chat")} aria-label="View recent conversations">⌃</button></div>
+            {sessionsState === "loading" && <p className="sidebar-note">Loading conversations…</p>}
+            {sessionsState === "error" && <button className="sidebar-retry" type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry conversation list</button>}
+            {sessions.slice(0, 6).map((item) => <button type="button" key={item.id} className={`recent-session${item.id === sessionId ? " active" : ""}`} title={item.title || "Untitled conversation"} onClick={() => { navigateTo("Chat", "Chat"); void openSession(item.id); }}><Icon name="chat" size={15} /><span>{item.title || "Untitled conversation"}</span></button>)}
+            {sessions.length === 0 && sessionsState === "ready" && <p className="sidebar-note">No conversations yet</p>}
+          </section>}
+        </div>
         <div className="sidebar-footer">
-          <span className={status.connected ? "status-dot online" : "status-dot"} />
-          <span className="runtime-status" role="status" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."}>
-            <strong>{status.connected ? "Runtime online" : "Runtime offline"}</strong>
-            <small>{status.connected ? `OMNI-X ${status.version ?? "runtime"}` : "Retrying connection"}</small>
-          </span>
+          <div className="runtime-status-row"><span className={status.connected ? "status-dot online" : "status-dot"} /><span className="runtime-status" role="status" title={status.connected ? undefined : "The local runtime is unavailable; OMNI-X will retry."}><strong>{status.connected ? "Runtime online" : "Runtime offline"}</strong><small>{status.connected ? `OMNI-X ${status.version ?? "runtime"}` : "Retrying connection"}</small></span></div>
+          <button className="profile-entry" type="button" onClick={openProfileSettings} title="Settings → Profile"><span className="profile-avatar" style={{ background: profile.avatarBackground }}>{profile.picture ? <img src={profile.picture} alt="" /> : profile.avatar === "logo" ? <img src={logo} alt="" /> : (profile.nickname || profile.displayName || "U").trim().slice(0, 1).toUpperCase()}</span><span className="profile-entry-text"><strong>{profile.displayName || profile.nickname || "Your profile"}</strong><small>Profile and preferences</small></span></button>
         </div>
       </aside>
       <main ref={workspaceRef} className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
-        <header>
-          <div>
-            <p className="eyebrow">{activeNavigationGroup}</p>
-            <h1>{section}</h1>
+        <header className="workspace-header">
+          <div className="workspace-heading">
+            <p className="breadcrumbs"><span>{pageTitle === "Chat" ? "Chat" : activeNavigationGroup}</span><span aria-hidden="true">›</span><span>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</span></p>
+            <h1>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</h1>
           </div>
           {section === "Integrations" && (
             <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
           )}
+          {!appearance.contextVisible && <button className="show-context" type="button" onClick={() => updateAppearance("contextVisible", true)}>Show Mission Control</button>}
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
           <p className="offline-notice" role="status">
@@ -1460,14 +1592,14 @@ export function App() {
           </p>
         )}
         {modelsError && section !== "Models" && (
-          <p className="error-notice" role="alert">{modelsError}</p>
+          <p className="offline-notice" role="status">{readableModelError(modelsError)} <button type="button" onClick={() => navigateTo("Models", "Models")}>Check models</button></p>
         )}
         {tasksError && (section === "Tasks" || section === "Agents") && (
           <p className="error-notice" role="alert">Task list could not be refreshed. OMNI-X will retry.</p>
         )}
         {section === "Chat" ? (
           <section className="chat-workspace">
-          <section className="chat-panel">
+          <section className="chat-panel" aria-label="Conversation">
             {sessionLoadError && <div className="error-notice" role="alert">This conversation could not be loaded. <button type="button" disabled={!status.connected} onClick={() => setSessionRefresh((value) => value + 1)}>Retry</button></div>}
             {sessionLoading && <p className="session-note" role="status">Loading conversation…</p>}
             <div className="message-list">
@@ -1478,46 +1610,46 @@ export function App() {
                     <h2>Start with a task</h2>
                     <p className="muted">Ask OMNI-X to investigate, create or organise. You stay in control of approved actions.</p>
                     <div className="quick-links" aria-label="Explore your workspace">
-                      <button type="button" onClick={() => setSection("Tasks")}><strong>Tasks</strong><small>Queue work for later</small><span aria-hidden="true">→</span></button>
-                      <button type="button" onClick={() => setSection("Workflows")}><strong>Workflows</strong><small>Arrange repeatable steps</small><span aria-hidden="true">→</span></button>
-                      <button type="button" onClick={() => setSection("Memory")}><strong>Memory</strong><small>Explore your local notes</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => navigateTo("Agents", "Mission Control")}><strong>Mission Control</strong><small>Review active work and approvals</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => navigateTo("Workflows", "Workflows")}><strong>Workflows</strong><small>Build repeatable steps</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => navigateTo("Memory", "Brain")}><strong>Brain</strong><small>Explore local knowledge</small><span aria-hidden="true">→</span></button>
                     </div>
                   </div>
                 </div>
               )}
               {messages.map((message, index) => (
-                <article
-                  className={`message ${message.role}`}
-                  key={`${message.role}-${index}`}
-                >
-                  <span className="message-role">{message.role}</span>
-                  <p>{message.content}</p>
-                  {message.activity && message.activity.length > 0 && <details className="stream-activity"><summary>Activity ({message.activity.length})</summary><ol>{message.activity.map((event, eventIndex) => <li key={eventIndex}>{event}</li>)}</ol></details>}
+                <article className={`message ${message.role}`} key={`${message.role}-${index}`}>
+                  <span className={`message-avatar${message.role === "assistant" ? " assistant-avatar" : ""}`} aria-hidden="true">{message.role === "assistant" ? <img src={logo} alt="" /> : message.role === "user" ? (profile.nickname || profile.displayName || "U").trim().slice(0, 1).toUpperCase() : "!"}</span>
+                  <div className="message-content"><div className="message-meta"><span className="message-role">{message.role === "user" ? profile.displayName || profile.nickname || "You" : message.role === "assistant" ? "OMNI-X" : "Runtime"}</span>{index === messages.length - 1 && <time>{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}</div>
+                    <p>{message.content}</p>
+                    {message.activity && message.activity.length > 0 && <details className="stream-activity"><summary>Activity ({message.activity.length})</summary><ol>{message.activity.map((event, eventIndex) => <li key={eventIndex}>{event}</li>)}</ol></details>}
+                  </div>
                 </article>
               ))}
               {running && (
                 <article className="message assistant">
-                  <span className="message-role">assistant · {stopping ? "stopping" : (streamStatus || "working")}</span>
-                  <p>{stopping ? "Stopping the current task…" : (streamText || "Working…")}</p>
-                  {streamEvents.length > 0 && <details className="stream-activity"><summary>Activity ({streamEvents.length})</summary><ol>{streamEvents.map((event, index) => <li key={index}>{event}</li>)}</ol></details>}
+                  <span className="message-avatar assistant-avatar" aria-hidden="true"><img src={logo} alt="" /></span>
+                  <div className="message-content"><div className="message-meta"><span className="message-role">OMNI-X</span><span className="message-state">{stopping ? "Stopping" : (streamStatus || "Working")}</span></div>
+                    <p>{stopping ? "Stopping the current task…" : (streamText || "Working…")}</p>
+                    {streamEvents.length > 0 && <details className="stream-activity"><summary>Activity ({streamEvents.length})</summary><ol>{streamEvents.map((event, index) => <li key={index}>{event}</li>)}</ol></details>}
+                  </div>
                 </article>
               )}
             </div>
             <form className="composer" onSubmit={send}>
-              <input
+              <textarea
                 aria-label="Message OMNI-X"
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder="Ask OMNI-X anything…"
+                onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+                placeholder="Message OMNI-X…"
                 disabled={!status.connected || running}
+                rows={2}
               />
-              <button
-                type={running ? "button" : "submit"}
-                onClick={running ? stop : undefined}
-                disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError))}
-              >
-                {stopping ? "Stopping…" : running ? "Stop" : "Send"}
-              </button>
+              <div className="composer-footer">
+                <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>
+                <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
+              </div>
             </form>
             {usage && (
               <p className="muted usage">
@@ -1525,28 +1657,6 @@ export function App() {
               </p>
             )}
           </section>
-          <aside className="session-rail" aria-label="Conversations">
-            <div className="session-heading"><h2>Conversations</h2><button type="button" disabled={running} onClick={newChat}>New chat</button></div>
-            {!status.connected ? <p className="session-note">Connect the local runtime to load conversations.</p> :
-              sessionsState === "loading" ? <p className="session-note">Loading conversations…</p> :
-              sessionsState === "error" ? <div className="session-note">Conversations could not be loaded. <button type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry</button></div> :
-              sessions.length === 0 ? <p className="session-note">No conversations yet</p> : (
-                <div className="session-list">
-                  {sessions.map((item) => <button type="button" key={item.id} disabled={running} className={item.id === sessionId ? "session-item active" : "session-item"} aria-current={item.id === sessionId ? "true" : undefined} onClick={() => openSession(item.id)} title={item.title || "Untitled conversation"}>{item.title || "Untitled conversation"}</button>)}
-                  {sessions.length === 50 && <p className="session-note">Showing 50 recent conversations</p>}
-                </div>
-              )}
-            <div className="chat-context" aria-label="Current runtime">
-              <p className="context-title">Current runtime</p>
-              <dl>
-                <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
-                <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
-                <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
-                <div><dt>Mode</dt><dd>{status.connected && routingMode ? routingMode : "Not loaded"}</dd></div>
-              </dl>
-              <button type="button" onClick={() => setSection("Models")}>View models <span aria-hidden="true">→</span></button>
-            </div>
-          </aside>
           </section>
         ) : section === "Council" ? (
           <section className="panel panel-council">
@@ -1976,10 +2086,10 @@ export function App() {
         ) : section === "Tasks" || section === "Agents" ? (
           <section className={`panel panel-tasks${section === "Agents" ? " panel-mission-control" : ""}`}>
             <p className="eyebrow">Background work</p>
-            <h2>{section}</h2>
+            <h2>{pageTitle}</h2>
             <p className="muted">
               {section === "Agents"
-                ? "Review delegated jobs among the 50 most recent tasks."
+                ? navigationSelection === "Mission Control" ? "Live task status and delegated execution from the native runtime." : navigationSelection === "Workforce" ? "Configure saved specialist teams, models and local tool permissions." : "Run bounded specialist agents with a shared task context and allowance."
                 : "Queue and cancel background work."}
             </p>
             {status.connected && tasksLoaded && !tasksLoading && !tasksError && (
@@ -2005,7 +2115,7 @@ export function App() {
                 </button>
               </form>
             )}
-            {section === "Agents" && <form className="council-form" onSubmit={startSwarm}>
+            {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
               <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
@@ -2040,7 +2150,7 @@ export function App() {
               ) : visibleTasks.length === 0 ? (
                 <div>
                   <p className="muted">{!status.connected ? "Connect the local runtime to load tasks." : tasksError ? "Tasks may be incomplete." : section === "Agents" ? "No delegated jobs in the 50 most recent tasks." : "No tasks have been queued."}</p>
-                  {section === "Agents" && status.connected && !tasksError && <button onClick={() => setSection("Tasks")}>View task queue</button>}
+                  {section === "Agents" && status.connected && !tasksError && <button onClick={() => navigateTo("Tasks", "Task Queue")}>View task queue</button>}
                 </div>
               ) : (
                 visibleTasks.map((task) => (
@@ -2289,43 +2399,57 @@ export function App() {
           </section>
         ) : section === "Settings" ? (
           <section className="panel panel-settings">
-            <p className="eyebrow">Content preferences</p>
-            <h2>OMNI-X preferences</h2>
-            <div className="settings-workbench">
-            <section>
-            <h3>Response style</h3>
-            <label>
-              Content style{" "}
-              <select
-                value={contentPreference}
-                disabled={!status.connected}
-                onChange={(event) =>
-                  void changeContentPreference(event.target.value)
-                }
-              >
-                <option value="standard">Standard</option>
-                <option value="creative">Creative</option>
-                <option value="open">Open</option>
-              </select>
-            </label>
-            <p className="muted">
-              Creative is the default. This affects OMNI-X prompting only and
-              never changes terminal, browser, filesystem or provider
-              permissions.
-            </p>
-            </section>
-            <section className="chat-context settings-runtime" aria-label="Runtime configuration">
-              <h3 className="context-title">Runtime configuration</h3>
-              <dl>
-                <div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div>
-                <div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div>
-                <div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div>
-                <div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div>
-              </dl>
-              <button onClick={() => setSection("Models")}>Configure models</button>
-              <button onClick={() => setSection("Tools & Skills")}>Manage tools and skills</button>
-            </section>
+            <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
+            <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+              {(["Profile", "Appearance", "Preferences"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => setSettingsTab(tab)}>{tab}</button>)}
             </div>
+            {settingsTab === "Profile" ? <div className="profile-settings settings-grid">
+              <section className="profile-identity">
+                <h3>Profile</h3><p className="muted">Your profile and avatar stay on this device. They never change OMNI-X permissions or branding.</p>
+                <div className="profile-preview"><span className="profile-avatar large" style={{ background: profile.avatarBackground }}>{profile.picture ? <img src={profile.picture} alt="" /> : profile.avatar === "logo" ? <img src={logo} alt="" /> : (profile.nickname || profile.displayName || "U").trim().slice(0, 1).toUpperCase()}</span><div><strong>{profile.displayName || profile.nickname || "Your profile"}</strong><small>{profile.nickname ? `@${profile.nickname}` : "Local profile"}</small></div></div>
+                <label>Display name<input maxLength={80} value={profile.displayName} onChange={(event) => updateProfile("displayName", event.target.value)} autoComplete="nickname" /></label>
+                <label>Username or nickname<input maxLength={40} value={profile.nickname} onChange={(event) => updateProfile("nickname", event.target.value)} /></label>
+                <label>Personal description<textarea maxLength={500} rows={3} value={profile.description} onChange={(event) => updateProfile("description", event.target.value)} /></label>
+                <label>Profile image<input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleProfilePicture} /></label>
+                <small className="muted">PNG, JPEG or WebP, up to 512 KB. Stored locally in this app profile.</small>
+                <label>Built-in avatar<select value={profile.avatar} onChange={(event) => { updateProfile("avatar", event.target.value); updateProfile("picture", ""); }}><option value="initials">Initials</option><option value="logo">OMNI-X mark</option></select></label>
+                <label>Avatar background<select value={profile.avatarBackground} onChange={(event) => updateProfile("avatarBackground", event.target.value)}><option value="#171717">Black</option><option value="#303030">Charcoal</option><option value="#555555">Grey</option><option value="#f0f0f0">White</option></select></label>
+              </section>
+              <section className="profile-defaults">
+                <h3>Working preferences</h3>
+                <label>Preferred language<select value={profile.language} onChange={(event) => updateProfile("language", event.target.value)}><option>English (UK)</option><option>English (US)</option><option>French</option><option>German</option><option>Spanish</option></select></label>
+                <label>Time zone<input maxLength={64} value={profile.timeZone} onChange={(event) => updateProfile("timeZone", event.target.value)} /></label>
+                <label>Communication preference<select value={profile.communication} onChange={(event) => updateProfile("communication", event.target.value)}><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
+                <label>Default assistant behaviour<select value={profile.assistantBehaviour} onChange={(event) => { updateProfile("assistantBehaviour", event.target.value); void changeContentPreference(event.target.value); }}><option value="standard">Standard</option><option value="creative">Creative</option><option value="open">Open</option></select></label>
+                <label>Default model<select value={profile.defaultModel} disabled={!status.connected || modelsLoading} onChange={(event) => updateProfile("defaultModel", event.target.value)}><option value="">Use current runtime model</option>{models.filter((item) => item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")).map((item) => <option value={item.id} key={item.id}>{item.display_name || item.id} · {item.free ? "verified free" : "ChatGPT plan"}</option>)}</select></label>
+                {models.length === 0 && <button type="button" onClick={() => navigateTo("Models", "Models")}>Load available models</button>}
+                <label>Default reasoning effort<select value={profile.defaultReasoning} onChange={(event) => updateProfile("defaultReasoning", event.target.value)}><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
+                <p className="muted">Reasoning effort is saved as a profile preference. The current chat API does not expose a provider-neutral reasoning control, so OMNI-X will not claim to apply it.</p>
+                <label>Default execution mode<select value={profile.defaultMode} onChange={(event) => updateProfile("defaultMode", event.target.value)}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
+                <button type="button" className="primary-action" disabled={!status.connected} onClick={() => void applyProfileDefaults()}>Apply supported defaults</button>
+              </section>
+            </div> : settingsTab === "Appearance" ? <section className="appearance-settings settings-grid">
+              <div><h3>Appearance</h3><p className="muted">The default is the approved black and white workspace. Layout choices are local and cannot grant runtime capabilities.</p>
+                <label>Theme<select value={appearance.theme} onChange={(event) => updateAppearance("theme", event.target.value as AppearancePreferences["theme"])}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
+                <label>Interface density<select value={appearance.density} onChange={(event) => updateAppearance("density", event.target.value as AppearancePreferences["density"])}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+                <label>Font size · {appearance.fontSize}px<input type="range" min="12" max="18" step="1" value={appearance.fontSize} onChange={(event) => updateAppearance("fontSize", Number(event.target.value))} /></label>
+                <label>Sidebar width · {appearance.sidebarWidth}px<input type="range" min="208" max="300" step="4" value={appearance.sidebarWidth} disabled={sidebarCollapsed} onChange={(event) => updateAppearance("sidebarWidth", Number(event.target.value))} /></label>
+                <label>Mission Control width · {appearance.contextWidth}px<input type="range" min="280" max="440" step="4" value={appearance.contextWidth} onChange={(event) => updateAppearance("contextWidth", Number(event.target.value))} /></label>
+                <label>Monochrome accent<select value={appearance.accent} onChange={(event) => updateAppearance("accent", event.target.value as AppearancePreferences["accent"])}><option value="white">White</option><option value="silver">Silver</option><option value="grey">Grey</option></select></label>
+              </div>
+              <div className="appearance-options"><h3>Workspace layout</h3>
+                <label className="checkbox-row"><input type="checkbox" checked={appearance.contextVisible} onChange={(event) => updateAppearance("contextVisible", event.target.checked)} /> Show Mission Control panel by default</label>
+                <label className="checkbox-row"><input type="checkbox" checked={appearance.reducedMotion} onChange={(event) => updateAppearance("reducedMotion", event.target.checked)} /> Reduce interface motion</label>
+                <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
+              </div>
+            </section> : <div className="settings-workbench">
+              <section><h3>Runtime preferences</h3>
+                <label>Content style<select value={contentPreference} disabled={!status.connected} onChange={(event) => { updateProfile("assistantBehaviour", event.target.value); void changeContentPreference(event.target.value); }}><option value="standard">Standard</option><option value="creative">Creative</option><option value="open">Open</option></select></label>
+                <p className="muted">This affects OMNI-X prompting only. It never changes terminal, browser, filesystem or provider permissions.</p>
+                <button type="button" onClick={() => navigateTo("Models", "Models")}>Configure provider and model</button><button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review tools and approvals</button>
+              </section>
+              <section className="chat-context settings-runtime" aria-label="Runtime configuration"><h3 className="context-title">Runtime configuration</h3><dl><div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div><div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div><div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div><div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div></dl></section>
+            </div>}
           </section>
         ) : (
           <section className="panel">
@@ -2339,6 +2463,46 @@ export function App() {
           </section>
         )}
       </main>
+      <aside className={`context-panel${appearance.contextVisible ? "" : " context-panel-collapsed"}`} aria-label="Mission Control">
+        {appearance.contextVisible ? <>
+          <div className="context-panel-header"><div className="context-tabs" role="tablist" aria-label="Mission Control views">{(["Mission Control", "Team", "Activity"] as const).map((tab) => <button type="button" key={tab} role="tab" aria-selected={missionTab === tab} className={missionTab === tab ? "active" : ""} onClick={() => setMissionTab(tab)}>{tab}</button>)}</div><button className="panel-collapse" type="button" aria-label="Collapse Mission Control panel" onClick={() => updateAppearance("contextVisible", false)}>×</button></div>
+          <div className="context-panel-content">
+            {missionTab === "Mission Control" ? <>
+              <section className="context-section"><h2><Icon name="team" />Active team</h2>
+                <button className="context-team-select" type="button" onClick={() => navigateTo("Agents", "Workforce")}><strong>{selectedTeam?.name ?? "No team selected"}</strong><Icon name="chevron" size={16} /></button>
+                <p className="context-muted">{selectedTeam ? `${selectedTeam.tasks.length} specialists · ${selectedTeam.tasks.map((item) => item.role).join(", ")}` : "Choose or create a saved team in Workforce."}</p>
+              </section>
+              <section className="context-section"><h2><Icon name="control" />Task progress</h2>
+                <div className="context-task-title"><strong>{running ? currentConversationTitle : activeTasks[0]?.prompt || (tasksLoaded ? "No active task" : "Task status unavailable")}</strong><span>{running ? "Running" : activeTasks[0]?.state ?? (tasksLoaded ? "Idle" : "—")}</span></div>
+                {running && streamStatus && <p className="context-muted">{streamStatus}</p>}
+                {tasksLoaded && <p className="context-muted">Recent tasks: {tasks.filter((item) => item.state === "completed").length} completed · {tasks.filter((item) => item.state === "running").length} running · {tasks.filter((item) => item.state === "queued").length} queued</p>}
+              </section>
+              <section className="context-section"><h2><Icon name="layers" />Usage · latest response</h2>
+                {lastUsage.length ? lastUsage.map((item) => <div className="context-usage-row" key={`${item.provider}/${item.model}`}><span>{item.provider} · {item.model}</span><strong>{(item.input_tokens + item.output_tokens).toLocaleString()} tokens</strong></div>) : <p className="context-muted">No provider token report for the latest response.</p>}
+                {Object.entries(swarmDetails).slice(0, 3).map(([id, details]) => <div className="context-swarm-budget" key={id}><strong>Shared swarm allowance</strong><span>Provider attempts · {details.budget.used} / {details.budget.limit_count}</span>{details.token_budget && <span>Tokens · {details.token_budget.reported.toLocaleString()} reported · {details.token_budget.reserved.toLocaleString()} reserved / {details.token_budget.limit_count.toLocaleString()}</span>}<small>Admission limit only; not a provider billing cap.</small></div>)}
+              </section>
+              <section className="context-section"><h2><Icon name="models" />Local resources</h2><div className="resource-row"><span>CPU</span><strong>Unavailable</strong></div><div className="resource-row"><span>RAM</span><strong>Unavailable</strong></div><div className="resource-row"><span>GPU</span><strong>Unavailable</strong></div><p className="context-muted">The current runtime does not expose process-tree resource measurements.</p></section>
+              <section className="context-section"><h2><Icon name="extension" />Pending approvals <span className="count-badge">{approvalsState === "ready" ? approvals.length : "—"}</span></h2>
+                {approvalsState === "ready" && approvals.length > 0 ? approvals.slice(0, 3).map((approval) => <button type="button" className="context-approval" key={approval.id} onClick={() => navigateTo("Tools & Skills", "Hands")}><strong>{approval.action}</strong><span>Review and approve in Hands</span></button>) : <p className="context-muted">{approvalsState === "loading" ? "Checking approvals…" : approvalsState === "error" ? "Approval status unavailable" : "No pending approvals"}</p>}
+                <button className="context-link" type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review tools and approvals <span aria-hidden="true">→</span></button>
+              </section>
+            </> : missionTab === "Team" ? <>
+              <section className="context-section"><h2><Icon name="team" />Saved workforce</h2>
+                {workforce.length ? workforce.map((team) => <button className={`context-team-card${selectedTeam?.id === team.id ? " active" : ""}`} type="button" key={team.id} onClick={() => { if (!window.confirm(`Load “${team.name}” into the Workforce editor? This replaces its current unsaved contents.`)) return; setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team); }}><strong>{team.name}</strong><span>{team.tasks.length} specialists · {team.tasks.map((item) => item.role).join(", ")}</span></button>) : <p className="context-muted">{status.connected ? "No saved teams. Build one in Workforce." : "Connect the runtime to load saved teams."}</p>}
+                <button className="context-link" type="button" onClick={() => navigateTo("Agents", "Workforce")}>Open Workforce <span aria-hidden="true">→</span></button>
+              </section>
+              {teamToInspect && <section className="context-section"><h2>Specialist permissions · saved configuration</h2>{teamToInspect.tasks.map((agent, index) => <article className="context-specialist" key={`${agent.role}-${index}`}><strong>{agent.role}</strong><span>Model · {agent.model || "Runtime default"}</span><span>Tools · {agent.allowed_tools?.length ? agent.allowed_tools.join(", ") : "No additional local tools"}</span>{agent.connection_id && <p className="context-muted">External agent {agent.connection_id}; internal operations and spend are outside OMNI-X enforcement.</p>}</article>)}</section>}
+            </> : <>
+              <section className="context-section"><div className="context-section-heading"><h2><Icon name="workflow" />Activity</h2><span>Live runtime records</span></div>
+                {running && <article className="context-event"><strong>Chat task · {streamStatus || "Running"}</strong><span>{streamEvents.at(-1) || "Waiting for the next runtime event"}</span></article>}
+                {streamEvents.slice(-8).reverse().map((event, index) => <article className="context-event" key={`stream-${index}`}><strong>Chat event</strong><span>{event}</span></article>)}
+                {tasks.slice(0, 12).map((task) => <article className="context-event" key={task.id}><strong>{task.state} · {new Date(task.updated * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</strong><span>{task.prompt}</span></article>)}
+                {!running && streamEvents.length === 0 && tasks.length === 0 && <p className="context-muted">{tasksLoaded ? "No recent execution events." : "Activity is unavailable until the runtime responds."}</p>}
+              </section>
+            </>}
+          </div>
+        </> : <button className="context-expand" type="button" aria-label="Expand Mission Control panel" title="Show Mission Control" onClick={() => updateAppearance("contextVisible", true)}><Icon name="control" size={20} /></button>}
+      </aside>
     </div>
   );
 }

@@ -483,8 +483,14 @@ function Test-DesktopSettingsPersistence {
   if (-not (Find-DesktopTextContaining $teamName)) { throw 'Applying the workspace profile did not restore its selected Workforce team' }
   Invoke-DesktopButton 'Workflows'
   $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
-  $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-  if ($restoredWorkflowName -cne "$workflowName copy") { throw 'Applying the workspace profile did not restore its saved workflow editor' }
+  $restoredWorkflowName = ''
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    Refresh-DesktopWindow
+    $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($restoredWorkflowName -ceq "$workflowName copy") { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($restoredWorkflowName -cne "$workflowName copy") { throw "Applying the workspace profile did not restore its saved workflow editor: expected='$workflowName copy', actual='$restoredWorkflowName'" }
   Invoke-DesktopButton 'Brain'
   $notePathControl = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
   $restoredNote = $notePathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -1067,9 +1073,22 @@ Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
 Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, database reload, in-place edit and dependency preview'
 
-# Execute only the synthetic local text step followed by an approval wait, then
-# cancel through the packaged Workflow Stop control (not by mutating the API).
+# Execute only the synthetic local text step followed by an approval wait. Pin
+# the exact active run before using the packaged Stop control so the assertion
+# cannot accidentally pass against an older workflow run.
 Invoke-DesktopScopedButton $workflowName 'Run workflow'
+$workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
+$activeWorkflowRun = $null
+$runResponse = @{ runs = @() }
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+    $activeWorkflowRun = @($runResponse.runs | Where-Object { $_.state -ceq 'running' } | Select-Object -First 1)[0]
+    if ($activeWorkflowRun) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $activeWorkflowRun) { throw "Synthetic workflow did not remain active for UI cancellation: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
 $stopButton = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
@@ -1090,17 +1109,19 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 }
 if (-not $stopButton -or -not $stopButton.Current.IsEnabled) { throw 'Running synthetic workflow did not expose the desktop Stop control' }
 $stopButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-$workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
 $cancelledRun = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
     $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
-    $cancelledRun = @($runResponse.runs | Where-Object { $_.state -ceq 'cancelled' } | Select-Object -First 1)[0]
+    $cancelledRun = @($runResponse.runs | Where-Object { $_.id -ceq $activeWorkflowRun.id -and $_.state -ceq 'cancelled' } | Select-Object -First 1)[0]
     if ($cancelledRun) { break }
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $cancelledRun) { throw 'Desktop Stop control did not cancel the synthetic workflow run' }
+if (-not $cancelledRun) {
+  $states = @($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '
+  throw "Desktop Stop control did not cancel synthetic run $($activeWorkflowRun.id); current workflow runs: $states"
+}
 [void](Find-DesktopTextContaining 'cancelled')
 Invoke-DesktopButton 'Task Queue'
 [void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')

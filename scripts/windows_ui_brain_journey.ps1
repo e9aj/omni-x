@@ -1145,11 +1145,16 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 if (-not $stopButton -or -not $stopButton.Current.IsEnabled) { throw 'Running synthetic workflow did not expose the desktop Stop control' }
 $stopButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 $stoppingIndicator = $null
+$stoppingName = "Stop workflow run $($activeWorkflowRun.id): Stopping"
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
-  try { $stoppingIndicator = Find-DesktopTextContaining 'Stopping' 2; if ($stoppingIndicator) { break } } catch { }
+  try {
+    $stoppingIndicator = Find-DesktopNamedElement $stoppingName 1
+    if ($stoppingIndicator.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and -not $stoppingIndicator.Current.IsEnabled) { break }
+    $stoppingIndicator = $null
+  } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $stoppingIndicator) { throw 'Desktop Stop control did not show its pending cancellation state' }
+if (-not $stoppingIndicator) { throw "Desktop Stop control did not show the pending state for run $($activeWorkflowRun.id)" }
 $cancelledRun = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
@@ -1163,7 +1168,8 @@ if (-not $cancelledRun) {
   $states = @($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '
   throw "Desktop Stop control did not cancel synthetic run $($activeWorkflowRun.id); current workflow runs: $states"
 }
-[void](Find-DesktopTextContaining 'cancelled')
+$cancelledName = "Workflow run $($activeWorkflowRun.id): cancelled"
+[void](Find-DesktopNamedElement $cancelledName 20)
 Invoke-DesktopButton 'Task Queue'
 [void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')
 Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancelledRun.id); state=$($cancelledRun.state); task overview accessible"

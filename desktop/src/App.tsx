@@ -1446,6 +1446,9 @@ export function App() {
             <p className="eyebrow">{activeNavigationGroup}</p>
             <h1>{section}</h1>
           </div>
+          {section === "Integrations" && (
+            <button type="button" className="provider-hub-shortcut" aria-label="Jump to custom connection form" onClick={() => customConnectionsFormRef.current?.scrollIntoView({ block: "start" })}>Custom connections</button>
+          )}
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
           <p className="offline-notice" role="status">
@@ -2143,9 +2146,6 @@ export function App() {
           </section>
         ) : section === "Integrations" ? (
           <section className="panel panel-integrations">
-            <div className="button-row provider-hub-shortcuts" aria-label="Provider Hub shortcuts">
-              <button type="button" aria-label="Jump to custom connection form" onClick={() => customConnectionsFormRef.current?.scrollIntoView({ block: "start" })}>Custom connections</button>
-            </div>
             <h2>ChatGPT account</h2>
             <p className="muted">Official Sign in with ChatGPT uses a local loopback and PKCE. Identity and plan-use consent are separate. Consent does not enable routing or override FREE mode.</p>
             <div className="button-row account-controls">
@@ -2193,7 +2193,7 @@ export function App() {
             {(openRouterAuth?.local_credential_present || openRouterAuth?.environment_credential_present) && <p className="muted">Removing a local key does not revoke it remotely. Revoke OpenRouter keys in your OpenRouter account. Remote revocation and account billing cannot be verified by OMNI-X.</p>}
             <h2>Custom connections</h2>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
-            <form ref={customConnectionsFormRef} className="council-form" onSubmit={saveConnection}>
+            <form id="custom-connection-form" ref={customConnectionsFormRef} className="council-form" onSubmit={saveConnection}>
               <label>Name<input maxLength={100} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} /></label>
               <label>Endpoint<input value={connectionEndpoint} onChange={(event) => setConnectionEndpoint(event.target.value)} placeholder="https://example.com" /></label>
               <label>Type<select value={connectionKind} onChange={(event) => setConnectionKind(event.target.value)}><option value="model">Model</option><option value="agent">Agent</option></select></label>

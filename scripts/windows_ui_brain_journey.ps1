@@ -367,7 +367,7 @@ function Assert-ThreeColumnChatLayout {
   # These are toggles, not idempotent route links. Invoke each once, then
   # verify the rendered geometry. A delayed accessible-name update must not
   # cause a second activation that reverses an already successful toggle.
-  Invoke-DesktopToggleOnce 'Collapse sidebar'
+  Invoke-DesktopButton 'Collapse sidebar' -ForcePointer
   $collapsedSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -380,7 +380,7 @@ function Assert-ThreeColumnChatLayout {
   # collapse. Restore through the equivalent, labelled Appearance control.
   Invoke-DesktopButton 'Settings'
   Select-DesktopTab 'Appearance'
-  Invoke-DesktopToggleOnce 'Expand navigation sidebar'
+  Invoke-DesktopButton 'Expand navigation sidebar' -ForcePointer
   Invoke-DesktopButton 'Chat'
   $restoredSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {

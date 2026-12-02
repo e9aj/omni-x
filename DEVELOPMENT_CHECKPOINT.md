@@ -1,5 +1,10 @@
 # OMNI-X Development Checkpoint
 
+## 2026-12-02 continuation — workflow cancellation settlement
+
+- The `887a44b` desktop journey exposed a narrow UI lifecycle gap: after the native cancel request was accepted, the React `finally` block immediately removed the “Stopping” state even if the run history still reported `running`. Keep the run in a pending-cancel state until bounded live polling observes a terminal state; clear it on terminal history or a 60-second fail-safe, and clear outstanding UI timers on unmount. This changes only presentation state; TaskService remains the authority and the authenticated cancellation command is unchanged. The packaged journey still checks the pending indicator and the exact run ID reaches `cancelled`.
+- Local validation after the fix: desktop `npm run typecheck` and `npm run build` pass, packaged PowerShell journey parses, `git diff --check` passes, and Python suite passes (`539 passed, 49 skipped`) under the test harness that redirects OMNI-X data/home/vault/skills and strips credential variables before collection. No migration, dependency, credential or user-data change. Exact-head hosted packaged journey remains required; do not infer pass from local builds. Roll back by reverting the UI cancellation-state change.
+
 ## 2026-12-02 continuation — packaged monochrome UI failure and cold startup
 
 - Exact-head Windows Desktop `46903700787` for `f33f3c4` passed install, ten consecutive launches and the synthetic journeys preceding layout toggles, but failed when the brand toggle lacked UIA `InvokePattern`. The earlier 4aa pointer-only attempt had also failed to activate the toggle. CI `46903700968` and Security/compliance `46903700919` passed. Updated the test helper to choose one supported method (InvokePattern, or keyboard focus plus Space when InvokePattern is unsupported) and keep the rendered-width change/restore assertions. This avoids repeat toggles after uncertain accessibility-name updates. The script parses successfully and the exact-head Windows rerun is pending.

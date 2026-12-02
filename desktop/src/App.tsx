@@ -473,6 +473,7 @@ export function App() {
   const workflowSequence = useRef(1);
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
   const [workflowCancelling, setWorkflowCancelling] = useState<Record<string, boolean>>({});
+  const workflowCancelTimers = useRef<Record<string, number>>({});
   const [workflowPreview, setWorkflowPreview] = useState<{ stages: string[][]; unavailable_actions: string[] }>();
   const workflowRevision = useRef(0);
 
@@ -851,6 +852,25 @@ export function App() {
     timer = setTimeout(() => void refresh(), 1500);
     return () => { current = false; if (timer) clearTimeout(timer); };
   }, [section, status.connected, activeWorkflowKey]);
+  useEffect(() => {
+    const completed = Object.keys(workflowCancelling).filter((runId) =>
+      Object.values(workflowRuns).some((runs) => runs.some((run) => run.id === runId && run.state !== "running")),
+    );
+    if (!completed.length) return;
+    for (const runId of completed) {
+      window.clearTimeout(workflowCancelTimers.current[runId]);
+      delete workflowCancelTimers.current[runId];
+    }
+    setWorkflowCancelling((items) => {
+      const next = { ...items };
+      for (const runId of completed) delete next[runId];
+      return next;
+    });
+  }, [workflowRuns, workflowCancelling]);
+  useEffect(() => () => {
+    for (const timer of Object.values(workflowCancelTimers.current)) window.clearTimeout(timer);
+    workflowCancelTimers.current = {};
+  }, []);
   useEffect(() => {
     if (!status.connected || (missionTab !== "Team" && section !== "Agents")) return;
     void refreshWorkforce().catch((error) => setModelsError(String(error)));
@@ -1680,10 +1700,14 @@ export function App() {
       await invoke("backend_workflow_cancel", { runId });
       await loadWorkflowRuns(workflowId);
       setModelsError(undefined);
+      window.clearTimeout(workflowCancelTimers.current[runId]);
+      workflowCancelTimers.current[runId] = window.setTimeout(() => {
+        delete workflowCancelTimers.current[runId];
+        setWorkflowCancelling((items) => { const next = { ...items }; delete next[runId]; return next; });
+      }, 60_000);
     } catch (error) {
       setModelsError(String(error));
       await loadWorkflowRuns(workflowId);
-    } finally {
       setWorkflowCancelling((items) => { const next = { ...items }; delete next[runId]; return next; });
     }
   }

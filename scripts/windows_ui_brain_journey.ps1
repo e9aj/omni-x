@@ -497,26 +497,28 @@ function Test-DesktopSettingsPersistence {
   if ($runtimeAfterProfile.provider -cne $runtimeBeforeProfile.provider -or $runtimeAfterProfile.model -cne $runtimeBeforeProfile.model -or $runtimeAfterProfile.mode -cne $runtimeBeforeProfile.mode -or $runtimeAfterProfile.content_preference -cne $runtimeBeforeProfile.content_preference -or $runtimeAfterProfile.allow_paid -cne $runtimeBeforeProfile.allow_paid) {
     throw 'Applying the saved workspace profile changed runtime policy or did not restore the selected provider settings'
   }
-  Invoke-DesktopButton 'Workforce'
-  if (-not (Find-DesktopTextContaining $teamName)) { throw 'Applying the workspace profile did not restore its selected Workforce team' }
-  Invoke-DesktopButton 'Workflows'
-  $restoredWorkflowName = ''
-  for ($attempt = 0; $attempt -lt 100; $attempt++) {
-    Refresh-DesktopWindow
-    # Reacquire after React replaces the editor when a saved profile loads a
-    # workflow. A previous WebView2 UIA node can retain its former value.
-    $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit) 1
-    $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if ($ChatGPTOnly -or $restoredWorkflowName -ceq "$workflowName copy") { break }
-    Start-Sleep -Milliseconds 100
+  if (-not $ChatGPTOnly) {
+    Invoke-DesktopButton 'Workforce'
+    if (-not (Find-DesktopTextContaining $teamName)) { throw 'Applying the workspace profile did not restore its selected Workforce team' }
+    Invoke-DesktopButton 'Workflows'
+    $restoredWorkflowName = ''
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+      Refresh-DesktopWindow
+      # Reacquire after React replaces the editor when a saved profile loads a
+      # workflow. A previous WebView2 UIA node can retain its former value.
+      $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit) 1
+      $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+      if ($restoredWorkflowName -ceq "$workflowName copy") { break }
+      Start-Sleep -Milliseconds 100
+    }
+    if ($restoredWorkflowName -cne "$workflowName copy") {
+      throw "Applying the workspace profile did not restore its saved workflow editor: expected='$workflowName copy', actual='$restoredWorkflowName'"
+    }
+    Invoke-DesktopButton 'Brain'
+    $notePathControl = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
+    $restoredNote = $notePathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($restoredNote -cne $notePath) { throw 'Applying the workspace profile did not restore its selected Brain note' }
   }
-  if (-not $ChatGPTOnly -and $restoredWorkflowName -cne "$workflowName copy") {
-    throw "Applying the workspace profile did not restore its saved workflow editor: expected='$workflowName copy', actual='$restoredWorkflowName'"
-  }
-  Invoke-DesktopButton 'Brain'
-  $notePathControl = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
-  $restoredNote = $notePathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-  if ($restoredNote -cne $notePath) { throw 'Applying the workspace profile did not restore its selected Brain note' }
   if ($SkipChatGPT) {
     Invoke-DesktopButton 'Settings'
     Select-DesktopTab 'Profile'

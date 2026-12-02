@@ -777,3 +777,7 @@ remain unverified.
 
 - The hosted rerun after the cached-element fix still failed with the same `expected=' copy'` value. Review of the script control flow showed the real cause: `-ChatGPTOnly` deliberately skips the synthetic workflow setup, but the shared profile test expected the dynamically named synthetic workflow from that skipped branch. Reacquiring UIA did not address that assumption.
 - The ChatGPT-only profile check now skips only the workflow-editor name assertion because that path does not seed a workflow. The full `-SkipChatGPT` packaged journey still creates a deterministic workflow copy and strictly verifies profile save/apply/reload. That full journey passed previously in the same hosted job; exact-head revalidation is pending.
+
+### ChatGPT-only profile fixture scope
+
+- The `0ee6cda` packaged rerun passed CI and Security but the ChatGPT-only subjourney still failed at `Selected note path`. This variant also does not seed the synthetic Workforce team or Brain note, so those context assertions belong only to the separate full `SkipChatGPT` journey. The profile subjourney now retains its appearance/runtime checks and applies the profile, while team/workflow/Brain restoration assertions run only in the journey that actually creates those fixtures. Full-journey assertions remain strict. Exact-head Windows revalidation is pending.

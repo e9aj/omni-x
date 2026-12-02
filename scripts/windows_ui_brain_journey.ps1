@@ -38,6 +38,25 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
+  public static bool SendSelectAll() {
+    const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
+    var keys = new ushort[] { 0x11, 0x41, 0x41, 0x11 };
+    var inputs = new Input[keys.Length];
+    for (int i = 0; i < keys.Length; i++) {
+      inputs[i].type = INPUT_KEYBOARD;
+      inputs[i].value.keyboard = new KeyboardInput { virtualKey = keys[i], flags = i >= 2 ? KEYEVENTF_KEYUP : 0 };
+    }
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
+  public static bool SendEnter() {
+    const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
+    var inputs = new Input[2];
+    foreach (int i in new int[] { 0, 1 }) {
+      inputs[i].type = INPUT_KEYBOARD;
+      inputs[i].value.keyboard = new KeyboardInput { virtualKey = 0x0D, flags = i == 1 ? KEYEVENTF_KEYUP : 0 };
+    }
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
   public static bool SendUnicodeText(string text) {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
     var inputs = new Input[text.Length * 2];
@@ -922,7 +941,7 @@ Start-Sleep -Milliseconds 150
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 $editor.SetFocus()
 Start-Sleep -Milliseconds 100
-[System.Windows.Forms.SendKeys]::SendWait('^a')
+if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw 'Windows keyboard input could not select the synthetic Brain note content' }
 Start-Sleep -Milliseconds 100
 if (-not [OmnixUiNativeWindow]::SendUnicodeText('# Packaged UI fixture')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
 $firstLineValue = ''
@@ -933,7 +952,7 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if ($firstLineValue -cne '# Packaged UI fixture') { throw "Keyboard input did not replace Brain note content with the verified first line; value=[$firstLineValue]" }
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Windows keyboard input could not insert a line break in the Brain editor' }
 if (-not [OmnixUiNativeWindow]::SendUnicodeText('Created and saved through desktop controls.')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
 Start-Sleep -Milliseconds 300
 $editorValue = ''

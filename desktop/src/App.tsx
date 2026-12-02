@@ -124,6 +124,7 @@ const voiceCapabilityLabels: Record<keyof VoiceCapabilities, string> = {
   audio_devices: "Audio support", local_stt: "Dictation engine", local_tts: "Speech engine",
   remote_upload: "Remote upload", wake_word: "Wake word",
 };
+const WORKFLOW_RUN_RECEIPT_TTL_SECONDS = 60;
 type WorkflowNode = {
   id: string;
   action: string;
@@ -513,6 +514,17 @@ export function App() {
     if (target === "Settings" && !label) setSettingsTab("Preferences");
   }
 
+  function mergeWorkflowRunHistory(workflowId: string, runs: WorkflowRun[]) {
+    setWorkflowRuns((items) => {
+      const returned = new Set(runs.map((run) => run.id));
+      const now = Date.now() / 1000;
+      const acceptedReceipts = (items[workflowId] ?? []).filter((run) =>
+        run.state === "running" && now - run.created < WORKFLOW_RUN_RECEIPT_TTL_SECONDS && !returned.has(run.id),
+      );
+      return { ...items, [workflowId]: [...acceptedReceipts, ...runs] };
+    });
+  }
+
   function refreshStatus(): Promise<boolean | undefined> {
     if (statusInFlight.current) return statusInFlight.current;
     const request = ++statusRequest.current;
@@ -842,7 +854,7 @@ export function App() {
         try {
           const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id });
           const runs = requireList<WorkflowRun>(result?.runs, "workflow runs");
-          if (current) setWorkflowRuns((items) => ({ ...items, [id]: runs }));
+          if (current) mergeWorkflowRunHistory(id, runs);
         } catch (error) {
           if (current) setModelsError(String(error));
         }
@@ -1691,7 +1703,12 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
   async function runWorkflow(id: string) {
-    try { await invoke("backend_workflow_run", { id }); const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); setWorkflowRuns((items) => ({ ...items, [id]: result.runs })); }
+    try {
+      const started = await invoke<{ run_id: string; state: string }>("backend_workflow_run", { id });
+      if (!started || typeof started.run_id !== "string" || !started.run_id || started.run_id.length > 100 || started.state !== "running") throw new Error("The runtime did not return a valid workflow run receipt.");
+      mergeWorkflowRunHistory(id, [{ id: started.run_id, state: started.state, created: Date.now() / 1000 }]);
+      await loadWorkflowRuns(id);
+    }
     catch (error) { setModelsError(String(error)); }
   }
   async function cancelWorkflow(runId: string, workflowId: string) {
@@ -1716,7 +1733,7 @@ export function App() {
     catch (error) { setModelsError(String(error)); }
   }
   async function loadWorkflowRuns(id: string) {
-    try { const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); setWorkflowRuns((items) => ({ ...items, [id]: result.runs })); }
+    try { const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); mergeWorkflowRunHistory(id, requireList<WorkflowRun>(result?.runs, "workflow runs")); }
     catch (error) { setModelsError(String(error)); }
   }
   function addWorkflowNode() {
@@ -2189,7 +2206,7 @@ export function App() {
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
                 <button onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
-                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small>{workflowCancelling[run.id] ? "stopping" : run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button disabled={!status.connected || Boolean(workflowCancelling[run.id])} onClick={() => void cancelWorkflow(run.id, workflow.id)}>{workflowCancelling[run.id] ? "Stopping" : "Stop"}</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
+                {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small aria-label={`Workflow run ${run.id}: ${workflowCancelling[run.id] ? "stopping" : run.state}`}>{workflowCancelling[run.id] ? "stopping" : run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button aria-label={`Stop workflow run ${run.id}`} disabled={!status.connected || Boolean(workflowCancelling[run.id])} onClick={() => void cancelWorkflow(run.id, workflow.id)}>{workflowCancelling[run.id] ? "Stopping" : "Stop"}</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
               </article>
             ))}
           </section>

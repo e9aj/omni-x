@@ -1097,29 +1097,46 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, 
 Invoke-DesktopScopedButton $workflowName 'Run workflow'
 $workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
 $activeWorkflowRun = $null
-$runResponse = @{ runs = @() }
+$runIdPattern = '^Stop workflow run ([0-9a-fA-F-]{36})$'
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
-    $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
-    $activeWorkflowRun = @($runResponse.runs | Where-Object { $_.state -ceq 'running' } | Select-Object -First 1)[0]
+    $label = Find-DesktopNamedElement $workflowName 5
+    $stopCandidates = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($candidate in $stopCandidates) {
+      if ($candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+          $candidate.Current.IsEnabled -and $candidate.Current.Name -match $runIdPattern) {
+        $activeWorkflowRun = [pscustomobject]@{ id = $Matches[1]; state = 'running' }
+        break
+      }
+    }
     if ($activeWorkflowRun) { break }
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $activeWorkflowRun) { throw "Synthetic workflow did not remain active for UI cancellation: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
+if (-not $activeWorkflowRun) { throw 'Desktop Run workflow did not expose the run ID returned by the native runtime' }
+$runResponse = @{ runs = @() }
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+    $runningReceipt = @($runResponse.runs | Where-Object { $_.id -ceq $activeWorkflowRun.id -and $_.state -ceq 'running' } | Select-Object -First 1)[0]
+    if ($runningReceipt) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $runningReceipt) { throw "Synthetic workflow receipt $($activeWorkflowRun.id) was not visible as running: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
 $stopButton = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
     $label = Find-DesktopNamedElement $workflowName 5
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $buttonCondition = [System.Windows.Automation.AndCondition]::new(
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop'),
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
-    $current = $label
-    for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
-      $stopButton = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-      if ($stopButton -and $stopButton.Current.IsEnabled) { break }
-      $current = $walker.GetParent($current)
+    $stopCandidates = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($candidate in $stopCandidates) {
+      if ($candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+          $candidate.Current.Name -ceq "Stop workflow run $($activeWorkflowRun.id)" -and $candidate.Current.IsEnabled) {
+        $stopButton = $candidate
+        break
+      }
     }
     if ($stopButton -and $stopButton.Current.IsEnabled) { break }
   } catch { }

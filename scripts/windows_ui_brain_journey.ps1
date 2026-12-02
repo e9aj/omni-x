@@ -338,8 +338,12 @@ function Assert-ThreeColumnChatLayout {
     Start-Sleep -Milliseconds 100
   }
   if (-not $collapsedSidebar) { throw 'Sidebar toggle did not reduce the navigation column width' }
-  [void](Find-DesktopControl 'Expand sidebar' ([System.Windows.Automation.ControlType]::Button))
-  Invoke-DesktopToggleOnce 'Expand sidebar'
+  # The compact brand icon is not surfaced by hosted WebView2 UIA after the
+  # collapse. Restore through the equivalent, labelled Appearance control.
+  Invoke-DesktopButton 'Settings'
+  Select-DesktopTab 'Appearance'
+  Invoke-DesktopToggleOnce 'Expand navigation sidebar'
+  Invoke-DesktopButton 'Chat'
   $restoredSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -358,7 +362,11 @@ function Assert-ThreeColumnChatLayout {
     Start-Sleep -Milliseconds 100
   }
   if (-not $collapsedMissionControl) { throw 'Mission Control toggle did not reduce the context panel width' }
-  Invoke-DesktopToggleOnce 'Expand Mission Control panel'
+  Invoke-DesktopButton 'Settings'
+  Select-DesktopTab 'Appearance'
+  $showMissionControl = Find-DesktopControl 'Show Mission Control panel by default' ([System.Windows.Automation.ControlType]::CheckBox)
+  $showMissionControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  Invoke-DesktopButton 'Chat'
   $restoredMissionControl = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow

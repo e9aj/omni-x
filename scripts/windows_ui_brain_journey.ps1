@@ -145,10 +145,14 @@ function Scroll-DesktopPageDown([int]$ticks = 12) {
         } catch { break }
       }
     }
-    return
   }
-  # Fallback for WebView2 builds that do not expose ScrollPattern. The signed
-  # wheel delta is passed directly as dwData, per Win32 mouse_event semantics.
+  # WebView2 may report a ScrollPattern without scrolling its clipped page.
+  # Use ordinary keyboard page navigation, then a synthetic wheel fallback.
+  for ($step = 0; $step -lt 6; $step++) {
+    [System.Windows.Forms.SendKeys]::SendWait('{PGDN}')
+    Start-Sleep -Milliseconds 50
+  }
+  # The signed wheel delta is passed directly as dwData, per Win32 semantics.
   for ($tick = 0; $tick -lt $ticks; $tick++) {
     [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 25

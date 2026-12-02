@@ -358,6 +358,10 @@ function Assert-ThreeColumnChatLayout {
       -not ($bounds[0].Right -le $bounds[1].Left -and $bounds[1].Right -le $bounds[2].Left)) {
     throw 'Packaged chat did not expose three separate, ordered navigation, conversation and Mission Control columns'
   }
+  $windowWidth = $window.Current.BoundingRectangle.Width
+  if ($windowWidth -le 1100 -and $bounds[1].Width -lt 380) {
+    throw "Compact packaged window squeezed the conversation column to $([int]$bounds[1].Width)px"
+  }
   Write-Host "Packaged three-column chat layout passed: sidebar=$([int]$bounds[0].Width)px; conversation=$([int]$bounds[1].Width)px; Mission-Control=$([int]$bounds[2].Width)px"
 
   # These are toggles, not idempotent route links. Invoke each once, then

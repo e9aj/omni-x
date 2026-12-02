@@ -1088,7 +1088,9 @@ if (-not $savedWorkflow -or $savedWorkflow.definition.nodes.Count -ne 2 -or $sav
 # reviewed definition before previewing it a second time.
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Workflows'
-Invoke-DesktopScopedButton $workflowName 'Edit'
+$workflowUiLabel = "Saved workflow $($savedWorkflow.id): $workflowName"
+$workflowEditButtonName = "Edit workflow $($savedWorkflow.id)"
+Invoke-DesktopScopedButton $workflowUiLabel $workflowEditButtonName
 $reloadedFirstAction = Get-DesktopSelectedValue (Find-DesktopControl 'Action for step-1' ([System.Windows.Automation.ControlType]::ComboBox))
 $reloadedSecondAction = Get-DesktopSelectedValue (Find-DesktopControl 'Action for step-2' ([System.Windows.Automation.ControlType]::ComboBox))
 if ($reloadedFirstAction -cnotin @('text', 'Local text') -or $reloadedSecondAction -cnotin @('approval', 'Approval')) {
@@ -1113,7 +1115,7 @@ if (-not $updatedWorkflow -or $updatedWorkflow.id -cne $savedWorkflow.id -or $up
 }
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Workflows'
-Invoke-DesktopScopedButton $workflowName 'Edit'
+Invoke-DesktopScopedButton $workflowUiLabel $workflowEditButtonName
 if ((Find-DesktopControl 'Input text' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '  edited workflow remains the same record  ') {
   throw 'Updated saved workflow did not reload the edited deterministic input'
 }
@@ -1139,10 +1141,13 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, 
 # the exact active run before using the packaged Stop control so the assertion
 # cannot accidentally pass against an older workflow run.
 $workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
+$workflowUiLabel = "Saved workflow $($savedWorkflow.id): $workflowName"
+$workflowEditButtonName = "Edit workflow $($savedWorkflow.id)"
+$workflowRunButtonName = "Run workflow $($savedWorkflow.id)"
 $beforeRunResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 5
 $previousRunIds = @{}
 foreach ($run in @($beforeRunResponse.runs)) { $previousRunIds[$run.id] = $true }
-Invoke-DesktopScopedButton $workflowName 'Run workflow'
+Invoke-DesktopScopedButton $workflowUiLabel $workflowRunButtonName
 $activeWorkflowRun = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
@@ -1161,7 +1166,7 @@ if (-not $activeWorkflowRun) {
   $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 5
   $observedNewRuns = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) })
   if ($observedNewRuns.Count -gt 0) { throw "A workflow run appeared before the pointer retry; refusing to launch a duplicate: $((@($observedNewRuns | ForEach-Object { "$($_.id):$($_.state)" }) -join ', '))" }
-  Invoke-DesktopScopedButton $workflowName 'Run workflow' -ForcePointer
+  Invoke-DesktopScopedButton $workflowUiLabel $workflowRunButtonName -ForcePointer
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     try {
       $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
@@ -1187,9 +1192,9 @@ if (-not $activeWorkflowRun) {
       Start-Sleep -Milliseconds 50
     }
     if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for the verified keyboard retry' }
-    $label = Find-DesktopControlContaining $workflowName
+    $label = Find-DesktopControlContaining $workflowUiLabel
     $buttonCondition = [System.Windows.Automation.AndCondition]::new(
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Run workflow'),
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $workflowRunButtonName),
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $current = $label
@@ -1200,9 +1205,10 @@ if (-not $activeWorkflowRun) {
       $current = $walker.GetParent($current)
     }
     if (-not $runButton -or -not $runButton.Current.IsEnabled -or -not $runButton.Current.IsKeyboardFocusable) {
-      throw 'Packaged Run workflow button does not expose an enabled keyboard-focusable target'
+      throw "Packaged $workflowRunButtonName button does not expose an enabled keyboard-focusable target"
     }
     $runButton.SetFocus()
+    Write-Host "Packaged scoped keyboard activation: button='$workflowRunButtonName'; workflow='$($savedWorkflow.id)'"
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
       try {
@@ -1228,7 +1234,7 @@ if (-not $runningReceipt) { throw "Synthetic workflow receipt $($activeWorkflowR
 $stopButton = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
-    $label = Find-DesktopNamedElement $workflowName 5
+    $label = Find-DesktopNamedElement $workflowUiLabel 5
     $stopCandidates = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($candidate in $stopCandidates) {
@@ -1245,7 +1251,7 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
 if (-not $stopButton -or -not $stopButton.Current.IsEnabled) {
   $workflowControls = @()
   try {
-    $label = Find-DesktopNamedElement $workflowName 1
+    $label = Find-DesktopNamedElement $workflowUiLabel 1
     $elements = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($element in $elements) { if ($element.Current.Name -match '^(Stop|Stop workflow run|Workflow run)') { $workflowControls += "$($element.Current.ControlType.ProgrammaticName):$($element.Current.Name):enabled=$($element.Current.IsEnabled)" } }
   } catch { }

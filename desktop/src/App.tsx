@@ -2202,10 +2202,10 @@ export function App() {
             </div>
             <h3>Saved workflows</h3>
             {workflows.map((workflow) => (
-              <article className="candidate" key={workflow.id}>
+              <article className="candidate" key={workflow.id} aria-label={`Saved workflow ${workflow.id}: ${workflow.name}`}>
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
-                <button onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
+                <button aria-label={`Edit workflow ${workflow.id}`} onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button aria-label={`Run workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button aria-label={`Schedule workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button aria-label={`Refresh workflow history ${workflow.id}`} disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
                 {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small aria-label={`Workflow run ${run.id}: ${workflowCancelling[run.id] ? "stopping" : run.state}`}>{workflowCancelling[run.id] ? "stopping" : run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button aria-label={`Stop workflow run ${run.id}${workflowCancelling[run.id] ? ": Stopping" : ""}`} disabled={!status.connected || Boolean(workflowCancelling[run.id])} onClick={() => void cancelWorkflow(run.id, workflow.id)}>{workflowCancelling[run.id] ? "Stopping" : "Stop"}</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
               </article>
             ))}

@@ -156,6 +156,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Council' { $null }
     'Task Queue' { 'Task Queue' }
     'Hands' { 'Hands' }
+    'Browser' { 'Browser' }
     'Extensions' { 'Extensions' }
     'Mission Control' { 'Mission Control' }
     'Voice' { 'Voice' }
@@ -1468,12 +1469,36 @@ if ($SkipChatGPT) {
   [void](Find-DesktopTextContaining 'fixture response')
   Write-Host 'Packaged conversation history passed: opened the saved streamed fixture response through Recent'
 
-  foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
+  foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Browser', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
     Invoke-DesktopButton $navigationLabel
     if ($navigationLabel -eq 'Council') {
       [void](Find-DesktopControl 'Council prompt' ([System.Windows.Automation.ControlType]::Edit))
     } else {
       Assert-DesktopHeading $navigationLabel
+    }
+    if ($navigationLabel -eq 'Browser') {
+      [void](Find-DesktopControl 'Public HTTPS page URL' ([System.Windows.Automation.ControlType]::Edit))
+      [void](Find-DesktopTextContaining 'only after you approve it in Hands')
+      Set-DesktopValue 'Public HTTPS page URL' 'https://example.org/omnix-synthetic-cancel'
+      Invoke-DesktopButton 'Request page fetch'
+      $browserApproval = $null
+      for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        try { $browserApproval = @(Invoke-RestMethod -Uri "$Base/v1/approvals" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty approvals | Where-Object { $_.action -like 'Fetch public page https://example.org/omnix-synthetic-cancel*' } | Select-Object -First 1)[0] } catch { }
+        if ($browserApproval) { break }
+        Start-Sleep -Milliseconds 100
+      }
+      if (-not $browserApproval) { throw 'Browser request did not wait for explicit approval' }
+      [void](Find-DesktopControl 'Cancel page request' ([System.Windows.Automation.ControlType]::Button))
+      Invoke-DesktopButton 'Cancel page request'
+      $browserApproval = $null
+      for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        try { $browserApproval = @(Invoke-RestMethod -Uri "$Base/v1/approvals" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty approvals | Where-Object { $_.action -like 'Fetch public page https://example.org/omnix-synthetic-cancel*' } | Select-Object -First 1)[0] } catch { }
+        if (-not $browserApproval) { break }
+        Start-Sleep -Milliseconds 100
+      }
+      if ($browserApproval) { throw 'Cancelled browser approval remained pending' }
+      [void](Find-DesktopTextContaining 'Cancellation requested' 10)
+      Write-Host 'Packaged Browser request cancellation passed without approving or contacting the public URL'
     }
   }
   Write-Host 'Packaged redesigned navigation passed: every destination opened its page heading or interactive Council prompt'

@@ -499,6 +499,109 @@ def test_desktop_approval_is_explicit_scoped_and_time_limited():
     server.server_close()
 
 
+def test_authenticated_browser_page_journey_waits_for_approval_and_returns_untrusted_text(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    requests = []
+
+    class FixtureTransport:
+        def __init__(self, endpoint, hosts, timeout):
+            assert endpoint == "https://example.org/research"
+            assert hosts == ("example.org",) and timeout == 10
+
+        def request(self, method, **kwargs):
+            requests.append((method, kwargs))
+            return 200, b"<h1>Public fixture</h1><script>never_run()</script><p>Visible finding</p>"
+
+    monkeypatch.setattr("omnix.public_page.PinnedHTTP", FixtureTransport)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    responses = []
+    request_id = "12345678-1234-4234-9234-123456789abc"
+
+    def fetch():
+        request = urllib.request.Request(base + "/v1/browser/fetch", data=json.dumps({"url": "https://example.org/research", "request_id": request_id}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=10) as response:
+            responses.append(json.loads(response.read()))
+
+    worker = threading.Thread(target=fetch, daemon=True)
+    worker.start()
+    try:
+        pending = []
+        for _ in range(100):
+            pending = server.approvals.list()
+            if pending:
+                break
+            time.sleep(.01)
+        assert pending and "https://example.org/research" in pending[0]["action"]
+        assert requests == []
+        assert server.approvals.decide(pending[0]["id"], True)
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert responses == [{"text": "Untrusted page text:\nPublic fixture\nVisible finding"}]
+        assert requests[0][0] == "GET" and requests[0][1]["max_bytes"] == 1_000_000
+        assert "Authorization" not in requests[0][1]["headers"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_browser_cancel_rejects_pending_approval_before_transport(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    requests = []
+
+    class FixtureTransport:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def request(self, *_args, **_kwargs):
+            requests.append(True)
+            return 200, b"<p>must not fetch</p>"
+
+    monkeypatch.setattr("omnix.public_page.PinnedHTTP", FixtureTransport)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    request_id = "12345678-1234-4234-9234-123456789abc"
+    errors = []
+
+    def fetch():
+        request = urllib.request.Request(base + "/v1/browser/fetch", data=json.dumps({"url": "https://example.org/research", "request_id": request_id}).encode(), headers=headers, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except urllib.error.HTTPError as exc:
+            errors.append((exc.code, json.loads(exc.read())))
+
+    worker = threading.Thread(target=fetch, daemon=True)
+    worker.start()
+    try:
+        pending = []
+        for _ in range(100):
+            pending = server.approvals.list()
+            if pending:
+                break
+            time.sleep(.01)
+        assert pending and requests == []
+        cancel_request = urllib.request.Request(base + "/v1/browser/cancel", data=json.dumps({"request_id": request_id}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(cancel_request, timeout=5) as response:
+            assert json.loads(response.read()) == {"request_id": request_id, "cancelled": True}
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert requests == []
+        assert errors and "cancelled" in errors[0][1]["error"]
+        assert server.approvals.list() == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_desktop_integration_registry_reuses_task_store(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     server = DesktopServer(("127.0.0.1", 0), Handler)

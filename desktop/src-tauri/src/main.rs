@@ -1731,6 +1731,24 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_browser_fetch(url: String, request_id: String) state {
+        if url.trim().is_empty() || url.len() > 2048 || request_id.len() != 36 || !request_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+            return Err("public page URL is invalid".into());
+        }
+        request(&state, "POST", "/v1/browser/fetch", Some(json!({"url": url, "request_id": request_id})))
+    }
+}
+
+blocking_backend_command! {
+    backend_browser_cancel(request_id: String) state {
+        if request_id.len() != 36 || !request_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+            return Err("browser request identifier is invalid".into());
+        }
+        request(&state, "POST", "/v1/browser/cancel", Some(json!({"request_id": request_id})))
+    }
+}
+
+blocking_backend_command! {
     backend_workflows() state {
         request(&state, "GET", "/v1/workflows", None)
     }
@@ -2147,6 +2165,8 @@ fn main() {
             backend_voice_transcribe,
             backend_voice_record,
             backend_voice_speak,
+            backend_browser_fetch,
+            backend_browser_cancel,
             backend_workflows,
             backend_workflow_from_task,
             backend_workflow_preview,

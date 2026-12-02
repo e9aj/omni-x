@@ -503,6 +503,33 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("speech output path escapes the workspace") from exc
                 result = VoiceService(permission=self.server.approvals.request).speak(text, output_path=output_path)
                 self._json(200, {"output_path": result, "local": True})
+            elif self.path == "/v1/browser/fetch":
+                body = self._body()
+                request_id, url = body.get("request_id"), body.get("url")
+                if set(body) != {"request_id", "url"} or not isinstance(request_id, str) or len(request_id) != 36 or any(c not in "0123456789abcdef-" for c in request_id) or str(uuid.UUID(request_id)) != request_id:
+                    raise ValueError("browser request fields are invalid")
+                from .public_page import fetch_public_html
+                cancel = threading.Event()
+                with self.server.browser_lock:
+                    if self.server.state.closing or request_id in self.server.browser_requests or self.server.browser_requests:
+                        raise RuntimeError("browser request is unavailable")
+                    self.server.browser_requests[request_id] = cancel
+                try:
+                    text = fetch_public_html(url, lambda action: self.server.approvals.request(action, cancel_event=cancel), cancel_event=cancel)
+                finally:
+                    with self.server.browser_lock:
+                        self.server.browser_requests.pop(request_id, None)
+                self._json(200, {"text": text})
+            elif self.path == "/v1/browser/cancel":
+                body = self._body()
+                request_id = body.get("request_id")
+                if set(body) != {"request_id"} or not isinstance(request_id, str) or len(request_id) != 36 or any(c not in "0123456789abcdef-" for c in request_id) or str(uuid.UUID(request_id)) != request_id:
+                    raise ValueError("browser request identifier is invalid")
+                with self.server.browser_lock:
+                    cancel = self.server.browser_requests.get(request_id)
+                    if cancel is not None:
+                        cancel.set()
+                self._json(200, {"request_id": request_id, "cancelled": cancel is not None})
             elif self.path == "/v1/brain/canvas":
                 body = self._body()
                 nodes, edges, viewport = body.get("nodes", []), body.get("edges", []), body.get("viewport", {})
@@ -927,6 +954,8 @@ class DesktopServer(ThreadingHTTPServer):
         self.chatgpt_oauth = chatgpt_oauth_manager()
         self.openrouter_oauth = OpenRouterOAuthManager()
         self.approvals = ApprovalManager()
+        self.browser_lock = threading.Lock()
+        self.browser_requests: dict[str, threading.Event] = {}
         def current_task_settings() -> Settings:
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
@@ -946,6 +975,9 @@ class DesktopServer(ThreadingHTTPServer):
             self.state.closing = True
             if self.state.cancel_event is not None:
                 self.state.cancel_event.set()
+        with self.browser_lock:
+            for cancel in self.browser_requests.values():
+                cancel.set()
         self.state.chat_finished.wait(timeout=20)
         self.tasks.close()
         super().server_close()

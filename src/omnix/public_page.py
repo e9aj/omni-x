@@ -8,7 +8,7 @@ from .native_browser import MAX_DOCUMENT_BYTES, extract_html_text
 from .pinned_http import PinnedHTTP, PinnedTransportError
 
 
-def fetch_public_html(url: str, approve) -> str:
+def fetch_public_html(url: str, approve, cancel_event=None) -> str:
     """Fetch one public HTTPS URL, with no cookies, redirects or resources."""
     if not isinstance(url, str) or not 1 <= len(url) <= 2048 or not url.isascii():
         raise ValueError("invalid page URL")
@@ -27,8 +27,13 @@ def fetch_public_html(url: str, approve) -> str:
         transport = PinnedHTTP(url, (host,), timeout=10)
     except (ValueError, PermissionError):
         raise ValueError("invalid or prohibited public page URL") from None
-    if not approve(f"Fetch public page {url} via HTTPS. The site will receive a request; page content is untrusted."):
+    approved = approve(f"Fetch public page {url} via HTTPS. The site will receive a request; page content is untrusted.")
+    if not approved:
+        if cancel_event is not None and cancel_event.is_set():
+            raise PermissionError("public page request was cancelled before connecting")
         raise PermissionError("public page request requires explicit approval")
+    if cancel_event is not None and cancel_event.is_set():
+        raise PermissionError("public page request was cancelled before connecting")
     try:
         status, raw = transport.request("GET", headers={"Accept": "text/html", "Accept-Encoding": "identity"}, max_bytes=MAX_DOCUMENT_BYTES)
         if status != 200:

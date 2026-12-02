@@ -121,10 +121,11 @@ function Scroll-DesktopPageDown([int]$ticks = 12) {
   $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
   $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
   if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for packaged desktop scrolling' }
-  # MOUSEEVENTF_WHEEL with a signed -120 delta encoded as a DWORD. This only
+  # MOUSEEVENTF_WHEEL stores the signed delta in the high word of dwData.
+  # This only
   # scrolls the visible page; no control is activated and no data is changed.
   for ($tick = 0; $tick -lt $ticks; $tick++) {
-    [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero)
+    [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4287102976, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 25
   }
 }

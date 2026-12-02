@@ -752,7 +752,7 @@ function Select-WorkflowStep([string]$stepId, [switch]$ForcePointer) {
   throw "Packaged workflow step selection did not become active: $stepId"
 }
 
-function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName) {
+function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName, [switch]$ForcePointer) {
   $label = Find-DesktopControlContaining $nearText
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   $buttonCondition = [System.Windows.Automation.AndCondition]::new(
@@ -762,7 +762,31 @@ function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName) {
   for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
     $button = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
     if ($button -and $button.Current.IsEnabled) {
-      $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      if ($ForcePointer) {
+        [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+        for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+          Start-Sleep -Milliseconds 50
+        }
+        if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for scoped button activation' }
+        Refresh-DesktopWindow
+        $label = Find-DesktopControlContaining $nearText
+        $current = $label
+        for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
+          $button = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+          if ($button -and $button.Current.IsEnabled) { break }
+          $current = $walker.GetParent($current)
+        }
+        if (-not $button -or -not $button.Current.IsEnabled) { throw "Packaged scoped button is not available for a verified pointer retry: $buttonName" }
+        $bounds = $button.Current.BoundingRectangle
+        if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged scoped button has no clickable bounds: $buttonName" }
+        $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+        $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+        if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for scoped button: $buttonName" }
+        [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+        [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      } else {
+        $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      }
       return
     }
     $current = $walker.GetParent($current)
@@ -1107,6 +1131,25 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
     if ($activeWorkflowRun) { break }
   } catch { }
   Start-Sleep -Milliseconds 100
+}
+if (-not $activeWorkflowRun) {
+  $observedNewRuns = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) })
+  if ($observedNewRuns.Count -gt 0) { throw "The desktop Run attempt created a run that was not active; refusing to retry: $((@($observedNewRuns | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
+  # A new run would make retrying unsafe. Re-read backend history immediately
+  # before a single scoped pointer retry; if that read now finds anything new,
+  # do not click again.
+  $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 5
+  $observedNewRuns = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) })
+  if ($observedNewRuns.Count -gt 0) { throw "A workflow run appeared before the pointer retry; refusing to launch a duplicate: $((@($observedNewRuns | ForEach-Object { "$($_.id):$($_.state)" }) -join ', '))" }
+  Invoke-DesktopScopedButton $workflowName 'Run workflow' -ForcePointer
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    try {
+      $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+      $activeWorkflowRun = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) -and $_.state -ceq 'running' } | Select-Object -First 1)[0]
+      if ($activeWorkflowRun) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
 }
 if (-not $activeWorkflowRun) { throw "Desktop Run workflow did not start a new active run: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
 $runResponse = @{ runs = @() }

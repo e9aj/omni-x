@@ -202,7 +202,7 @@ struct LocalResourceMetrics {
     memory_bytes: u64,
     process_count: u32,
     sampled_at_ms: u128,
-    gpu_available: bool,
+    gpu_percent: Option<f64>,
 }
 
 #[cfg(windows)]
@@ -227,7 +227,7 @@ fn local_resource_metrics() -> LocalResourceMetrics {
             memory_bytes: 0,
             process_count: 0,
             sampled_at_ms: 0,
-            gpu_available: false,
+            gpu_percent: None,
         }
     }
 }
@@ -253,6 +253,7 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
     let mut memory_bytes = 0u64;
     let mut process_count = 0u32;
     let mut samples = HashMap::new();
+    let mut process_ids = std::collections::HashSet::new();
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot != INVALID_HANDLE_VALUE {
         let mut parents = HashMap::new();
@@ -271,7 +272,7 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
         }
 
         let root = unsafe { GetCurrentProcessId() };
-        let process_ids: Vec<u32> = parents
+        let tree_pids: Vec<u32> = parents
             .keys()
             .copied()
             .filter(|pid| {
@@ -295,7 +296,8 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
             })
             .collect();
 
-        for pid in process_ids {
+        for pid in tree_pids {
+            process_ids.insert(pid);
             let handle =
                 unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
             if handle.is_null() {
@@ -370,8 +372,119 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_millis())
             .unwrap_or_default(),
-        gpu_available: false,
+        gpu_percent: windows_process_tree_gpu_percent(&process_ids),
     }
+}
+
+#[cfg(windows)]
+fn windows_process_tree_gpu_percent(process_ids: &std::collections::HashSet<u32>) -> Option<f64> {
+    use windows_sys::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+        PDH_MORE_DATA,
+    };
+
+    // Keep one PDH query alive so the rate counter can compare successive samples.
+    // Store handles as integers because Windows handle pointers are not Send; all use is
+    // serialized by the mutex and the query contains no user-provided paths or data.
+    static GPU_COUNTER: OnceLock<Mutex<Option<(usize, usize)>>> = OnceLock::new();
+    let slot = GPU_COUNTER.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().ok()?;
+    if guard.is_none() {
+        let mut query: PDH_HQUERY = std::ptr::null_mut();
+        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 {
+            return None;
+        }
+        let path: Vec<u16> = "\\GPU Engine(*)\\Utilization Percentage\0"
+            .encode_utf16()
+            .collect();
+        let mut counter: PDH_HCOUNTER = std::ptr::null_mut();
+        let added = unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) };
+        if added != 0 {
+            unsafe { PdhCloseQuery(query) };
+            return None;
+        }
+        *guard = Some((query as usize, counter as usize));
+    }
+    let (query, counter) = guard.as_ref().copied()?;
+    let query = query as PDH_HQUERY;
+    let counter = counter as PDH_HCOUNTER;
+    if unsafe { PdhCollectQueryData(query) } != 0 {
+        return None;
+    }
+
+    let mut byte_count = 0u32;
+    let mut item_count = 0u32;
+    let sizing = unsafe {
+        PdhGetFormattedCounterArrayW(
+            counter,
+            PDH_FMT_DOUBLE,
+            &mut byte_count,
+            &mut item_count,
+            std::ptr::null_mut(),
+        )
+    };
+    if sizing != PDH_MORE_DATA || byte_count == 0 || byte_count > 1024 * 1024 {
+        return None;
+    }
+    let capacity = (byte_count as usize)
+        .checked_add(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() - 1)?
+        / std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+    let mut items = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); capacity];
+    let mut actual_bytes = byte_count;
+    let status = unsafe {
+        PdhGetFormattedCounterArrayW(
+            counter,
+            PDH_FMT_DOUBLE,
+            &mut actual_bytes,
+            &mut item_count,
+            items.as_mut_ptr(),
+        )
+    };
+    if status != 0 || item_count as usize > items.len() {
+        return None;
+    }
+    let mut values = Vec::with_capacity(item_count as usize);
+    for item in items.iter().take(item_count as usize) {
+        if item.FmtValue.CStatus != 0 || item.szName.is_null() {
+            continue;
+        }
+        let mut len = 0usize;
+        while len < 512 && unsafe { *item.szName.add(len) } != 0 {
+            len += 1;
+        }
+        if len == 512 {
+            continue;
+        }
+        let name =
+            String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(item.szName, len) });
+        let value = unsafe { item.FmtValue.Anonymous.doubleValue };
+        values.push((name, value));
+    }
+    gpu_engine_usage_percent(
+        values.iter().map(|(name, value)| (name.as_str(), *value)),
+        process_ids,
+    )
+}
+
+fn gpu_engine_usage_percent<'a>(
+    engines: impl IntoIterator<Item = (&'a str, f64)>,
+    process_ids: &std::collections::HashSet<u32>,
+) -> Option<f64> {
+    let mut total = 0.0f64;
+    let mut matched = false;
+    let pid_fragments: Vec<String> = process_ids
+        .iter()
+        .map(|pid| format!("pid_{pid}_"))
+        .collect();
+    for (name, value) in engines {
+        let belongs_to_tree = pid_fragments.iter().any(|fragment| name.contains(fragment));
+        if belongs_to_tree && name.contains("_engtype_3D") && value.is_finite() && value >= 0.0 {
+            total += value;
+            matched = true;
+        }
+    }
+    matched.then_some(total.clamp(0.0, 100.0))
 }
 
 #[cfg(windows)]
@@ -2145,6 +2258,50 @@ mod tests {
         assert_eq!(super::cpu_usage_percent(10_000_000, 1.0, 0), None);
     }
 
+    #[test]
+    fn gpu_monitor_only_aggregates_omni_x_3d_engine_instances() {
+        let process_ids = [42, 43].into_iter().collect();
+        let engines = [
+            (
+                "pid_42_luid_0x00000000_0x0000_phys_0_eng_1_engtype_3D",
+                22.5,
+            ),
+            (
+                "pid_43_luid_0x00000000_0x0000_phys_0_eng_2_engtype_3D",
+                18.0,
+            ),
+            (
+                "pid_999_luid_0x00000000_0x0000_phys_0_eng_1_engtype_3D",
+                80.0,
+            ),
+            (
+                "pid_42_luid_0x00000000_0x0000_phys_0_eng_3_engtype_Copy",
+                40.0,
+            ),
+        ];
+        assert_eq!(
+            super::gpu_engine_usage_percent(engines, &process_ids),
+            Some(40.5)
+        );
+        assert_eq!(
+            super::gpu_engine_usage_percent(
+                [("pid_999_luid_0_eng_1_engtype_3D", 25.0)],
+                &process_ids
+            ),
+            None
+        );
+        assert_eq!(
+            super::gpu_engine_usage_percent(
+                [
+                    ("pid_42_luid_0_eng_1_engtype_3D", 80.0),
+                    ("pid_43_luid_0_eng_2_engtype_3D", 80.0)
+                ],
+                &process_ids
+            ),
+            Some(100.0)
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn resource_filetime_combines_high_and_low_words() {
@@ -2160,7 +2317,9 @@ mod tests {
         let sample = super::windows_process_tree_metrics();
         assert!(sample.process_count >= 1);
         assert!(sample.memory_bytes > 0);
-        assert!(!sample.gpu_available);
+        assert!(
+            sample.gpu_percent.is_none() || sample.gpu_percent.is_some_and(|value| value <= 100.0)
+        );
     }
 
     #[test]

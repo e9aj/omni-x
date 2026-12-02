@@ -1175,10 +1175,10 @@ $remainingSyntheticAccount = @($response.accounts | Where-Object { $_.client_id 
 if (-not $remainingSyntheticAccount -or $remainingSyntheticAccount.active -or $remainingSyntheticAccount.credential_state -cne 'expired' -or -not $remainingSyntheticAccount.refresh_available -or $remainingSyntheticAccount.inference_eligibility -cne 'unknown' -or $remainingSyntheticAccount.inference_available_in_strict_free) {
   throw 'Signing out one synthetic ChatGPT registration affected the other account or changed its spending eligibility'
 }
+[void](Find-DesktopTextContaining 'remote revocation was not confirmed')
+Write-Host 'Packaged ChatGPT remote revocation limitation remained visible after local sign-out'
 Invoke-DesktopButton 'Models'
 Assert-DesktopHeading 'Models'
-Expand-DesktopDetails 'Technical details'
-[void](Find-DesktopTextContaining 'remote revocation was not confirmed')
 Write-Host 'Packaged ChatGPT account journey passed: add/reconnect controls, expiry/eligibility, isolated local sign-out and unaffected second registration; no OAuth or remote request'
 }
 

@@ -355,6 +355,7 @@ export function App() {
   const [chatGPTAccounts, setChatGPTAccounts] = useState<ChatGPTAccount[]>([]);
   const [chatGPTFlow, setChatGPTFlow] = useState<ChatGPTFlow>();
   const [chatGPTBusy, setChatGPTBusy] = useState(false);
+  const [chatGPTNotice, setChatGPTNotice] = useState<string>();
   const [openRouterAuth, setOpenRouterAuth] = useState<OpenRouterAuthStatus>();
   const [openRouterFlowId, setOpenRouterFlowId] = useState("");
   const [openRouterCode, setOpenRouterCode] = useState("");
@@ -1260,7 +1261,8 @@ export function App() {
       if (!result?.disconnected) throw new Error("The ChatGPT account registration was not found.");
       const accounts = await invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts");
       setChatGPTAccounts(requireList<ChatGPTAccount>(accounts?.accounts, "ChatGPT accounts"));
-      setModelsError(result.remote_revoked ? undefined : "Local tokens were cleared, but remote revocation was not confirmed. You can also remove OMNI-X under ChatGPT Settings → Security and login.");
+      setModelsError(undefined);
+      setChatGPTNotice(result.remote_revoked ? undefined : "Local tokens were cleared, but remote revocation was not confirmed. You can also remove OMNI-X under ChatGPT Settings → Security and login.");
     } catch (error) { setModelsError(String(error)); }
     finally { setChatGPTBusy(false); }
   }
@@ -2262,6 +2264,7 @@ export function App() {
               <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void beginChatGPTAuth(true)}>Add account with plan-use permission</button>
               <button type="button" disabled={!status.connected || chatGPTBusy} onClick={() => void invoke<{ accounts: ChatGPTAccount[] }>("backend_chatgpt_accounts").then((result) => setChatGPTAccounts(requireList<ChatGPTAccount>(result?.accounts, "ChatGPT accounts"))).catch((error) => setModelsError(String(error)))}>Refresh accounts</button>
             </div>
+            {chatGPTNotice && <p className="offline-notice" role="status">{chatGPTNotice}</p>}
             {chatGPTFlow && <div className="candidate auth-flow" role="status" aria-live="polite"><strong>ChatGPT sign-in · {chatGPTFlow.status}</strong><p>{chatGPTFlow.message}</p>{chatGPTFlow.account && <small>{chatGPTFlow.account.email || chatGPTFlow.account.name || chatGPTFlow.account.client_id} · plan-use scope {chatGPTFlow.account.inference_authorized ? "granted" : "not granted"} · actual inference eligibility unknown · Strict Free unavailable</small>}{chatGPTFlow.status === "waiting" && <button type="button" disabled={chatGPTBusy || !status.connected} onClick={() => void cancelChatGPTAuth()}>Cancel sign-in</button>}</div>}
             {chatGPTAccounts.map((account) => <article className="candidate integration-card" key={account.client_id}>
               <div className={`integration-detail account-identity${account.active ? " is-selected" : ""}`}>

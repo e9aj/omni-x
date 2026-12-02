@@ -1094,27 +1094,21 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, 
 # Execute only the synthetic local text step followed by an approval wait. Pin
 # the exact active run before using the packaged Stop control so the assertion
 # cannot accidentally pass against an older workflow run.
-Invoke-DesktopScopedButton $workflowName 'Run workflow'
 $workflowRunsUrl = "$Base/v1/workflows/$($savedWorkflow.id)/runs"
+$beforeRunResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 5
+$previousRunIds = @{}
+foreach ($run in @($beforeRunResponse.runs)) { $previousRunIds[$run.id] = $true }
+Invoke-DesktopScopedButton $workflowName 'Run workflow'
 $activeWorkflowRun = $null
-$runIdPattern = '^Stop workflow run ([0-9a-fA-F-]{36})$'
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
-    $label = Find-DesktopNamedElement $workflowName 5
-    $stopCandidates = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-      [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($candidate in $stopCandidates) {
-      if ($candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-          $candidate.Current.IsEnabled -and $candidate.Current.Name -match $runIdPattern) {
-        $activeWorkflowRun = [pscustomobject]@{ id = $Matches[1]; state = 'running' }
-        break
-      }
-    }
+    $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
+    $activeWorkflowRun = @($runResponse.runs | Where-Object { -not $previousRunIds.ContainsKey($_.id) -and $_.state -ceq 'running' } | Select-Object -First 1)[0]
     if ($activeWorkflowRun) { break }
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $activeWorkflowRun) { throw 'Desktop Run workflow did not expose the run ID returned by the native runtime' }
+if (-not $activeWorkflowRun) { throw "Desktop Run workflow did not start a new active run: $((@($runResponse.runs | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))" }
 $runResponse = @{ runs = @() }
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   try {
@@ -1142,7 +1136,15 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $stopButton -or -not $stopButton.Current.IsEnabled) { throw 'Running synthetic workflow did not expose the desktop Stop control' }
+if (-not $stopButton -or -not $stopButton.Current.IsEnabled) {
+  $workflowControls = @()
+  try {
+    $label = Find-DesktopNamedElement $workflowName 1
+    $elements = $label.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in $elements) { if ($element.Current.Name -match '^(Stop|Stop workflow run|Workflow run)') { $workflowControls += "$($element.Current.ControlType.ProgrammaticName):$($element.Current.Name):enabled=$($element.Current.IsEnabled)" } }
+  } catch { }
+  throw "Running synthetic workflow $($activeWorkflowRun.id) did not expose its Stop control; controls=$($workflowControls -join '; ')"
+}
 $stopButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 $stoppingIndicator = $null
 $stoppingName = "Stop workflow run $($activeWorkflowRun.id): Stopping"

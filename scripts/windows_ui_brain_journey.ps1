@@ -34,6 +34,23 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   throw "Packaged desktop control unavailable: $name"
 }
 
+function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
+  $byName = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $byName)
+    foreach ($element in $elements) {
+      if (-not $element.Current.IsEnabled) { continue }
+      try {
+        [void]$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        return $element
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop value control unavailable: $name"
+}
+
 function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
   $invokePattern = $null
@@ -443,7 +460,7 @@ Select-WorkflowStep 'step-2'
 Set-DesktopValue 'Action for step-2' 'approval' ([System.Windows.Automation.ControlType]::ComboBox)
 $approvalEditor = $null
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
-  try { $approvalEditor = Find-DesktopControl 'Approval request' ([System.Windows.Automation.ControlType]::Edit) 1; break } catch { }
+  try { $approvalEditor = Find-DesktopValueControl 'Approval request' 1; break } catch { }
   Start-Sleep -Milliseconds 100
 }
 if (-not $approvalEditor) {
@@ -452,7 +469,7 @@ if (-not $approvalEditor) {
   # verify the editor's postcondition before filling or saving the workflow.
   Select-WorkflowStep 'step-2' -ForcePointer
   for ($attempt = 0; $attempt -lt 20; $attempt++) {
-    try { $approvalEditor = Find-DesktopControl 'Approval request' ([System.Windows.Automation.ControlType]::Edit) 1; break } catch { }
+    try { $approvalEditor = Find-DesktopValueControl 'Approval request' 1; break } catch { }
     Start-Sleep -Milliseconds 100
   }
 }
@@ -465,12 +482,12 @@ if (-not $approvalEditor) {
   $stepTwoPressed = 'unavailable'
   try { $stepTwoPressed = [string]$stepTwoAfterRetry.Current.ToggleState } catch { }
   $workflowEditors = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)) |
-    ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^(Approval request|Agent instruction|Workflow name|Input text)$' })
-  Write-Host "Workflow UI diagnosis: action=$actionAfterRetry; step2_toggle=$stepTwoPressed; visible_editors=$($workflowEditors -join ',')"
+    [System.Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { if ($_.Current.Name -match '^(Approval request|Agent instruction|Workflow name|Input text)$') { "$($_.Current.Name):$($_.Current.ControlType.ProgrammaticName)" } })
+  Write-Host "Workflow UI diagnosis: action=$actionAfterRetry; step2_toggle=$stepTwoPressed; visible_fields=$($workflowEditors -join ',')"
   throw 'Selecting the approval step did not expose its approval-request editor'
 }
-Set-DesktopValue 'Approval request' 'Synthetic UI workflow is awaiting local cancellation.'
+$approvalEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Synthetic UI workflow is awaiting local cancellation.')
 Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
 

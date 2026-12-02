@@ -226,6 +226,15 @@ class Handler(BaseHTTPRequestHandler):
                                      "provider": settings.provider, "selected": settings.model,
                                      "mode": settings.mode, "models": []})
                 return
+            if settings.provider != "omniroute":
+                # Do not present local gateway models as if they belonged to
+                # another configured API provider. Its own connection flow is
+                # not yet implemented by this desktop screen.
+                self._json(200, {"reachable": False,
+                                 "error": "Desktop model discovery is available for the local gateway and ChatGPT account routes only",
+                                 "latency_ms": 0, "provider": settings.provider,
+                                 "selected": settings.model, "mode": settings.mode, "models": []})
+                return
             discovery = discover_omniroute(settings)
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {}}

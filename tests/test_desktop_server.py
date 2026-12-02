@@ -776,6 +776,29 @@ def test_desktop_models_discovery_and_free_selection(monkeypatch, tmp_path):
         server.server_close()
 
 
+def test_desktop_does_not_label_local_models_as_another_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    save_settings(Settings(provider="openai", model="configured-model", mode="SMART"))
+    monkeypatch.setattr("omnix.desktop_server.discover_omniroute", lambda *_args: pytest.fail("wrong provider discovery was attempted"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"}
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/models", headers=headers)
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read())
+        assert payload["reachable"] is False
+        assert payload["provider"] == "openai"
+        assert payload["models"] == []
+        assert "only" in payload["error"]
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_chatgpt_provider_selection_is_explicit_account_scoped_and_free_mode_blocked(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

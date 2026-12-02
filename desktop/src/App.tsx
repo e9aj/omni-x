@@ -1614,7 +1614,8 @@ export function App() {
                   .then((result) => { setProvider(result.provider); setModel(result.model); setRoutingMode(result.mode); setModelsError(undefined); setModelsRefresh((value) => value + 1); })
                   .catch((error) => setModelsError(String(error)));
               }}>
-                {["omniroute", "openai", "anthropic", "gemini", "openrouter", "groq", "cerebras", "mistral", "together", "deepseek", "chatgpt"].map((item) => <option key={item} value={item}>{item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : item}</option>)}
+                {provider && !["omniroute", "chatgpt"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
+                {["omniroute", "chatgpt"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : "ChatGPT plan (Sign in with ChatGPT)"}</option>)}
               </select></label>
               <label>Routing mode<select aria-label="Routing mode" value={routingMode} disabled={!status.connected} onChange={(event) => {
                 const next = event.target.value;
@@ -1626,7 +1627,7 @@ export function App() {
             </div>
             {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
             <p className="muted">
-              Discovery reports models exposed by the selected provider. Strict Free selects only verified free models; account-funded plan usage is a separate route.
+              This screen discovers local gateway models or models exposed for the selected ChatGPT account. Other configured API providers remain outside this desktop selector. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
             {modelsError && (

@@ -1816,7 +1816,7 @@ export function App() {
                 {selectedStep.payload?.operation === "replace" && <><label>Find<input maxLength={10000} value={selectedStep.payload?.find ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, find: value } } : item)); }} /></label><label>Replace with<input maxLength={10000} value={selectedStep.payload?.replace ?? ""} onChange={(event) => { const value = event.target.value; setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, replace: value } } : item)); }} /></label></>}
               </>}
               {selectedStep.action !== "text" && <label>{selectedStep.action === "approval" ? "Approval request" : "Agent instruction"}
-                <textarea rows={5} maxLength={100000} value={selectedStep.action === "approval" ? selectedStep.payload?.action ?? "" : selectedStep.payload?.prompt ?? ""}
+                <textarea aria-label={`${selectedStep.action === "approval" ? "Approval request" : "Agent instruction"} for ${selectedStep.id}`} rows={5} maxLength={100000} value={selectedStep.action === "approval" ? selectedStep.payload?.action ?? "" : selectedStep.payload?.prompt ?? ""}
                   onChange={(event) => {
                     const value = event.target.value;
                     setWorkflowNodes((items) => items.map((item) => item.id === selectedStep.id ? { ...item, payload: { ...item.payload, [item.action === "approval" ? "action" : "prompt"]: value } } : item));

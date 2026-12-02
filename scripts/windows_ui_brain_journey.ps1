@@ -460,7 +460,7 @@ Select-WorkflowStep 'step-2'
 Set-DesktopValue 'Action for step-2' 'approval' ([System.Windows.Automation.ControlType]::ComboBox)
 $approvalEditor = $null
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
-  try { $approvalEditor = Find-DesktopValueControl 'Approval request' 1; break } catch { }
+  try { $approvalEditor = Find-DesktopValueControl 'Approval request for step-2' 1; break } catch { }
   Start-Sleep -Milliseconds 100
 }
 if (-not $approvalEditor) {
@@ -469,7 +469,7 @@ if (-not $approvalEditor) {
   # verify the editor's postcondition before filling or saving the workflow.
   Select-WorkflowStep 'step-2' -ForcePointer
   for ($attempt = 0; $attempt -lt 20; $attempt++) {
-    try { $approvalEditor = Find-DesktopValueControl 'Approval request' 1; break } catch { }
+    try { $approvalEditor = Find-DesktopValueControl 'Approval request for step-2' 1; break } catch { }
     Start-Sleep -Milliseconds 100
   }
 }
@@ -483,7 +483,7 @@ if (-not $approvalEditor) {
   try { $stepTwoPressed = [string]$stepTwoAfterRetry.Current.ToggleState } catch { }
   $workflowEditors = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.Condition]::TrueCondition) |
-    ForEach-Object { if ($_.Current.Name -match '^(Approval request|Agent instruction|Workflow name|Input text)$') { "$($_.Current.Name):$($_.Current.ControlType.ProgrammaticName)" } })
+    ForEach-Object { if ($_.Current.Name -match '^(Approval request for step-2|Agent instruction for step-2|Workflow name|Input text)$') { "$($_.Current.Name):$($_.Current.ControlType.ProgrammaticName)" } })
   Write-Host "Workflow UI diagnosis: action=$actionAfterRetry; step2_toggle=$stepTwoPressed; visible_fields=$($workflowEditors -join ',')"
   throw 'Selecting the approval step did not expose its approval-request editor'
 }

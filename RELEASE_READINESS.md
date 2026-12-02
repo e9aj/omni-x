@@ -8,7 +8,7 @@ Not ready for public release. The branch is suitable for continued development t
 
 ### Current head and latest packaged evidence (2 December 2026)
 
-Latest pushed head: `f2de6a6843c017d15058a0c44b9b04042b964911` (release-readiness evidence update; implementation and UI journey unchanged from `e70e4a6`). CI `46970187384`, Security/compliance `46970186889` and Windows Desktop `46970186996` are in progress. The packaged workflow journey is under active correction; no pass is claimed for this head.
+Latest implementation head: `f2de6a6843c017d15058a0c44b9b04042b964911`; the latest documentation-only checkpoint is `5aaa6ff`. The same implementation and UI journey were present in both. CI `46970187384`, Security/compliance `46970186889` and Windows Desktop `46970186996` validate the code in `f2de6a6` and are in progress. The packaged workflow journey is under active correction; no pass is claimed yet.
 
 Windows Desktop `46963583172` for `1b79d5d` built the unsigned NSIS installer (SHA-256 `FB8EED9CBA0A0A89EDB8E956E7C2FDCF8BC6A57A6BFB872F439822DF5CF3399D`) and passed ten consecutive launch/close checks (`2411, 2601, 3369, 2382, 4627, 2880, 2443, 3409, 2396, 3352 ms`), rapid-close backend cleanup, Workforce, Brain and workflow authoring/edit/reload. It failed before the workflow cancellation assertion because no active run was found by the test. Cold measurements from that package: backend health observed at 1.820 s (startup supervisor health marker 1.920 s), hidden window build completed at 7.509 s, first frontend frame at 8.145 s, composer-ready at 8.175 s, accessible input at 13.670 s, input round-trip 50 ms. These timings include hosted-runner variance; they do not establish that the 300 ms single pre-launch probe is the dominant delay.
 

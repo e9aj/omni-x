@@ -19,8 +19,16 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 }
 '@
-$window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
-if (-not $window) { throw 'Packaged desktop window is unavailable for UI journey' }
+$script:window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
+if (-not $script:window) { throw 'Packaged desktop window is unavailable for UI journey' }
+
+function Refresh-DesktopWindow {
+  # WebView2 can retain a stale UIA subtree across React route changes. Obtain
+  # a new root from the HWND before each postcondition so old controls cannot
+  # make a failed navigation appear successful.
+  $script:window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
+  if (-not $script:window) { throw 'Packaged desktop window disappeared during UI journey' }
+}
 
 function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -154,6 +162,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     $invokePattern.Invoke()
     if (-not $expectedControl) { return }
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      Refresh-DesktopWindow
       $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
@@ -170,6 +179,10 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     Start-Sleep -Milliseconds 50
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for button activation' }
+  # Re-query after the semantic invocation; the captured element may belong
+  # to the previous React view and its rectangle can point at a different item.
+  Refresh-DesktopWindow
+  $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
   $bounds = $button.Current.BoundingRectangle
   if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged desktop button has no clickable bounds: $name" }
   $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
@@ -181,6 +194,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   Start-Sleep -Milliseconds 150
   if ($expectedControl) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      Refresh-DesktopWindow
       $headingVisible = (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
         (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
       if ($headingVisible -and
@@ -226,7 +240,14 @@ function Invoke-ProviderHubShortcut {
   try {
     $button = Find-DesktopControl 'Jump to custom connection form' ([System.Windows.Automation.ControlType]::Hyperlink) 1
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    return
+    # Do not assume a WebView2 InvokePattern actually dispatched the anchor.
+    # Continue to the bounded scroll fallback unless the form is in view.
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      Refresh-DesktopWindow
+      $target = Find-DesktopControl 'Name' ([System.Windows.Automation.ControlType]::Edit) 1
+      if (-not $target.Current.IsOffscreen) { return }
+      Start-Sleep -Milliseconds 100
+    }
   } catch { }
   # Hosted WebView2 omits this rendered HTML button from UIA even though the
   # packaged capture shows it. Use its right-aligned sticky-header location,
@@ -236,6 +257,7 @@ function Invoke-ProviderHubShortcut {
     Start-Sleep -Milliseconds 50
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground desktop for Provider Hub shortcut' }
+  Refresh-DesktopWindow
   $bounds = $window.Current.BoundingRectangle
   if ($bounds.Width -lt 900 -or $bounds.Height -lt 700) { throw 'Packaged desktop window is outside the Provider Hub UI fixture layout bounds' }
   $x = [int][Math]::Round($bounds.Left + ($bounds.Width * 0.892))
@@ -245,6 +267,17 @@ function Invoke-ProviderHubShortcut {
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 250
+  Refresh-DesktopWindow
+  # Prefer the form's own scroll item action if the anchor fallback missed the
+  # WebView2 scroll container. This remains a UI navigation action only.
+  try {
+    $target = Find-DesktopControl 'Name' ([System.Windows.Automation.ControlType]::Edit) 1
+    if ($target.Current.IsOffscreen) {
+      $target.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+      Start-Sleep -Milliseconds 250
+      Refresh-DesktopWindow
+    }
+  } catch { }
   # Preserve a synthetic, single-window capture after activation so a failed
   # accessibility lookup can distinguish a missed click from a scroll failure.
   try {

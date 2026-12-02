@@ -84,6 +84,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       'Agents' { 'Team name' }
       'Workflows' { 'Workflow name' }
       'Models' { 'Inference provider' }
+      'Integrations' { 'Add another ChatGPT account' }
       default { $null }
     }
     if (-not $expectedControl) { return }

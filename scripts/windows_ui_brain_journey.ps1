@@ -13,10 +13,42 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class OmnixUiNativeWindow {
+  [StructLayout(LayoutKind.Sequential)] public struct KeyboardInput {
+    public ushort virtualKey;
+    public ushort scanCode;
+    public uint flags;
+    public uint time;
+    public UIntPtr extraInfo;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct MouseInput {
+    public int dx, dy;
+    public uint data, flags, time;
+    public UIntPtr extraInfo;
+  }
+  [StructLayout(LayoutKind.Explicit)] public struct InputUnion {
+    [FieldOffset(0)] public KeyboardInput keyboard;
+    [FieldOffset(0)] public MouseInput mouse;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct Input {
+    public uint type;
+    public InputUnion value;
+  }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+  [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
+  public static bool SendUnicodeText(string text) {
+    const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
+    var inputs = new Input[text.Length * 2];
+    for (int i = 0; i < text.Length; i++) {
+      inputs[i * 2].type = INPUT_KEYBOARD;
+      inputs[i * 2].value.keyboard = new KeyboardInput { scanCode = text[i], flags = KEYEVENTF_UNICODE };
+      inputs[i * 2 + 1].type = INPUT_KEYBOARD;
+      inputs[i * 2 + 1].value.keyboard = new KeyboardInput { scanCode = text[i], flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP };
+    }
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
 }
 '@
 $script:window = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
@@ -872,7 +904,15 @@ $selectedPath = Find-DesktopControl 'Selected note path' ([System.Windows.Automa
 $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 if ($selectedPattern.Current.Value -ne $notePath) { throw 'UI created a different note than requested' }
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
-[void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+$focusReady = $false
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit) 5
+  $editor.SetFocus()
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle -and $editor.Current.HasKeyboardFocus) { $focusReady = $true; break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $focusReady) { throw 'Brain editor did not obtain keyboard focus for the packaged input journey' }
 $editorBounds = $editor.Current.BoundingRectangle
 if ($editorBounds.IsEmpty -or $editorBounds.Width -lt 20 -or $editorBounds.Height -lt 20) { throw 'Brain editor is not visibly available for keyboard input' }
 if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($editorBounds.Left + [Math]::Min(40, $editorBounds.Width / 2)), [int]($editorBounds.Top + [Math]::Min(30, $editorBounds.Height / 2)))) { throw 'Could not position pointer in the Brain editor' }
@@ -883,10 +923,19 @@ $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.Control
 $editor.SetFocus()
 Start-Sleep -Milliseconds 100
 [System.Windows.Forms.SendKeys]::SendWait('^a')
-[System.Windows.Forms.SendKeys]::SendWait('# Packaged UI fixture')
+Start-Sleep -Milliseconds 100
+if (-not [OmnixUiNativeWindow]::SendUnicodeText('# Packaged UI fixture')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
+$firstLineValue = ''
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit) 5
+  $firstLineValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($firstLineValue -ceq '# Packaged UI fixture') { break }
+  Start-Sleep -Milliseconds 100
+}
+if ($firstLineValue -cne '# Packaged UI fixture') { throw "Keyboard input did not replace Brain note content with the verified first line; value=[$firstLineValue]" }
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-[System.Windows.Forms.SendKeys]::SendWait('Created and saved through desktop controls.')
-Start-Sleep -Milliseconds 150
+if (-not [OmnixUiNativeWindow]::SendUnicodeText('Created and saved through desktop controls.')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
+Start-Sleep -Milliseconds 300
 $editorValue = ''
 $normalisedEditorValue = ''
 for ($attempt = 0; $attempt -lt 20; $attempt++) {

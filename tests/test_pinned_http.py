@@ -80,6 +80,50 @@ def test_stalled_dns_times_out_and_limits_concurrent_workers(monkeypatch):
         pytest.fail("resolver worker did not release its slot")
 
 
+def test_stalled_dns_caller_cancels_without_leaking_resolver_slot(monkeypatch):
+    release = threading.Event()
+    entered = threading.Event()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(pinned_http, "_resolver_slots", slots)
+
+    def stalled(*_args, **_kwargs):
+        entered.set()
+        release.wait(3)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 443))]
+
+    monkeypatch.setattr(pinned_http.socket, "getaddrinfo", stalled)
+    client = PinnedHTTP("https://example.com/", ("example.com",), timeout=5)
+    cancel = threading.Event()
+    errors = []
+
+    def resolve():
+        try:
+            client._resolve(cancel)
+        except PinnedTransportError as exc:
+            errors.append(str(exc))
+
+    worker = threading.Thread(target=resolve, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(2)
+        cancel.set()
+        worker.join(timeout=0.5)
+        assert not worker.is_alive()
+        assert errors == ["request cancelled"]
+        assert client._addresses is None
+        assert not slots.acquire(blocking=False)
+    finally:
+        release.set()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if slots.acquire(blocking=False):
+            slots.release()
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("cancelled resolver worker did not release its slot")
+
+
 def test_tls_uses_pinned_address_and_original_hostname(monkeypatch):
     observed = {}
     monkeypatch.setattr("omnix.pinned_http.socket.getaddrinfo", lambda *_a, **_k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 443))])
@@ -144,6 +188,55 @@ def test_slow_response_cannot_extend_request_indefinitely():
             client.request("GET")
         assert time.monotonic() - started < 1.5
     finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_request_cancel_closes_in_flight_socket():
+    response_started = threading.Event()
+
+    class WaitingHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            response_started.set()
+            try:
+                time.sleep(3)
+                self.wfile.write(b"y" * 99)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), WaitingHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    cancel = threading.Event()
+    outcomes = []
+
+    def request():
+        try:
+            PinnedHTTP(f"http://127.0.0.1:{server.server_port}/", ("127.0.0.1",), timeout=5).request("GET", cancel_event=cancel)
+        except PinnedTransportError as exc:
+            outcomes.append(str(exc))
+
+    worker = threading.Thread(target=request, daemon=True)
+    worker.start()
+    try:
+        assert response_started.wait(2)
+        started = time.monotonic()
+        cancel.set()
+        worker.join(timeout=1)
+        assert not worker.is_alive()
+        assert outcomes == ["request cancelled"]
+        assert time.monotonic() - started < 1
+    finally:
+        cancel.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)

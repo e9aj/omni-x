@@ -35,11 +35,15 @@ def fetch_public_html(url: str, approve, cancel_event=None) -> str:
     if cancel_event is not None and cancel_event.is_set():
         raise PermissionError("public page request was cancelled before connecting")
     try:
-        status, raw = transport.request("GET", headers={"Accept": "text/html", "Accept-Encoding": "identity"}, max_bytes=MAX_DOCUMENT_BYTES)
+        status, raw = transport.request("GET", headers={"Accept": "text/html", "Accept-Encoding": "identity"}, max_bytes=MAX_DOCUMENT_BYTES, cancel_event=cancel_event)
         if status != 200:
             raise ValueError("public page request failed")
         document = raw.decode("utf-8")
         text = extract_html_text(document)
         return "Untrusted page text:\n" + text
-    except (PinnedTransportError, PermissionError, ValueError, UnicodeError):
+    except PinnedTransportError:
+        if cancel_event is not None and cancel_event.is_set():
+            raise PermissionError("public page request was cancelled") from None
+        raise ValueError("public page request failed") from None
+    except (PermissionError, ValueError, UnicodeError):
         raise ValueError("public page request failed") from None

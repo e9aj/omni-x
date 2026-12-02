@@ -2,6 +2,12 @@
 
 Updated: 2026-12-02
 
+## Current branch evidence — 2 December 2026
+
+Previous pushed head: `f58f512596b9ecfeb9c071a86c7fba07295adcf0`. CI `46994268011` and Security `46994268003` passed. Windows Desktop `46994267987` built an unsigned installer (SHA-256 `4B0A749065E41169BFD7D3E69EFE0F18BBCB5029F5511A9A8A9FFDCAF4160082`), passed ten packaged launches (5603, 4296, 3553, 3400, 2128, 2338, 2380, 2325, 2327, 2357 ms), and then failed the UI journey at Brain editor keyboard entry; the captured value remained `[# New note]`. Cold input was 13053 ms; backend authenticated health 1871 ms, hidden window build 7764 ms, first frame 8369 ms, composer marker 8403 ms. This is not full packaged acceptance.
+
+Local Browser update (not yet committed or hosted-validated): approved in-flight HTTP responses can be cancelled by closing the DNS-pinned transport socket; the caller returns while DNS lookup continues in its bounded resolver worker. Focused API/public-page/transport tests passed (23). Full isolated Python: 545 passed, 49 skipped; Rust: 18 passed; frontend typecheck/build and PowerShell AST passed. Packaged cancellation after approval is not yet verified. Public-release blockers remain OS-enforced Windows filesystem/network/credential isolation, cold WebView input latency, original crash root cause, live provider streaming evidence, signing/provenance and complete exact-head packaged UI acceptance. No deployment or release is authorised.
+
 ## Current recommendation
 
 Not ready for public release. The branch is suitable for continued development testing, not signed distribution or production deployment.

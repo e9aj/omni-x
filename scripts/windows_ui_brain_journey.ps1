@@ -424,17 +424,35 @@ function Assert-ThreeColumnChatLayout {
     throw "Packaged Mission Control did not report the sampled OMNI-X process tree: $($resourceSummary.Current.Name)"
   }
   $resourcesReady = $false
+  $gpuMetricReady = $false
   for ($attempt = 0; $attempt -lt 80; $attempt++) {
     Refresh-DesktopWindow
     $resourceValues = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)
     $names = @($resourceValues | ForEach-Object { $_.Current.Name })
-    if (($names | Where-Object { $_ -match '^\d+(?:\.\d+)?%$' }) -and
-        ($names | Where-Object { $_ -match '^\d+\.\d+ GB$' })) { $resourcesReady = $true; break }
+    $resourcesReady = [bool](($names | Where-Object { $_ -match '^\d+(?:\.\d+)?%$' }) -and
+        ($names | Where-Object { $_ -match '^\d+\.\d+ GB$' }))
+    try {
+      $gpuLabel = Find-DesktopTextContaining 'GPU 3D' 2
+      $current = $gpuLabel
+      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      for ($depth = 0; $depth -lt 6 -and $current; $depth++) {
+        $rowValues = $current.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $rowNames = @($rowValues | ForEach-Object { $_.Current.Name })
+        $rowName = $current.Current.Name
+        $hasGpuLabel = ($rowName -match 'GPU 3D') -or ($rowNames -contains 'GPU 3D')
+        $hasGpuValue = ($rowName -eq 'Not reported') -or ($rowNames -contains 'Not reported') -or
+          ($rowName -match '^\d+(?:\.\d+)?%$') -or ($rowNames | Where-Object { $_ -match '^\d+(?:\.\d+)?%$' })
+        if ($hasGpuLabel -and $hasGpuValue) { $gpuMetricReady = $true; break }
+        $current = $walker.GetParent($current)
+      }
+    } catch { }
+    if ($resourcesReady -and $gpuMetricReady) { break }
     Start-Sleep -Milliseconds 100
   }
   if (-not $resourcesReady) { throw 'Packaged Mission Control did not expose live CPU and working-set RAM values' }
-  Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection and content checks'
+  if (-not $gpuMetricReady -or -not ($names -contains 'GPU 3D')) { throw 'Packaged Mission Control did not expose the GPU 3D value or explicit unavailable state' }
+  Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection, CPU/RAM and process-scoped GPU availability checks'
 }
 
 function Test-DesktopSettingsPersistence {

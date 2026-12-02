@@ -111,26 +111,6 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop element unavailable: $name"
 }
 
-function Scroll-DesktopPageToBottom {
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop before scrolling' }
-  $bounds = $window.Current.BoundingRectangle
-  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
-  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
-  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position the packaged desktop scroll pointer' }
-  # WebView2 does not consistently expose its long Integrations panel through
-  # ScrollPattern. Send bounded native wheel and PageDown input to reveal the
-  # lower connection form before interacting with its accessible controls.
-  for ($tick = 0; $tick -lt 40; $tick++) {
-    [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero)
-    if ($tick -lt 8) { [System.Windows.Forms.SendKeys]::SendWait('{PGDN}') }
-    Start-Sleep -Milliseconds 25
-  }
-}
-
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {
   $condition = if ($type) {
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -745,7 +725,7 @@ Write-Host 'Packaged OpenRouter account state passed: disconnected and eligibili
 
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'
-Scroll-DesktopPageToBottom
+Invoke-DesktopButton 'Custom connections'
 Set-DesktopValue 'Name' $connectionName
 Set-DesktopValue 'Endpoint' $connectionEndpoint
 Invoke-DesktopButton 'Save connection details'

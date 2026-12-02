@@ -210,6 +210,7 @@ function sameTasks(a: TaskItem[], b: TaskItem[]): boolean {
 
 export function App() {
   const [section, setSection] = useState("Chat");
+  const workspaceRef = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<BackendStatus>({
     connected: false,
     endpoint: "loopback",
@@ -355,6 +356,11 @@ export function App() {
   const workflowRevision = useRef(0);
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
+  useEffect(() => {
+    // Each destination starts at its own heading. Reusing the previous
+    // section's scroll position can strand new controls outside the viewport.
+    if (workspaceRef.current) workspaceRef.current.scrollTop = 0;
+  }, [section]);
 
   function refreshStatus(): Promise<boolean | undefined> {
     if (statusInFlight.current) return statusInFlight.current;
@@ -1434,7 +1440,7 @@ export function App() {
           </span>
         </div>
       </aside>
-      <main className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
+      <main ref={workspaceRef} className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
         <header>
           <div>
             <p className="eyebrow">{activeNavigationGroup}</p>

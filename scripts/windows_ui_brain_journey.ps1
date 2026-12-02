@@ -290,7 +290,7 @@ function Invoke-DesktopToggleOnce([string]$name) {
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not foreground the packaged desktop for toggle: $name" }
   $button.SetFocus()
   Start-Sleep -Milliseconds 80
-  [System.Windows.Forms.SendKeys]::SendWait('{SPACE}')
+  [System.Windows.Forms.SendKeys]::SendWait(' ')
 }
 
 function Assert-ThreeColumnChatLayout {

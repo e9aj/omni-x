@@ -134,10 +134,6 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Workflows' { 'Workflow name' }
     'Models' { 'Inference provider' }
     'Connections' { 'Add another ChatGPT account' }
-    'Collapse sidebar' { 'Expand sidebar' }
-    'Expand sidebar' { 'Collapse sidebar' }
-    'Collapse Mission Control panel' { 'Expand Mission Control panel' }
-    'Expand Mission Control panel' { 'Collapse Mission Control panel' }
     default { $null }
   }
   $expectedHeading = switch ($name) {
@@ -167,7 +163,6 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     { $_ -in @('Brain', 'Chat', 'Council', 'Workforce', 'Swarms', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
     'Models' { [System.Windows.Automation.ControlType]::ComboBox }
     'Connections' { [System.Windows.Automation.ControlType]::Button }
-    { $_ -in @('Collapse sidebar', 'Expand sidebar', 'Collapse Mission Control panel', 'Expand Mission Control panel') } { [System.Windows.Automation.ControlType]::Button }
     default { $null }
   }
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)

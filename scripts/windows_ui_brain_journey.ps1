@@ -67,6 +67,15 @@ function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
 }
 
 function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
+  $expectedControl = switch ($name) {
+    'Memory' { 'New note path' }
+    'Chat' { 'Message OMNI-X' }
+    'Agents' { 'Team name' }
+    'Workflows' { 'Workflow name' }
+    'Models' { 'Inference provider' }
+    'Integrations' { 'Add another ChatGPT account' }
+    default { $null }
+  }
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
   $invokePattern = $null
   if (-not $ForcePointer) { try {
@@ -78,15 +87,6 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   if ($invokePattern) {
     $script:LastDesktopButtonActivation = 'InvokePattern'
     $invokePattern.Invoke()
-    $expectedControl = switch ($name) {
-      'Memory' { 'New note path' }
-      'Chat' { 'Message OMNI-X' }
-      'Agents' { 'Team name' }
-      'Workflows' { 'Workflow name' }
-      'Models' { 'Inference provider' }
-      'Integrations' { 'Add another ChatGPT account' }
-      default { $null }
-    }
     if (-not $expectedControl) { return }
     $expectedCondition = [System.Windows.Automation.PropertyCondition]::new(
       [System.Windows.Automation.AutomationElement]::NameProperty, $expectedControl)
@@ -114,6 +114,16 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   $script:LastDesktopButtonActivation = 'pointer'
   Start-Sleep -Milliseconds 150
+  if ($expectedControl) {
+    $expectedCondition = [System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::NameProperty, $expectedControl)
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      $expectedElement = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expectedCondition)
+      if ($expectedElement -and $expectedElement.Current.IsEnabled) { return }
+      Start-Sleep -Milliseconds 100
+    }
+    throw "Packaged desktop navigation did not reach its expected page control: $name"
+  }
 }
 
 function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {

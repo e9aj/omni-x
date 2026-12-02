@@ -457,25 +457,47 @@ function Test-DesktopSettingsPersistence {
   $density = Find-DesktopControl 'Interface density' ([System.Windows.Automation.ControlType]::ComboBox)
   if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }
   [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
+  $runtimeBeforeProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   if ($SkipChatGPT) {
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Confirm-DesktopDialog 'OK'
   } else {
     Set-DesktopValue 'Workspace profile name' $workspaceProfileName
     Invoke-DesktopButton 'Save workspace profile'
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
+    $profileSummary = Find-DesktopTextContaining 'Workforce team'
+    if ($profileSummary.Current.Name -notmatch 'workflow' -or $profileSummary.Current.Name -notmatch 'Brain note') {
+      throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
+    }
     Invoke-DesktopButton 'Collapse navigation sidebar'
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Confirm-DesktopDialog 'OK'
     [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
   }
+  $runtimeAfterProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
+  if ($runtimeAfterProfile.provider -cne $runtimeBeforeProfile.provider -or $runtimeAfterProfile.model -cne $runtimeBeforeProfile.model -or $runtimeAfterProfile.mode -cne $runtimeBeforeProfile.mode -or $runtimeAfterProfile.content_preference -cne $runtimeBeforeProfile.content_preference -or $runtimeAfterProfile.allow_paid -cne $runtimeBeforeProfile.allow_paid) {
+    throw 'Applying the saved workspace profile changed runtime policy or did not restore the selected provider settings'
+  }
+  Invoke-DesktopButton 'Workforce'
+  if (-not (Find-DesktopTextContaining $teamName)) { throw 'Applying the workspace profile did not restore its selected Workforce team' }
+  Invoke-DesktopButton 'Workflows'
+  $workflowNameControl = Find-DesktopControl 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
+  $restoredWorkflowName = $workflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($restoredWorkflowName -cne "$workflowName copy") { throw 'Applying the workspace profile did not restore its saved workflow editor' }
+  Invoke-DesktopButton 'Brain'
+  $notePathControl = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
+  $restoredNote = $notePathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($restoredNote -cne $notePath) { throw 'Applying the workspace profile did not restore its selected Brain note' }
   if ($SkipChatGPT) {
+    Invoke-DesktopButton 'Settings'
     Select-DesktopTab 'Profile'
     $persisted = Find-DesktopControl 'Display name' ([System.Windows.Automation.ControlType]::Edit)
     if ($persisted.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixtureProfileName) {
       throw 'Returning from Appearance lost the locally stored packaged profile'
     }
   }
-  Write-Host 'Packaged Profile and Appearance controls passed; workspace preset save/apply persisted across launches'
+  Write-Host 'Packaged Profile and Appearance controls passed; runtime, Workforce, workflow and Brain context were restored without changing spending permissions or executing tasks'
 }
 
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {

@@ -31,6 +31,8 @@ Continue independent P2–P4 work while release blockers remain open. Browser/co
 
 Current product increment: saved deterministic workflows now support in-place editing without changing the record ID or losing run history, plus an explicit copy-as-new path. The API, native desktop editor and packaged Windows journey cover editing, reloading, copying, preview and approval cancellation. Hosted exact-head confirmation is pending.
 
+Workspace profiles now snapshot active provider/model/routing and content preference plus references to a saved Workforce team, workflow and selected Brain note. Applying uses one backend settings request (so server-side model/account and Strict Free validation remains authoritative), prompts before changing future inference routing, loads referenced editors, and never executes work or changes budgets/permissions. These are local applyable presets, not isolated data workspaces or permission boundaries; exact packaged confirmation is pending.
+
 ## Current dependency work
 
 Tauri/Rust and JavaScript API/CLI pins are being aligned to upstream Tauri 2.13.0. This removes the affected GLib 0.18 stack, advances `pin-project-lite` past its yanked 0.2.17 release and removes the `proc-macro-error` packages from the resolved graph. Local Rust tests pass on the updated lockfile; exact-head hosted Windows packaging is required before treating this baseline as validated. `cargo-audit` reports zero known vulnerabilities and four unmaintained entries in the all-target lockfile: chrono has no active `cargo tree` path; the three D-Bus crates are Linux-only through single-instance. Do not call the audit warning-free.

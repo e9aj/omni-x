@@ -10,9 +10,9 @@ Not ready for public release. The branch is suitable for continued development t
 
 The working tree updates the Rust Tauri runtime/build dependencies and JavaScript API/CLI from 2.12.5 to 2.13.0, along with the stable single-instance plugin from 2.3.6 to 2.5.5. Local validation passes: 17/17 Rust tests, Cargo formatting, frontend typecheck/build and npm audit (zero vulnerabilities). Task-local cargo-audit reports zero known vulnerabilities and four unmaintained-crate notices (`chrono`, `zbus_names`, `zvariant`, `zvariant_derive`); these remain tracked and are not described as resolved. Exact-head hosted CI/security and packaged Windows validation remain pending, so the prior `70b8371` installer evidence does not validate this dependency change. No production installer has been created or deployed.
 
-The same pending build includes a workflow-editor improvement: saved edits retain their ID and run history; users may explicitly save a separate copy. The isolated test suite now covers the backend upsert contract, and the Windows packaged UI script exercises edit/reload/copy/cancel. Do not claim packaged acceptance until the workflow passes on the exact current commit.
+The same pending build includes workflow-editor updates that retain record IDs/run history, an explicit copy-as-new action, and local workspace presets that restore provider/model/routing plus selected team/workflow/Brain note. Applying sends no inference request, and server policy remains authoritative. Isolated tests and the Windows UI script exercise these paths. Do not claim packaged acceptance until the exact current commit passes.
 
-Last hosted-validated commit: `70b8371e1fa1e63d7ab518c5e4e3313dae36016c` (`codex/critical-overhaul`). The branch base for the pending dependency and workflow changes is `9b1b483`; those changes require new exact-head CI, security and Windows package validation.
+Last hosted-validated commit: `70b8371e1fa1e63d7ab518c5e4e3313dae36016c` (`codex/critical-overhaul`). Last pushed development commit: `b01023f`. GitHub Actions lookup for its push event returned no runs, so hosted results were unavailable. Workspace-profile changes are now in local progress and require fresh exact-head CI, security and Windows package validation.
 
 ## Evidence
 

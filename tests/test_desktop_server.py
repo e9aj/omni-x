@@ -814,10 +814,13 @@ def test_chatgpt_provider_selection_is_explicit_account_scoped_and_free_mode_blo
     try:
         headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
         base = f"http://127.0.0.1:{server.server_port}"
-        request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"provider": "chatgpt"}).encode(), headers=headers, method="POST")
+        request = urllib.request.Request(base + "/v1/settings", data=json.dumps({
+            "provider": "chatgpt", "model": "fixture-plan-model", "mode": "SMART", "content_preference": "standard",
+        }).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             payload = json.loads(response.read())
-        assert payload["provider"] == "chatgpt" and payload["model"] == "fixture-plan-model"
+        assert payload["provider"] == "chatgpt" and payload["model"] == "fixture-plan-model" and payload["mode"] == "SMART"
+        assert payload["content_preference"] == "standard"
         assert payload["allow_paid"] is False
 
         request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"mode": "FREE"}).encode(), headers=headers, method="POST")

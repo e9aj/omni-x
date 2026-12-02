@@ -1112,6 +1112,39 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_set_workspace_runtime(
+        provider: String,
+        model: String,
+        mode: String,
+        preference: String,
+    ) state {
+        if provider.trim().is_empty() || provider.len() > 80 {
+            return Err("provider is invalid".into());
+        }
+        if model.trim().is_empty() || model.len() > 200 {
+            return Err("model is invalid".into());
+        }
+        if !["FREE", "SMART", "PERFORMANCE"].contains(&mode.as_str()) {
+            return Err("mode is invalid".into());
+        }
+        if !["standard", "creative", "open"].contains(&preference.as_str()) {
+            return Err("content preference is invalid".into());
+        }
+        request(
+            &state,
+            "POST",
+            "/v1/settings",
+            Some(json!({
+                "provider": provider,
+                "model": model,
+                "mode": mode,
+                "content_preference": preference
+            })),
+        )
+    }
+}
+
+blocking_backend_command! {
     backend_brain_notes() state {
         request(&state, "GET", "/v1/brain/notes", None)
     }
@@ -1947,6 +1980,7 @@ fn main() {
             backend_set_model,
             backend_set_provider,
             backend_set_mode,
+            backend_set_workspace_runtime,
             backend_brain_notes,
             backend_brain_graph,
             backend_brain_canvas,

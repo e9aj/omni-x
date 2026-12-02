@@ -187,7 +187,11 @@ type ProfilePreferences = {
   defaultMode: string; avatar: string; avatarBackground: string; picture: string;
 };
 type AppearancePreferences = { theme: "dark" | "light" | "system"; density: "comfortable" | "compact"; fontSize: number; sidebarWidth: number; contextWidth: number; contextVisible: boolean; reducedMotion: boolean; accent: "white" | "silver" | "grey" };
-type WorkspaceProfile = { id: string; name: string; appearance: AppearancePreferences; sidebarCollapsed: boolean };
+type WorkspaceProfile = {
+  id: string; name: string; appearance: AppearancePreferences; sidebarCollapsed: boolean;
+  provider?: string; model?: string; mode?: "FREE" | "SMART" | "PERFORMANCE"; contentPreference?: "standard" | "creative" | "open";
+  workforceId?: string; workflowId?: string; brainNotePath?: string;
+};
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
 function loadWorkspaceProfiles(): WorkspaceProfile[] {
@@ -206,13 +210,25 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
       if ((theme !== "dark" && theme !== "light" && theme !== "system") || (density !== "comfortable" && density !== "compact") || (accent !== "white" && accent !== "silver" && accent !== "grey")) return [];
       if (typeof a.fontSize !== "number" || !Number.isFinite(a.fontSize) || typeof a.sidebarWidth !== "number" || !Number.isFinite(a.sidebarWidth) || typeof a.contextWidth !== "number" || !Number.isFinite(a.contextWidth)) return [];
       if (typeof a.contextVisible !== "boolean" || typeof a.reducedMotion !== "boolean" || typeof candidate.sidebarCollapsed !== "boolean") return [];
+      const provider = candidate.provider ?? "";
+      const model = candidate.model ?? "";
+      const mode = candidate.mode ?? "";
+      const contentPreference = candidate.contentPreference ?? "creative";
+      const workforceId = candidate.workforceId ?? "";
+      const workflowId = candidate.workflowId ?? "";
+      const brainNotePath = candidate.brainNotePath ?? "";
+      if (typeof provider !== "string" || provider.length > 80 || typeof model !== "string" || model.length > 200) return [];
+      if (mode !== "" && mode !== "FREE" && mode !== "SMART" && mode !== "PERFORMANCE") return [];
+      if (contentPreference !== "standard" && contentPreference !== "creative" && contentPreference !== "open") return [];
+      if (typeof workforceId !== "string" || workforceId.length > 200 || typeof workflowId !== "string" || workflowId.length > 200) return [];
+      if (typeof brainNotePath !== "string" || brainNotePath.length > 500 || brainNotePath.startsWith("/") || brainNotePath.startsWith("\\\\") || /^[a-z]:/i.test(brainNotePath) || brainNotePath.includes("\0") || brainNotePath.split(/[\\/]/).includes("..")) return [];
       return [{ id: candidate.id, name: candidate.name.trim(), appearance: {
         theme, density, accent,
         fontSize: Math.min(18, Math.max(12, Math.round(a.fontSize))),
         sidebarWidth: Math.min(300, Math.max(208, Math.round(a.sidebarWidth / 4) * 4)),
         contextWidth: Math.min(440, Math.max(280, Math.round(a.contextWidth / 4) * 4)),
         contextVisible: a.contextVisible, reducedMotion: a.reducedMotion,
-      }, sidebarCollapsed: candidate.sidebarCollapsed }];
+      }, sidebarCollapsed: candidate.sidebarCollapsed, provider, model, mode: mode || undefined, contentPreference, workforceId, workflowId, brainNotePath }];
     }).slice(0, 12);
     const ids = new Set<string>();
     return profiles.filter((item) => {
@@ -1009,15 +1025,84 @@ export function App() {
     if (!name || name.length > 50) { setWorkspaceProfileNotice("Enter a workspace profile name up to 50 characters."); return; }
     if (workspaceProfiles.length >= 12) { setWorkspaceProfileNotice("Delete a saved workspace profile before adding another; the local limit is 12."); return; }
     const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const item: WorkspaceProfile = { id, name, appearance: { ...appearance }, sidebarCollapsed };
+    const item: WorkspaceProfile = {
+      id, name, appearance: { ...appearance }, sidebarCollapsed,
+      provider, model, mode: routingMode === "FREE" || routingMode === "SMART" || routingMode === "PERFORMANCE" ? routingMode : "FREE",
+      contentPreference: contentPreference === "standard" || contentPreference === "open" ? contentPreference : "creative",
+      workforceId: workforceEditing && workforce.some((team) => team.id === workforceEditing.id) ? workforceEditing.id : "",
+      workflowId: selectedWorkflowId ?? "",
+      brainNotePath: selectedNote,
+    };
     setWorkspaceProfiles((items) => [...items, item]);
     setWorkspaceProfileName("");
     setWorkspaceProfileNotice(`Saved “${name}” on this device.`);
   }
-  function applyWorkspaceProfile(item: WorkspaceProfile) {
-    setAppearance({ ...item.appearance });
-    setSidebarCollapsed(item.sidebarCollapsed);
-    setWorkspaceProfileNotice(`Applied “${item.name}”.`);
+  async function applyWorkspaceProfile(item: WorkspaceProfile) {
+    if (runningRef.current) { setWorkspaceProfileNotice("Wait for the active task to finish before applying a workspace profile."); return; }
+    let teams = workforce;
+    if (item.workforceId && !teams.some((candidate) => candidate.id === item.workforceId)) {
+      try { teams = await refreshWorkforce(); }
+      catch (error) { setWorkspaceProfileNotice(`Saved Workforce team could not be loaded: ${String(error)}`); return; }
+    }
+    let savedWorkflows = workflows;
+    if (item.workflowId && !savedWorkflows.some((candidate) => candidate.id === item.workflowId)) {
+      try {
+        const result = await invoke<{ workflows: WorkflowItem[] }>("backend_workflows");
+        savedWorkflows = requireList<WorkflowItem>(result?.workflows, "workflows");
+        setWorkflows(savedWorkflows);
+      } catch (error) { setWorkspaceProfileNotice(`Saved workflow could not be loaded: ${String(error)}`); return; }
+    }
+    const team = item.workforceId ? teams.find((candidate) => candidate.id === item.workforceId) : undefined;
+    const workflow = item.workflowId ? savedWorkflows.find((candidate) => candidate.id === item.workflowId) : undefined;
+    if (item.workforceId && !team) { setWorkspaceProfileNotice("The saved Workforce team is unavailable. Refresh the team list and try again."); return; }
+    if (item.workflowId && !workflow) { setWorkspaceProfileNotice("The saved workflow is unavailable. Refresh the workflow list and try again."); return; }
+    const hasRuntime = Boolean(item.provider && item.model && item.mode);
+    if (hasRuntime && !status.connected) { setWorkspaceProfileNotice("Connect the local runtime before applying this workspace's model and routing preferences."); return; }
+    const changesRoute = hasRuntime && (item.provider !== provider || item.mode !== routingMode || item.model !== model);
+    const editorDisclosure = [
+      team ? `Workforce team “${team.name}”` : "",
+      workflow ? `workflow “${workflow.name}”` : "",
+      item.brainNotePath ? `Brain note “${item.brainNotePath}”` : "",
+    ].filter(Boolean);
+    const routeDisclosure = changesRoute
+      ? `\n\nProvider/model/mode will change for future requests (${item.provider} · ${item.model} · ${item.mode}). No prompt or charge is initiated now; later requests may consume a provider plan allowance or incur provider charges depending on the selected route. ${item.provider === "chatgpt" && item.provider !== provider ? "Selecting ChatGPT may refresh account authorization and query the available model catalogue, but it will not submit inference." : ""}Existing Strict Free, provider authorization, spending limits and per-request approval checks remain in force. Profiles do not store or change credentials, spending permissions or budgets.`
+      : "";
+    const workspaceDisclosure = editorDisclosure.length
+      ? `\n\nThis will load ${editorDisclosure.join(", ")} into the corresponding editors. It will not execute agents or workflow steps. The selected Brain note is a navigation/context choice, not a permission grant.`
+      : "";
+    if (!window.confirm(`Apply workspace profile “${item.name}”?${routeDisclosure}${workspaceDisclosure}`)) return;
+    try {
+      if (hasRuntime) {
+        const result = await invoke<{ provider: string; model: string; mode: string; content_preference: string }>("backend_set_workspace_runtime", {
+          provider: item.provider, model: item.model, mode: item.mode, preference: item.contentPreference ?? "creative",
+        });
+        setProvider(result.provider);
+        setModel(result.model);
+        setRoutingMode(result.mode);
+        setContentPreference(result.content_preference);
+        setModelsRefresh((value) => value + 1);
+      }
+      if (team) {
+        setSwarmTasks(team.tasks);
+        setSwarmContext(team.shared_context);
+        setWorkforceName(team.name);
+        setWorkforceEditing(team);
+      }
+      if (workflow) loadWorkflowDefinition(workflow);
+      if (item.brainNotePath && !(await openNote(item.brainNotePath, true))) {
+        setWorkspaceProfileNotice(`Applied “${item.name}”, but its saved Brain note could not be opened.`);
+        setAppearance({ ...item.appearance });
+        setSidebarCollapsed(item.sidebarCollapsed);
+        return;
+      }
+      if (hasRuntime) updateProfile("assistantBehaviour", item.contentPreference ?? "creative");
+      setAppearance({ ...item.appearance });
+      setSidebarCollapsed(item.sidebarCollapsed);
+      setWorkspaceProfileNotice(`Applied “${item.name}”. No agent or workflow was executed.`);
+      setModelsError(undefined);
+    } catch (error) {
+      setWorkspaceProfileNotice(`The workspace profile could not be fully applied: ${String(error)}`);
+    }
   }
   function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
   function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
@@ -1064,21 +1149,23 @@ export function App() {
       setRunning(false);
     }
   }
-  async function openNote(path: string) {
-    if (selectedNote && noteContent !== savedNoteContent && !window.confirm("Discard unsaved changes to the current note?")) return;
+  async function openNote(path: string, discardConfirmed = false): Promise<boolean> {
+    if (selectedNote && noteContent !== savedNoteContent && !discardConfirmed && !window.confirm("Discard unsaved changes to the current note?")) return false;
     const revision = ++noteRequestRevision.current;
     try {
       const result = await invoke<{ content: string }>("backend_brain_note", {
         path,
       });
-      if (revision !== noteRequestRevision.current) return;
+      if (revision !== noteRequestRevision.current) return false;
       setSelectedNote(path);
       setNoteContent(result.content);
       setSavedNoteContent(result.content);
       setNoteHistory([]);
       setHistoryPreview(undefined);
+      return true;
     } catch (error) {
       setModelsError(String(error));
+      return false;
     }
   }
   async function saveNote() {
@@ -1233,6 +1320,7 @@ export function App() {
     const teams = requireList<Workforce>(result?.workforce, "workforce");
     if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
+    return teams;
   }
   async function saveWorkforce(update = false) {
     if (workforceSaving) return;
@@ -2521,11 +2609,11 @@ export function App() {
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.contextVisible} onChange={(event) => updateAppearance("contextVisible", event.target.checked)} /> Show Mission Control panel by default</label>
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.reducedMotion} onChange={(event) => updateAppearance("reducedMotion", event.target.checked)} /> Reduce interface motion</label>
                 <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
-                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save local appearance and layout settings. Provider connections and permissions are never included.</p>
+                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save a local snapshot of appearance, provider/model preferences, a saved Workforce team, workflow and selected Brain note. Credentials, spending permissions, budgets and execution approvals are never included. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? " · Workforce team" : ""}{item.workflowId ? " · workflow" : ""}{item.brainNotePath ? " · Brain note" : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>
               </div>
             </section> : <div className="settings-workbench">

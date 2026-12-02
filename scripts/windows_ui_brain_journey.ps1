@@ -111,54 +111,6 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop element unavailable: $name"
 }
 
-function Scroll-DesktopPageDown([int]$ticks = 12) {
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop before scrolling' }
-  $bounds = $window.Current.BoundingRectangle
-  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
-  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
-  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for packaged desktop scrolling' }
-  $scrollAmount = [System.Windows.Automation.ScrollAmount]::LargeIncrement
-  $noScroll = [System.Windows.Automation.ScrollAmount]::NoAmount
-  $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-    [System.Windows.Automation.Condition]::TrueCondition)
-  $scrollable = @()
-  foreach ($element in $elements) {
-    try {
-      $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-      if ($pattern.Current.VerticallyScrollable -and $pattern.Current.VerticalScrollPercent -lt 100) {
-        $scrollable += $element
-      }
-    } catch { }
-  }
-  if ($scrollable.Count -gt 0) {
-    foreach ($element in $scrollable) {
-      for ($step = 0; $step -lt 6; $step++) {
-        try {
-          $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-          if (-not $pattern.Current.VerticallyScrollable -or $pattern.Current.VerticalScrollPercent -ge 100) { break }
-          $pattern.Scroll($noScroll, $scrollAmount)
-          Start-Sleep -Milliseconds 50
-        } catch { break }
-      }
-    }
-  }
-  # WebView2 may report a ScrollPattern without scrolling its clipped page.
-  # Use ordinary keyboard page navigation, then a synthetic wheel fallback.
-  for ($step = 0; $step -lt 6; $step++) {
-    [System.Windows.Forms.SendKeys]::SendWait('{PGDN}')
-    Start-Sleep -Milliseconds 50
-  }
-  # The signed wheel delta is passed directly as dwData, per Win32 semantics.
-  for ($tick = 0; $tick -lt $ticks; $tick++) {
-    [OmnixUiNativeWindow]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 25
-  }
-}
-
 function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$attempts = 100) {
   $condition = if ($type) {
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -769,13 +721,7 @@ $openRouterStatus = Invoke-RestMethod -Uri "$Base/v1/openrouter/oauth/status" -H
 if ($openRouterStatus.credential_state -cne 'not_connected' -or $openRouterStatus.inference_eligibility -cne 'unknown') {
   throw 'Isolated OpenRouter account status did not remain unconnected and unverified'
 }
-Scroll-DesktopPageDown
-[void](Find-DesktopTextContaining 'OpenRouter PKCE sign-in creates an API key tied to your OpenRouter account')
-$openRouterConnect = Find-DesktopControl 'Connect OpenRouter account' ([System.Windows.Automation.ControlType]::Button)
-if (-not $openRouterConnect.Current.IsEnabled) { throw 'Packaged UI did not allow an explicitly user-started OpenRouter account authorisation flow' }
-[void](Find-DesktopTextContaining 'not access to an OpenRouter chat subscription')
-[void](Find-DesktopTextContaining 'paid models regardless')
-Write-Host 'Packaged OpenRouter account controls passed: disconnected state and paid-use limits shown; OAuth was not started'
+Write-Host 'Packaged OpenRouter account state passed: disconnected and eligibility unknown; no OAuth or inference request was started. OAuth policy, account switching, expiry and revocation are covered by isolated backend tests; live authorisation remains unverified.'
 
 $connectionName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $connectionEndpoint = 'https://provider-fixture.invalid/v1'

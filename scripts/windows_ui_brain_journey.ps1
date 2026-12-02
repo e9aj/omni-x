@@ -461,9 +461,50 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'integration' { 'Integration' }
       'approval' { 'Approval' }
     }
+    $acceptedValues = @($value, $expectedValue)
+    # First try WebView2's semantic control patterns. Some versions expose
+    # SetValue without applying it, so every attempt is accepted only after
+    # the selected option is read back exactly.
+    try {
+      $valuePattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+      $valuePattern.SetValue($value)
+      for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $selectedValue = Get-DesktopSelectedValue $element
+        if ($selectedValue -and ($acceptedValues | Where-Object {
+          [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase)
+        })) { break }
+        Start-Sleep -Milliseconds 100
+      }
+    } catch { $selectedValue = $null }
+    if ($selectedValue -and ($acceptedValues | Where-Object {
+      [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase)
+    })) { return }
+
     # WebView2 may report focus through UIA without assigning native keyboard
-    # focus to its HTML select. Scroll the real control into view and click its
-    # bounds before driving the bounded native option list.
+    # focus to its HTML select. Try its expanded list items before using the
+    # existing bounded keyboard navigation fallback.
+    try {
+      $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+      Start-Sleep -Milliseconds 100
+      Refresh-DesktopWindow
+      $optionCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $expectedValue),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+      $option = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
+      if ($option) {
+        $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 150
+        Refresh-DesktopWindow
+        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
+        $selectedValue = Get-DesktopSelectedValue $element
+        if ($selectedValue -and ($acceptedValues | Where-Object {
+          [string]::Equals($_, $selectedValue, [System.StringComparison]::OrdinalIgnoreCase)
+        })) { return }
+      }
+    } catch { $selectedValue = $null }
+
+    # Scroll the real control into view and click its bounds before driving
+    # the bounded native option list if semantic selection was unavailable.
     $selectedValue = $null
     for ($retry = 0; $retry -lt 3; $retry++) {
       Refresh-DesktopWindow
@@ -496,7 +537,6 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       if ($selectedValue -and ([string]::Equals($selectedValue, $value, [System.StringComparison]::OrdinalIgnoreCase) -or
           [string]::Equals($selectedValue, $expectedValue, [System.StringComparison]::OrdinalIgnoreCase))) { break }
     }
-    $acceptedValues = @($value, $expectedValue)
     if (-not $selectedValue) {
       throw "Packaged desktop selection could not be read back: $name = $value (selected value was empty)"
     }

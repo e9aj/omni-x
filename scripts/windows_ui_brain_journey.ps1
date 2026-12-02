@@ -777,8 +777,28 @@ function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName, [swi
           $current = $walker.GetParent($current)
         }
         if (-not $button -or -not $button.Current.IsEnabled) { throw "Packaged scoped button is not available for a verified pointer retry: $buttonName" }
+        # Saved workflow cards may sit below the WebView's scroll viewport.
+        # A clickable-looking UIA element can still expose a rectangle that is
+        # clipped or stale until its scroll item is brought into view.
+        try {
+          $scrollItem = $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern)
+          $scrollItem.ScrollIntoView()
+          Start-Sleep -Milliseconds 100
+          Refresh-DesktopWindow
+          $label = Find-DesktopControlContaining $nearText
+          $current = $label
+          for ($depth = 0; $depth -lt 12 -and $current; $depth++) {
+            $button = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+            if ($button -and $button.Current.IsEnabled) { break }
+            $current = $walker.GetParent($current)
+          }
+        } catch { }
+        if (-not $button -or -not $button.Current.IsEnabled) { throw "Packaged scoped button disappeared while scrolling into view: $buttonName" }
         $bounds = $button.Current.BoundingRectangle
-        if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged scoped button has no clickable bounds: $buttonName" }
+        if ($button.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
+          throw "Packaged scoped button is not visible for a verified pointer retry: $buttonName; offscreen=$($button.Current.IsOffscreen); bounds=$([int]$bounds.X),$([int]$bounds.Y),$([int]$bounds.Width),$([int]$bounds.Height)"
+        }
+        Write-Host "Packaged scoped pointer activation: button='$buttonName'; near='$nearText'; offscreen=$($button.Current.IsOffscreen); bounds=$([int]$bounds.X),$([int]$bounds.Y),$([int]$bounds.Width),$([int]$bounds.Height)"
         $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
         $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
         if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for scoped button: $buttonName" }

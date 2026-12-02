@@ -309,7 +309,6 @@ export function App() {
   const [agentTaskId, setAgentTaskId] = useState("");
   const [connectionResult, setConnectionResult] = useState<Record<string, string>>({});
   const [connectionBusy, setConnectionBusy] = useState(false);
-  const customConnectionsFormRef = useRef<HTMLFormElement>(null);
   const [skillQuery, setSkillQuery] = useState("");
   const [integrationQuery, setIntegrationQuery] = useState("");
   const [brainGraph, setBrainGraph] = useState<BrainGraph>({
@@ -1447,7 +1446,7 @@ export function App() {
             <h1>{section}</h1>
           </div>
           {section === "Integrations" && (
-            <button type="button" className="provider-hub-shortcut" aria-label="Jump to custom connection form" onClick={() => customConnectionsFormRef.current?.scrollIntoView({ block: "start" })}>Custom connections</button>
+            <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
           )}
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
@@ -2193,7 +2192,7 @@ export function App() {
             {(openRouterAuth?.local_credential_present || openRouterAuth?.environment_credential_present) && <p className="muted">Removing a local key does not revoke it remotely. Revoke OpenRouter keys in your OpenRouter account. Remote revocation and account billing cannot be verified by OMNI-X.</p>}
             <h2>Custom connections</h2>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
-            <form id="custom-connection-form" ref={customConnectionsFormRef} className="council-form" onSubmit={saveConnection}>
+            <form id="custom-connection-form" className="council-form" onSubmit={saveConnection}>
               <label>Name<input maxLength={100} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} /></label>
               <label>Endpoint<input value={connectionEndpoint} onChange={(event) => setConnectionEndpoint(event.target.value)} placeholder="https://example.com" /></label>
               <label>Type<select value={connectionKind} onChange={(event) => setConnectionKind(event.target.value)}><option value="model">Model</option><option value="agent">Agent</option></select></label>

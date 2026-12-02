@@ -145,7 +145,7 @@ function Find-DesktopControlContaining([string]$fragment, $type = $null, [int]$a
 
 function Invoke-ProviderHubShortcut {
   try {
-    $button = Find-DesktopControl 'Jump to custom connection form' ([System.Windows.Automation.ControlType]::Button) 1
+    $button = Find-DesktopControl 'Jump to custom connection form' ([System.Windows.Automation.ControlType]::Hyperlink) 1
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     return
   } catch { }
@@ -162,9 +162,26 @@ function Invoke-ProviderHubShortcut {
   $x = [int][Math]::Round($bounds.Left + ($bounds.Width * 0.892))
   $y = [int][Math]::Round($bounds.Top + ($bounds.Height * 0.126))
   if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for Provider Hub shortcut' }
+  Write-Host "Provider Hub shortcut pointer fallback: screen_x=$x screen_y=$y window=$([int]$bounds.Left),$([int]$bounds.Top),$([int]$bounds.Width),$([int]$bounds.Height)"
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 250
+  # Preserve a synthetic, single-window capture after activation so a failed
+  # accessibility lookup can distinguish a missed click from a scroll failure.
+  try {
+    Add-Type -AssemblyName System.Drawing
+    $captureBounds = $window.Current.BoundingRectangle
+    $captureWidth = [int][Math]::Round($captureBounds.Width)
+    $captureHeight = [int][Math]::Round($captureBounds.Height)
+    if ($captureWidth -gt 0 -and $captureHeight -gt 0 -and $captureWidth -le 4096 -and $captureHeight -le 4096) {
+      $bitmap = [System.Drawing.Bitmap]::new($captureWidth, $captureHeight)
+      $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+      try {
+        $graphics.CopyFromScreen([int]$captureBounds.Left, [int]$captureBounds.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path $env:RUNNER_TEMP 'omnix-view-Integrations-after-shortcut.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+      } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    }
+  } catch { Write-Host 'Post-shortcut window capture unavailable' }
 }
 
 function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {

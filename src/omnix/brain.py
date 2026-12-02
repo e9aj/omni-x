@@ -11,7 +11,7 @@ import hashlib
 import posixpath
 import stat
 import errno
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from .native_browser import _open_posix_beneath, _windows_final_path
@@ -304,16 +304,20 @@ class MarkdownVault:
         """Read only a bounded regular file whose opened handle stays in the vault."""
         if os.name == "nt":
             _reject_windows_devices(path)
-            fd = _windows_open_pinned_regular_file(path)
-        else:
-            fd = _open_posix_beneath(path, self.root)
-        with os.fdopen(fd, "rb") as source:
-            _require_private_regular_file(source.fileno())
-            if os.name == "nt":
-                opened = _windows_final_path(source)
-                if opened != path or not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
-                    raise VaultError("opened Brain file is outside its permitted directory")
-            content = source.read(5_000_001)
+        # Keep every Windows ancestor open without delete sharing for the full
+        # handle verification and read. The final file handle alone prevents
+        # leaf replacement, but does not prevent its parent from being moved.
+        pinned = _windows_pin_directories(self.root, path.parent) if os.name == "nt" else nullcontext()
+        with pinned:
+            fd = (_windows_open_pinned_regular_file(path) if os.name == "nt"
+                  else _open_posix_beneath(path, self.root))
+            with os.fdopen(fd, "rb") as source:
+                _require_private_regular_file(source.fileno())
+                if os.name == "nt":
+                    opened = _windows_final_path(source)
+                    if opened != path or not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
+                        raise VaultError("opened Brain file is outside its permitted directory")
+                content = source.read(5_000_001)
         if len(content) > 5_000_000:
             raise VaultError("Brain file exceeds the 5 MB read limit")
         return content.decode("utf-8")

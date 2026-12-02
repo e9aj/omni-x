@@ -80,6 +80,25 @@ def test_windows_pins_final_note_against_relocation_while_open(tmp_path):
     assert path.read_text(encoding="utf-8") == "bounded synthetic content"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory-handle delete sharing")
+def test_windows_pins_note_ancestors_during_read(tmp_path, monkeypatch):
+    import omnix.brain as brain
+
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("nested/note.md", "bounded synthetic content")
+    parent = vault.root / "nested"
+    original_open = brain._windows_open_pinned_regular_file
+
+    def check_parent_pinned(path):
+        with pytest.raises(OSError):
+            parent.rename(parent.with_name("nested-moved"))
+        return original_open(path)
+
+    monkeypatch.setattr(brain, "_windows_open_pinned_regular_file", check_parent_pinned)
+    assert vault.read("nested/note.md") == "bounded synthetic content"
+    assert parent.is_dir()
+
+
 def test_note_symlink_alias_cannot_redirect_a_write(tmp_path):
     vault = MarkdownVault(tmp_path / "vault")
     vault.write("original.md", "original")

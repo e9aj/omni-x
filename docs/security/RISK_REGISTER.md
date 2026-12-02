@@ -15,6 +15,6 @@ the operating entity, target markets, data categories and launch scope.
 | R-008 | Installer/update is unsigned or blocked by Windows reputation policy | High | Open | hosted packaging evidence; signing and authorised test environment required | Release owner |
 | R-009 | Licence/attribution or model terms are incomplete | Medium | Open | register and notices; per-release review required | Legal owner |
 | R-010 | No incident owner or breach process | High | Open | incident runbook added; named contacts required before launch | Owner |
-| R-011 | Brain path replacement redirects reads or writes | High | Open | POSIX descriptor-relative no-follow access and Windows ancestor/final-file handle checks reduce exposure. Controlled Windows rename-during-read and POSIX symlink-swap tests pass. POSIX root relocation and complete filesystem-semantic guarantees remain unresolved. | Data owner |
+| R-011 | Brain path replacement redirects reads or writes | High | Open | POSIX descriptor-relative no-follow access and Windows ancestor/final-file handle checks reduce exposure. Controlled Windows ancestor and leaf rename-during-read tests plus POSIX symlink-swap tests pass. POSIX root relocation and complete filesystem-semantic guarantees remain unresolved. | Data owner |
 
 No item is marked accepted merely because a mitigation exists.

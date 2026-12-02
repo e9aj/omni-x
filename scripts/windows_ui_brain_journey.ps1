@@ -239,6 +239,10 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
         $keyboardButton.SetFocus()
         Start-Sleep -Milliseconds 80
         [System.Windows.Forms.SendKeys]::SendWait(' ')
+        # A long conversation can leave the shared workspace viewport scrolled
+        # below the destination title even after route state changes.
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.SendKeys]::SendWait('^{HOME}')
         for ($attempt = 0; $attempt -lt 20; $attempt++) {
           Refresh-DesktopWindow
           $headingVisible = -not $expectedHeading -or

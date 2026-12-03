@@ -565,7 +565,10 @@ function Test-DesktopSettingsPersistence {
       throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
     }
     if (-not (Find-DesktopTextContaining 'detailed')) { throw 'Saved workspace profile did not show its detailed communication preference' }
-    [void](Find-DesktopTextMatching '(?is)reasoning\s+high')
+    $profileCardSummary = Get-DesktopProfileCardSummary $workspaceProfileName
+    if ($profileCardSummary -notmatch '(?is)reasoning\s+high') {
+      throw "Saved workspace profile did not show its high reasoning preference: $profileCardSummary"
+    }
     Select-DesktopTab 'Profile'
     Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
     Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox)
@@ -994,19 +997,24 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
   throw "Packaged desktop text unavailable: $fragment"
 }
 
-function Find-DesktopTextMatching([string]$pattern, [int]$attempts = 30) {
-  $matcher = [regex]::new($pattern)
-  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
-    Refresh-DesktopWindow
-    $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+function Get-DesktopProfileCardSummary([string]$profileName) {
+  $apply = Find-DesktopControl "Apply workspace profile: $profileName" ([System.Windows.Automation.ControlType]::Button)
+  $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParentElement($apply)
+  for ($depth = 0; $depth -lt 10 -and $node; $depth++) {
+    $names = [System.Collections.Generic.List[string]]::new()
+    if ($node.Current.Name) { $names.Add($node.Current.Name) }
+    $descendants = $node.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($text in $texts) {
-      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and
-          $matcher.IsMatch($text.Current.Name)) { return $text }
+    foreach ($descendant in $descendants) {
+      if ($descendant.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and $descendant.Current.Name) {
+        $names.Add($descendant.Current.Name)
+      }
     }
-    Start-Sleep -Milliseconds 100
+    $summary = [string]::Join(' ', $names)
+    if ($summary.IndexOf($profileName, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $summary }
+    $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParentElement($node)
   }
-  throw "Packaged desktop text did not match: $pattern"
+  throw "Could not read the saved workspace profile card for '$profileName'"
 }
 
 function Confirm-DesktopDialog([string]$expectedButtonName) {

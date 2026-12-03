@@ -588,6 +588,16 @@ function Test-DesktopSettingsPersistence {
     if ($actual -cne $fixtureProfileName) { throw 'Packaged local profile did not persist across application restarts' }
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
+    $writingSample = 'We work carefully and communicate clearly. We keep useful notes and share decisions. Please send the final draft by Friday.'
+    Set-DesktopValue 'Authorised writing sample' $writingSample
+    Invoke-DesktopButton 'Analyse writing sample locally'
+    [void](Find-DesktopTextContaining 'Writing sample analysed locally and discarded')
+    if ((Find-DesktopControl 'Authorised writing sample' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '') { throw 'Writing sample remained in the desktop form after local analysis' }
+    $learnedStyle = Find-DesktopControl 'Reviewed communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
+    if ((Get-DesktopSelectedValue $learnedStyle) -cne 'concise') { throw 'Local writing sample did not produce the expected short-sentence preference' }
+    Invoke-DesktopButton 'Apply to future chats'
+    $communication = Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
+    if ((Get-DesktopSelectedValue $communication) -cne 'concise') { throw 'Reviewed writing preference was not applied to the local profile' }
     Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox)
     Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
   }

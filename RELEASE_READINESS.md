@@ -2,6 +2,8 @@
 
 Updated: 2026-12-03
 
+Profile writing-style analysis is implemented locally and review-first; it clears the sample and retains only the selected existing communication preference. Packaged interaction coverage is pending. The selective Brain migration is in commit `ea5f303`; its current-head CI/Security/Windows workflows are running, and the prior package failure and measurements remain recorded below. No current-head package pass is claimed.
+
 ## Natural-language workflow drafts — local validation, packaged run pending
 
 The Workflows page can create an editable draft from up to 12 user-authored instructions. Generation makes no inference and does not save or execute. The owner must review the steps, simulate permissions, save, and separately choose to run. Local service/API regressions, frontend production build, Rust `18/18`, and PowerShell AST parse pass. Full exact-head Windows installer and packaged UI journey are pending; no release claim is made. Windows `47122901066` for `a9a5961` passed ten launches and prior packaged journeys but failed to expose End temporary chat after a React state transition; backend readiness was 1.915 s and accessible input 13.771 s. The failing UIA selector now reacquires the HWND-rooted tree on each polling attempt. This run’s uploaded installer ZIP digest was `898964346e756e1839ad077fea29fce545e2daa56a064ec566a5a2f04cd7289f`, not an EXE checksum. The next package includes the selector correction and workflow draft UI.

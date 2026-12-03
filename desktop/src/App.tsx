@@ -2,6 +2,7 @@ import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, us
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import logo from "./assets/website-logo-256.png";
+import { analyseWritingSample, WritingStyleObservation } from "./writing-style";
 
 type BackendStatus = {
   connected: boolean;
@@ -514,6 +515,10 @@ export function App() {
   const [workspaceProfileImport, setWorkspaceProfileImport] = useState("");
   const [workspaceProfileImportOpen, setWorkspaceProfileImportOpen] = useState(false);
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
+  const [writingSample, setWritingSample] = useState("");
+  const [writingStyleObservation, setWritingStyleObservation] = useState<WritingStyleObservation>();
+  const [writingStyleChoice, setWritingStyleChoice] = useState<ProfilePreferences["communication"]>("balanced");
+  const [writingStyleError, setWritingStyleError] = useState("");
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
   const workspaceRef = useRef<HTMLElement>(null);
@@ -758,6 +763,11 @@ export function App() {
     setLocalSpeechStatus("");
   }, [section]);
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
+  useEffect(() => {
+    if (section === "Settings" && settingsTab === "Profile") return;
+    setWritingSample("");
+    setWritingStyleObservation(undefined);
+  }, [section, settingsTab]);
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
   useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
@@ -1477,6 +1487,26 @@ export function App() {
   }
   function updateProfile<K extends keyof ProfilePreferences>(key: K, value: ProfilePreferences[K]) {
     setProfile((current) => ({ ...current, [key]: value }));
+  }
+
+  function learnCommunicationPreference() {
+    try {
+      const observation = analyseWritingSample(writingSample);
+      setWritingStyleObservation(observation);
+      setWritingStyleChoice(observation.recommendation);
+      setWritingStyleError("");
+      setWritingSample("");
+    } catch (error) {
+      setWritingStyleError(String(error));
+      setWritingStyleObservation(undefined);
+    }
+  }
+
+  function applyLearnedCommunicationPreference() {
+    if (!writingStyleObservation) return;
+    updateProfile("communication", writingStyleChoice);
+    setWritingStyleObservation(undefined);
+    setWritingStyleError("");
   }
   function updateAppearance<K extends keyof AppearancePreferences>(key: K, value: AppearancePreferences[K]) {
     setAppearance((current) => ({ ...current, [key]: value }));
@@ -3594,6 +3624,19 @@ export function App() {
                 <label>Preferred language<select value={profile.language} onChange={(event) => updateProfile("language", event.target.value)}><option>English (UK)</option><option>English (US)</option><option>French</option><option>German</option><option>Spanish</option></select></label>
                 <label>Time zone<input maxLength={64} value={profile.timeZone} onChange={(event) => updateProfile("timeZone", event.target.value)} /></label>
                 <label>Communication preference<select value={profile.communication} onChange={(event) => updateProfile("communication", event.target.value)}><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
+                <section className="candidate writing-style-learner" aria-label="Learn a communication preference from an example">
+                  <h4>Learn from an authorised example</h4>
+                  <p className="muted">A local length check can suggest concise, balanced or detailed replies. It does not send or save your example. Review the suggestion before applying it to future chats.</p>
+                  <label>Writing sample for local style analysis<textarea aria-label="Authorised writing sample" value={writingSample} maxLength={10_000} rows={4} onChange={(event) => setWritingSample(event.target.value)} placeholder="Paste text you are authorised to use" /></label>
+                  <button type="button" disabled={writingSample.trim().length < 80} onClick={learnCommunicationPreference}>Analyse writing sample locally</button>
+                  {writingStyleError && <p role="alert">{writingStyleError}</p>}
+                  {writingStyleObservation && <div role="status" aria-label="Writing sample analysis">
+                    <p>Writing sample analysed locally and discarded. {writingStyleObservation.wordCount} words across {writingStyleObservation.sentenceCount} sentences; average {writingStyleObservation.averageWordsPerSentence} words per sentence.</p>
+                    <p>{writingStyleObservation.reason}</p>
+                    <label>Reviewed communication preference<select aria-label="Reviewed communication preference" value={writingStyleChoice} onChange={(event) => setWritingStyleChoice(event.target.value as ProfilePreferences["communication"])}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
+                    <button type="button" className="primary-action" onClick={applyLearnedCommunicationPreference}>Apply to future chats</button>
+                  </div>}
+                </section>
                 <label>Default assistant behaviour<select value={profile.assistantBehaviour} onChange={(event) => { updateProfile("assistantBehaviour", event.target.value); void changeContentPreference(event.target.value); }}><option value="standard">Standard</option><option value="creative">Creative</option><option value="open">Open</option></select></label>
                 <label>Default model<select value={profile.defaultModel} disabled={!status.connected || modelsLoading} onChange={(event) => updateProfile("defaultModel", event.target.value)}><option value="">Use current runtime model</option>{models.filter((item) => item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")).map((item) => <option value={item.id} key={item.id}>{item.display_name || item.id} · {item.free ? "verified free" : "ChatGPT plan"}</option>)}</select></label>
                 {models.length === 0 && <button type="button" onClick={() => navigateTo("Models", "Models")}>Load available models</button>}

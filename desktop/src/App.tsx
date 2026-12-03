@@ -98,6 +98,8 @@ type ScheduledTask = {
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
+type WorkforceVersion = { revision: string; name: string; tasks: Specialist[]; shared_context: string; created: number; current: boolean };
+type WorkforceHistory = { team_id: string; current_revision: string; versions: WorkforceVersion[]; limit: number };
 type WorkforceLearning = {
   sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
@@ -503,6 +505,9 @@ export function App() {
   const [workforceSaving, setWorkforceSaving] = useState(false);
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [workforceLearning, setWorkforceLearning] = useState<WorkforceLearning>();
+  const [workforceHistory, setWorkforceHistory] = useState<WorkforceHistory>();
+  const [workforceVersionSelected, setWorkforceVersionSelected] = useState<string>();
+  const [workforceRestoring, setWorkforceRestoring] = useState(false);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; external_skill_references?: string[]; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
@@ -1051,6 +1056,7 @@ export function App() {
     if (!status.connected || section !== "Agents" || navigationSelection !== "Workforce") return;
     void refreshWorkforceLearning().catch((error) => setModelsError(String(error)));
   }, [status.connected, section, navigationSelection]);
+  useEffect(() => { setWorkforceHistory(undefined); setWorkforceVersionSelected(undefined); }, [workforceEditing?.id, workforceEditing?.revision]);
 
   function newChat() {
     if (runningRef.current) return;
@@ -1671,6 +1677,32 @@ export function App() {
     if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
     return teams;
+  }
+  async function refreshWorkforceHistory(id: string) {
+    const result = await invoke<WorkforceHistory>("backend_workforce_history", { id });
+    const allowedTools = new Set(["read_file", "list_directory", "search_text", "write_file"]);
+    const validTasks = (tasks: unknown): tasks is Specialist[] => Array.isArray(tasks) && tasks.length >= 1 && tasks.length <= 3 && tasks.every((task) => task && typeof task.role === "string" && task.role.trim().length > 0 && task.role.length <= 100 && typeof task.prompt === "string" && task.prompt.trim().length > 0 && task.prompt.length <= (task.connection_id ? 8000 : 10000) && (task.model == null || (typeof task.model === "string" && task.model.trim().length > 0 && task.model.length <= 200)) && (task.connection_id == null || (typeof task.connection_id === "string" && /^[a-f0-9-]{1,64}$/.test(task.connection_id))) && (!task.connection_id || Boolean(task.model)) && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.length <= 4 && task.allowed_tools.every((tool: unknown) => typeof tool === "string" && allowedTools.has(tool)))));
+    if (!result || result.team_id !== id || !/^[a-f0-9]{64}$/.test(result.current_revision) || !Array.isArray(result.versions) || result.versions.length > 50 || !Number.isInteger(result.limit) || result.limit !== 50 || !result.versions.every((item) => item && /^[a-f0-9]{64}$/.test(item.revision) && typeof item.name === "string" && item.name.trim().length > 0 && item.name.length <= 100 && typeof item.shared_context === "string" && item.shared_context.length <= 8000 && Number.isFinite(item.created) && typeof item.current === "boolean" && validTasks(item.tasks))) throw new Error("Workforce version history is invalid.");
+    setWorkforceHistory(result);
+    setWorkforceVersionSelected(undefined);
+  }
+  async function restoreWorkforceVersion(version: WorkforceVersion) {
+    const editorIsDirty = Boolean(workforceEditing && (workforceName !== workforceEditing.name || JSON.stringify(swarmTasks) !== JSON.stringify(workforceEditing.tasks) || swarmContext !== workforceEditing.shared_context));
+    const changesWillBeDiscarded = editorIsDirty ? " Unsaved editor changes will be replaced." : "";
+    if (!workforceEditing || workforceRestoring || !window.confirm(`Restore this saved team version from ${new Date(version.created * 1000).toLocaleString()}? The current configuration will remain in history.${changesWillBeDiscarded}`)) return;
+    setWorkforceRestoring(true);
+    try {
+      const result = await invoke<{ restored: boolean; workforce: Workforce }>("backend_workforce_restore", { id: workforceEditing.id, versionRevision: version.revision, expectedRevision: workforceEditing.revision });
+      const restored = result?.workforce;
+      if (!result?.restored || !restored || restored.id !== workforceEditing.id || !/^[a-f0-9]{64}$/.test(restored.revision) || restored.tasks.length < 1 || restored.tasks.length > 3 || !restored.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string"))))) throw new Error("The selected Workforce version was not restored.");
+      setWorkforce((items) => items.map((item) => item.id === restored.id ? restored : item));
+      setWorkforceEditing(restored);
+      setWorkforceName(restored.name);
+      setSwarmTasks(restored.tasks);
+      setSwarmContext(restored.shared_context);
+      await refreshWorkforceHistory(restored.id);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setWorkforceRestoring(false); }
   }
   async function refreshWorkforceLearning() {
     const result = await invoke<WorkforceLearning>("backend_workforce_learning");
@@ -2813,6 +2845,16 @@ export function App() {
               {workforceEditing && <button type="button" disabled={!status.connected || workforceSaving || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce(true)}>Update saved team</button>}
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforce().catch((error) => setModelsError(String(error)))}>Load saved teams</button>
               {workforce.map((team) => <div key={team.id}><button type="button" onClick={() => { if (!window.confirm(`Load “${team.name}”? This replaces the current team editor contents.`)) return; setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team); }}>{team.name} · {team.tasks.length} specialists</button><button type="button" disabled={!status.connected} aria-label={`Delete ${team.name}`} onClick={() => void deleteWorkforce(team)}>Delete</button></div>)}
+              {workforceEditing && <section className="candidate" aria-label="Workforce version history">
+                <h3>Agent instruction history</h3>
+                <p className="muted">Compare saved team configurations and restore an earlier version. Restoring creates a new revision; it does not rewind or delete history. Each version is a configuration snapshot, not proof that an agent performed better.</p>
+                <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforceHistory(workforceEditing.id).catch((error) => setModelsError(String(error)))}>Load version history</button>
+                {workforceHistory?.team_id === workforceEditing.id && <>
+                  <p>{workforceHistory.versions.length} of {workforceHistory.limit} most recent versions · current {workforceHistory.current_revision.slice(0, 12)}</p>
+                  {workforceHistory.versions.map((version) => <article className="candidate" key={version.revision}><strong>{new Date(version.created * 1000).toLocaleString()} · {version.name}{version.current ? " · current" : ""}</strong><span>{version.tasks.length} specialist{version.tasks.length === 1 ? "" : "s"} · {version.tasks.map((task) => task.role).join(", ")}</span><button type="button" aria-label={`Compare Workforce revision ${version.revision}`} onClick={() => setWorkforceVersionSelected(version.revision)}>Compare version</button></article>)}
+                  {(() => { const version = workforceHistory.versions.find((item) => item.revision === workforceVersionSelected); return version ? <section aria-label="Workforce version comparison"><h4>Version comparison</h4><p>Selected {version.revision.slice(0, 12)} · {new Date(version.created * 1000).toLocaleString()}{version.current ? " · this is the current version" : ""}</p><div className="learning-task-list"><article className="candidate"><strong>Selected version · {version.name}</strong>{version.tasks.map((task, index) => <div key={index}><strong>{task.role} · {task.model || "runtime default"}</strong><pre>{task.prompt}</pre><small>Tools: {task.allowed_tools?.join(", ") || "none declared"}</small></div>)}<p>Shared context</p><pre>{version.shared_context || "None"}</pre></article><article className="candidate"><strong>Current editor · {workforceName}</strong>{swarmTasks.map((task, index) => <div key={index}><strong>{task.role} · {task.model || "runtime default"}</strong><pre>{task.prompt}</pre><small>Tools: {task.allowed_tools?.join(", ") || "none declared"}</small></div>)}<p>Shared context</p><pre>{swarmContext || "None"}</pre></article></div>{!version.current && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void restoreWorkforceVersion(version)}>{workforceRestoring ? "Restoring…" : "Restore selected Workforce version"}</button>}</section> : null; })()}
+                </>}
+              </section>}
             </form>}
             {section === "Tasks" && <label>Workflow draft output steps<select value={workflowTaskTransforms} onChange={(event) => setWorkflowTaskTransforms(event.target.value)}><option value="none">Keep agent output</option><option value="trim">Trim whitespace</option><option value="uppercase">Trim and uppercase</option><option value="lowercase">Trim and lowercase</option></select></label>}
             <div className={section === "Agents" ? "mission-feed" : "note-list"}>

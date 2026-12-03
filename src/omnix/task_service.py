@@ -254,6 +254,18 @@ class TaskService:
         self._validate_workforce(name, tasks, shared_context)
         self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision)
 
+    def restore_workforce(self, ident: str, version_revision: str, expected_revision: str) -> dict:
+        if not isinstance(version_revision, str) or len(version_revision) != 64 or any(c not in "0123456789abcdef" for c in version_revision):
+            raise ValueError("invalid Workforce history revision")
+        history = self.store.workforce_history(ident)
+        version = next((item for item in history["versions"] if item["revision"] == version_revision), None)
+        if not version:
+            raise ValueError("Workforce history revision is unavailable")
+        tasks, context, name = version.get("tasks"), version.get("shared_context"), version.get("name")
+        self._validate_workforce(name, tasks, context)
+        self.store.update_workforce(ident, name, tasks, context, expected_revision)
+        return next(item for item in self.store.workforce() if item["id"] == ident)
+
     def _external_specialist_connection(self, ident: str) -> dict:
         from .external_chat_agent import connection_for_binding
         record = connection_for_binding(self.store, ident)

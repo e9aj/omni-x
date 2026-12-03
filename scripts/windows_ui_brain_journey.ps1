@@ -1331,8 +1331,24 @@ $reloadedContext = Find-DesktopControl 'Shared context' ([System.Windows.Automat
 if ($reloadedContext.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $updatedContext) {
   throw 'Updated Workforce configuration did not survive a second desktop reload'
 }
+Invoke-DesktopButton 'Load version history'
+$historyUrl = "$Base/v1/workforce/$($savedTeam.id)/history"
+$historyResponse = Invoke-RestMethod -Uri $historyUrl -Headers $Headers -TimeoutSec 5
+if ($historyResponse.versions.Count -lt 2 -or -not ($historyResponse.versions | Where-Object { $_.revision -ceq $savedTeam.revision })) {
+  throw 'Workforce history did not preserve both initial and updated configurations'
+}
+$compareVersionButton = Find-DesktopControl "Compare Workforce revision $($savedTeam.revision)" ([System.Windows.Automation.ControlType]::Button)
+$compareVersionButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+[void](Find-DesktopTextContaining $initialContext)
+[void](Find-DesktopTextContaining $updatedContext)
+Invoke-DesktopButton 'Restore selected Workforce version'
+Confirm-DesktopDialog 'OK'
+$restoredTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+if (-not $restoredTeam -or $restoredTeam.shared_context -cne $initialContext -or $restoredTeam.tasks[0].prompt -cne $assignment -or $restoredTeam.revision -ceq $updatedTeam.revision) {
+  throw 'Workforce rollback did not restore the earlier version as a new revision'
+}
 Invoke-DesktopButton 'Chat'
-Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, load, edit, revision update and reload a synthetic local team'
+Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, compare history, restore prior configuration as a new revision and reload'
 Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save, reopen and search an isolated note'
 
 # A two-step synthetic workflow runs a local text transform, then waits for an

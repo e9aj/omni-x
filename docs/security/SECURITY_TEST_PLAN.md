@@ -44,3 +44,8 @@ local/CI environments only.
 “Not run” and “blocked” are not passed. Simulated model responses do not prove
 live inference. A narrated tool description does not prove tool execution.
 Sanitise logs and never record credentials or personal data unnecessarily.
+
+- Workforce history migration must create an integrity-checked pre-change backup,
+  backfill saved teams, cap snapshots per team, cascade deletion, reject tampered
+  revision hashes and protect restore with current-revision CAS. Verify packaged
+  compare/rollback with synthetic instructions only.

@@ -1525,6 +1525,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_history(id: String) state {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
+        request(&state, "GET", &format!("/v1/workforce/{id}/history"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_preview(name: String, tasks: Vec<Value>, shared_context: String) state {
         request(&state, "POST", "/v1/workforce/preview", Some(json!({"name": name, "tasks": tasks, "shared_context": shared_context})))
     }
@@ -1548,6 +1555,14 @@ blocking_backend_command! {
         if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
         if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) { return Err("invalid team revision".into()); }
         request(&state, "POST", &format!("/v1/workforce/{id}"), Some(json!({"action": "update", "name": name, "tasks": tasks, "shared_context": shared_context, "revision": revision})))
+    }
+}
+
+blocking_backend_command! {
+    backend_workforce_restore(id: String, version_revision: String, expected_revision: String) state {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
+        if [version_revision.as_str(), expected_revision.as_str()].iter().any(|revision| revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())) { return Err("invalid workforce revision".into()); }
+        request(&state, "POST", &format!("/v1/workforce/{id}"), Some(json!({"action": "restore", "version_revision": version_revision, "expected_revision": expected_revision})))
     }
 }
 
@@ -2197,10 +2212,12 @@ fn main() {
             backend_swarm_status,
             backend_workforce,
             backend_workforce_learning,
+            backend_workforce_history,
             backend_workforce_preview,
             backend_workforce_save,
             backend_workforce_delete,
             backend_workforce_update,
+            backend_workforce_restore,
             backend_task_action,
             backend_skills,
             backend_skill_draft,

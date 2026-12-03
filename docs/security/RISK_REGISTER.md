@@ -23,3 +23,5 @@ the operating entity, target markets, data categories and launch scope.
 | R-016 | Role-level learning aggregates are mistaken for stable agent identity or expose task content | Medium | Controlled for bounded aggregate route | Authenticated endpoint returns at most 500 recent delegated-job aggregates without prompt, result, feedback or task identifiers; UI warns that roles are not agent identities. | Product/runtime owner |
 
 No item is marked accepted merely because a mitigation exists.
+
+| R-025 | Medium | Workforce history may expose old sensitive instructions or accept tampered snapshots during rollback | History is local/authenticated, capped at 50 per saved team, hash-checked on read and revalidated under current policy before compare-and-swap restore. Team deletion cascades history. | Old prompts/shared context remain in local SQLite and migration backups until pruned/deleted; no project/workspace partition exists. Packaged history/rollback journey is pending. Snapshots are not agent identity or quality evidence. |

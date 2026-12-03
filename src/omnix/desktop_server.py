@@ -297,6 +297,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce/learning":
             self._json(200, self.server.tasks.store.workforce_learning_overview())
+        elif self.path.startswith("/v1/workforce/") and self.path.endswith("/history"):
+            parts = self.path.split("/")
+            if len(parts) != 5 or not parts[3] or len(parts[3]) > 64 or any(char not in "0123456789abcdef-" for char in parts[3]):
+                self._json(404, {"error": "workforce history not found"})
+            else:
+                try:
+                    self._json(200, self.server.tasks.store.workforce_history(parts[3]))
+                except ValueError as exc:
+                    self._json(409, {"error": str(exc)})
         elif self.path == "/v1/workforce":
             self._json(200, {"workforce": self.server.tasks.store.workforce()})
         elif self.path.startswith("/v1/swarms/"):
@@ -732,13 +741,16 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/v1/workforce/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
-                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or body.get("action") not in ("delete", "update"):
+                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or body.get("action") not in ("delete", "update", "restore"):
                     raise ValueError("invalid workforce action")
                 if body["action"] == "delete":
                     self._json(200, {"deleted": self.server.tasks.store.delete_workforce(ident)})
-                else:
+                elif body["action"] == "update":
                     self.server.tasks.update_workforce(ident, body.get("name"), body.get("tasks"), body.get("shared_context", ""), body.get("revision"))
                     self._json(200, {"updated": True})
+                else:
+                    team = self.server.tasks.restore_workforce(ident, body.get("version_revision"), body.get("expected_revision"))
+                    self._json(200, {"restored": True, "workforce": team})
             elif self.path == "/v1/swarms":
                 body = self._body()
                 task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""), body.get("external_allowed", False))

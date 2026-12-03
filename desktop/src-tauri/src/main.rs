@@ -1482,6 +1482,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_task_detail(task_id: String) state {
+        if task_id.len() != 36 || !task_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+            return Err("task identifier is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/tasks/{task_id}"), None)
+    }
+}
+
+blocking_backend_command! {
+    backend_brain_memory_item(key: String) state {
+        if key.trim().is_empty() || key.len() > 200 { return Err("memory key is invalid".into()); }
+        request(&state, "GET", &format!("/v1/memory/item?key={}", encode_query(&key)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_learning() state {
         request(&state, "GET", "/v1/learning", None)
     }
@@ -2243,6 +2259,8 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_tasks,
+            backend_task_detail,
+            backend_brain_memory_item,
             backend_learning,
             backend_learning_evaluate,
             backend_learning_decide,

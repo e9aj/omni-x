@@ -37,6 +37,10 @@ Latest current-head lifecycle recheck (supersedes the older passing UI run): Win
 
 Continue independent P2–P4 work while release blockers remain open. Browser/computer execution remains disabled until OS-enforced isolation passes; advanced voice and creative providers remain optional and capability-gated. Prioritise end-to-end features that do not depend on those blocked capabilities.
 
+### 2026-12-03 — Brain search record navigation
+
+Universal Search now opens the exact saved-memory value and task detail for a selected result rather than landing on a general page. Reads use authenticated local commands, fetch only the selected record and make no provider request. Focused API and frontend tests pass. Exact-head packaged click-through is pending.
+
 ## 2026-12-03 — governed task learning
 
 IMP-032 adds local, authenticated, bounded feedback and explicit evaluation for completed tasks. Feedback is retained per task and delegated role; it is not sent to a model. User-written instruction suggestions remain inert until separately reviewed; approval is for manual use only. A strong evaluation can open the existing workflow editor with a draft copied from the task, which remains editable and does not run automatically. The SQLite migration is additive and preserves a verified pre-change backup. Per-project data partitioning, stable agent identities, recurrence analysis, model/tool recommendations and automatic test/compare/rollback remain open work. Current source tests pass; packaged Windows UI acceptance is pending.

@@ -251,6 +251,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._store().canvas())
         elif self.path == "/v1/memory/suggestions":
             self._json(200, {"suggestions": self._store().memory_suggestions()})
+        elif urlsplit(self.path).path == "/v1/memory/item":
+            key = parse_qs(urlsplit(self.path).query).get("key", [""])[0]
+            try:
+                item = self._store().get_memory(key)
+            except ValueError:
+                self._json(400, {"error": "memory key is invalid"})
+            else:
+                self._json(200, {"memory": item}) if item else self._json(404, {"error": "memory not found"})
         elif urlsplit(self.path).path == "/v1/brain/history":
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
             self._json(200, {"history": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).history(relative)})

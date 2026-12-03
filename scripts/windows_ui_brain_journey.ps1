@@ -1328,6 +1328,12 @@ if ($reopenedBySearch.GetCurrentPattern([System.Windows.Automation.ValuePattern]
   throw 'Opening a universal search result did not select the exact Brain note'
 }
 if ($LearningTaskId) {
+  $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Packaged task learning synthetic fixture')
+  Invoke-DesktopButton 'Search all'
+  $taskSearchResult = Find-DesktopControl 'Open task: Task · completed' ([System.Windows.Automation.ControlType]::Button)
+  if (-not $taskSearchResult) { throw 'Universal search did not return the completed synthetic task' }
+  $taskSearchResult.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  if (-not (Find-DesktopTextContaining $LearningTaskId)) { throw 'Opening the task search result did not show the exact task detail' }
   Invoke-DesktopButton 'Brain'
   [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
   Invoke-DesktopButton 'Evaluate'

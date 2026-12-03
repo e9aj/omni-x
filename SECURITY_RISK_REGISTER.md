@@ -54,3 +54,5 @@ History rows may reference the approved proposal used to create the revision. Ap
 ### 2026-12-03 — local universal search
 
 Brain Universal Search queries the current shared local database and Markdown vault across conversations, task records, memories, Workforce, workflows and notes. Its authenticated endpoint returns bounded previews, redacts common credential assignment patterns and makes no provider request. Residual medium risk: workspace profiles are not data boundaries, so results are not project-isolated. Substring queries scan existing tables and may add latency on large databases. Tests cover query validation, preview redaction, authentication and record categories.
+
+Search detail preview increment (2026-12-03): task and memory values are fetched only after the user opens a result and remain local. Memory lookup is exact-key and parameterised; task ID syntax is checked in the native command. No project ACL exists, so a user of the local runtime can view any record they can already access through OMNI-X. Packaged navigation remains unverified.

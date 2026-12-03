@@ -62,6 +62,7 @@ type ModelInfo = {
 };
 type BrainNote = { path: string; size: number; updated: number };
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
+type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
 function brainProjectForPath(path: string): string {
   const parts = path.split("/").filter(Boolean);
   if (parts[0]?.toLowerCase() === "projects" && parts.length > 2) return parts.slice(0, 2).join("/");
@@ -575,6 +576,8 @@ export function App() {
   const [brainQuery, setBrainQuery] = useState("");
   const [brainResults, setBrainResults] = useState<UniversalSearchResult[]>([]);
   const [brainSearchSummary, setBrainSearchSummary] = useState("");
+  const [searchTaskDetail, setSearchTaskDetail] = useState<UniversalTaskDetail>();
+  const [searchMemoryDetail, setSearchMemoryDetail] = useState<{ key: string; value: string; updated: number }>();
   const [brainCanvas, setBrainCanvas] = useState<BrainCanvas>({
     nodes: [],
     edges: [],
@@ -2042,9 +2045,26 @@ export function App() {
     }
   }
   function openUniversalSearchResult(result: UniversalSearchResult) {
+    setSearchTaskDetail(undefined);
+    setSearchMemoryDetail(undefined);
     if (result.entity === "note") { navigateTo("Memory", "Brain"); void openNote(result.reference); return; }
     if (result.entity === "conversation") { navigateTo("Chat"); openSession(result.reference); return; }
-    if (result.entity === "task") { navigateTo("Tasks", "Task Queue"); return; }
+    if (result.entity === "task") {
+      navigateTo("Tasks", "Task Queue");
+      void invoke<UniversalTaskDetail>("backend_task_detail", { taskId: result.reference }).then((detail) => {
+        if (!detail?.task || detail.task.id !== result.reference || !Array.isArray(detail.delegations)) throw new Error("Task search result did not match the selected record.");
+        setSearchTaskDetail(detail);
+      }).catch((error) => setModelsError(String(error)));
+      return;
+    }
+    if (result.entity === "memory") {
+      navigateTo("Memory", "Brain");
+      void invoke<{ memory: { key: string; value: string; updated: number } | null }>("backend_brain_memory_item", { key: result.reference }).then((detail) => {
+        if (!detail?.memory || detail.memory.key !== result.reference || typeof detail.memory.value !== "string" || !Number.isFinite(detail.memory.updated)) throw new Error("Memory search result did not match the selected record.");
+        setSearchMemoryDetail(detail.memory);
+      }).catch((error) => setModelsError(String(error)));
+      return;
+    }
     if (result.entity === "workflow") {
       navigateTo("Workflows");
       const workflow = workflows.find((item) => item.id === result.reference);
@@ -2725,6 +2745,7 @@ export function App() {
           <section className="panel panel-memory">
             <p className="eyebrow">Local Markdown vault</p>
             <h2>Brain notes</h2>
+            {searchMemoryDetail && <section className="candidate" aria-label="Saved memory search result"><h3>Saved memory · {searchMemoryDetail.key}</h3><p>{searchMemoryDetail.value}</p><small>Local memory updated {new Date(searchMemoryDetail.updated * 1000).toLocaleString()}</small><button type="button" onClick={() => setSearchMemoryDetail(undefined)}>Close memory preview</button></section>}
             <section className="candidate learning-panel" aria-label="Learn from completed tasks">
               <h3>Task learning</h3>
               <p className="muted">Review completed work and record explicit feedback. Notes stay in this local database and are never added to prompts. Avoid credentials and confidential details. Instruction proposals remain inert until you approve them; approval records permission for manual use and does not change agent settings.</p>
@@ -2908,6 +2929,7 @@ export function App() {
                 <button type="button" disabled={!status.connected || !taskPrompt.trim() || !taskScheduleExpression.trim()} onClick={() => void createScheduledTask()}>Schedule task</button>
               </form>
             )}
+            {section === "Tasks" && searchTaskDetail && <section className="candidate" aria-label="Task search result details"><h3>Search result · {searchTaskDetail.task.state}</h3><p>{searchTaskDetail.task.prompt}</p>{searchTaskDetail.task.result && <details><summary>Result</summary><pre>{searchTaskDetail.task.result}</pre></details>}{searchTaskDetail.task.error && <p role="alert">{searchTaskDetail.task.error}</p>}<small>Task {searchTaskDetail.task.id} · Updated {new Date(searchTaskDetail.task.updated * 1000).toLocaleString()}</small>{searchTaskDetail.delegations.length > 0 && <details><summary>Delegations ({searchTaskDetail.delegations.length})</summary><pre>{JSON.stringify(searchTaskDetail.delegations, null, 2)}</pre></details>}<button type="button" onClick={() => setSearchTaskDetail(undefined)}>Close task preview</button></section>}
             {section === "Tasks" && <section className="schedule-manager" aria-label="Scheduled tasks and workflows">
               <h3>Schedules</h3>
               <p className="muted">Schedules are stored locally and run through the native TaskService. Creating a schedule explicitly authorises unattended starts; tool actions and provider spending rules still apply at execution time. Pausing prevents future starts; an already-claimed or running task continues.</p>

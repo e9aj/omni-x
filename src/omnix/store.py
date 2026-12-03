@@ -1018,6 +1018,13 @@ class Store:
         return [{"key": row["key"], "value": row["value"]} for row in rows]
 
     @_locked
+    def get_memory(self, key: str) -> dict | None:
+        if not isinstance(key, str) or not key or len(key) > 200:
+            raise ValueError("memory key is invalid")
+        row = self.db.execute("SELECT key,value,updated FROM memories WHERE key=?", (key,)).fetchone()
+        return dict(row) if row else None
+
+    @_locked
     def start_task(self, session_id: str) -> str:
         task_id = str(uuid.uuid4())
         now = time.time()

@@ -78,6 +78,33 @@ def test_authenticated_universal_search_combines_vault_and_local_records(tmp_pat
         thread.join(timeout=3)
 
 
+def test_authenticated_memory_search_detail_returns_only_the_requested_local_record(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    store = Store()
+    store.remember("project / plan", "Synthetic memory value")
+    store.remember("other", "must not be returned")
+    store.db.close()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/memory/item?key=project%20%2F%20plan"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=3)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": "Bearer synthetic-token", "Origin": "tauri://localhost"})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.load(response)
+        assert payload["memory"]["key"] == "project / plan"
+        assert payload["memory"]["value"] == "Synthetic memory value"
+        assert "other" not in json.dumps(payload)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_current_search_reports_skipped_notes_and_scan_limit():
     class SyntheticVault:
         def list_notes(self):

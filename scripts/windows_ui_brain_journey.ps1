@@ -789,6 +789,28 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
   $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
 }
 
+function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not focus the packaged desktop edit: $name" }
+  $element.SetFocus()
+  Start-Sleep -Milliseconds 80
+  if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($value)) { throw "Could not type into packaged desktop edit: $name" }
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    Refresh-DesktopWindow
+    $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+    try {
+      if ($element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $value) { return }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop keyboard edit did not read back exactly: $name"
+}
+
 function Get-DesktopSelectedValue($element) {
   try { return $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
   try {
@@ -1608,7 +1630,7 @@ if ($SkipChatGPT) {
   $localVoicePlayback = $null
   try { $localVoicePlayback = Find-DesktopTextContaining 'Playback stays on this device' 10 } catch { }
   if ($localVoicePlayback) {
-    Set-DesktopValue 'Transcription or text to speak' ('Synthetic local speech acceptance check. ' * 80)
+    Set-DesktopValueWithKeyboard 'Transcription or text to speak' ('Synthetic local speech acceptance check. ' * 80)
     Invoke-DesktopButton 'Speak with local Windows voice' -ForcePointer
     $stopSpeechEnabled = $false
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
@@ -1635,7 +1657,7 @@ if ($SkipChatGPT) {
     throw 'Packaged Voice page did not expose the governed record-and-transcribe journey'
   }
   $voiceHandoffText = 'Synthetic offline voice handoff; do not submit.'
-  Set-DesktopValue 'Transcription or text to speak' $voiceHandoffText
+  Set-DesktopValueWithKeyboard 'Transcription or text to speak' $voiceHandoffText
   $handoffButton = Find-DesktopControl 'Use transcript in chat' ([System.Windows.Automation.ControlType]::Button)
   try { $handoffButton.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
   Start-Sleep -Milliseconds 100

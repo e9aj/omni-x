@@ -581,7 +581,6 @@ function Test-DesktopSettingsPersistence {
   $density = Find-DesktopControl 'Interface density' ([System.Windows.Automation.ControlType]::ComboBox)
   if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }
   [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
-  $runtimeBeforeProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   if ($SkipChatGPT) {
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -619,6 +618,10 @@ function Test-DesktopSettingsPersistence {
     Select-DesktopTab 'Appearance'
   }
   [void](Find-DesktopControl "Export workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button))
+  # Applying the already-saved profile above is expected to restore its runtime
+  # selection. Capture the comparison baseline here so this assertion isolates
+  # the portable import/apply journey, which must never change routing policy.
+  $runtimeBeforeProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   # WebView2 exposes InvokePattern for this toggle on some builds but does not
   # dispatch the event. Use one pointer activation and assert the editor below.
   Invoke-DesktopButton 'Import from JSON' -ForcePointer

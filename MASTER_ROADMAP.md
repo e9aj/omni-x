@@ -122,3 +122,5 @@ Brain Universal Search now combines local keyword matches across conversations/m
 Chat's existing Recent sidebar now supports pin/unpin and a separate Pinned group. Only up to 200 session IDs are stored locally in the WebView; no chat contents are copied into browser storage. The IDs are convenience references, not a security boundary or cloud sync. Exact packaged interaction validation is pending.
 
 The Chat header now offers a confirmed local branch that creates a separate conversation from a bounded user/assistant transcript, excluding old system instructions and errors. AgentRuntime reinserts the current system policy before the next inference; branching itself incurs no model request. Branch lineage graph and conversation deletion remain unfinished; packaged validation is pending.
+
+Voice-to-Brain increment (2026-12-03): the Voice page can create a new local Brain note from the current transcript. It asks for confirmation, uses the vault create-without-overwrite path, labels transcript material untrusted/unverified and clears the in-memory Voice copy after success. Packaged UI validation is pending.

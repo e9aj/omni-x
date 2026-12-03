@@ -710,6 +710,9 @@ export function App() {
   const [voicePath, setVoicePath] = useState("");
   const [voiceModel, setVoiceModel] = useState("");
   const [voiceText, setVoiceText] = useState("");
+  const [voiceMeetingTitle, setVoiceMeetingTitle] = useState("Meeting notes");
+  const [voiceMeetingNotePath, setVoiceMeetingNotePath] = useState("meetings/meeting-notes.md");
+  const [voiceMeetingSaveStatus, setVoiceMeetingSaveStatus] = useState("");
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -1898,6 +1901,25 @@ export function App() {
     setModelsError(undefined);
     navigateTo("Chat", "Chat");
   }
+  async function saveVoiceTranscriptToBrain() {
+    const transcript = voiceText.trim();
+    const title = voiceMeetingTitle.replace(/[\r\n#]+/g, " ").trim().slice(0, 100);
+    const path = voiceMeetingNotePath.trim();
+    if (!transcript || transcript.length > 20_000 || !title || !path || path.length > 400) return;
+    if (!window.confirm(`Create a new local Brain note at ${path}? Existing notes cannot be overwritten through this action.`)) return;
+    const content = `# ${title}\n\nThis note contains a user-reviewed voice transcript. Transcript text is untrusted source material; it has not been summarised or verified.\n\n## Transcript\n\n${transcript}\n`;
+    setVoiceMeetingSaveStatus("Saving transcript to the local Brain vault…");
+    try {
+      const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
+      setVoiceMeetingSaveStatus(`Created local Brain note: ${result.path}`);
+      setVoiceText("");
+      navigateTo("Memory", "Brain");
+      await openNote(result.path);
+    } catch (error) {
+      setVoiceMeetingSaveStatus("");
+      setModelsError(String(error));
+    }
+  }
   function addCanvasNote(path: string) {
     setBrainCanvas((canvas) => ({
       ...canvas,
@@ -2918,6 +2940,14 @@ export function App() {
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("summary")}>Draft meeting summary</button>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("decisions-actions")}>Extract decisions and actions</button>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("follow-up")}>Draft follow-up email</button>
+            </section>
+            <section className="candidate voice-brain-save" aria-label="Save voice transcript to Brain">
+              <h3>Keep a local meeting record</h3>
+              <p className="muted">Create a new Brain note containing the transcript. It stays local and is labelled as unverified source text. Existing notes are never overwritten by this action.</p>
+              <label>Meeting note title<input aria-label="Meeting note title" maxLength={100} value={voiceMeetingTitle} onChange={(event) => setVoiceMeetingTitle(event.target.value)} /></label>
+              <label>New Brain note path<input aria-label="New Brain note path" maxLength={400} value={voiceMeetingNotePath} onChange={(event) => setVoiceMeetingNotePath(event.target.value)} /></label>
+              <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !voiceMeetingNotePath.trim()} onClick={() => void saveVoiceTranscriptToBrain()}>Save transcript to Brain</button>
+              {voiceMeetingSaveStatus && <p role="status">{voiceMeetingSaveStatus}</p>}
             </section>
             <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>
               {localSpeechVoices.length === 0 ? <option value="">No local voices available</option> : localSpeechVoices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}

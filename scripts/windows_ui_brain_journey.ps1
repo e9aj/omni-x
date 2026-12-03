@@ -2328,7 +2328,21 @@ if ($SkipChatGPT) {
     $currentMeetingTaskCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
     if ($currentMeetingTaskCount -ne $meetingTaskCount) { throw 'Preparing a meeting draft started a task before the user pressed Send' }
   }
-  Write-Host 'Packaged Voice journey passed: local speech controls, raw handoff, and summary/action/follow-up draft preparation; no provider request or task submitted'
+  Invoke-DesktopButton 'Voice'
+  Set-DesktopValueWithKeyboard 'Transcription or text to speak' $meetingTranscript
+  $voiceBrainNotePath = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N') + '/meeting-transcript.md'
+  Set-DesktopValue 'Meeting note title' 'Synthetic meeting record'
+  Set-DesktopValue 'New Brain note path' $voiceBrainNotePath
+  Invoke-DesktopButton 'Save transcript to Brain' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  $meetingNoteEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
+  $meetingNoteValue = $meetingNoteEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($meetingNoteValue -notmatch [regex]::Escape($meetingTranscript) -or $meetingNoteValue -notmatch 'untrusted source material') { throw 'Voice transcript was not saved as an attributed untrusted Brain note' }
+  $meetingNoteApi = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($voiceBrainNotePath))" -Headers $Headers -TimeoutSec 3
+  if ($meetingNoteApi.content -notmatch [regex]::Escape($meetingTranscript)) { throw 'Voice transcript Brain note did not persist through the authenticated API' }
+  $taskCountAfterMeeting = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($taskCountAfterMeeting -ne $meetingTaskCount) { throw 'Saving the local meeting note unexpectedly started a task' }
+  Write-Host 'Packaged Voice journey passed: local speech, unsent summary/action/email drafts, and reviewed transcript-to-Brain save; no provider request or task submitted'
 }
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no

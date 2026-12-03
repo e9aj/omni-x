@@ -1084,3 +1084,5 @@ CI `47133533800` and Security `47133533384` passed. Windows Desktop `47133533495
 ### 2026-12-03 — local writing preference and Voice meeting drafts
 
 The Profile adds an opt-in, local writing-sample observation limited to sentence length. It clears the sample after analysis and when leaving Profile; only a reviewed choice among the existing communication preferences persists. The Voice page now offers editable Chat prompts for meeting summary, decisions/actions and follow-up email. They remain unsent until the user uses Chat's Send control; no task/provider/email action occurs from Voice. Packaged Windows checks exercise the three prompt variants and confirm no task was started. Frontend build, a direct utility check and PowerShell AST parse passed. Hosted package validation pending; no dependency/API/schema change.
+
+The Voice transcript now also has an explicit local Brain-save journey that creates a new note, labels transcript material untrusted, and clears the Voice copy after saving. The current package script verifies API readback and unchanged task count; validation pending.

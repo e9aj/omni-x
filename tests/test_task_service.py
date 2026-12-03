@@ -195,6 +195,53 @@ def test_schedule_pause_resume_and_delete_preserve_queue_authority(tmp_path: Pat
         store.db.close()
 
 
+def test_due_task_schedule_claim_and_job_insert_are_atomic_and_recoverable(tmp_path: Path):
+    db = tmp_path / "atomic-schedule-claim.sqlite3"
+    store = Store(db)
+    schedule_id = store.create_schedule("durable synthetic occurrence", "every 1h", "interval", time.time() - 5)
+    now = time.time()
+    policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "deny"}
+    job_id = store.claim_task_schedule(schedule_id, now, now + 3600, "durable synthetic occurrence", policy)
+    assert job_id
+    assert store.claim_task_schedule(schedule_id, now, now + 3600, "durable synthetic occurrence", policy) is None
+    assert store.job(job_id)["state"] == "queued"
+    assert store.job(job_id)["schedule_id"] == schedule_id
+    store.db.close()
+
+    resumed_store = Store(db)
+    service = TaskService(Settings(), resumed_store, tmp_path, executor=lambda prompt, session: "recovered:" + prompt)
+    service.start()
+    try:
+        assert wait_for(service, job_id, "completed")["result"] == "recovered:durable synthetic occurrence"
+    finally:
+        service.close()
+        resumed_store.db.close()
+
+
+def test_due_workflow_schedule_records_run_atomically_and_marks_restart_for_review(tmp_path: Path):
+    db = tmp_path / "workflow-schedule-claim.sqlite3"
+    store = Store(db)
+    workflow_id = store.save_workflow("synthetic workflow", {"nodes": []})
+    schedule_id = store.create_schedule("workflow:" + workflow_id, "every 1h", "interval", time.time() - 5, workflow_id)
+    now = time.time()
+    run_id = store.claim_workflow_schedule(schedule_id, workflow_id, now, now + 3600)
+    assert run_id
+    assert store.claim_workflow_schedule(schedule_id, workflow_id, now, now + 3600) is None
+    assert store.workflow_runs(workflow_id)[0]["id"] == run_id
+    assert store.workflow_runs(workflow_id)[0]["state"] == "running"
+    store.db.close()
+
+    recovered_store = Store(db)
+    recovered = TaskService(Settings(), recovered_store, tmp_path)
+    try:
+        run = recovered_store.workflow_runs(workflow_id)[0]
+        assert run["id"] == run_id and run["state"] == "failed"
+        assert "review before rerunning" in run["error"]
+    finally:
+        recovered.close()
+        recovered_store.db.close()
+
+
 def test_elapsed_one_time_schedule_cannot_be_resumed(tmp_path: Path):
     store = Store(tmp_path / "expired-schedule.sqlite3")
     service = TaskService(Settings(), store, tmp_path)

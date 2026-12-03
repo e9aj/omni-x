@@ -335,8 +335,8 @@ class TaskService:
     def status(self, job_id: str | None = None) -> dict | list[dict] | None:
         return self.store.job(job_id) if job_id else self.store.jobs()
 
-    def start_workflow(self, workflow_id: str) -> str:
-        run_id = self.store.start_workflow_run(workflow_id)
+    def start_workflow(self, workflow_id: str, *, run_id: str | None = None) -> str:
+        run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = threading.Event()
         self._workflow_cancel[run_id] = cancel
         self._pool.submit(self._run_workflow_background, workflow_id, run_id, cancel)
@@ -514,15 +514,23 @@ class TaskService:
                     # Re-parse cron expressions after each fire; intervals use
                     # a fixed duration and one-shot schedules do not recur.
                     next_run = (now + recurrence) if recurrence else (parsed_next if kind == "cron" else None)
-                    # Atomic claim lets a pause win if it commits before the
-                    # due row is claimed; otherwise that already-claimed run
-                    # is allowed to finish and pause affects later runs.
-                    if not self.store.claim_due_schedule(row["id"], now, next_run):
-                        continue
                     if row.get("workflow_id"):
-                        self.start_workflow(row["workflow_id"])
+                        # The schedule advance and workflow-run receipt are
+                        # committed together. Startup marks interrupted runs
+                        # failed for review instead of replaying uncertain
+                        # side effects.
+                        run_id = self.store.claim_workflow_schedule(row["id"], row["workflow_id"], now, next_run)
+                        if run_id:
+                            self.start_workflow(row["workflow_id"], run_id=run_id)
                     else:
-                        self.enqueue(row["prompt"])
+                        policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid,
+                                  "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
+                        # Schedule advancement and insertion of the durable
+                        # queued task are a single SQLite transaction. A
+                        # restart therefore recovers this queued occurrence
+                        # instead of silently losing it between two writes.
+                        if self.store.claim_task_schedule(row["id"], now, next_run, row["prompt"], policy):
+                            self._wake.set()
                 except Exception as exc:
                     self.store.event("schedule:" + row["id"], "schedule_error", str(exc))
                     self.store.advance_schedule(row["id"], None, now)

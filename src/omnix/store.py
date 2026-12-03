@@ -407,6 +407,10 @@ class Store:
                 self.db.execute("UPDATE jobs SET state='failed',error='interrupted by process restart',finished=?,updated=? WHERE id=? AND state IN ('queued','running')", (now, now, ident))
                 self.db.execute("UPDATE delegations SET state='failed',error='interrupted by process restart',updated=? WHERE child_job_id=? AND state='running'", (now, ident))
             cur = self.db.execute("UPDATE jobs SET state='queued', error='recovered after process restart', updated=? WHERE state='running'", (now,))
+            # Do not replay workflows automatically: steps may have completed
+            # external side effects before interruption. Record a reviewable
+            # failure instead of leaving a permanently-running record.
+            self.db.execute("UPDATE workflow_runs SET state='failed',error='interrupted by process restart; review before rerunning',finished=? WHERE state='running'", (now,))
             return cur.rowcount
 
     @_locked
@@ -457,6 +461,47 @@ class Store:
         with self.db:
             changed = self.db.execute("UPDATE schedules SET next_run_at=?,last_run_at=?,enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END,updated=? WHERE id=? AND enabled=1 AND next_run_at<=?", (next_run_at, now, next_run_at, time.time(), schedule_id, now)).rowcount
         return changed == 1
+
+    @_locked
+    def claim_task_schedule(self, schedule_id: str, now: float, next_run_at: float | None, prompt: str, policy: dict) -> str | None:
+        """Advance a due task schedule and persist its queued job atomically."""
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000 or not isinstance(policy, dict):
+            raise ValueError("scheduled task payload is invalid")
+        ident = str(uuid.uuid4())
+        encoded = json.dumps(policy, sort_keys=True)
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE schedules SET next_run_at=?,last_run_at=?,enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END,updated=? WHERE id=? AND enabled=1 AND next_run_at<=?",
+                (next_run_at, now, next_run_at, time.time(), schedule_id, now),
+            ).rowcount
+            if changed != 1:
+                return None
+            self.db.execute(
+                "INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json) VALUES (?,?,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?)",
+                (ident, schedule_id, prompt, now, now, encoded),
+            )
+        return ident
+
+    @_locked
+    def claim_workflow_schedule(self, schedule_id: str, workflow_id: str, now: float, next_run_at: float | None) -> str | None:
+        """Atomically advance a workflow schedule and record its run identity."""
+        if not isinstance(workflow_id, str) or not workflow_id:
+            raise ValueError("workflow identifier is invalid")
+        ident = str(uuid.uuid4())
+        with self.db:
+            if not self.db.execute("SELECT 1 FROM workflows WHERE id=?", (workflow_id,)).fetchone():
+                raise ValueError("scheduled workflow no longer exists")
+            changed = self.db.execute(
+                "UPDATE schedules SET next_run_at=?,last_run_at=?,enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END,updated=? WHERE id=? AND workflow_id=? AND enabled=1 AND next_run_at<=?",
+                (next_run_at, now, next_run_at, time.time(), schedule_id, workflow_id, now),
+            ).rowcount
+            if changed != 1:
+                return None
+            self.db.execute(
+                "INSERT INTO workflow_runs(id,workflow_id,state,result_json,error,created,finished) VALUES (?,?, 'running',NULL,NULL,?,NULL)",
+                (ident, workflow_id, now),
+            )
+        return ident
 
     @_locked
     def create_job(self, prompt: str, schedule_id: str | None = None, parent_job_id: str | None = None, deadline: float | None = None, policy: dict | None = None, delegation_role: str | None = None, require_running_parent: bool = False) -> str:

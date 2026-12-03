@@ -730,8 +730,20 @@ jobs:
             if ($deathJob) { if ($deathJob.State -eq 'Running') { Stop-Job -Job $deathJob }; Remove-Job -Job $deathJob -Force }
             if (-not $deathFixture.HasExited) { Stop-Process -Id $deathFixture.Id -Force; Wait-Process -Id $deathFixture.Id -Timeout 10 -ErrorAction SilentlyContinue }
           }
-          $desktop.CloseMainWindow() | Out-Null
-          if (-not $desktop.WaitForExit(15000)) { $desktop.Kill(); throw 'OMNI-X did not shut down gracefully' }
+          $desktop.Refresh()
+          $shutdownTargetHandle = [OmnixWindowCapture]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
+          $shutdownCloseAccepted = $desktop.CloseMainWindow()
+          Write-Host "Recovered desktop close request: pid=$($desktop.Id) hwnd=$shutdownTargetHandle accepted=$shutdownCloseAccepted title=[$($desktop.MainWindowTitle)]"
+          if (-not $desktop.WaitForExit(15000)) {
+            $desktop.Refresh()
+            Write-Host "Recovered desktop close timed out: pid=$($desktop.Id) visible=$([OmnixWindowCapture]::IsWindowVisible($shutdownTargetHandle)) title=[$($desktop.MainWindowTitle)]"
+            if (Test-Path $supervisorLog) { Get-Content -LiteralPath $supervisorLog -Tail 120 | Write-Host }
+            if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 80 | Write-Host }
+            Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $desktop.Id -or $_.ParentProcessId -eq $desktop.Id } | Select-Object Name,ProcessId,ParentProcessId,CreationDate | Format-Table -AutoSize | Out-String | Write-Host
+            $desktop.Kill()
+            [void]$desktop.WaitForExit(5000)
+            throw 'OMNI-X did not shut down gracefully'
+          }
           Write-Host "Application shutdown exit code: $($desktop.ExitCode)"
           Start-Sleep -Seconds 2
           $remainingOwned = @($ownedBackendIds | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })

@@ -46,3 +46,7 @@ The learning dashboard now displays only provider-reported non-zero token usage 
 ### 2026-12-03 — explicit proposal application
 
 An approved proposal can now enter only an unsaved Workforce instruction draft after explicit target selection and confirmation. It is not applied until the standard CAS-protected update is separately confirmed. Existing model/tool/permission fields are preserved by the draft operation, and the prior prompt is retained by bounded version history. Residual medium risk: role text is not a stable identity or project boundary; review untrusted proposal text before saving. Exact packaged acceptance is pending.
+
+### 2026-12-03 — proposal lineage integrity
+
+History rows may reference the approved proposal used to create the revision. Approval, exact text, matching role and current revision are checked transactionally. Existing stores back up before adding the field; older versions remain unlinked. Residual medium risk is identity/workspace ambiguity and local history retention. Hosted migration and packaged evidence are pending.

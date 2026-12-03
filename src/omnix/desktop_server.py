@@ -746,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
                 if body["action"] == "delete":
                     self._json(200, {"deleted": self.server.tasks.store.delete_workforce(ident)})
                 elif body["action"] == "update":
-                    self.server.tasks.update_workforce(ident, body.get("name"), body.get("tasks"), body.get("shared_context", ""), body.get("revision"))
+                    self.server.tasks.update_workforce(ident, body.get("name"), body.get("tasks"), body.get("shared_context", ""), body.get("revision"), body.get("learning_proposal_id"))
                     self._json(200, {"updated": True})
                 else:
                     team = self.server.tasks.restore_workforce(ident, body.get("version_revision"), body.get("expected_revision"))

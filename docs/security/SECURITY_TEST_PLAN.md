@@ -60,3 +60,10 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   only in an unsaved instruction draft, preserve model/tools/permissions, and
   require normal CAS-protected save. Packaged journey must verify new history
   revision and no task/provider execution.
+
+- Proposal lineage writes must verify the review is approved and its exact text
+  appears under a same-role agent within the same SQLite transaction as the
+  expected-revision update. Existing history tables lacking the nullable column
+  must be backed up/integrity checked before migration; old snapshots remain
+  unlinked. Test pending/rejected, mismatched text/role, approved writes, stale
+  CAS, migration backup and packaged compare display.

@@ -49,9 +49,10 @@ class Store:
             has_token_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='token_budgets'").fetchone()
             has_workforce = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce'").fetchone()
             has_workforce_versions = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_versions'").fetchone()
+            has_workforce_proposal_column = bool(has_workforce_versions and any(row["name"] == "learning_proposal_id" for row in self.db.execute("PRAGMA table_info(workforce_versions)")))
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_connections or not has_task_learning):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -85,7 +86,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, state TEXT NOT NULL, result_json TEXT, error TEXT, created REAL NOT NULL, finished REAL);
             CREATE TABLE IF NOT EXISTS workforce (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition_json TEXT NOT NULL, created REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS workforce_versions (team_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, revision TEXT NOT NULL, name TEXT NOT NULL, definition_json TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(team_id,revision));
+            CREATE TABLE IF NOT EXISTS workforce_versions (team_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, revision TEXT NOT NULL, name TEXT NOT NULL, definition_json TEXT NOT NULL, created REAL NOT NULL, learning_proposal_id TEXT, PRIMARY KEY(team_id,revision));
             CREATE TABLE IF NOT EXISTS custom_connections (id TEXT PRIMARY KEY, name TEXT NOT NULL, metadata_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS brain_embeddings (source_id TEXT PRIMARY KEY, source_type TEXT NOT NULL, content_hash TEXT NOT NULL, vector_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
@@ -98,6 +99,9 @@ class Store:
             schedule_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(schedules)")}
             if "workflow_id" not in schedule_columns:
                 self.db.execute("ALTER TABLE schedules ADD COLUMN workflow_id TEXT")
+            workforce_version_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(workforce_versions)")}
+            if "learning_proposal_id" not in workforce_version_columns:
+                self.db.execute("ALTER TABLE workforce_versions ADD COLUMN learning_proposal_id TEXT")
             for row in self.db.execute("SELECT id,name,definition_json,created FROM workforce").fetchall():
                 self._insert_workforce_version(row["id"], row["name"], row["definition_json"], row["created"])
             self.db.commit()
@@ -148,10 +152,11 @@ class Store:
         encoded = json.dumps([name, definition], ensure_ascii=True, separators=(',', ':')).encode('utf-8')
         return hashlib.sha256(encoded).hexdigest()
 
-    def _insert_workforce_version(self, ident: str, name: str, definition_json: str, created: float | None = None) -> str:
+    def _insert_workforce_version(self, ident: str, name: str, definition_json: str, created: float | None = None,
+                                  learning_proposal_id: str | None = None) -> str:
         revision = self._workforce_revision(name, definition_json)
-        self.db.execute("INSERT OR IGNORE INTO workforce_versions(team_id,revision,name,definition_json,created) VALUES (?,?,?,?,?)",
-                        (ident, revision, name, definition_json, time.time() if created is None else created))
+        self.db.execute("INSERT OR IGNORE INTO workforce_versions(team_id,revision,name,definition_json,created,learning_proposal_id) VALUES (?,?,?,?,?,?)",
+                        (ident, revision, name, definition_json, time.time() if created is None else created, learning_proposal_id))
         return revision
 
     @_locked
@@ -160,7 +165,7 @@ class Store:
         if not team:
             raise ValueError("team not found")
         current_revision = self._workforce_revision(team["name"], team["definition_json"])
-        rows = self.db.execute("SELECT revision,name,definition_json,created FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50", (ident,)).fetchall()
+        rows = self.db.execute("SELECT revision,name,definition_json,created,learning_proposal_id FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50", (ident,)).fetchall()
         versions = []
         for row in rows:
             if self._workforce_revision(row["name"], row["definition_json"]) != row["revision"]:
@@ -169,11 +174,13 @@ class Store:
             if isinstance(definition, dict):
                 definition.pop("_omnix_revision_token", None)
             versions.append({"revision": row["revision"], "name": row["name"], **(definition if isinstance(definition, dict) else {}),
-                             "created": row["created"], "current": row["revision"] == current_revision})
+                             "created": row["created"], "current": row["revision"] == current_revision,
+                             "learning_proposal_id": row["learning_proposal_id"]})
         return {"team_id": ident, "current_revision": current_revision, "versions": versions, "limit": 50}
 
     @_locked
-    def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str) -> None:
+    def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str,
+                         learning_proposal_id: str | None = None) -> None:
         """Atomically reject stale edits, even across separate SQLite connections."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -182,6 +189,13 @@ class Store:
                 raise ValueError('Team not found; reload saved teams')
             if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
                 raise ValueError('Team changed since it was loaded; reload before updating')
+            if learning_proposal_id is not None:
+                review = self.db.execute("SELECT agent_role,instruction_proposal,state FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
+                if not review or review["state"] != "approved" or not review["instruction_proposal"] or not any(
+                    isinstance(item, dict) and item.get("role") == review["agent_role"] and item.get("prompt") == review["instruction_proposal"]
+                    for item in tasks
+                ):
+                    raise ValueError("approved learning proposal is no longer valid for this Workforce revision")
             self._insert_workforce_version(ident, row['name'], row['definition_json'])
             definition = json.loads(row['definition_json'])
             if not isinstance(definition, dict):
@@ -196,7 +210,7 @@ class Store:
                                '_omnix_revision_token': uuid.uuid4().hex})
             definition = json.dumps(definition)
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
-            self._insert_workforce_version(ident, name, definition)
+            self._insert_workforce_version(ident, name, definition, learning_proposal_id=learning_proposal_id)
             self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50)", (ident, ident))
 
     @_locked

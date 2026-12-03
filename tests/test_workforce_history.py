@@ -39,6 +39,30 @@ def test_workforce_versions_migrate_with_backup_and_backfill(tmp_path: Path):
         migrated.db.close()
 
 
+def test_existing_workforce_history_adds_proposal_reference_with_backup(tmp_path: Path):
+    path = tmp_path / "proposal-column.sqlite3"
+    store = Store(path)
+    team = store.save_workforce("Synthetic team", [{"role": "Reader", "prompt": "Original instruction"}], "initial context")
+    store.db.execute("ALTER TABLE workforce_versions DROP COLUMN learning_proposal_id")
+    store.db.commit()
+    store.db.close()
+
+    migrated = Store(path)
+    columns = {row["name"] for row in migrated.db.execute("PRAGMA table_info(workforce_versions)")}
+    assert "learning_proposal_id" in columns
+    assert migrated.workforce_history(team)["versions"][0]["learning_proposal_id"] is None
+    backups = list(tmp_path.glob("proposal-column.sqlite3.pre-request-budget-*.bak"))
+    assert len(backups) == 1
+    backup = sqlite3.connect(backups[0])
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        backup_columns = {row[1] for row in backup.execute("PRAGMA table_info(workforce_versions)")}
+        assert "learning_proposal_id" not in backup_columns
+    finally:
+        backup.close()
+        migrated.db.close()
+
+
 def test_workforce_history_is_capped_and_removed_with_team(tmp_path: Path):
     store = Store(tmp_path / "bounded-history.sqlite3")
     ident = store.save_workforce("Synthetic team", [{"role": "Reader", "prompt": "Version 0"}], "context 0")
@@ -116,3 +140,29 @@ def test_authenticated_workforce_history_compare_and_restore_is_cas_protected(mo
         thread.join(timeout=3)
         service.close()
         store.db.close()
+
+
+def test_proposal_application_is_approved_role_scoped_and_versioned(tmp_path: Path):
+    store = Store(tmp_path / "proposal-history.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Synthetic team", [{"role": "Reader", "prompt": "Original instruction", "allowed_tools": ["read_file"]}], "synthetic context")
+    current = next(team for team in store.workforce() if team["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    child = store.create_job("synthetic child prompt", parent_job_id=parent, delegation_role="Reader")
+    assert store.finish_job(child, "completed", result="synthetic result")
+    review = store.evaluate_task_learning(child, 5, "synthetic feedback", "Use a concise answer and state uncertainty.")
+    proposed = [{**current["tasks"][0], "prompt": review["instruction_proposal"]}]
+    with pytest.raises(ValueError, match="approved"):
+        service.update_workforce(team_id, current["name"], proposed, current["shared_context"], current["revision"], review["id"])
+    store.decide_task_learning(review["id"], "approved")
+    with pytest.raises(ValueError, match="must contain the approved proposal"):
+        service.update_workforce(team_id, current["name"], current["tasks"], current["shared_context"], current["revision"], review["id"])
+    service.update_workforce(team_id, current["name"], proposed, current["shared_context"], current["revision"], review["id"])
+    history = store.workforce_history(team_id)
+    applied = next(item for item in history["versions"] if item["current"])
+    assert applied["learning_proposal_id"] == review["id"]
+    assert applied["tasks"][0]["prompt"] == review["instruction_proposal"]
+    assert applied["tasks"][0]["allowed_tools"] == ["read_file"]
+    assert history["versions"][1]["learning_proposal_id"] is None
+    service.close()
+    store.db.close()

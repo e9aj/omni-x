@@ -246,13 +246,21 @@ class TaskService:
         self._validate_workforce(name, tasks, shared_context)
         return self.store.save_workforce(name.strip(), tasks, shared_context)
 
-    def update_workforce(self, ident, name, tasks, shared_context, expected_revision):
+    def update_workforce(self, ident, name, tasks, shared_context, expected_revision, learning_proposal_id=None):
         if not isinstance(ident, str) or not ident or len(ident) > 64 or any(c not in "0123456789abcdef-" for c in ident):
             raise ValueError("invalid team identifier")
         if not isinstance(expected_revision, str) or len(expected_revision) != 64 or any(c not in "0123456789abcdef" for c in expected_revision):
             raise ValueError("invalid team revision")
         self._validate_workforce(name, tasks, shared_context)
-        self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision)
+        if learning_proposal_id is not None:
+            if not isinstance(learning_proposal_id, str) or len(learning_proposal_id) > 100:
+                raise ValueError("invalid learning proposal reference")
+            review = self.store.task_learning(learning_proposal_id)
+            if not review or review.get("state") != "approved" or not review.get("instruction_proposal"):
+                raise ValueError("only an approved instruction proposal can be linked to a Workforce revision")
+            if not any(item.get("role") == review.get("agent_role") and item.get("prompt") == review.get("instruction_proposal") for item in tasks):
+                raise ValueError("the Workforce revision must contain the approved proposal for its reviewed role")
+        self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision, learning_proposal_id)
 
     def restore_workforce(self, ident: str, version_revision: str, expected_revision: str) -> dict:
         if not isinstance(version_revision, str) or len(version_revision) != 64 or any(c not in "0123456789abcdef" for c in version_revision):

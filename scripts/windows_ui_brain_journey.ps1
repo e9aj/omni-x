@@ -979,13 +979,14 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
       [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
       Start-Sleep -Milliseconds 100
-      if ($choice -ge 0) {
+      if ($choice -ge 0 -and $name -ne 'Filter Brain notes by project') {
         [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
         for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
       } else {
-        # HTML select popups on hosted WebView2 may not expose their options to
-        # UI Automation. Send Unicode text to the focused native popup so its
-        # built-in type-ahead can choose the exact option label.
+        # HTML select popups on hosted WebView2 may expose options, but the
+        # flattened UIA list index is not necessarily the popup's option index.
+        # For dynamic Brain project names, use native type-ahead even when UIA
+        # lists the item, then require exact selection readback.
         if (-not [OmnixUiNativeWindow]::SendUnicodeText($value)) { throw "Could not type the exact option label into select: $name" }
       }
       if (-not [OmnixUiNativeWindow]::SendEnter()) { throw "Could not confirm the selected option: $name" }

@@ -132,3 +132,20 @@ def test_markdown_import_rejects_changed_source_and_non_markdown_files(tmp_path)
         import_markdown_source(extractor, MarkdownVault(tmp_path / "vault"), source.name, preview["source_sha256"], "note.md")
     with pytest.raises(ConversationImportError, match="Markdown"):
         inspect_markdown_source(extractor, "note.txt")
+
+
+def test_markdown_preview_discloses_truncation_but_import_preserves_complete_file(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "long-note.md"
+    content = "# Long note\n" + ("approved synthetic material\n" * 500)
+    source.write_text(content, encoding="utf-8", newline="")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_markdown_source(extractor, source.name)
+    assert preview["truncated"] is True
+    assert len(preview["preview"]) == 8_000
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_markdown_source(extractor, vault, source.name, preview["source_sha256"], "projects/long/import.md")
+    imported = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert content in imported
+    assert result["characters"] == len(content)

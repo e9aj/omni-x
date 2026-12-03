@@ -3303,7 +3303,7 @@ export function App() {
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
               <h3>Import Markdown knowledge</h3>
-              <p className="muted">Preview one Markdown file from the local workspace, then copy it into a new Brain note. Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
+              <p className="muted">Preview one Markdown file from the local workspace, then copy it into a new Brain note. The preview is capped at 8,000 characters; importing stores the complete file up to 5 MB. Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
               <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
               <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>

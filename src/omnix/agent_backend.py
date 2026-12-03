@@ -41,6 +41,7 @@ class AgentExecutionBackend:
         record_usage: Callable[[str, Any, dict[str, Any], float], None],
         record_tool_result: Callable[[Any, bool], None] | None = None,
         governor: UsageGovernor | None = None,
+        provider_parameters: dict[str, Any] | None = None,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -52,6 +53,9 @@ class AgentExecutionBackend:
         self.record_usage = record_usage
         self.record_tool_result = record_tool_result
         self.governor = governor or UsageGovernor()
+        self.provider_parameters = dict(provider_parameters or {})
+        if set(self.provider_parameters) - {"reasoning_effort"} or self.provider_parameters.get("reasoning_effort") not in {None, "low", "medium", "high"}:
+            raise ValueError("unsupported provider generation parameter")
 
     def execute(
         self,
@@ -90,7 +94,8 @@ class AgentExecutionBackend:
             messages = decision.messages
             role_chars = {role: sum(len(str(item.get("content") or "")) for item in messages if item.get("role") == role) for role in ("system", "user", "assistant", "tool")}
             self.store.event(task_id, "prompt_metrics", json.dumps({**role_chars, "tool_schema_chars": len(json.dumps(schemas, sort_keys=True)), "message_count": len(messages), "estimated_prompt_tokens": math.ceil(sum(role_chars.values()) / 4)}, sort_keys=True))
-            options = {"requires_tools": bool(schemas), "cancel_event": self.cancel_event, "deadline": deadline, "parameters": {"max_tokens": decision.max_output_tokens}}
+            options = {"requires_tools": bool(schemas), "cancel_event": self.cancel_event, "deadline": deadline,
+                       "parameters": {"max_tokens": decision.max_output_tokens, **self.provider_parameters}}
             if on_delta is not None:
                 on_delta("")  # Start a new provisional provider turn.
                 options["on_delta"] = on_delta

@@ -74,3 +74,18 @@ def test_provider_does_not_follow_redirects(monkeypatch):
             thread.join(2)
         for server in (source, destination):
             server.server_close()
+
+
+def test_gpt_52_reasoning_effort_is_added_only_to_verified_direct_openai_route(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-not-a-real-credential")
+    captured = []
+    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": []})
+    client = ModelClient(Settings(provider="openai", model="gpt-5.2", allow_paid=True, mode="SMART"))
+    client.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": "high"})
+    assert captured[0][0] == "https://api.openai.com/v1/chat/completions"
+    assert captured[0][1]["reasoning_effort"] == "high"
+
+    unsupported = ModelClient(Settings(provider="openai", model="gpt-4o", allow_paid=True, mode="SMART"))
+    with pytest.raises(ProviderError, match="verified direct OpenAI GPT-5.2"):
+        unsupported.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": "high"})
+    assert len(captured) == 1

@@ -1059,6 +1059,7 @@ async fn backend_chat(
     plan_usage_confirmed: bool,
     plan_account_id: Option<String>,
     communication_preference: Option<String>,
+    reasoning_effort: Option<String>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if prompt.trim().is_empty() {
@@ -1066,6 +1067,9 @@ async fn backend_chat(
     }
     if communication_preference.as_deref().is_some_and(|value| !matches!(value, "concise" | "balanced" | "detailed")) {
         return Err("communication preference must be concise, balanced or detailed".into());
+    }
+    if reasoning_effort.as_deref().is_some_and(|value| !matches!(value, "low" | "medium" | "high")) {
+        return Err("reasoning effort must be low, medium or high".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BackendState>();
@@ -1076,7 +1080,8 @@ async fn backend_chat(
             Some(
                 json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id,
                         "plan_usage_confirmed": plan_usage_confirmed, "plan_account_id": plan_account_id,
-                        "communication_preference": communication_preference}),
+                        "communication_preference": communication_preference,
+                        "reasoning_effort": reasoning_effort}),
             ),
         )
     })

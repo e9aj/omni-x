@@ -798,6 +798,7 @@ class Handler(BaseHTTPRequestHandler):
         session_id = body.get("session_id")
         stream_id = body.get("stream_id")
         communication_preference = body.get("communication_preference")
+        reasoning_effort = body.get("reasoning_effort")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000:
             raise ValueError("prompt must be a non-empty string under 100000 characters")
         if session_id is not None and (not isinstance(session_id, str) or len(session_id) > 200):
@@ -807,9 +808,15 @@ class Handler(BaseHTTPRequestHandler):
         if communication_preference is not None and (not isinstance(communication_preference, str)
                                                       or communication_preference not in {"concise", "balanced", "detailed"}):
             raise ValueError("communication_preference must be concise, balanced or detailed")
+        if reasoning_effort is not None and reasoning_effort not in {"low", "medium", "high"}:
+            raise ValueError("reasoning_effort must be low, medium or high")
         settings = load_settings()
         if not config_path().exists() and settings.provider == "openai":
             settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+        if reasoning_effort is not None:
+            from .providers import supports_reasoning_effort
+            if not supports_reasoning_effort(settings.provider, settings.model):
+                raise ValueError("reasoning effort is supported only for direct OpenAI GPT-5.2 models; no request was sent")
         if settings.provider == "chatgpt":
             if settings.mode == "FREE":
                 self._json(403, {"error": "Strict Free mode blocks ChatGPT plan use"})
@@ -867,6 +874,8 @@ class Handler(BaseHTTPRequestHandler):
             }
             if communication_preference is not None:
                 runtime_options["communication_preference"] = communication_preference
+            if reasoning_effort is not None:
+                runtime_options["reasoning_effort"] = reasoning_effort
             runtime = AgentRuntime(settings, store, Path.cwd(), **runtime_options)
             session_id = session_id or store.new_session(prompt[:80])
             session_ready = True

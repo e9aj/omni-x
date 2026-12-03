@@ -55,6 +55,25 @@ def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fa
     assert allowed._routes() == [Route("chatgpt", "fixture")]
 
 
+def test_reasoning_effort_never_falls_back_to_another_provider(monkeypatch):
+    attempted = []
+
+    class FakeClient:
+        def __init__(self, settings):
+            attempted.append(settings.provider)
+
+        def complete(self, *_args):
+            raise ProviderError("synthetic OpenAI failure")
+
+    monkeypatch.setattr("omnix.routing.get_secret", lambda _name: True)
+    monkeypatch.setattr("omnix.routing.ModelClient", FakeClient)
+    router = Router(Settings(provider="openai", model="gpt-5.2", mode="SMART", allow_paid=True))
+    router.routes = [Route("openai", "gpt-5.2"), Route("groq", "gpt-5.2")]
+    with pytest.raises(ProviderError, match="synthetic OpenAI failure"):
+        router.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": "high"})
+    assert attempted == ["openai"]
+
+
 @pytest.mark.parametrize("mode", ["FREE", "SMART"])
 @pytest.mark.parametrize("model", ["vendor/free-model:free", "openrouter/free"])
 def test_openrouter_zero_price_models_work_without_paid_authorisation(monkeypatch, mode, model):

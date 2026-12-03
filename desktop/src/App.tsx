@@ -193,6 +193,7 @@ type AppearancePreferences = { theme: "dark" | "light" | "system"; density: "com
 type WorkspaceProfile = {
   id: string; name: string; appearance: AppearancePreferences; sidebarCollapsed: boolean;
   communication?: "concise" | "balanced" | "detailed";
+  reasoning?: "low" | "standard" | "high";
   provider?: string; model?: string; mode?: "FREE" | "SMART" | "PERFORMANCE"; contentPreference?: "standard" | "creative" | "open";
   workforceId?: string; workflowId?: string; brainNotePath?: string;
 };
@@ -219,6 +220,7 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
       const mode = candidate.mode ?? "";
       const contentPreference = candidate.contentPreference ?? "creative";
       const communication = candidate.communication ?? "balanced";
+      const reasoning = candidate.reasoning ?? "standard";
       const workforceId = candidate.workforceId ?? "";
       const workflowId = candidate.workflowId ?? "";
       const brainNotePath = candidate.brainNotePath ?? "";
@@ -226,6 +228,7 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
       if (mode !== "" && mode !== "FREE" && mode !== "SMART" && mode !== "PERFORMANCE") return [];
       if (contentPreference !== "standard" && contentPreference !== "creative" && contentPreference !== "open") return [];
       if (communication !== "concise" && communication !== "balanced" && communication !== "detailed") return [];
+      if (reasoning !== "low" && reasoning !== "standard" && reasoning !== "high") return [];
       if (typeof workforceId !== "string" || workforceId.length > 200 || typeof workflowId !== "string" || workflowId.length > 200) return [];
       if (typeof brainNotePath !== "string" || brainNotePath.length > 500 || brainNotePath.startsWith("/") || brainNotePath.startsWith("\\\\") || /^[a-z]:/i.test(brainNotePath) || brainNotePath.includes("\0") || brainNotePath.split(/[\\/]/).includes("..")) return [];
       return [{ id: candidate.id, name: candidate.name.trim(), appearance: {
@@ -234,7 +237,7 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
         sidebarWidth: Math.min(300, Math.max(208, Math.round(a.sidebarWidth / 4) * 4)),
         contextWidth: Math.min(440, Math.max(280, Math.round(a.contextWidth / 4) * 4)),
         contextVisible: a.contextVisible, reducedMotion: a.reducedMotion,
-      }, sidebarCollapsed: candidate.sidebarCollapsed, communication, provider, model, mode: mode || undefined, contentPreference, workforceId, workflowId, brainNotePath }];
+      }, sidebarCollapsed: candidate.sidebarCollapsed, communication, reasoning, provider, model, mode: mode || undefined, contentPreference, workforceId, workflowId, brainNotePath }];
     }).slice(0, 12);
     const ids = new Set<string>();
     return profiles.filter((item) => {
@@ -247,6 +250,10 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
 function localPreferences<T>(key: string, fallback: T): T {
   try { const value = localStorage.getItem(key); return value ? { ...(fallback as object), ...(JSON.parse(value) as object) } as T : fallback; }
   catch { return fallback; }
+}
+
+function supportsReasoningEffort(provider: string, model: string): boolean {
+  return provider === "openai" && /^gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model);
 }
 
 function requireList<T>(value: unknown, label: string): T[] {
@@ -1006,6 +1013,9 @@ export function App() {
         planUsageConfirmed: provider === "chatgpt",
         planAccountId: selectedPlanAccount?.client_id ?? null,
         communicationPreference: profile.communication,
+        reasoningEffort: supportsReasoningEffort(provider, model)
+          ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
+          : null,
       });
       setSessionId(result.session_id);
       setSessionRestoreUnavailable(!rememberSession(result.session_id));
@@ -1125,6 +1135,7 @@ export function App() {
     const item: WorkspaceProfile = {
       id, name, appearance: { ...appearance }, sidebarCollapsed,
       communication: profile.communication === "concise" || profile.communication === "detailed" ? profile.communication : "balanced",
+      reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard",
       provider, model, mode: routingMode === "FREE" || routingMode === "SMART" || routingMode === "PERFORMANCE" ? routingMode : "FREE",
       contentPreference: contentPreference === "standard" || contentPreference === "open" ? contentPreference : "creative",
       workforceId: workforceEditing && workforce.some((team) => team.id === workforceEditing.id) ? workforceEditing.id : "",
@@ -1195,6 +1206,7 @@ export function App() {
       }
       if (hasRuntime) updateProfile("assistantBehaviour", item.contentPreference ?? "creative");
       updateProfile("communication", item.communication ?? "balanced");
+      updateProfile("defaultReasoning", item.reasoning ?? "standard");
       setAppearance({ ...item.appearance });
       setSidebarCollapsed(item.sidebarCollapsed);
       setWorkspaceProfileNotice(`Applied “${item.name}”. No agent or workflow was executed.`);
@@ -2818,7 +2830,7 @@ export function App() {
                 <label>Default model<select value={profile.defaultModel} disabled={!status.connected || modelsLoading} onChange={(event) => updateProfile("defaultModel", event.target.value)}><option value="">Use current runtime model</option>{models.filter((item) => item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")).map((item) => <option value={item.id} key={item.id}>{item.display_name || item.id} · {item.free ? "verified free" : "ChatGPT plan"}</option>)}</select></label>
                 {models.length === 0 && <button type="button" onClick={() => navigateTo("Models", "Models")}>Load available models</button>}
                 <label>Default reasoning effort<select value={profile.defaultReasoning} onChange={(event) => updateProfile("defaultReasoning", event.target.value)}><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
-                <p className="muted">Reasoning effort remains a saved preference; it is not sent to a provider until OMNI-X can confirm that the selected model supports the requested control.</p>
+                <p className="muted">{supportsReasoningEffort(provider, model) ? "Applied to direct OpenAI GPT-5.2 requests as low, medium or high. Existing route and spending rules still apply; an unsupported response will not fall back to another provider." : "Saved for a compatible route. The current provider/model does not match the verified control, so OMNI-X sends no reasoning override."} Higher effort may use more billable reasoning tokens.</p>
                 <label>Default execution mode<select value={profile.defaultMode} onChange={(event) => updateProfile("defaultMode", event.target.value)}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
                 <button type="button" className="primary-action" disabled={!status.connected} onClick={() => void applyProfileDefaults()}>Apply supported defaults</button>
               </section>
@@ -2839,7 +2851,7 @@ export function App() {
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? " · Workforce team" : ""}{item.workflowId ? " · workflow" : ""}{item.brainNotePath ? " · Brain note" : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? " · Workforce team" : ""}{item.workflowId ? " · workflow" : ""}{item.brainNotePath ? " · Brain note" : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>
               </div>
             </section> : <div className="settings-workbench">

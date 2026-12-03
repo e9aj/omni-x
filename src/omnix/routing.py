@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .config import Settings
-from .providers import ModelClient, ProviderError, PROVIDERS
+from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 
@@ -75,7 +75,16 @@ class Router:
                  parameters: dict[str, Any] | None = None, on_delta=None, cancel_event=None,
                  deadline: float | None = None) -> tuple[dict[str, Any], Route]:
         errors = []
-        for route in self.routes[:5]:
+        reasoning_effort = (parameters or {}).get("reasoning_effort")
+        if reasoning_effort is not None:
+            if reasoning_effort not in {"low", "medium", "high"} or not supports_reasoning_effort(self.settings.provider, self.settings.model):
+                raise ProviderError("This reasoning preference is unavailable for the selected provider/model; no request was sent")
+            # An explicit model-specific parameter is not portable across
+            # fallbacks. Never silently route or bill another provider.
+            routes = [Route(self.settings.provider, self.settings.model)]
+        else:
+            routes = self.routes[:5]
+        for route in routes:
             if self.route_guard is not None and not self.route_guard(route):
                 raise ProviderError("Task provider policy changed; queue the task again")
             if cancel_event is not None and cancel_event.is_set():

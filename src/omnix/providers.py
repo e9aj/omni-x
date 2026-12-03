@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -41,6 +42,11 @@ class ProviderError(RuntimeError):
     pass
 
 
+def supports_reasoning_effort(provider: str, model: str) -> bool:
+    """Return true only for the OpenAI Chat Completions family we verified."""
+    return provider == "openai" and bool(re.fullmatch(r"gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?", model, re.IGNORECASE))
+
+
 def _anthropic_usage(usage: Any) -> dict[str, Any]:
     """Preserve missing usage rather than reporting fabricated zero counts."""
     if not isinstance(usage, dict):
@@ -53,7 +59,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _safe_generation_parameters(parameters: dict[str, Any] | None) -> dict[str, Any]:
+def _safe_generation_parameters(parameters: dict[str, Any] | None, *, provider: str, model: str) -> dict[str, Any]:
     """Allow only bounded, provider-neutral generation controls."""
     if not parameters:
         return {}
@@ -66,6 +72,13 @@ def _safe_generation_parameters(parameters: dict[str, Any] | None) -> dict[str, 
         result["max_tokens"] = max(1, min(parameters["max_tokens"], 8192))
     if isinstance(parameters.get("seed"), int):
         result["seed"] = parameters["seed"]
+    reasoning_effort = parameters.get("reasoning_effort")
+    if reasoning_effort is not None:
+        if reasoning_effort not in {"low", "medium", "high"}:
+            raise ProviderError("reasoning effort must be low, medium or high")
+        if not supports_reasoning_effort(provider, model):
+            raise ProviderError("reasoning effort is supported only by the verified direct OpenAI GPT-5.2 route")
+        result["reasoning_effort"] = reasoning_effort
     return result
 
 
@@ -115,7 +128,7 @@ class ModelClient:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
-        body.update(_safe_generation_parameters(parameters))
+        body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         return self._post(url, body, self._auth_headers())
 
     def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
@@ -140,7 +153,7 @@ class ModelClient:
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})
-        body.update(_safe_generation_parameters(parameters))
+        body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._auth_headers()}, method="POST")
         chunks: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
@@ -257,7 +270,7 @@ class ModelClient:
             body["system"] = system
         if tools:
             body["tools"] = [{"name": t["function"]["name"], "description": t["function"].get("description", ""), "input_schema": t["function"]["parameters"]} for t in tools]
-        controls = _safe_generation_parameters(parameters)
+        controls = _safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model)
         controls.pop("seed", None)
         body.update(controls)
         return body

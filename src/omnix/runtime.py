@@ -9,6 +9,7 @@ from typing import Callable
 
 from .config import Settings
 from .routing import Router, Route
+from .providers import supports_reasoning_effort
 from .store import Store
 from .tools import ToolRegistry
 from .skills_manager import SkillsManager
@@ -42,10 +43,15 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced"):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", reasoning_effort: str | None = None):
         self.settings = settings
         self.communication_preference = (communication_preference if isinstance(communication_preference, str)
                                          and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
+        self.provider_parameters: dict[str, str] = {}
+        if reasoning_effort is not None:
+            if reasoning_effort not in {"low", "medium", "high"} or not supports_reasoning_effort(settings.provider, settings.model):
+                raise ValueError("reasoning effort is unavailable for the selected provider/model")
+            self.provider_parameters["reasoning_effort"] = reasoning_effort
         self.store = store or Store()
         self.workspace = Path(workspace or Path.cwd()).resolve()
         try:
@@ -142,6 +148,7 @@ class AgentRuntime:
                 record_usage=self._record_usage,
                 record_tool_result=lambda route, success: self._record_tool_result(self.settings, route, success),
                 governor=UsageGovernor(self.settings.context_token_budget, self.settings.output_token_budget),
+                provider_parameters=self.provider_parameters,
             )
             return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=track_delta if on_delta else None, on_event=on_event), session_id
         except Exception as exc:

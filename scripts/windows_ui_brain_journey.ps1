@@ -59,7 +59,7 @@ public static class OmnixUiNativeWindow {
   }
   public static bool SendUnicodeText(string text) {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
-    const int CHUNK_CHARACTERS = 64;
+    const int CHUNK_CHARACTERS = 16;
     for (int offset = 0; offset < text.Length; offset += CHUNK_CHARACTERS) {
       int characters = Math.Min(CHUNK_CHARACTERS, text.Length - offset);
       var inputs = new Input[characters * 2];
@@ -71,7 +71,7 @@ public static class OmnixUiNativeWindow {
       }
       if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length) return false;
       // Let WebView2 dispatch each bounded text batch before the next one.
-      System.Threading.Thread.Sleep(5);
+      System.Threading.Thread.Sleep(25);
     }
     return true;
   }
@@ -544,6 +544,7 @@ function Test-DesktopSettingsPersistence {
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
     Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox)
+    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
   }
   Select-DesktopTab 'Appearance'
   $theme = Find-DesktopControl 'Theme' ([System.Windows.Automation.ControlType]::ComboBox)
@@ -564,8 +565,10 @@ function Test-DesktopSettingsPersistence {
       throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
     }
     if (-not (Find-DesktopTextContaining 'detailed')) { throw 'Saved workspace profile did not show its detailed communication preference' }
+    if (-not (Find-DesktopTextContaining 'reasoning high')) { throw 'Saved workspace profile did not show its high reasoning preference' }
     Select-DesktopTab 'Profile'
     Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
+    Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox)
     Select-DesktopTab 'Appearance'
     Refresh-DesktopWindow
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
@@ -576,6 +579,8 @@ function Test-DesktopSettingsPersistence {
     Select-DesktopTab 'Profile'
     $restoredCommunication = Get-DesktopSelectedValue (Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox))
     if (-not [string]::Equals($restoredCommunication, 'detailed', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore detailed communication preference: '$restoredCommunication'" }
+    $restoredReasoning = Get-DesktopSelectedValue (Find-DesktopControl 'Default reasoning effort' ([System.Windows.Automation.ControlType]::ComboBox))
+    if (-not [string]::Equals($restoredReasoning, 'high', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore high reasoning effort: '$restoredReasoning'" }
     Select-DesktopTab 'Appearance'
   }
   $runtimeAfterProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
@@ -710,6 +715,9 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'balanced' { 0 }
       'concise' { 1 }
       'detailed' { 2 }
+      'low' { 0 }
+      'standard' { 1 }
+      'high' { 2 }
       default { throw "Unexpected option in packaged UI fixture: $value" }
     }
     [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
@@ -728,6 +736,9 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'concise' { 'Concise' }
       'balanced' { 'Balanced' }
       'detailed' { 'Detailed' }
+      'low' { 'Low' }
+      'standard' { 'Standard' }
+      'high' { 'High' }
     }
     $acceptedValues = @($value, $expectedValue)
     # First try WebView2's semantic control patterns. Some versions expose

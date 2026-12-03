@@ -1356,7 +1356,9 @@ if ($LearningTaskId) {
 Invoke-DesktopButton 'Chat'
 $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
 Invoke-DesktopButton 'Temporary chat'
-[void](Find-DesktopTextContaining 'Temporary chat')
+# WebView2 exposes this title as a heading rather than a Text/Document UIA
+# node. Assert the mode-specific end control, which proves the state changed.
+[void](Find-DesktopControl 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
 [void](Find-DesktopTextContaining 'Transcript stays in memory')
 Invoke-DesktopButton 'End temporary chat'
 Confirm-DesktopDialog 'OK'

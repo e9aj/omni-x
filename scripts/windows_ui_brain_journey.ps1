@@ -59,14 +59,21 @@ public static class OmnixUiNativeWindow {
   }
   public static bool SendUnicodeText(string text) {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
-    var inputs = new Input[text.Length * 2];
-    for (int i = 0; i < text.Length; i++) {
-      inputs[i * 2].type = INPUT_KEYBOARD;
-      inputs[i * 2].value.keyboard = new KeyboardInput { scanCode = text[i], flags = KEYEVENTF_UNICODE };
-      inputs[i * 2 + 1].type = INPUT_KEYBOARD;
-      inputs[i * 2 + 1].value.keyboard = new KeyboardInput { scanCode = text[i], flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP };
+    const int CHUNK_CHARACTERS = 64;
+    for (int offset = 0; offset < text.Length; offset += CHUNK_CHARACTERS) {
+      int characters = Math.Min(CHUNK_CHARACTERS, text.Length - offset);
+      var inputs = new Input[characters * 2];
+      for (int i = 0; i < characters; i++) {
+        inputs[i * 2].type = INPUT_KEYBOARD;
+        inputs[i * 2].value.keyboard = new KeyboardInput { scanCode = text[offset + i], flags = KEYEVENTF_UNICODE };
+        inputs[i * 2 + 1].type = INPUT_KEYBOARD;
+        inputs[i * 2 + 1].value.keyboard = new KeyboardInput { scanCode = text[offset + i], flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP };
+      }
+      if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length) return false;
+      // Let WebView2 dispatch each bounded text batch before the next one.
+      System.Threading.Thread.Sleep(5);
     }
-    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+    return true;
   }
 }
 '@
@@ -341,7 +348,8 @@ function Select-DesktopTab([string]$name) {
   $tab = Find-DesktopTab $name
   try { $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
   catch { $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  $readbackAttempts = [Math]::Max(30, [Math]::Min(200, [int][Math]::Ceiling($value.Length / 16)))
+  for ($attempt = 0; $attempt -lt $readbackAttempts; $attempt++) {
     Refresh-DesktopWindow
     $tab = Find-DesktopTab $name
     try { if ($tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return } }
@@ -846,8 +854,9 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   }
   $observed = ''
   try { $observed = (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+  $observedLength = $observed.Length
   if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }
-  throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed='$observed')"
+  throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed_chars=$observedLength, observed='$observed')"
 }
 
 function Get-DesktopSelectedValue($element) {

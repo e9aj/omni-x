@@ -427,10 +427,21 @@ function Assert-ThreeColumnChatLayout {
   # collapse. Restore through the equivalent, labelled Appearance control.
   Invoke-DesktopButton 'Settings'
   Select-DesktopTab 'Appearance'
-  # The Appearance action can be below the Settings scroll viewport. Use its
-  # semantic UIA InvokePattern so the test does not click stale/off-screen
-  # coordinates; the measured width below remains the required postcondition.
-  Invoke-DesktopButton 'Expand navigation sidebar'
+  # Bring the Appearance action into the actual viewport first. WebView2 may
+  # expose InvokePattern without dispatching it; after scrolling, use a single
+  # click at freshly queried bounds and retain the rendered width postcondition.
+  $expandSidebarControl = Find-DesktopControl 'Expand navigation sidebar' ([System.Windows.Automation.ControlType]::Button)
+  try { $expandSidebarControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  $expandSidebarControl = Find-DesktopControl 'Expand navigation sidebar' ([System.Windows.Automation.ControlType]::Button)
+  $expandSidebarBounds = $expandSidebarControl.Current.BoundingRectangle
+  $settingsViewportBounds = $window.Current.BoundingRectangle
+  if ($expandSidebarBounds.Width -le 0 -or $expandSidebarBounds.Height -le 0 -or
+      $expandSidebarBounds.Top -lt $settingsViewportBounds.Top -or $expandSidebarBounds.Bottom -gt $settingsViewportBounds.Bottom) {
+    throw "Appearance sidebar control was not brought into the visible viewport: $expandSidebarBounds"
+  }
+  Invoke-DesktopButton 'Expand navigation sidebar' -ForcePointer
   Invoke-DesktopButton 'Chat'
   $restoredSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -441,7 +452,7 @@ function Assert-ThreeColumnChatLayout {
   }
   if (-not $restoredSidebar) {
     Refresh-DesktopWindow
-    $actualSidebarWidth = [int](Find-ColumnRegion 'Primary navigation').Rect.Width
+    try { $actualSidebarWidth = [int](Find-ColumnRegion 'Primary navigation').Rect.Width } catch { $actualSidebarWidth = 'unavailable' }
     Write-Host "Sidebar expansion diagnostic: expected_at_least=$([int]$bounds[0].Width) actual=$actualSidebarWidth"
     throw 'Sidebar toggle did not restore the expanded navigation width'
   }

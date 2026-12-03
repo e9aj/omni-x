@@ -427,7 +427,10 @@ function Assert-ThreeColumnChatLayout {
   # collapse. Restore through the equivalent, labelled Appearance control.
   Invoke-DesktopButton 'Settings'
   Select-DesktopTab 'Appearance'
-  Invoke-DesktopButton 'Expand navigation sidebar' -ForcePointer
+  # The Appearance action can be below the Settings scroll viewport. Use its
+  # semantic UIA InvokePattern so the test does not click stale/off-screen
+  # coordinates; the measured width below remains the required postcondition.
+  Invoke-DesktopButton 'Expand navigation sidebar'
   Invoke-DesktopButton 'Chat'
   $restoredSidebar = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -436,7 +439,12 @@ function Assert-ThreeColumnChatLayout {
     if ($candidate.Width -ge $bounds[0].Width) { $restoredSidebar = $candidate; break }
     Start-Sleep -Milliseconds 100
   }
-  if (-not $restoredSidebar) { throw 'Sidebar toggle did not restore the expanded navigation width' }
+  if (-not $restoredSidebar) {
+    Refresh-DesktopWindow
+    $actualSidebarWidth = [int](Find-ColumnRegion 'Primary navigation').Rect.Width
+    Write-Host "Sidebar expansion diagnostic: expected_at_least=$([int]$bounds[0].Width) actual=$actualSidebarWidth"
+    throw 'Sidebar toggle did not restore the expanded navigation width'
+  }
 
   Invoke-DesktopToggleOnce 'Collapse Mission Control panel'
   $collapsedMissionControl = $null

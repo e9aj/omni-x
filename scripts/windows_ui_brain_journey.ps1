@@ -1921,7 +1921,7 @@ if ($SkipChatGPT) {
       $handoffBounds.Top -lt $voiceWindowBounds.Top -or $handoffBounds.Bottom -gt $voiceWindowBounds.Bottom) {
     throw "Voice handoff control was not visible: $handoffBounds"
   }
-  Invoke-DesktopButton 'Use transcript in chat' -ForcePointer
+  Invoke-DesktopButton 'Use transcript in chat' -ForcePointer -expectedHeading 'New task'
   $composerValue = (Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   if ($composerValue -cne $voiceHandoffText) { throw 'Voice transcript did not reach the chat composer unchanged' }
   Write-Host 'Packaged Voice journey passed: local speech controls and explicit transcript-to-composer handoff; no task submitted'

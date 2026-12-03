@@ -482,9 +482,12 @@ button:disabled { cursor: not-allowed; }
   .nav-item.active, .settings-tabs button.active, .context-tabs button.active { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 @container workspace (max-width: 700px) {
-  .memory-layout, .workflow-workbench, .voice-workbench, .settings-workbench,
+  .memory-layout, .workflow-workbench, .settings-workbench,
   .panel-mission-control { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .memory-layout > *, .workflow-workbench > *, .voice-workbench > *,
   .settings-workbench > * { min-width: 0; }
   .panel-mission-control > .mission-feed { grid-column: 1; margin-top: 0; }
+}
+@container workspace (max-width: 440px) {
+  .voice-workbench { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }

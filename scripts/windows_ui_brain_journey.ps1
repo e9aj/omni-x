@@ -1458,7 +1458,13 @@ catch {
   $migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 2
   $observedMigrationPath = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   $inspectExportEnabled = $inspectExportControl -and $inspectExportControl.Current.IsEnabled
-  $migrationImportFailure = "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$inspectExportEnabled; visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+  try {
+    $migrationProbe = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 5
+    $migrationProbeSummary = "local preview probe returned $(@($migrationProbe.conversations).Count) conversation(s)"
+  } catch {
+    $migrationProbeSummary = "local preview probe failed: $($_.Exception.GetType().Name)"
+  }
+  $migrationImportFailure = "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$inspectExportEnabled; $migrationProbeSummary; visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
   }
 }
 if ($migrationSelectionControl) {

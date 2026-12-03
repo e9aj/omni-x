@@ -1273,6 +1273,9 @@ $secondAssignmentInput = Find-DesktopControl 'Assignment 2' ([System.Windows.Aut
 $secondAssignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($secondAssignment)
 $contextInput = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
 $contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($initialContext)
+Invoke-DesktopButton 'Simulate team plan'
+[void](Find-DesktopTextContaining 'Simulation only · no agents started')
+[void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
 Invoke-DesktopButton 'Save team'
 
 $workforceUrl = "$Base/v1/workforce"
@@ -1324,7 +1327,7 @@ if ($reloadedContext.GetCurrentPattern([System.Windows.Automation.ValuePattern]:
   throw 'Updated Workforce configuration did not survive a second desktop reload'
 }
 Invoke-DesktopButton 'Chat'
-Write-Host 'Packaged Workforce UI journey passed: create, save, load, edit, revision update and reload a synthetic local team'
+Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, load, edit, revision update and reload a synthetic local team'
 Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save, reopen and search an isolated note'
 
 # A two-step synthetic workflow runs a local text transform, then waits for an
@@ -1370,7 +1373,8 @@ if (-not $approvalEditor) {
 }
 $approvalEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Synthetic UI workflow is awaiting local cancellation.')
 Invoke-DesktopButton 'Preview order'
-[void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
+[void](Find-DesktopTextContaining 'Simulation only · no workflow started')
+[void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
 
 $workflowUrl = "$Base/v1/workflows"
 Invoke-DesktopButton 'Save workflow'
@@ -1437,8 +1441,9 @@ if (-not $workflowCopy -or $workflowCopy.id -ceq $savedWorkflow.id -or $workflow
   throw 'Save as new did not create an independently editable workflow copy'
 }
 Invoke-DesktopButton 'Preview order'
-[void](Find-DesktopTextContaining 'Dependency preview only; no actions or approvals were run.')
-Write-Host 'Packaged workflow UI journey passed: deterministic text step, save, database reload, in-place edit and dependency preview'
+[void](Find-DesktopTextContaining 'Simulation only · no workflow started')
+[void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
+Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe simulation, save, database reload, in-place edit and preview'
 
 # Execute only the synthetic local text step followed by an approval wait. Pin
 # the exact active run before using the packaged Stop control so the assertion

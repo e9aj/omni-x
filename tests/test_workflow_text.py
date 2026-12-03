@@ -23,7 +23,14 @@ def test_offline_text_workflow_runs_and_persists_results_without_agent(tmp_path,
         {"id": "upper", "action": "text", "depends_on": ["replace"], "payload": {"operation": "uppercase", "source_step": "replace"}},
     ]}
     try:
-        assert service.preview_workflow(definition) == {"stages": [["input"], ["replace"], ["upper"]], "unavailable_actions": []}
+        preview = service.preview_workflow(definition)
+        assert preview["stages"] == [["input"], ["replace"], ["upper"]]
+        assert preview["unavailable_actions"] == []
+        assert preview["simulation"] is True
+        assert preview["execution_started"] is False
+        assert preview["approvals_requested"] is False
+        assert preview["provider_calls_sent"] is False
+        assert [step["action"] for step in preview["steps"]] == ["text", "text", "text"]
         ident = store.save_workflow("fixture", definition)
         result = service.run_workflow(ident)
         assert result["result"] == {"input": "Hello world", "replace": "Hello OMNI-X", "upper": "HELLO OMNI-X"}

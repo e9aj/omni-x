@@ -416,7 +416,89 @@ class TaskService:
             raise ValueError("workflow definition is invalid")
         steps = self._workflow_steps(definition)
         stages = WorkflowRunner.plan(steps)
-        return {"stages": stages, "unavailable_actions": sorted({step.action for step in steps if step.action == "integration"})}
+        settings = self.settings_provider()
+        reports = []
+        for step in steps:
+            payload = step.payload
+            native = step.action == "agent"
+            external = step.action == "external_agent"
+            # Workflow agent nodes use the runtime's central ToolRegistry; an
+            # arbitrary payload allowlist is not an enforceable permission.
+            tools = (["read_file", "list_directory", "search_text", "write_file", "inspect_local_html", "inspect_local_html_outline", "inspect_local_html_forms", "fetch_public_html"]
+                     if native and settings.tool_policy in {"ask", "allow"} else [])
+            role = payload.get("role")
+            model = payload.get("model")
+            external_record = None
+            if external:
+                try:
+                    from .external_chat_agent import connection_for_binding
+                    external_record = connection_for_binding(self.store, payload.get("connection_id", ""))
+                except (RuntimeError, ValueError, KeyError, TypeError):
+                    external_record = None
+            reports.append({
+                "id": step.id,
+                "action": step.action,
+                "assigned_agent": role[:100] if isinstance(role, str) else ("Native agent" if native else None),
+                "model": settings.model if native else model[:200] if external and isinstance(model, str) else None,
+                "ignored_model_override": isinstance(model, str) and model != settings.model if native else False,
+                "tools": tools,
+                "required_approval": step.action in {"approval", "external_agent"} or (native and bool(tools)),
+                "approval_condition": ("Explicit step approval" if step.action == "approval" else "Separate per-task transfer approval" if external else "Guardian prompts under current policy; file writes and public fetches require approval" if native else "No approval checkpoint declared"),
+                "possible_file_effects": ["workspace files through approved write_file tool"] if native and "write_file" in tools else [],
+                "blocked_tools": ["run_command on Windows until enforceable sandboxing is verified"] if native else [],
+                "external_connection_available": bool(external_record and external_record.get("execution_policy") == "external-delegation" and "delegate" in external_record.get("permissions", [])) if external else None,
+                "configured_billing": (external_record.get("billing") if external_record and external_record.get("billing") in {"unknown", "free", "subscription", "api"} else "unknown") if external else None,
+                "external_transfer": "Assignment and explicitly selected shared context may be sent after separate approval; remote retention, cost and cancellation cannot be guaranteed." if external else None,
+                "risk": "Untrusted remote execution; OMNI-X cannot enforce the remote runtime's internal policy." if external else ("Provider inference and configured local tools may run when executed." if native else "No external execution."),
+            })
+        return {
+            "simulation": True,
+            "execution_started": False,
+            "approvals_requested": False,
+            "provider_calls_sent": False,
+            "stages": stages,
+            "steps": reports,
+            "unavailable_actions": sorted({step.action for step in steps if step.action == "integration"}),
+            "usage": {"tokens": "not estimated; no provider request was sent", "cost": "not estimated; no provider request was sent"},
+            "policy": {"provider": settings.provider, "model": settings.model, "mode": settings.mode, "tool_policy": settings.tool_policy, "paid_inference_allowed": bool(settings.allow_paid)},
+            "limitations": ["A simulation validates the declared plan only. It does not predict model output, provider tokenisation, live costs, provider availability or external-runtime behaviour."],
+        }
+
+    def preview_workforce(self, name: str, tasks: list[dict], shared_context: str = "") -> dict:
+        """Simulate the current Workforce editor without persisting or executing it."""
+        self._validate_workforce(name, tasks, shared_context)
+        settings = self.settings_provider()
+        agents = []
+        for index, task in enumerate(tasks, start=1):
+            external = bool(task.get("connection_id"))
+            tools = [] if external else list(task.get("allowed_tools", []))
+            external_record = self._external_specialist_connection(task["connection_id"]) if external else None
+            agents.append({
+                "index": index,
+                "role": task["role"].strip(),
+                "model": task.get("model") or ("connection-selected" if external else settings.model),
+                "connection_id": task.get("connection_id") if external else None,
+                "external_connection_available": bool(external_record) if external else None,
+                "configured_billing": (external_record.get("billing") if external_record.get("billing") in {"unknown", "free", "subscription", "api"} else "unknown") if external else None,
+                "tools": tools,
+                "required_approval": external or "write_file" in tools or settings.tool_policy == "ask" and bool(tools),
+                "approval_condition": "Separate per-task transfer approval" if external else "Guardian prompts under current policy; file writes require approval" if "write_file" in tools else "Guardian policy applies at execution time",
+                "possible_file_effects": [tool for tool in tools if tool == "write_file"],
+                "external_transfer": "Assignment and shared context may be sent after individual approval; external runtime policy, cost and cancellation cannot be guaranteed." if external else None,
+                "risk": "Untrusted remote execution; OMNI-X cannot enforce the remote runtime's internal policy." if external else "Native agent uses current provider and Guardian/tool policy.",
+            })
+        return {
+            "simulation": True,
+            "execution_started": False,
+            "approvals_requested": False,
+            "provider_calls_sent": False,
+            "workforce": name.strip(),
+            "agents": agents,
+            "shared_context_transfer": "Shared context is available to each configured agent; external recipients receive it only after per-agent approval." if any(item.get("connection_id") for item in tasks) else "Shared context is limited to the native Workforce run.",
+            "usage": {"tokens": "not estimated; no provider request was sent", "cost": "not estimated; no provider request was sent"},
+            "policy": {"provider": settings.provider, "model": settings.model, "mode": settings.mode, "tool_policy": settings.tool_policy, "paid_inference_allowed": bool(settings.allow_paid)},
+            "limitations": ["A simulation validates the current editor configuration only. It does not predict provider output, token usage, live costs or external-runtime behaviour."],
+        }
 
     def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None) -> dict:
         definitions = {item["id"]: item for item in self.store.workflows()}

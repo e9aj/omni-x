@@ -29,8 +29,27 @@ def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp
             urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=3)
         assert denied.value.code == 401
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=3) as response:
-            assert json.load(response) == {"stages": [["a"], ["b"]], "unavailable_actions": []}
+            report = json.load(response)
+            assert report["stages"] == [["a"], ["b"]]
+            assert report["simulation"] is True
+            assert report["execution_started"] is False
+            assert report["approvals_requested"] is False
+            assert report["provider_calls_sent"] is False
+            assert [step["action"] for step in report["steps"]] == ["agent", "approval"]
+            assert report["steps"][0]["required_approval"] is True
+            assert report["usage"]["tokens"] == "not estimated; no provider request was sent"
         assert store.workflows() == [] and store.workflow_runs() == []
+        workforce_url = f"http://127.0.0.1:{server.server_port}/v1/workforce/preview"
+        workforce_body = {"name": "Fixture team", "tasks": [{"role": "Reader", "prompt": "Inspect approved notes", "allowed_tools": ["read_file"]}], "shared_context": "fixture context"}
+        with pytest.raises(urllib.error.HTTPError) as workforce_denied:
+            urllib.request.urlopen(urllib.request.Request(workforce_url, data=json.dumps(workforce_body).encode()), timeout=3)
+        assert workforce_denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(workforce_url, data=json.dumps(workforce_body).encode(), headers=headers), timeout=3) as response:
+            workforce_report = json.load(response)
+        assert workforce_report["workforce"] == "Fixture team"
+        assert workforce_report["agents"][0]["tools"] == ["read_file"]
+        assert workforce_report["provider_calls_sent"] is False
+        assert store.workforce() == [] and store.workflow_runs() == []
         body["definition"]["nodes"][0]["depends_on"] = ["b"]
         with pytest.raises(urllib.error.HTTPError) as invalid:
             urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers), timeout=3)
@@ -40,6 +59,36 @@ def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+        service.close()
+        store.db.close()
+
+
+def test_workforce_simulation_is_read_only_and_discloses_remote_boundary(tmp_path):
+    store = Store(tmp_path / "workforce-simulation.sqlite")
+    service = TaskService(Settings(), store=store)
+    calls = []
+    service.approver = lambda action: calls.append(("approval", action)) or True
+    service._executor = lambda *_args: calls.append(("provider",)) or "should not run"
+    tasks = [
+        {"role": "Reader", "prompt": "Inspect local notes", "allowed_tools": ["read_file"]},
+        {"role": "Remote analyst", "prompt": "Summarise the authorised brief", "model": "fixture-model", "connection_id": "11111111-1111-1111-1111-111111111111"},
+    ]
+    # A recorded external binding is needed; use an authorised synthetic record.
+    ident = store.save_connection("Synthetic", {"kind": "agent", "protocol": "openai-compatible", "endpoint": "https://example.invalid/v1", "auth": "bearer", "billing": "unknown", "execution_policy": "external-delegation", "permissions": ["delegate"]})
+    tasks[1]["connection_id"] = ident
+    tasks[1]["model"] = "fixture-model"
+    try:
+        report = service.preview_workforce("Research", tasks, "shared synthetic context")
+        assert report["simulation"] and not report["execution_started"] and not report["approvals_requested"] and not report["provider_calls_sent"]
+        assert len(report["agents"]) == 2
+        assert report["agents"][0]["tools"] == ["read_file"]
+        assert report["agents"][1]["required_approval"] is True
+        assert "cannot be guaranteed" in report["agents"][1]["external_transfer"]
+        assert report["usage"]["cost"].startswith("not estimated")
+        assert calls == []
+        assert store.workforce() == []
+        assert store.workflow_runs() == []
+    finally:
         service.close()
         store.db.close()
 

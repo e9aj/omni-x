@@ -18,6 +18,11 @@ local/CI environments only.
   evidence, require explicit single-use proposal decisions, support evaluation
   deletion, and verify the migration's pre-change backup and restore path.
   Approval must not modify Workforce instructions, permissions or routing.
+- Guardian simulation routes must require authenticated loopback requests,
+  reject malformed/cyclic workflow graphs, report configured scopes and
+  limitations, and prove that neither approval/provider callbacks nor task,
+  workflow, team or external execution occurs. Token/cost values must remain
+  explicitly unknown when no provider request was sent.
 
 ## Manual or controlled validation
 

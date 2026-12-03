@@ -98,6 +98,14 @@ type ScheduledTask = {
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
+type SimulationReport = {
+  simulation: true; execution_started: false; approvals_requested: false; provider_calls_sent: false;
+  stages?: string[][]; steps?: Array<{ id: string; action: string; assigned_agent?: string | null; model?: string | null; ignored_model_override?: boolean; tools: string[]; blocked_tools?: string[]; required_approval: boolean; approval_condition?: string; possible_file_effects: string[]; external_transfer?: string | null; external_connection_available?: boolean | null; configured_billing?: string | null; risk: string }>;
+  agents?: Array<{ index: number; role: string; model: string; tools: string[]; required_approval: boolean; approval_condition?: string; possible_file_effects: string[]; external_transfer?: string | null; external_connection_available?: boolean | null; configured_billing?: string | null; risk: string }>;
+  shared_context_transfer?: string; usage: { tokens: string; cost: string };
+  policy: { provider: string; model: string; mode: string; tool_policy: string; paid_inference_allowed: boolean };
+  limitations: string[]; unavailable_actions?: string[];
+};
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
 type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; active: boolean; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
 type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: false; inference_eligibility?: "unknown" } | null };
@@ -579,7 +587,9 @@ export function App() {
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun[]>>({});
   const [workflowCancelling, setWorkflowCancelling] = useState<Record<string, boolean>>({});
   const workflowCancelTimers = useRef<Record<string, number>>({});
-  const [workflowPreview, setWorkflowPreview] = useState<{ stages: string[][]; unavailable_actions: string[] }>();
+  const [workflowPreview, setWorkflowPreview] = useState<SimulationReport>();
+  const [workforceSimulation, setWorkforceSimulation] = useState<SimulationReport>();
+  useEffect(() => { setWorkforceSimulation(undefined); }, [swarmTasks, swarmContext, workforceName]);
   const workflowRevision = useRef(0);
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
@@ -1994,9 +2004,15 @@ export function App() {
   async function previewWorkflow() {
     const revision = workflowRevision.current;
     try {
-      const preview = await invoke<{ stages: string[][]; unavailable_actions: string[] }>("backend_workflow_preview", { definition: workflowDefinition(workflowNodes) });
+      const preview = await invoke<SimulationReport>("backend_workflow_preview", { definition: workflowDefinition(workflowNodes) });
       if (revision === workflowRevision.current) setWorkflowPreview(preview);
     } catch (error) { if (revision === workflowRevision.current) setModelsError(String(error)); }
+  }
+  async function previewWorkforce() {
+    try {
+      const preview = await invoke<SimulationReport>("backend_workforce_preview", { name: workforceName, tasks: swarmTasks, sharedContext: swarmContext });
+      setWorkforceSimulation(preview);
+    } catch (error) { setModelsError(String(error)); }
   }
   function loadWorkflowDefinition(workflow: WorkflowItem) {
     setWorkflowFromTask(false);
@@ -2430,7 +2446,7 @@ export function App() {
               <span>Select a step to edit it; drag or use arrow keys to move it</span>
             </div>
             {!workflowReady && <p className="muted">Give the workflow a name and provide an instruction for each step before saving.</p>}
-            {workflowPreview && <div role="status"><p>Dependency preview only; no actions or approvals were run.</p><ol>{workflowPreview.stages.map((stage, index) => <li key={index}>{stage.join(", ")}</li>)}</ol>{workflowPreview.unavailable_actions.length > 0 && <p>Unavailable actions: {workflowPreview.unavailable_actions.join(", ")}</p>}</div>}
+            {workflowPreview && <section className="candidate" role="status" aria-label="Workflow simulation"><strong>Simulation only · no workflow started</strong><p className="muted">{workflowPreview.policy.provider} · {workflowPreview.policy.model} · {workflowPreview.policy.mode} · tool policy: {workflowPreview.policy.tool_policy} · paid inference {workflowPreview.policy.paid_inference_allowed ? "configured as allowed" : "not authorised"}; this simulation did not spend.</p>{workflowPreview.stages?.map((stage, index) => <p key={index}>Stage {index + 1}: {stage.join(", ")}</p>)}{workflowPreview.steps?.map((step) => <article key={step.id}><strong>{step.id} · {step.action}</strong><span>{step.assigned_agent ? `Agent: ${step.assigned_agent} · ` : ""}Model: {step.model || "provider/runtime default"} · tools: {step.tools.join(", ") || "none declared"}</span>{step.ignored_model_override && <small>Any model override on this native workflow step is ignored; the current runtime default is used.</small>}<span>Approval: {step.approval_condition || (step.required_approval ? "required" : "none declared")} · possible file effects: {step.possible_file_effects.join(", ") || "none declared"}</span>{step.external_transfer && <span>{step.external_transfer}</span>}{step.configured_billing && <span>Connection billing label: {step.configured_billing}; remote charges remain outside OMNI-X control. Binding: {step.external_connection_available ? "available" : "unavailable or not authorised"}.</span>}{step.blocked_tools?.map((tool) => <small key={tool}>Blocked: {tool}</small>)}<small>{step.risk}</small></article>)}{workflowPreview.unavailable_actions?.length ? <p>Unavailable actions: {workflowPreview.unavailable_actions.join(", ")}</p> : null}<p className="muted">Token usage: {workflowPreview.usage.tokens}. Cost: {workflowPreview.usage.cost}.</p>{workflowPreview.limitations.map((item) => <p className="muted" key={item}>{item}</p>)}</section>}
             <div className="workflow-workbench">
             <div className="workflow-canvas">
               {workflowNodes.map((node) => (
@@ -2756,6 +2772,12 @@ export function App() {
               <label>Maximum provider attempts<input type="number" min={1} max={100} value={swarmLimit} onChange={(event) => setSwarmLimit(Number(event.target.value))} /></label>
               <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
               <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
+              <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void previewWorkforce()}>Simulate team plan</button>
+              {workforceSimulation && <section className="candidate" aria-label="Workforce simulation">
+                <strong>Simulation only · no agents started</strong><p className="muted">{workforceSimulation.policy.provider} · {workforceSimulation.policy.model} · {workforceSimulation.policy.mode} · tool policy: {workforceSimulation.policy.tool_policy}. Paid inference {workforceSimulation.policy.paid_inference_allowed ? "is configured as allowed; this simulation did not spend" : "is not authorised"}.</p>
+                {workforceSimulation.agents?.map((agent) => <article key={agent.index}><strong>{agent.role}</strong><span>Model: {agent.model} · tools: {agent.tools.length ? agent.tools.join(", ") : "none listed"}</span><span>Approval: {agent.approval_condition || (agent.required_approval ? "required" : "none declared")} · possible file effects: {agent.possible_file_effects.join(", ") || "none declared"}</span>{agent.external_transfer && <span>{agent.external_transfer}</span>}{agent.configured_billing && <span>Connection billing label: {agent.configured_billing}; actual remote charges remain outside OMNI-X control.</span>}<small>{agent.risk}</small></article>)}
+                <p>{workforceSimulation.shared_context_transfer}</p><p className="muted">Token usage: {workforceSimulation.usage.tokens}. Cost: {workforceSimulation.usage.cost}.</p><p className="muted">{workforceSimulation.limitations.join(" ")}</p>
+              </section>}
               <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim() || (item.connection_id && (!swarmExternalAllowed || !item.model?.trim())))}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
               <label>Team name<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
               {workforceEditing && <p className="muted">Editing {workforceEditing.name}. Update saves these changes to that team; saving as new leaves it intact.</p>}

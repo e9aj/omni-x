@@ -569,6 +569,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.tasks.workflow_draft_from_task(body.get("task_id"), body.get("transforms")))
             elif self.path == "/v1/workflows/preview":
                 self._json(200, self.server.tasks.preview_workflow(self._body().get("definition")))
+            elif self.path == "/v1/workforce/preview":
+                body = self._body()
+                self._json(200, self.server.tasks.preview_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", "")))
             elif self.path == "/v1/workflows":
                 body = self._body()
                 name, definition = body.get("name"), body.get("definition")

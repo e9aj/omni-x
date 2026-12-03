@@ -2094,7 +2094,10 @@ Set-Clipboard -Value $clipboardFixture
 $clipboardTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Invoke-DesktopButton 'Hands'
 Invoke-DesktopButton 'Read clipboard into preview'
-$clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20
+try { $clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20 } catch {
+  try { $clipboardFailure = Find-DesktopTextContaining 'Clipboard was not read' 2 } catch { throw }
+  throw "Hands clipboard read was denied or unavailable: $(Get-DesktopAccessibleText $clipboardFailure)"
+}
 if ((Get-DesktopAccessibleText $clipboardPreview) -cne $clipboardFixture) { throw 'Hands did not expose the exact synthetic clipboard text for review' }
 Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft'
 $clipboardComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
@@ -2104,6 +2107,7 @@ $clipboardTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $H
 if ($clipboardTaskCountAfter -ne $clipboardTaskCountBefore) { throw 'Clipboard assistance started a task or provider request before explicit Send' }
 Invoke-DesktopButton 'Hands'
 Invoke-DesktopButton 'Clear clipboard preview'
+[void](Find-DesktopTextContaining 'Clipboard preview cleared from this window')
 Write-Host 'Packaged Hands clipboard journey passed: synthetic text reviewed locally, staged as an unsent untrusted Chat draft, no task/provider request started'
 
 }

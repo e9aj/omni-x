@@ -915,3 +915,22 @@ def test_completed_task_drafts_reviewable_workflow_and_executes_only_after_save(
     finally:
         service.close()
         store.db.close()
+
+
+def test_natural_language_workflow_draft_is_bounded_sequential_and_inert(tmp_path: Path):
+    store = Store(tmp_path / "instruction-draft.sqlite3")
+    service = TaskService(Settings(mode="FREE", allow_paid=False, max_cost_usd=0.0), store, tmp_path)
+    try:
+        draft = service.workflow_draft_from_description("1. Review the brief\n- Draft a status update")
+        nodes = draft["definition"]["nodes"]
+        assert draft["name"] == "Instruction workflow draft"
+        assert [node["payload"]["prompt"] for node in nodes] == ["Review the brief", "Draft a status update"]
+        assert nodes[0]["depends_on"] == [] and nodes[1]["depends_on"] == ["step-1"]
+        assert service.preview_workflow(draft["definition"])["stages"] == [["step-1"], ["step-2"]]
+        assert store.workflows() == [] and store.db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+        for invalid in ("", "\n  \n", "\n".join(f"Step {i}" for i in range(13)), "x" * 3001, "x" * 10001):
+            with pytest.raises(ValueError):
+                service.workflow_draft_from_description(invalid)
+    finally:
+        service.close()
+        store.db.close()

@@ -24,7 +24,7 @@ Latest current-head lifecycle recheck: Windows `47082960844` built unsigned inst
 |---|---|---|---|
 | P1-01 | Premium monochrome UI and branding | Packaged visual review completed at reference/laptop sizes | Windows `47048588992` captures and exact three-column geometry passed at 1680×945 and 1366×768. Dense Brain, Workflow, Voice, Settings and Mission Control layouts now reflow to the centre pane; screenshots were visually reviewed. Preserve official logo and continue the remaining accessibility and per-screen interaction audit. |
 | P1-02 | Brain and governed memory | Deterministic/local features implemented | Validate recovery and privacy boundaries in packaged app. |
-| P1-03 | Workflows | Persistent editor, runs, cancellation and scheduling implemented | Add conditional/parallel/checkpoint features only after P0 evidence. |
+| P1-03 | Workflows | Persistent editor, deterministic transforms, runs, cancellation, scheduling and local natural-language draft creation implemented | Add conditional/parallel/checkpoint features only after P0 evidence; validate the packaged instruction-draft journey. |
 | P1-04 | Skills and integrations | Catalogue and bounded adapters implemented | Keep external activation explicit and credential-scoped. |
 | P1-05 | Local voice interaction | Packaged local playback controls and transcript handoff passed at `7e39ad1` | `47048588992` validates speech play/stop controls and exact transcript handoff without submission. Synthetic runner reports no local STT engine; microphone recording and speech recognition still require supported local hardware/engine and explicit approvals. |
 | P1-06 | Intelligence Governor | Request-local exact large tool-result deduplication, prompt/schema/output-allowance forecast and exact duplicate specialist rejection implemented locally | Verify exact provider behavior and meaningful provider-token savings on an authorised free route; no live or paid request is authorised by this change. Semantic task deduplication/model latency-aware routing remain open. |
@@ -52,6 +52,10 @@ Removed a text-length/diversity heuristic that had been presented as a Council s
 ### 2026-12-03 — bounded Council source research
 
 Council Research now accepts explicitly selected excerpts from the existing approval-gated pinned HTTPS Browser fetch path. It shows source URLs, excerpt hashes, and whether returned citation labels map to the selected sources. This is provenance and label matching, not verification that a cited source supports a claim; no confidence score is inferred. Source excerpts are bounded and held in process memory for 30 minutes, and provider transfer is disclosed. Research remains FREE-only. Temporary Council transcripts now follow the existing in-memory session store; generic task, usage and audit metadata remain durable. Full isolated Python regression passes (`591 passed, 49 skipped`), Rust `18/18`, and frontend build passes. Exact-head hosted CI/Security/package validation is pending. Next: add comparative evidence and contradiction presentation without representing label matching as a fact-check.
+
+### 2026-12-03 — natural-language workflow drafts
+
+The existing Workflows page now turns up to 12 user-authored instruction lines into editable sequential agent steps. Drafting is deterministic and local: it sends no provider request, saves nothing and starts no workflow. Users can inspect instructions, simulate policy/permissions and save explicitly; the UI warns that step output is not implicitly passed to later agent steps. API and service tests check authentication, bounds, plan ordering and no persistence/execution. Packaged desktop journey is added; exact-head hosted validation is pending.
 
 ### 2026-12-03 — reusable chat prompts
 

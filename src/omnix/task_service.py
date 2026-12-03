@@ -6,6 +6,7 @@ The service does not open an external scheduler or agent-owned store.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -430,6 +431,30 @@ class TaskService:
             previous = f"step-{index - 1}"
             nodes.append({"id": f"step-{index}", "action": "text", "payload": {"operation": operation, "source_step": previous}, "depends_on": [previous]})
         return {"name": "Task workflow draft", "definition": {"nodes": nodes}}
+
+    @staticmethod
+    def workflow_draft_from_description(description: str) -> dict:
+        """Turn explicit user-authored lines into an editable, inert workflow draft."""
+        if not isinstance(description, str) or not description.strip() or len(description) > 10_000:
+            raise ValueError("workflow instructions must be between 1 and 10000 characters")
+        instructions = []
+        for raw_line in description.splitlines():
+            line = re.sub(r"^(?:[-*•]\s+|\d{1,2}[.)]\s+)", "", raw_line.strip()).strip()
+            if not line:
+                continue
+            if len(line) > 3_000:
+                raise ValueError("each workflow step must be 3000 characters or fewer")
+            instructions.append(line)
+        if not instructions or len(instructions) > 12:
+            raise ValueError("workflow instructions must contain between 1 and 12 non-empty steps")
+        nodes = []
+        previous = None
+        for index, instruction in enumerate(instructions, start=1):
+            node_id = f"step-{index}"
+            nodes.append({"id": node_id, "action": "agent", "payload": {"prompt": instruction},
+                          "depends_on": [previous] if previous else []})
+            previous = node_id
+        return {"name": "Instruction workflow draft", "definition": {"nodes": nodes}}
 
     def preview_workflow(self, definition: dict) -> dict:
         if not isinstance(definition, dict):

@@ -1871,6 +1871,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workflow_from_description(description: String) state {
+        if description.trim().is_empty() || description.len() > 10_000 {
+            return Err("workflow instructions are invalid".into());
+        }
+        request(&state, "POST", "/v1/workflows/from-description/preview", Some(json!({"description": description})))
+    }
+}
+
+blocking_backend_command! {
     backend_workflow_preview(definition: Value) state {
         if !definition.is_object() { return Err("workflow definition is invalid".into()); }
         request(&state, "POST", "/v1/workflows/preview", Some(json!({"definition": definition})))
@@ -2336,6 +2345,7 @@ fn main() {
             backend_browser_cancel,
             backend_workflows,
             backend_workflow_from_task,
+            backend_workflow_from_description,
             backend_workflow_preview,
             backend_workflow_save,
             backend_workflow_run,

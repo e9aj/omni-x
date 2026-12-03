@@ -89,6 +89,19 @@ function Refresh-DesktopWindow {
   if (-not $script:window) { throw 'Packaged desktop window disappeared during UI journey' }
 }
 
+function Find-DesktopControlAfterRefresh([string]$name, $type, [int]$attempts = 100) {
+  $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
+  $condition = [System.Windows.Automation.AndCondition]::new($byName, $byType)
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    Refresh-DesktopWindow
+    $element = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($element -and $element.Current.IsEnabled) { return $element }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop control unavailable after refreshed UIA polling: $name"
+}
+
 function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
   $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -1361,7 +1374,7 @@ Invoke-DesktopButton 'Temporary chat'
 Refresh-DesktopWindow
 # WebView2 exposes this title as a heading rather than a Text/Document UIA
 # node. Assert the mode-specific end control, which proves the state changed.
-[void](Find-DesktopControl 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
+[void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
 [void](Find-DesktopTextContaining 'Transcript stays in memory')
 Invoke-DesktopButton 'End temporary chat'
 Confirm-DesktopDialog 'OK'
@@ -1623,6 +1636,40 @@ Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Simulation only · no workflow started')
 [void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
 Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe simulation, save, database reload, in-place edit and preview'
+
+# Natural-language workflow creation stays draft-only until the owner reviews,
+# simulates and saves it. Each line is an independent agent instruction.
+Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDraft a concise status update"
+Invoke-DesktopButton 'Create workflow draft'
+Confirm-DesktopDialog 'OK'
+$instructionOne = Find-DesktopControl 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)
+$instructionTwo = Find-DesktopControl 'Agent instruction for step-2' ([System.Windows.Automation.ControlType]::Edit)
+if ($instructionOne.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Review the synthetic project brief' -or
+    $instructionTwo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Draft a concise status update') {
+  throw 'Natural-language workflow draft did not preserve the two authored instructions'
+}
+[void](Find-DesktopTextContaining 'step outputs are not passed to later agents automatically')
+Invoke-DesktopButton 'Preview order'
+[void](Find-DesktopTextContaining 'Simulation only · no workflow started')
+Invoke-DesktopButton 'Save workflow'
+$instructionWorkflow = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try {
+    $response = Invoke-RestMethod -Uri $workflowUrl -Headers $Headers -TimeoutSec 2
+    $instructionWorkflow = @($response.workflows | Where-Object { $_.name -ceq 'Instruction workflow draft' } | Select-Object -First 1)[0]
+    if ($instructionWorkflow -and $instructionWorkflow.definition.nodes.Count -eq 2) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $instructionWorkflow -or
+    $instructionWorkflow.definition.nodes[0].payload.prompt -cne 'Review the synthetic project brief' -or
+    $instructionWorkflow.definition.nodes[1].payload.prompt -cne 'Draft a concise status update' -or
+    $instructionWorkflow.definition.nodes[1].depends_on[0] -cne $instructionWorkflow.definition.nodes[0].id) {
+  throw 'The saved natural-language workflow did not match the reviewed desktop draft'
+}
+$instructionWorkflowRuns = Invoke-RestMethod -Uri "$Base/v1/workflows/$($instructionWorkflow.id)/runs" -Headers $Headers -TimeoutSec 3
+if (@($instructionWorkflowRuns.runs).Count -ne 0) { throw 'Creating or simulating an instruction workflow started a workflow run' }
+Write-Host 'Packaged natural-language workflow journey passed: editable multi-step draft, simulation, explicit save and no execution'
 
 # Execute only the synthetic local text step followed by an approval wait. Pin
 # the exact active run before using the packaged Stop control so the assertion

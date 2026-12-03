@@ -1045,6 +1045,32 @@ def test_task_workflow_draft_endpoint_requires_auth_and_does_not_save(monkeypatc
         server.server_close()
 
 
+def test_instruction_workflow_draft_endpoint_is_authenticated_and_inert(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/workflows/from-description/preview"
+        body = json.dumps({"description": "Review the local project notes\nDraft a concise summary"}).encode()
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            draft = json.loads(response.read())
+        assert [node["payload"]["prompt"] for node in draft["definition"]["nodes"]] == ["Review the local project notes", "Draft a concise summary"]
+        assert server.tasks.preview_workflow(draft["definition"])["provider_calls_sent"] is False
+        assert server.tasks.store.workflows() == []
+        denied = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(denied, timeout=2)
+        assert exc.value.code == 401
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

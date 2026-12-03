@@ -629,6 +629,8 @@ export function App() {
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
   const [workflowFromTask, setWorkflowFromTask] = useState(false);
   const [workflowTaskTransforms, setWorkflowTaskTransforms] = useState("none");
+  const [workflowDescription, setWorkflowDescription] = useState("");
+  const [workflowDrafting, setWorkflowDrafting] = useState(false);
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
     { id: "step-1", action: "agent", x: 40, y: 40, depends_on: [] },
   ]);
@@ -2305,6 +2307,22 @@ export function App() {
       navigateTo("Workflows", "Workflows");
     } catch (error) { setModelsError(String(error)); }
   }
+  async function draftWorkflowFromDescription() {
+    const description = workflowDescription.trim();
+    if (!description || workflowDrafting) return;
+    const hasEditorContent = Boolean(selectedWorkflowId) || workflowName !== "My workflow" || workflowNodes.length > 1 || workflowNodes.some((node) => node.payload?.prompt?.trim() || node.payload?.text?.trim());
+    if (hasEditorContent && !window.confirm("Replace the current workflow editor with this unsaved instruction draft?")) return;
+    setWorkflowDrafting(true);
+    try {
+      const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_description", { description });
+      if (!draft || typeof draft.name !== "string" || !Array.isArray(draft.definition?.nodes) || draft.definition.nodes.length < 1 || draft.definition.nodes.length > 12) throw new Error("The workflow draft response was invalid.");
+      loadWorkflowDefinition({ ...draft, id: "" });
+      setWorkflowDescription("");
+      setModelsError(undefined);
+      navigateTo("Workflows", "Workflows");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setWorkflowDrafting(false); }
+  }
   async function runWorkflow(id: string) {
     try {
       const started = await invoke<{ run_id: string; state: string }>("backend_workflow_run", { id });
@@ -2749,6 +2767,11 @@ export function App() {
               Arrange steps, then save, run or schedule your workflow. Actions
               remain subject to your permissions and approvals.
             </p>
+            <section className="workflow-natural-draft" aria-label="Create a workflow draft from instructions">
+              <label>Describe workflow steps, one instruction per line<textarea aria-label="Workflow instructions" rows={4} maxLength={10_000} value={workflowDescription} onChange={(event) => setWorkflowDescription(event.target.value)} placeholder="1. Review the project brief\n2. Draft a concise status update" /></label>
+              <p className="muted">Creates an editable draft only; no inference or task starts. Each line becomes a sequential agent step, and step outputs are not passed to later agents automatically. Simulate and review permissions before saving or running.</p>
+              <button type="button" disabled={!status.connected || workflowDrafting || !workflowDescription.trim()} onClick={() => void draftWorkflowFromDescription()}>{workflowDrafting ? "Creating draft…" : "Create workflow draft"}</button>
+            </section>
             {workflowFromTask && <p className="muted" role="status">This draft contains the original task instruction and any local text steps you selected; it is not a learned procedure. Review and remove sensitive details before saving. Results and task-specific permissions are not copied; workflow settings and approvals apply when it runs.</p>}
             <label>
               Workflow name{" "}

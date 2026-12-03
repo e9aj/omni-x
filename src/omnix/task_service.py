@@ -195,6 +195,7 @@ class TaskService:
     def _validate_specialists(tasks, shared_context):
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
+        assignments = set()
         for item in tasks:
             if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id"}:
                 raise ValueError("invalid specialist task")
@@ -216,6 +217,17 @@ class TaskService:
                     raise ValueError("external specialists require a target model and cannot receive local tools")
                 if len(item["prompt"]) > 8000:
                     raise ValueError("external specialist prompt exceeds 8000 characters")
+            # Identical assignments with the same execution target duplicate
+            # inference and allowance use without adding an independent view.
+            # Different target/model/role or prompt remains valid for explicit
+            # comparison and review workflows.
+            assignment = (
+                item["role"].strip().casefold(), item["prompt"].strip(), model,
+                connection_id, tuple(sorted(tools or [])),
+            )
+            if assignment in assignments:
+                raise ValueError("duplicate specialist assignment; vary the role, prompt or model to justify another agent")
+            assignments.add(assignment)
         if not isinstance(shared_context, str) or len(shared_context) > 4000:
             raise ValueError("shared context must be at most 4000 characters")
         if shared_context.strip() and any(len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}") > (8000 if item.get("connection_id") else 10000) for item in tasks):

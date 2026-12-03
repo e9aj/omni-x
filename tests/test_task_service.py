@@ -217,6 +217,16 @@ def test_worker_idle_wait_tracks_next_schedule_without_fast_polling():
         _idle_wait_timeout(None, 1000, 0)
 
 
+def test_identical_specialist_assignments_are_rejected_before_inference():
+    assignment = {"role": "Research", "prompt": "Compare provider capabilities", "model": "free-model", "allowed_tools": ["search_text"]}
+    TaskService._validate_specialists([assignment], "shared notes")
+    duplicate = {**assignment, "role": "research", "allowed_tools": ["search_text"]}
+    with pytest.raises(ValueError, match="duplicate specialist assignment"):
+        TaskService._validate_specialists([assignment, duplicate], "shared notes")
+    # An explicit different model or task remains available for a genuine comparison.
+    TaskService._validate_specialists([assignment, {**duplicate, "model": "other-free-model"}], "shared notes")
+
+
 def test_second_service_does_not_recover_live_workers(tmp_path: Path):
     path = tmp_path / "owned-queue.sqlite3"
     started, release, second_started = threading.Event(), threading.Event(), threading.Event()

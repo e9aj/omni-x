@@ -24,6 +24,11 @@ The desktop UI can request actions but cannot approve or execute tools directly.
    actions are not evidence of execution.
 5. Results, usage, provider/model identifiers, approvals and failures are
    recorded in SQLite without secrets.
+6. Task Learning stores bounded local feedback against a completed task and a
+   server-derived specialist role. Its text is never added to inference; human
+   approval authorises manual review only, not automatic instruction or
+   permission changes. Evaluation deletion removes the learning row while
+   preserving the original task history.
 6. Owned subprocesses are cancelled or terminated by identity and ownership;
    unrelated processes and shared infrastructure are not targeted.
 

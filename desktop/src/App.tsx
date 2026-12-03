@@ -71,6 +71,19 @@ type TaskItem = {
   created: number;
   updated: number;
 };
+type LearningReview = {
+  id: string;
+  task_id: string;
+  agent_role: string;
+  rating: number;
+  feedback: string;
+  instruction_proposal: string;
+  state: "pending" | "approved" | "rejected";
+  evidence: { task_state: string; attempts: number; duration_seconds: number | null };
+  created: number;
+  updated: number;
+};
+type LearningOverview = { eligible_tasks: Array<{ id: string; preview: string; agent_role: string; created: number; duration_seconds: number | null }>; reviews: LearningReview[] };
 type ScheduledTask = {
   id: string;
   prompt_preview: string;
@@ -455,6 +468,12 @@ export function App() {
   const taskRevision = useRef(0);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [learning, setLearning] = useState<LearningOverview>({ eligible_tasks: [], reviews: [] });
+  const [learningTaskId, setLearningTaskId] = useState("");
+  const [learningRating, setLearningRating] = useState(4);
+  const [learningFeedback, setLearningFeedback] = useState("");
+  const [learningProposal, setLearningProposal] = useState("");
+  const [learningBusy, setLearningBusy] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
   const [taskScheduleExpression, setTaskScheduleExpression] = useState("every 1h");
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
@@ -859,15 +878,18 @@ export function App() {
       invoke<BrainGraph>("backend_brain_graph"),
       invoke<BrainCanvas>("backend_brain_canvas"),
       invoke<{ suggestions: MemorySuggestion[] }>("backend_memory_suggestions"),
+      invoke<LearningOverview>("backend_learning"),
     ])
-      .then(([noteResult, graphResult, canvas, suggestions]) => {
+      .then(([noteResult, graphResult, canvas, suggestions, learningResult]) => {
         if (!current) return;
         const loadedNotes = requireList<BrainNote>(noteResult?.notes, "notes");
         requireBrainGraph(graphResult);
         requireList(canvas?.nodes, "canvas");
         requireList(canvas?.edges, "canvas");
         const loadedSuggestions = requireList<MemorySuggestion>(suggestions?.suggestions, "memory suggestions");
+        if (!Array.isArray(learningResult?.eligible_tasks) || !Array.isArray(learningResult?.reviews)) throw new Error("Learning history is invalid.");
         setNotes(loadedNotes);
+        setLearning(learningResult);
         if (graphRevision === brainGraphRevision.current) setBrainGraph(graphResult);
         setBrainCanvas(canvas);
         if (canvas.viewport && Number.isFinite(canvas.viewport.x) && Number.isFinite(canvas.viewport.y) && Number.isFinite(canvas.viewport.zoom)) {
@@ -1918,6 +1940,35 @@ export function App() {
       setModelsError(String(error));
     }
   }
+  async function refreshLearning() {
+    const result = await invoke<LearningOverview>("backend_learning");
+    if (!Array.isArray(result?.eligible_tasks) || !Array.isArray(result?.reviews)) throw new Error("Learning history is invalid.");
+    setLearning(result);
+    return result;
+  }
+  async function evaluateLearning(event: FormEvent) {
+    event.preventDefault();
+    if (!learningTaskId || learningBusy) return;
+    setLearningBusy(true);
+    try {
+      await invoke("backend_learning_evaluate", { taskId: learningTaskId, rating: learningRating, feedback: learningFeedback, instructionProposal: learningProposal });
+      setLearningTaskId(""); setLearningFeedback(""); setLearningProposal("");
+      await refreshLearning();
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setLearningBusy(false); }
+  }
+  async function decideLearning(review: LearningReview, state: "approved" | "rejected" | "deleted") {
+    if (state === "deleted" && !window.confirm("Delete this evaluation and proposal from the current local database? The task history remains, and previously created database backups may contain older copies.")) return;
+    try {
+      await invoke("backend_learning_decide", { id: review.id, state });
+      await refreshLearning();
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+  }
+  async function draftLearnedWorkflow(taskId: string) {
+    await draftWorkflowFromTask(taskId);
+  }
   async function saveWorkflow(asNew = false) {
     try {
       const definition = workflowDefinition(workflowNodes);
@@ -2503,6 +2554,33 @@ export function App() {
           <section className="panel panel-memory">
             <p className="eyebrow">Local Markdown vault</p>
             <h2>Brain notes</h2>
+            <section className="candidate learning-panel" aria-label="Learn from completed tasks">
+              <h3>Task learning</h3>
+              <p className="muted">Review completed work and record explicit feedback. Notes stay in this local database and are never added to prompts. Avoid credentials and confidential details. Instruction proposals remain inert until you approve them; approval records permission for manual use and does not change agent settings.</p>
+              {learning.eligible_tasks.length === 0 ? <p className="muted">No unevaluated completed tasks.</p> : <div className="learning-task-list">
+                {learning.eligible_tasks.slice(0, 20).map((task) => <article className="candidate" key={task.id}>
+                  <strong>{task.agent_role}</strong><small>{task.preview}</small>
+                  <span>{task.duration_seconds == null ? "Duration not recorded" : `${Math.round(task.duration_seconds)} seconds`} · completed task</span>
+                  <button type="button" disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(task.id); setLearningRating(4); setLearningFeedback(""); setLearningProposal(""); }}>Evaluate</button>
+                </article>)}
+                {learning.eligible_tasks.length > 20 && <p className="muted">Showing the 20 most recent tasks.</p>}
+              </div>}
+              {learningTaskId && <form className="council-form" onSubmit={evaluateLearning} aria-label="Evaluate completed task">
+                <label>Outcome rating<select value={learningRating} onChange={(event) => setLearningRating(Number(event.target.value))}><option value={5}>5 · excellent</option><option value={4}>4 · good</option><option value={3}>3 · mixed</option><option value={2}>2 · poor</option><option value={1}>1 · unsuccessful</option></select></label>
+                <label>What should be remembered?<textarea rows={3} maxLength={1500} value={learningFeedback} onChange={(event) => setLearningFeedback(event.target.value)} placeholder="Optional feedback about this task" /></label>
+                <label>Proposed instruction change<textarea rows={3} maxLength={1500} value={learningProposal} onChange={(event) => setLearningProposal(event.target.value)} placeholder="Optional exact wording for a human-reviewed proposal" /></label>
+                <small>Proposals are plain text, untrusted, and cannot grant tools, credentials, external access, or spending authority.</small>
+                <button type="submit" disabled={!status.connected || learningBusy}>{learningBusy ? "Saving review" : "Save review"}</button><button type="button" onClick={() => setLearningTaskId("")}>Cancel</button>
+              </form>}
+              <h4>Learning history</h4>
+              {learning.reviews.length === 0 ? <p className="muted">No task evaluations yet.</p> : learning.reviews.slice(0, 20).map((review) => <article className="candidate" key={review.id}>
+                <strong>{review.agent_role} · {review.rating}/5</strong><span>Task {review.task_id.slice(0, 8)} · {review.evidence.duration_seconds == null ? "duration unavailable" : `${Math.round(review.evidence.duration_seconds)} seconds`} · {review.evidence.attempts} attempt{review.evidence.attempts === 1 ? "" : "s"}</span>
+                {review.feedback && <p>{review.feedback}</p>}
+                {review.instruction_proposal && <details><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}<small>Approval does not apply this text to agents. Add it to a saved Workforce configuration yourself after review.</small></details>}
+                <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
+                {review.rating >= 4 && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
+              </article>)}
+            </section>
             <div className="memory-layout">
             <div className="memory-library">
             <form className="council-form" onSubmit={searchBrain}>

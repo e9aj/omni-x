@@ -607,7 +607,7 @@ fn request(
     .map_err(|e| e.to_string())?;
     let quick_request = matches!(
         path,
-        "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown" | "/v1/sessions"
+        "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown" | "/v1/sessions" | "/v1/learning"
     ) || (method == "GET" && (path == "/v1/tasks" || path == "/v1/schedules"))
         || path.starts_with("/v1/chat/stream?")
         || path.starts_with("/v1/sessions/");
@@ -1466,6 +1466,30 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_learning() state {
+        request(&state, "GET", "/v1/learning", None)
+    }
+}
+
+blocking_backend_command! {
+    backend_learning_evaluate(task_id: String, rating: u8, feedback: String, instruction_proposal: String) state {
+        if task_id.is_empty() || task_id.len() > 100 || !(1..=5).contains(&rating) || feedback.len() > 1500 || instruction_proposal.len() > 1500 {
+            return Err("learning evaluation is invalid".into());
+        }
+        request(&state, "POST", "/v1/learning/evaluate", Some(json!({"task_id": task_id, "rating": rating, "feedback": feedback, "instruction_proposal": instruction_proposal})))
+    }
+}
+
+blocking_backend_command! {
+    backend_learning_decide(id: String, state: String) backend {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') || !matches!(state.as_str(), "approved" | "rejected" | "deleted") {
+            return Err("learning decision is invalid".into());
+        }
+        request(&backend, "POST", &format!("/v1/learning/{id}"), Some(json!({"state": state})))
+    }
+}
+
+blocking_backend_command! {
     backend_schedules() state {
         request(&state, "GET", "/v1/schedules", None)
     }
@@ -2154,6 +2178,9 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_tasks,
+            backend_learning,
+            backend_learning_evaluate,
+            backend_learning_decide,
             backend_schedules,
             backend_schedule_action,
             backend_swarm_start,

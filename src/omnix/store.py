@@ -8,6 +8,7 @@ import uuid
 import math
 import hashlib
 import os
+import re
 from functools import wraps
 from pathlib import Path
 
@@ -15,6 +16,9 @@ from .config import data_dir
 
 _DB_LOCKS: dict[str, threading.RLock] = {}
 _DB_LOCKS_GUARD = threading.Lock()
+_LEARNING_SECRET_MARKERS = re.compile(
+    r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})"
+)
 
 
 def _locked(method):
@@ -45,7 +49,8 @@ class Store:
             has_token_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='token_budgets'").fetchone()
             has_workforce = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce'").fetchone()
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_connections):
+            has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_connections or not has_task_learning):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -83,6 +88,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS brain_embeddings (source_id TEXT PRIMARY KEY, source_type TEXT NOT NULL, content_hash TEXT NOT NULL, vector_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             """)
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}
             if "policy_json" not in columns:
@@ -530,6 +536,78 @@ class Store:
         # safe_limit is an internal bounded integer, never caller-supplied SQL.
         # Parameterised LIMIT has triggered sqlite API misuse on worker restart.
         return [dict(r) for r in self.db.execute(f"SELECT * FROM jobs ORDER BY created DESC LIMIT {safe_limit}").fetchall()]  # nosec B608
+
+    @_locked
+    def learning_overview(self, limit: int = 100) -> dict:
+        """Return bounded completed tasks and evaluations without storing task text in evidence."""
+        safe_limit = max(1, min(int(limit), 100))
+        pending = self.db.execute(
+            """SELECT j.id, j.prompt, j.state, j.created, j.started, j.finished, j.attempts,
+                      COALESCE(d.role, 'primary') AS agent_role
+               FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+               WHERE j.state='completed' AND NOT EXISTS (SELECT 1 FROM task_learning l WHERE l.task_id=j.id)
+               ORDER BY COALESCE(j.finished,j.updated) DESC LIMIT ?""", (safe_limit,)
+        ).fetchall()
+        reviews = self.db.execute(
+            "SELECT * FROM task_learning ORDER BY updated DESC LIMIT ?", (safe_limit,)
+        ).fetchall()
+        return {
+            "eligible_tasks": [{"id": row["id"], "preview": row["prompt"][:180], "agent_role": row["agent_role"],
+                                "created": row["created"], "duration_seconds": max(0, row["finished"] - row["started"]) if row["finished"] and row["started"] else None}
+                               for row in pending],
+            "reviews": [{**dict(row), "evidence": json.loads(row["evidence_json"])} for row in reviews],
+        }
+
+    @_locked
+    def evaluate_task_learning(self, task_id: str, rating: int, feedback: str = "", instruction_proposal: str = "") -> dict:
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 100:
+            raise ValueError("task identifier is invalid")
+        if isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
+            raise ValueError("rating must be an integer from 1 to 5")
+        if not isinstance(feedback, str) or len(feedback) > 1500:
+            raise ValueError("feedback must be at most 1500 characters")
+        if not isinstance(instruction_proposal, str) or len(instruction_proposal) > 1500:
+            raise ValueError("instruction proposal must be at most 1500 characters")
+        if _LEARNING_SECRET_MARKERS.search(feedback) or _LEARNING_SECRET_MARKERS.search(instruction_proposal):
+            raise ValueError("learning text appears to contain a credential; remove it before saving")
+        with self._lock, self.db:
+            job = self.db.execute("SELECT state, started, finished, attempts FROM jobs WHERE id=?", (task_id,)).fetchone()
+            if not job or job["state"] != "completed":
+                raise ValueError("only a completed task can be evaluated")
+            delegation = self.db.execute("SELECT role FROM delegations WHERE child_job_id=?", (task_id,)).fetchone()
+            agent_role = str(delegation["role"] if delegation else "primary")[:100]
+            evidence = {"task_state": "completed", "attempts": int(job["attempts"]),
+                        "duration_seconds": max(0, job["finished"] - job["started"]) if job["finished"] and job["started"] else None}
+            ident, now = str(uuid.uuid4()), time.time()
+            try:
+                self.db.execute(
+                    """INSERT INTO task_learning(id,task_id,agent_role,rating,feedback,instruction_proposal,state,evidence_json,created,updated)
+                       VALUES (?,?,?,?,?,?,'pending',?,?,?)""",
+                    (ident, task_id, agent_role, rating, feedback.strip(), instruction_proposal.strip(), json.dumps(evidence, sort_keys=True), now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("task already has an evaluation") from exc
+        return self.task_learning(ident)
+
+    @_locked
+    def task_learning(self, ident: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM task_learning WHERE id=?", (ident,)).fetchone()
+        return {**dict(row), "evidence": json.loads(row["evidence_json"])} if row else None
+
+    @_locked
+    def decide_task_learning(self, ident: str, state: str) -> dict:
+        if state not in {"approved", "rejected", "deleted"}:
+            raise ValueError("learning decision must be approved, rejected or deleted")
+        with self._lock, self.db:
+            if state == "deleted":
+                changed = self.db.execute("DELETE FROM task_learning WHERE id=?", (ident,)).rowcount
+            else:
+                changed = self.db.execute("UPDATE task_learning SET state=?,updated=? WHERE id=? AND state='pending'", (state, time.time(), ident)).rowcount
+            if changed != 1:
+                raise ValueError("learning proposal is missing or already decided")
+        if state == "deleted":
+            return {"id": ident, "state": "deleted"}
+        return self.task_learning(ident)
 
     @_locked
     def claim_job(self, job_id: str) -> bool:

@@ -304,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "swarm not found"})
         elif self.path == "/v1/tasks":
             self._json(200, {"tasks": self.server.tasks.status()})
+        elif self.path == "/v1/learning":
+            self._json(200, self._store().learning_overview())
         elif self.path == "/v1/schedules":
             self._json(200, {"schedules": self.server.tasks.schedules()})
         elif self.path == "/v1/sessions":
@@ -752,6 +754,18 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"schedule_id": self.server.tasks.schedule(prompt, schedule)})
                 else:
                     raise ValueError("task action must be enqueue or schedule")
+            elif self.path == "/v1/learning/evaluate":
+                body = self._body()
+                if set(body) != {"task_id", "rating", "feedback", "instruction_proposal"}:
+                    raise ValueError("learning evaluation fields are invalid")
+                review = self._store().evaluate_task_learning(body["task_id"], body["rating"], body["feedback"], body["instruction_proposal"])
+                self._json(200, {"review": review})
+            elif self.path.startswith("/v1/learning/"):
+                ident = self.path.rsplit("/", 1)[-1]
+                body = self._body()
+                if set(body) != {"state"} or not isinstance(ident, str) or len(ident) != 36 or any(char not in "0123456789abcdef-" for char in ident) or body["state"] not in {"approved", "rejected", "deleted"}:
+                    raise ValueError("learning review decision is invalid")
+                self._json(200, {"review": self._store().decide_task_learning(ident, body["state"])})
             elif self.path.startswith("/v1/tasks/"):
                 task_id = self.path.rsplit("/", 1)[-1]
                 if self._body().get("action") != "cancel":

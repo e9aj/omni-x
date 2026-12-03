@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory)][string]$Base,
   [Parameter(Mandatory)][hashtable]$Headers,
   [switch]$ChatGPTOnly,
-  [switch]$SkipChatGPT
+  [switch]$SkipChatGPT,
+  [string]$LearningTaskId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1239,6 +1240,18 @@ $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Set
 Invoke-DesktopButton 'Search'
 if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.ControlType]::Text))) {
   throw 'Desktop search did not return the saved note'
+}
+if ($LearningTaskId) {
+  Invoke-DesktopButton 'Brain'
+  [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
+  Invoke-DesktopButton 'Evaluate'
+  Set-DesktopValue 'What should be remembered?' 'Prefer a concise final synthesis.'
+  Set-DesktopValue 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
+  Invoke-DesktopButton 'Save review'
+  [void](Find-DesktopTextContaining 'Prefer a concise final synthesis.')
+  Invoke-DesktopButton 'Approve for manual use'
+  [void](Find-DesktopTextContaining 'approved')
+  Write-Host "Packaged Task Learning journey passed: evaluated and approved a proposal for manual review; task=$LearningTaskId"
 }
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Workforce'

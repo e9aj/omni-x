@@ -982,6 +982,47 @@ def test_task_workflow_draft_endpoint_requires_auth_and_does_not_save(monkeypatc
         server.server_close()
 
 
+def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    task_id = server.tasks.store.create_job("Synthetic completed work")
+    server.tasks.store.finish_job(task_id, "completed", result="private model output")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}/v1/learning"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(base, timeout=2)
+        assert denied.value.code == 401
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        request = urllib.request.Request(base, headers=headers)
+        with urllib.request.urlopen(request, timeout=2) as response:
+            overview = json.loads(response.read())
+        assert overview["eligible_tasks"][0]["id"] == task_id
+        assert "private model output" not in json.dumps(overview)
+        body = {"task_id": task_id, "rating": 5, "feedback": "Synthetic feedback", "instruction_proposal": "Prefer one concise synthesis"}
+        request = urllib.request.Request(f"{base}/evaluate", data=json.dumps(body).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            review = json.loads(response.read())["review"]
+        assert review["state"] == "pending"
+        request = urllib.request.Request(f"{base}/{review['id']}", data=json.dumps({"state": "approved"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            decided = json.loads(response.read())["review"]
+        assert decided["state"] == "approved"
+        request = urllib.request.Request(f"{base}/{review['id']}", data=json.dumps({"state": "rejected"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as replay:
+            urllib.request.urlopen(request, timeout=2)
+        assert replay.value.code == 400
+        request = urllib.request.Request(f"{base}/{review['id']}", data=json.dumps({"state": "deleted"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            assert json.loads(response.read())["review"] == {"id": review["id"], "state": "deleted"}
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_desktop_integrations_are_catalogued_disabled_and_explicit(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

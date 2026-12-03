@@ -148,6 +148,14 @@ button:disabled { cursor: not-allowed; }
 .candidate, .approval { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; padding: 16px; color: #e7e7e7; background: #1a1a1a; border: 1px solid #333; border-radius: 10px; font-size: 13px; }
 .candidate span, .candidate small, .approval small { color: #b4b4b4; overflow-wrap: anywhere; }
 .candidate strong { overflow-wrap: anywhere; }
+.learning-panel { display: grid; gap: 12px; align-content: start; margin: 0 0 24px; padding: 16px; }
+.learning-panel > h3, .learning-panel > h4, .learning-panel > p { margin: 0; }
+.learning-panel > h4 { margin-top: 8px; }
+.learning-panel .learning-task-list { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.learning-panel .learning-task-list .candidate { display: grid; align-content: start; gap: 8px; margin: 0; }
+.learning-panel .council-form { margin: 0; padding: 16px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--ink-0); }
+.learning-panel .council-form textarea, .learning-panel .council-form select { width: 100%; }
+.learning-panel > .candidate { align-items: flex-start; }
 .integration-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .integration-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .catalogue-search { max-width: 480px; margin: 20px 0; }

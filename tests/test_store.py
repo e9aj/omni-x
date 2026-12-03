@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import pytest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -108,3 +109,63 @@ def test_rejected_or_approved_suggestion_cannot_be_replayed(tmp_path: Path):
     with pytest.raises(ValueError, match="already been decided"):
         store.decide_memory_suggestion(approved, "approved", memory_value="changed")
     assert store.recall("reviewed") == [{"key": "topic", "value": "reviewed"}]
+
+
+def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path):
+    store = Store(tmp_path / "learning.sqlite3")
+    team_id = store.save_workforce("Synthetic team", [{"role": "Researcher", "prompt": "Original instructions"}], "shared context")
+    team_before = next(team for team in store.workforce() if team["id"] == team_id)
+    parent = store.create_job("team task")
+    child = store.create_job("private specialist prompt", parent_job_id=parent, delegation_role="Researcher")
+    store.finish_job(child, "completed", result="private result must not enter learning evidence")
+    with pytest.raises(ValueError, match="completed task"):
+        store.evaluate_task_learning(parent, 5)
+    store.finish_job(parent, "completed", result="parent result")
+    review = store.evaluate_task_learning(child, 4, "Use fewer repeated checks", "Give the final answer as one concise summary")
+    assert review["agent_role"] == "Researcher"
+    assert review["state"] == "pending"
+    assert review["evidence"]["task_state"] == "completed"
+    assert "private specialist prompt" not in json.dumps(review)
+    assert "private result" not in json.dumps(review)
+    overview = store.learning_overview()
+    assert len(overview["eligible_tasks"]) == 1
+    assert {key: overview["eligible_tasks"][0][key] for key in ("id", "preview", "agent_role", "duration_seconds")} == {"id": parent, "preview": "team task", "agent_role": "primary", "duration_seconds": None}
+    assert overview["reviews"][0]["id"] == review["id"]
+    approved = store.decide_task_learning(review["id"], "approved")
+    assert approved["state"] == "approved"
+    assert next(team for team in store.workforce() if team["id"] == team_id) == team_before
+    with pytest.raises(ValueError, match="already decided"):
+        store.decide_task_learning(review["id"], "rejected")
+    assert store.decide_task_learning(review["id"], "deleted") == {"id": review["id"], "state": "deleted"}
+    assert store.task_learning(review["id"]) is None
+    assert {item["id"] for item in store.learning_overview()["eligible_tasks"]} == {child, parent}
+    with pytest.raises(ValueError, match="rating"):
+        store.evaluate_task_learning(parent, True)
+    with pytest.raises(ValueError, match="1500"):
+        store.evaluate_task_learning(parent, 5, "x" * 1501)
+    with pytest.raises(ValueError, match="credential"):
+        store.evaluate_task_learning(parent, 5, "api_key = synthetic-never-real-secret")
+
+
+def test_learning_schema_migration_keeps_verified_pre_migration_backup(tmp_path: Path):
+    import sqlite3
+
+    path = tmp_path / "existing.sqlite3"
+    original = Store(path)
+    job = original.create_job("preserve existing work")
+    original.db.execute("DROP TABLE task_learning")
+    original.db.commit()
+    original.db.close()
+
+    migrated = Store(path)
+    assert migrated.job(job)["prompt"] == "preserve existing work"
+    assert migrated.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
+    backups = list(tmp_path.glob("existing.sqlite3.pre-request-budget-*.bak"))
+    assert len(backups) == 1
+    backup = sqlite3.connect(backups[0])
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert backup.execute("SELECT prompt FROM jobs WHERE id=?", (job,)).fetchone()[0] == "preserve existing work"
+        assert not backup.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
+    finally:
+        backup.close()

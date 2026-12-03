@@ -13,6 +13,11 @@ local/CI environments only.
   narrative tool-call rejection, workspace containment, approval expiry,
   credential isolation/revocation, FREE-mode rejection, child-policy inheritance,
   cancellation and owned-process shutdown.
+- Task Learning tests must use synthetic completed jobs, reject pending tasks
+  and credential-shaped feedback, verify prompt/result text is absent from
+  evidence, require explicit single-use proposal decisions, support evaluation
+  deletion, and verify the migration's pre-change backup and restore path.
+  Approval must not modify Workforce instructions, permissions or routing.
 
 ## Manual or controlled validation
 

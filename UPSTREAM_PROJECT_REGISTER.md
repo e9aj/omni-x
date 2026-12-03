@@ -1,6 +1,6 @@
 # OMNI-X Upstream Project Register
 
-Updated: 2026-12-01
+Updated: 2026-12-03
 
 This is a research register, not an approval to add dependencies. Canonical URLs, exact versions, licences and security claims must be verified from primary sources before reuse.
 
@@ -45,6 +45,19 @@ Reviewed canonical upstream repositories and primary manifests, licenses, securi
 Primary review links: [RTK edition/licensing](https://github.com/rtk-ai/rtk/blob/develop/docs/guide/resources/editions.md), [RTK security advisories](https://github.com/rtk-ai/rtk/security/advisories), [Caveman per-directory licensing](https://github.com/JuliusBrussee/caveman/blob/main/LICENSING.md), [Headroom package manifest](https://github.com/headroomlabs-ai/headroom/blob/main/pyproject.toml), [Headroom security page](https://github.com/headroomlabs-ai/headroom/security), [LLMLingua model loader](https://github.com/microsoft/LLMLingua/blob/main/llmlingua/prompt_compressor.py), [Graphify manifest](https://github.com/Graphify-Labs/graphify/blob/v8/pyproject.toml), [Graphify UNC fix/advisory details](https://github.com/Graphify-Labs/graphify/commit/d17fa9f774a7894649685045faed90b102d3eb43), [Mem0 manifest](https://github.com/mem0ai/mem0/blob/main/pyproject.toml), [Mem0 security page](https://github.com/mem0ai/mem0/security), and [Letta security policy](https://github.com/letta-ai/letta/blob/main/SECURITY.md).
 
 Research backlog: complete canonical-source, licence, maintenance, CVE/advisory, privacy, dependency, Windows and resource reviews for each candidate before implementation. No absence-of-CVE inference is permitted.
+
+## Governed learning review — 2026-12-03
+
+Selective primary-source review for evaluation, memory and prompt improvement. No external package or runtime was added. The feature reuses OMNI-X's own authenticated TaskService, SQLite store, Brain review surface and workflow editor because they already enforce the single-runtime authority and avoid provider calls during review.
+
+| Project | Verified source and licence/security boundary | Decision |
+|---|---|---|
+| [Promptfoo](https://github.com/promptfoo/promptfoo) | Repository README says the OSS project is MIT. Its [security model](https://github.com/promptfoo/promptfoo/blob/main/SECURITY.md) explicitly treats local evals as same-user execution and says custom assertions/providers/transforms/hooks/plugins are unsandboxed; eval content and model-output feedback loops are not a sandbox. | No runtime or code adopted. Its evaluation use case is relevant, but adding the Node evaluator is unnecessary and unsafe for untrusted imported prompts while OMNI-X still lacks enforceable Windows isolation. OMNI-X stores bounded human feedback as data and performs no AI grading or remote evaluation. |
+| [DSPy](https://github.com/stanfordnlp/dspy) | MIT. Current upstream manifest describes an optimizer/programming framework with OpenAI, Pydantic, JSON Schema and multiple runtime dependencies; upstream optimizer documentation describes model calls and non-zero evaluation cost. | No package adopted. Automatic prompt optimisation is not suitable before task isolation, per-agent identity, provider cost authorisation and regression replay are available. |
+| [Mem0](https://github.com/mem0ai/mem0) | Apache-2.0 core; current `pyproject.toml` and [security policy](https://github.com/mem0ai/mem0/security) reviewed. It introduces provider/vector-store and optional service layers beyond the current local SQLite store. | No runtime adopted. OMNI-X learning evidence is local and task-scoped; no model/vector database is needed for the first governed review journey. |
+| [Letta](https://github.com/letta-ai/letta) | Current upstream [security policy](https://github.com/letta-ai/letta/blob/main/SECURITY.md) directs users to `letta-code` for current implementation. | No server or SDK adopted; adding another persistent agent runtime would split OMNI-X task, approval, budget and memory authority. |
+
+This is a targeted architecture review, not a full audit of those projects or all transitive dependencies. No live model optimisation or external evaluation was run.
 
 ## Requested design and workforce projects — 2026-12-01
 

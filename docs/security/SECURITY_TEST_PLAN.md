@@ -69,7 +69,7 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   CAS, migration backup and packaged compare display.
 
 - Brain Universal Search must remain behind the authenticated desktop API,
-  bind/escape every query parameter, reject empty/oversized terms, cap returned
+  avoid interpolating query text into SQL, reject empty/oversized terms, cap returned
   previews, and never call an inference provider. Test current vault-note
   containment, conversations, tasks, memories, Workforce/roles, workflows,
   secret-pattern redaction, and unauthenticated rejection. State clearly that

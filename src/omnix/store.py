@@ -793,10 +793,6 @@ class Store:
         if not terms:
             raise ValueError("search query must contain a word of at least two characters")
         limit = max(1, min(int(per_type), 20))
-        def escape_like(value: str) -> str:
-            return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-
-        patterns = [f"%{escape_like(term)}%" for term in terms]
         now = time.time()
 
         def matches(*values: object) -> int:
@@ -807,20 +803,25 @@ class Store:
             text = re.sub(r"\s+", " ", str(value or "")).strip()
             return _LEARNING_SECRET_MARKERS.sub("[redacted]", text)[:size]
 
-        results: list[dict] = []
-        def search_clause(*columns: str) -> tuple[str, tuple[str, ...]]:
-            pieces = [f"lower({column}) LIKE lower(?) ESCAPE '!'" for column in columns for _ in patterns]
-            values = tuple(pattern for _ in columns for pattern in patterns)
-            return "(" + " OR ".join(pieces) + ")", values
+        # Keep user text out of SQL construction altogether. The temporary
+        # matcher is removed after each query so a search term is not retained.
+        def search_rows(sql: str, parameters: tuple) -> list:
+            self.db.create_function("omnix_local_search_match", 1, lambda value: int(matches(value)))
+            try:
+                return self.db.execute(sql, parameters).fetchall()
+            finally:
+                self.db.create_function("omnix_local_search_match", 1, None)
 
-        # Keep SQL identifiers static and bind every user-supplied term.
-        clauses, bindings = search_clause("s.title", "m.content")
-        session_rows = self.db.execute(
-            f"""SELECT s.id, s.title, s.updated, m.content, m.role
+        results: list[dict] = []
+
+        # Keep SQL text static and bind the result limit.
+        session_rows = search_rows(
+            """SELECT s.id, s.title, s.updated, m.content, m.role
                 FROM sessions s LEFT JOIN messages m ON m.session_id=s.id
-                WHERE {clauses} ORDER BY s.updated DESC, m.id DESC LIMIT ?""",
-            (*bindings, limit * 4 + 1),
-        ).fetchall()
+                WHERE omnix_local_search_match(s.title || ' ' || COALESCE(m.content,''))
+                ORDER BY s.updated DESC, m.id DESC LIMIT ?""",
+            (limit * 4 + 1,),
+        )
         seen_sessions: set[str] = set()
         for row in session_rows:
             if row["id"] in seen_sessions:
@@ -832,31 +833,31 @@ class Store:
             if len(seen_sessions) >= limit:
                 break
 
-        clauses, bindings = search_clause("prompt", "COALESCE(result,'')")
-        jobs = self.db.execute(
-            "SELECT id,prompt,result,state,updated FROM jobs WHERE " + clauses +
-            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
-        ).fetchall()
+        jobs = search_rows(
+            "SELECT id,prompt,result,state,updated FROM jobs "
+            "WHERE omnix_local_search_match(prompt || ' ' || COALESCE(result,'')) "
+            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+        )
         for row in jobs[:limit]:
             results.append({"entity": "task", "reference": row["id"], "title": f"Task · {row['state']}",
                             "snippet": preview(row["prompt"] if matches(row["prompt"]) else row["result"]),
                             "updated": float(row["updated"]), "matched_terms": matches(row["prompt"], row["result"])})
 
-        clauses, bindings = search_clause("key", "value")
-        memories = self.db.execute(
-            "SELECT key,value,updated FROM memories WHERE " + clauses +
-            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
-        ).fetchall()
+        memories = search_rows(
+            "SELECT key,value,updated FROM memories "
+            "WHERE omnix_local_search_match(key || ' ' || value) "
+            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+        )
         for row in memories[:limit]:
             results.append({"entity": "memory", "reference": row["key"], "title": preview(row["key"], 160),
                             "snippet": preview(row["value"]), "updated": float(row["updated"]),
                             "matched_terms": matches(row["key"], row["value"])})
 
-        clauses, bindings = search_clause("name", "definition_json")
-        workflows = self.db.execute(
-            "SELECT id,name,definition_json,updated FROM workflows WHERE " + clauses +
-            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
-        ).fetchall()
+        workflows = search_rows(
+            "SELECT id,name,definition_json,updated FROM workflows "
+            "WHERE omnix_local_search_match(name || ' ' || definition_json) "
+            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+        )
         for row in workflows[:limit]:
             results.append({"entity": "workflow", "reference": row["id"], "title": preview(row["name"], 160),
                             "snippet": preview(row["definition_json"]), "updated": float(row["updated"]),

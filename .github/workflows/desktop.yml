@@ -513,6 +513,46 @@ jobs:
             [void][OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $originalWidth, $originalHeight, $restoreFlags)
             Start-Sleep -Milliseconds 250
           }
+          # Retain responsive screenshots of dense screens as well as Chat so
+          # narrow centre-pane layouts can be reviewed against the approved UI.
+          $laptopSize = @{ Width = 1366; Height = 768 }
+          $laptopFlags = [uint32](0x0004 -bor 0x0010)
+          if (-not [OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $laptopSize.Width, $laptopSize.Height, $laptopFlags)) { throw 'Could not resize packaged window for responsive page captures' }
+          Start-Sleep -Milliseconds 300
+          foreach ($view in @('Brain', 'Workflows', 'Voice', 'Connections', 'Extensions', 'Settings')) {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+            $viewCondition = [System.Windows.Automation.AndCondition]::new(
+              [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $view),
+              [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+            $viewButton = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $viewCondition)
+            if (-not $viewButton) { throw "Responsive packaged page navigation unavailable: $view" }
+            try { $viewButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { }
+            $pageReady = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if (Test-PackagedViewVisible $view $desktop.MainWindowHandle) { $pageReady = $true; break }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not $pageReady) { throw "Responsive packaged page did not open: $view" }
+            $pageBitmap = [System.Drawing.Bitmap]::new($laptopSize.Width, $laptopSize.Height)
+            try {
+              $pageGraphics = [System.Drawing.Graphics]::FromImage($pageBitmap)
+              $pageHdc = $pageGraphics.GetHdc()
+              try { $pageCaptured = [OmnixWindowCapture]::PrintWindow($desktop.MainWindowHandle, $pageHdc, 2) } finally { $pageGraphics.ReleaseHdc($pageHdc); $pageGraphics.Dispose() }
+              if (-not $pageCaptured) { throw "Could not capture responsive packaged page: $view" }
+              $safeView = $view -replace '[^A-Za-z0-9]+', '-'
+              $pageBitmap.Save((Join-Path $env:RUNNER_TEMP "omnix-laptop-$safeView.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $pageBitmap.Dispose() }
+            Write-Host "Responsive packaged page capture saved: $view at 1366x768"
+          }
+          $root = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+          $chatCondition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Chat'),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+          $chatButton = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $chatCondition)
+          if ($chatButton) { try { $chatButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+          Start-Sleep -Milliseconds 300
+          [void][OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $originalWidth, $originalHeight, $restoreFlags)
+          Start-Sleep -Milliseconds 250
           # Keep process handles as well as identities: a PID can be reused
           # before the later shutdown assertion and create a false orphan.
           $ownedBackendProcesses = @($ownedBackend | ForEach-Object { [System.Diagnostics.Process]::GetProcessById([int]$_.ProcessId) })
@@ -1053,4 +1093,5 @@ jobs:
             ${{ runner.temp }}/omnix-window.png
             ${{ runner.temp }}/omnix-view-*.png
             ${{ runner.temp }}/omnix-layout-*.png
+            ${{ runner.temp }}/omnix-laptop-*.png
           if-no-files-found: warn

@@ -351,7 +351,7 @@ button:disabled { cursor: not-allowed; }
 .sidebar-collapsed .profile-entry { justify-content: center; padding-inline: 0; }
 .sidebar-collapsed .nav-item svg { flex-basis: 20px; }
 .sidebar-collapsed .sidebar-footer { align-items: center; }
-.workspace { min-width: 0; height: 100vh; padding: 0 24px 18px; overflow-y: auto; background: var(--ink-1); }
+.workspace { min-width: 0; height: 100vh; padding: 0 24px 18px; overflow-y: auto; background: var(--ink-1); container-name: workspace; container-type: inline-size; }
 .workspace header.workspace-header { position: sticky; top: 0; min-height: 58px; margin: 0 -24px; padding: 10px 24px; background: var(--ink-1); border-bottom: 1px solid var(--hairline); }
 .workspace-heading { display: grid; min-width: 0; gap: 3px; }
 .workspace h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Segoe UI", sans-serif; font-size: 22px; line-height: 1.25; font-weight: 600; }
@@ -480,4 +480,11 @@ button:disabled { cursor: not-allowed; }
 }
 @media (forced-colors: active) {
   .nav-item.active, .settings-tabs button.active, .context-tabs button.active { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@container workspace (max-width: 700px) {
+  .memory-layout, .workflow-workbench, .voice-workbench, .settings-workbench,
+  .panel-mission-control { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .memory-layout > *, .workflow-workbench > *, .voice-workbench > *,
+  .settings-workbench > * { min-width: 0; }
+  .panel-mission-control > .mission-feed { grid-column: 1; margin-top: 0; }
 }

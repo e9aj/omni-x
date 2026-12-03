@@ -14,6 +14,7 @@ from omnix.task_service import TaskService
 
 def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "fixture-token")
+    monkeypatch.setattr("omnix.desktop_server.Store", lambda *_args, **_kwargs: pytest.fail("preview must reuse the task-owned store"))
     store = Store(tmp_path / "preview.sqlite")
     service = TaskService(Settings(), store=store)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -50,6 +51,24 @@ def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp
         assert workforce_report["agents"][0]["tools"] == ["read_file"]
         assert workforce_report["provider_calls_sent"] is False
         assert store.workforce() == [] and store.workflow_runs() == []
+        learning_url = f"http://127.0.0.1:{server.server_port}/v1/workforce/learning"
+        with pytest.raises(urllib.error.HTTPError) as learning_denied:
+            urllib.request.urlopen(urllib.request.Request(learning_url), timeout=3)
+        assert learning_denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(learning_url, headers=headers), timeout=3) as response:
+            learning_report = json.load(response)
+        assert learning_report["roles_are_agent_identities"] is False
+        assert learning_report["sampled_tasks"] == 0 and learning_report["metrics"] == []
+        parent = store.create_job("synthetic parent")
+        child = store.create_job("private synthetic specialist prompt", parent_job_id=parent, delegation_role="Fixture reviewer")
+        assert store.finish_job(child, "completed", result="private synthetic result")
+        store.evaluate_task_learning(child, 5, "Strong result")
+        with urllib.request.urlopen(urllib.request.Request(learning_url, headers=headers), timeout=3) as response:
+            populated = json.load(response)
+        reviewer = next(metric for metric in populated["metrics"] if metric["role"] == "Fixture reviewer")
+        assert reviewer["completed"] == 1 and reviewer["average_user_rating"] == 5
+        assert "private synthetic prompt" not in json.dumps(populated)
+        assert "private synthetic result" not in json.dumps(populated)
         body["definition"]["nodes"][0]["depends_on"] = ["b"]
         with pytest.raises(urllib.error.HTTPError) as invalid:
             urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers), timeout=3)

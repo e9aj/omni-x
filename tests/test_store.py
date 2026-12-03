@@ -131,8 +131,16 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     assert len(overview["eligible_tasks"]) == 1
     assert {key: overview["eligible_tasks"][0][key] for key in ("id", "preview", "agent_role", "duration_seconds")} == {"id": parent, "preview": "team task", "agent_role": "primary", "duration_seconds": None}
     assert overview["reviews"][0]["id"] == review["id"]
+    workforce_history = store.workforce_learning_overview()
+    researcher = next(item for item in workforce_history["metrics"] if item["role"] == "Researcher")
+    assert workforce_history["roles_are_agent_identities"] is False
+    assert researcher["sampled_tasks"] == 1 and researcher["completed"] == 1
+    assert researcher["average_user_rating"] == 4 and researcher["user_rating_count"] == 1
+    assert not ({"prompt", "result", "feedback", "task_id"} & researcher.keys())
+    assert "not stable agent identities" in workforce_history["limitations"][0]
     approved = store.decide_task_learning(review["id"], "approved")
     assert approved["state"] == "approved"
+    assert next(item for item in store.workforce_learning_overview()["metrics"] if item["role"] == "Researcher")["manual_use_approved"] == 1
     assert next(team for team in store.workforce() if team["id"] == team_id) == team_before
     with pytest.raises(ValueError, match="already decided"):
         store.decide_task_learning(review["id"], "rejected")

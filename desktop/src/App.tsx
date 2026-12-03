@@ -98,6 +98,11 @@ type ScheduledTask = {
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
+type WorkforceLearning = {
+  sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
+  metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
+  limitations: string[];
+};
 type SimulationReport = {
   simulation: true; execution_started: false; approvals_requested: false; provider_calls_sent: false;
   stages?: string[][]; steps?: Array<{ id: string; action: string; assigned_agent?: string | null; model?: string | null; ignored_model_override?: boolean; tools: string[]; blocked_tools?: string[]; required_approval: boolean; approval_condition?: string; possible_file_effects: string[]; external_transfer?: string | null; external_connection_available?: boolean | null; configured_billing?: string | null; risk: string }>;
@@ -497,6 +502,7 @@ export function App() {
   const [workforceEditing, setWorkforceEditing] = useState<Workforce>();
   const [workforceSaving, setWorkforceSaving] = useState(false);
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
+  const [workforceLearning, setWorkforceLearning] = useState<WorkforceLearning>();
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; external_skill_references?: string[]; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
@@ -1041,6 +1047,10 @@ export function App() {
     if (!status.connected || (missionTab !== "Team" && section !== "Agents")) return;
     void refreshWorkforce().catch((error) => setModelsError(String(error)));
   }, [status.connected, missionTab, section]);
+  useEffect(() => {
+    if (!status.connected || section !== "Agents" || navigationSelection !== "Workforce") return;
+    void refreshWorkforceLearning().catch((error) => setModelsError(String(error)));
+  }, [status.connected, section, navigationSelection]);
 
   function newChat() {
     if (runningRef.current) return;
@@ -1661,6 +1671,11 @@ export function App() {
     if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
     return teams;
+  }
+  async function refreshWorkforceLearning() {
+    const result = await invoke<WorkforceLearning>("backend_workforce_learning");
+    if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+    setWorkforceLearning(result);
   }
   async function saveWorkforce(update = false) {
     if (workforceSaving) return;
@@ -2592,7 +2607,7 @@ export function App() {
               {learning.reviews.length === 0 ? <p className="muted">No task evaluations yet.</p> : learning.reviews.slice(0, 20).map((review) => <article className="candidate" key={review.id}>
                 <strong>{review.agent_role} · {review.rating}/5</strong><span>Task {review.task_id.slice(0, 8)} · {review.evidence.duration_seconds == null ? "duration unavailable" : `${Math.round(review.evidence.duration_seconds)} seconds`} · {review.evidence.attempts} attempt{review.evidence.attempts === 1 ? "" : "s"}</span>
                 {review.feedback && <p>{review.feedback}</p>}
-                {review.instruction_proposal && <details><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}<small>Approval does not apply this text to agents. Add it to a saved Workforce configuration yourself after review.</small></details>}
+                {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}<small>Approval does not apply this text to agents. Add it to a saved Workforce configuration yourself after review.</small></details>}
                 <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
                 {review.rating >= 4 && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
               </article>)}
@@ -2753,6 +2768,19 @@ export function App() {
                 {schedule.enabled ? <button type="button" disabled={!status.connected} aria-label={`Pause schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "pause")}>Pause</button> : <button type="button" disabled={!status.connected} aria-label={`Resume schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "resume")}>Resume</button>}
                 <button type="button" disabled={!status.connected} aria-label={`Delete schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "delete")}>Delete schedule</button>
               </article>)}
+            </section>}
+            {section === "Agents" && navigationSelection === "Workforce" && <section className="candidate learning-panel" aria-label="Workforce learning dashboard">
+              <h3>Workforce learning dashboard</h3>
+              <p className="muted">Actual outcomes from the latest {workforceLearning?.sampled_task_limit ?? 500} stored delegated tasks. Roles are labels, not stable agent identities; metrics do not prove one configuration caused a better result.</p>
+              <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforceLearning().catch((error) => setModelsError(String(error)))}>Refresh learning history</button>
+              {!workforceLearning?.metrics.length ? <p className="muted">{workforceLearning ? "No delegated execution history is available yet." : "Loading delegated execution history…"}</p> : workforceLearning.metrics.map((metric) => <article className="candidate" key={metric.role}>
+                <strong>{metric.role} · {metric.sampled_tasks} observed task{metric.sampled_tasks === 1 ? "" : "s"}</strong>
+                <span>{metric.completed} completed · {metric.failed} failed · {metric.cancelled} cancelled · {metric.running_or_queued} active or queued</span>
+                <span>{metric.average_duration_seconds == null ? "Duration unavailable" : `${metric.average_duration_seconds} s average duration`} · {metric.average_attempts == null ? "attempt count unavailable" : `${metric.average_attempts} average attempts`}</span>
+                <span>{metric.average_user_rating == null ? "No user ratings yet" : `${metric.average_user_rating}/5 from ${metric.user_rating_count} user rating${metric.user_rating_count === 1 ? "" : "s"}`} · {metric.manual_use_approved} proposal approvals for manual use · {metric.proposal_rejected} rejected</span>
+              </article>)}
+              {workforceLearning?.limitations.map((item) => <small className="muted" key={item}>{item}</small>)}
+              <p className="muted">Task ratings and written feedback are reviewed in Brain. Proposals never change team instructions automatically.</p>
             </section>}
             {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>

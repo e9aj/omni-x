@@ -23,6 +23,10 @@ local/CI environments only.
   limitations, and prove that neither approval/provider callbacks nor task,
   workflow, team or external execution occurs. Token/cost values must remain
   explicitly unknown when no provider request was sent.
+- Workforce learning aggregation must be authenticated and capped, include only
+  bounded role-level numeric/status indicators, omit task prompts/results,
+  ratings' text and identifiers, and explicitly distinguish role labels from
+  stable agent identities.
 
 ## Manual or controlled validation
 

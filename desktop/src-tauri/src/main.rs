@@ -1521,6 +1521,10 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_learning() state request(&state, "GET", "/v1/workforce/learning", None)
+}
+
+blocking_backend_command! {
     backend_workforce_preview(name: String, tasks: Vec<Value>, shared_context: String) state {
         request(&state, "POST", "/v1/workforce/preview", Some(json!({"name": name, "tasks": tasks, "shared_context": shared_context})))
     }
@@ -2192,6 +2196,7 @@ fn main() {
             backend_swarm_start,
             backend_swarm_status,
             backend_workforce,
+            backend_workforce_learning,
             backend_workforce_preview,
             backend_workforce_save,
             backend_workforce_delete,

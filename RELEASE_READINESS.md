@@ -152,3 +152,11 @@ No database migration or dependency change was introduced by this documentation 
 ## Workspace profile portability (2026-12-03)
 
 Portable profile JSON is limited to local appearance, communication and reasoning preferences. The desktop validates strict version/range limits, excludes provider/account/path/team/credential/authority references from exports, and rejects unknown import fields. The import journey is inert until explicitly applied. The regression is included in the packaged Windows workflow and must pass on the exact pushed head; no release or signing status changes.
+
+## Exact-head validation — `0be46b9` (2026-12-03)
+
+- CI `47057528925`: passed. Security/compliance `47057529072`: passed.
+- Windows Desktop `47057528918`: installer built and smoke-installed; unsigned installer SHA-256 `2CB279D82D483215FE425D011174854E2D3B25CC595D22741DBFDF96F8F97AAB`. Ten consecutive packaged readiness checks passed: 2,100; 1,617; 2,138; 4,533; 2,555; 2,102; 1,626; 1,652; 1,592; 2,097 ms. Workflow subsequently failed in the synthetic Task Learning review because the pending proposal's action was inside a collapsed disclosure; manual-use approval was not located. Therefore this is not a full packaged acceptance pass, and the newly added simulation controls were not reached.
+- Cold input was 12,281 ms; authenticated backend readiness 1,260 ms (includes window/poll overhead); hidden window complete 6,991 ms; first animation frame 7,449 ms; composer marker 7,472 ms. UIA value round-trip after readiness: 82 ms. This remains over target and does not establish an optimisation.
+- The packaged workflow also exercised streaming/cancellation, process crash recovery, rapid close and ten launches successfully before the Task Learning selector failure. Hosted live inference was unavailable, so no live request was made. The installer is an unsigned development artefact and is not for public release.
+- Follow-up source makes pending proposal disclosures open for review before manual-use actions; `IMP-032`, `IMP-033` and `IMP-034` remain subject to a successful new exact-head Windows UI journey. No production release or deployment occurred.

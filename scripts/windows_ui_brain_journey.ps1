@@ -1255,6 +1255,11 @@ if ($LearningTaskId) {
 }
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Workforce'
+$workforceHistoryMarker = $null
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+  try { $workforceHistoryMarker = Find-DesktopTextContaining 'Synthetic reviewer · 1 observed task'; break } catch { Start-Sleep -Milliseconds 100 }
+}
+if (-not $workforceHistoryMarker) { throw 'Workforce learning dashboard did not show the synthetic delegated execution history' }
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $role = 'Synthetic reviewer'
 $assignment = 'Inspect the synthetic acceptance fixture without using external services.'

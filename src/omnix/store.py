@@ -559,6 +559,59 @@ class Store:
         }
 
     @_locked
+    def workforce_learning_overview(self, limit: int = 500) -> dict:
+        """Bounded role-level execution indicators; roles are not agent identities."""
+        safe_limit = max(1, min(int(limit), 500))
+        rows = self.db.execute(
+            """SELECT j.state, j.attempts, j.started, j.finished,
+                      COALESCE(d.role, 'specialist') AS role,
+                      l.rating, l.state AS review_state, l.instruction_proposal
+               FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+               LEFT JOIN task_learning l ON l.task_id=j.id
+               WHERE j.parent_job_id IS NOT NULL
+               ORDER BY j.updated DESC LIMIT ?""", (safe_limit,)
+        ).fetchall()
+        groups: dict[str, dict] = {}
+        for row in rows:
+            role = str(row["role"])[:100]
+            item = groups.setdefault(role, {"role": role, "sampled_tasks": 0, "completed": 0, "failed": 0,
+                                             "cancelled": 0, "running_or_queued": 0, "attempts_total": 0,
+                                             "duration_total": 0.0, "duration_samples": 0, "rating_total": 0,
+                                             "rating_samples": 0, "manual_use_approved": 0,
+                                             "proposal_rejected": 0})
+            item["sampled_tasks"] += 1
+            state = row["state"]
+            if state in {"completed", "failed", "cancelled"}:
+                item[state] += 1
+            else:
+                item["running_or_queued"] += 1
+            item["attempts_total"] += max(0, int(row["attempts"] or 0))
+            if row["started"] is not None and row["finished"] is not None:
+                item["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
+                item["duration_samples"] += 1
+            if row["rating"] is not None:
+                item["rating_total"] += int(row["rating"])
+                item["rating_samples"] += 1
+            if row["review_state"] == "approved" and row["instruction_proposal"]:
+                item["manual_use_approved"] += 1
+            elif row["review_state"] == "rejected" and row["instruction_proposal"]:
+                item["proposal_rejected"] += 1
+        result = []
+        for item in groups.values():
+            result.append({
+                "role": item["role"], "sampled_tasks": item["sampled_tasks"],
+                "completed": item["completed"], "failed": item["failed"], "cancelled": item["cancelled"],
+                "running_or_queued": item["running_or_queued"],
+                "average_attempts": round(item["attempts_total"] / item["sampled_tasks"], 2) if item["sampled_tasks"] else None,
+                "average_duration_seconds": round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None,
+                "user_rating_count": item["rating_samples"],
+                "average_user_rating": round(item["rating_total"] / item["rating_samples"], 2) if item["rating_samples"] else None,
+                "manual_use_approved": item["manual_use_approved"], "proposal_rejected": item["proposal_rejected"],
+            })
+        return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
+                "metrics": result, "limitations": ["Role names are labels, not stable agent identities. This is a bounded recent-history summary, not a controlled quality comparison or evidence that an instruction change improved outcomes."]}
+
+    @_locked
     def evaluate_task_learning(self, task_id: str, rating: int, feedback: str = "", instruction_proposal: str = "") -> dict:
         if not isinstance(task_id, str) or not task_id or len(task_id) > 100:
             raise ValueError("task identifier is invalid")

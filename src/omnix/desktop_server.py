@@ -295,6 +295,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.chatgpt_oauth.status(flow_id))
             except ValueError as exc:
                 self._json(404, {"error": str(exc)})
+        elif self.path == "/v1/workforce/learning":
+            self._json(200, self.server.tasks.store.workforce_learning_overview())
         elif self.path == "/v1/workforce":
             self._json(200, {"workforce": self.server.tasks.store.workforce()})
         elif self.path.startswith("/v1/swarms/"):

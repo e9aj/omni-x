@@ -1403,6 +1403,14 @@ export function App() {
       setVoiceBusy(false);
     }
   }
+
+  function useVoiceTranscriptInChat() {
+    const transcript = voiceText.trim();
+    if (!transcript || transcript.length > 20_000) return;
+    setPrompt(transcript);
+    setModelsError(undefined);
+    navigateTo("Chat", "Chat");
+  }
   function addCanvasNote(path: string) {
     setBrainCanvas((canvas) => ({
       ...canvas,
@@ -2178,6 +2186,7 @@ export function App() {
             <section>
             <h3>Speech and voice notes</h3>
             <label>Transcription or text to speak<textarea value={voiceText} onChange={(event) => setVoiceText(event.target.value)} rows={4} /></label>
+            <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>
               {localSpeechVoices.length === 0 ? <option value="">No local voices available</option> : localSpeechVoices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}
             </select></label>

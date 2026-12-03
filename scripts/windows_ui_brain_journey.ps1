@@ -1598,13 +1598,6 @@ if ($SkipChatGPT) {
   if (-not (Test-DesktopVisibleControl 'Speak with local Windows voice' ([System.Windows.Automation.ControlType]::Button))) {
     throw 'Packaged Voice page did not expose local WebView speech playback'
   }
-  $recordAndTranscribeControl = Find-DesktopNamedElement 'Record and transcribe locally' 10
-  try { $recordAndTranscribeControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
-  Start-Sleep -Milliseconds 100
-  Refresh-DesktopWindow
-  if (-not (Test-DesktopVisibleControl 'Record and transcribe locally' ([System.Windows.Automation.ControlType]::Button))) {
-    throw 'Packaged Voice page did not expose the governed record-and-transcribe journey'
-  }
   if (-not (Test-DesktopVisibleControl 'Stop local speech' ([System.Windows.Automation.ControlType]::Button))) {
     throw 'Packaged Voice page did not expose local speech cancellation'
   }
@@ -1634,7 +1627,30 @@ if ($SkipChatGPT) {
     $playButton = Find-DesktopNamedElement 'Speak with local Windows voice' 10
     if ($playButton.Current.IsEnabled) { throw 'Packaged UI enabled local speech while no device-local voice was exposed' }
   }
-  Write-Host 'Packaged Voice page passed: local-only WebView voice selection, speak and cancellation controls are accessible'
+  $recordAndTranscribeControl = Find-DesktopNamedElement 'Record and transcribe locally' 10
+  try { $recordAndTranscribeControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  if (-not (Test-DesktopVisibleControl 'Record and transcribe locally' ([System.Windows.Automation.ControlType]::Button))) {
+    throw 'Packaged Voice page did not expose the governed record-and-transcribe journey'
+  }
+  $voiceHandoffText = 'Synthetic offline voice handoff; do not submit.'
+  Set-DesktopValue 'Transcription or text to speak' $voiceHandoffText
+  $handoffButton = Find-DesktopControl 'Use transcript in chat' ([System.Windows.Automation.ControlType]::Button)
+  try { $handoffButton.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  $handoffButton = Find-DesktopControl 'Use transcript in chat' ([System.Windows.Automation.ControlType]::Button)
+  $handoffBounds = $handoffButton.Current.BoundingRectangle
+  $voiceWindowBounds = $window.Current.BoundingRectangle
+  if ($handoffBounds.Width -le 0 -or $handoffBounds.Height -le 0 -or
+      $handoffBounds.Top -lt $voiceWindowBounds.Top -or $handoffBounds.Bottom -gt $voiceWindowBounds.Bottom) {
+    throw "Voice handoff control was not visible: $handoffBounds"
+  }
+  Invoke-DesktopButton 'Use transcript in chat' -ForcePointer
+  $composerValue = (Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($composerValue -cne $voiceHandoffText) { throw 'Voice transcript did not reach the chat composer unchanged' }
+  Write-Host 'Packaged Voice journey passed: local speech controls and explicit transcript-to-composer handoff; no task submitted'
 }
 
 # Verify the OpenRouter account controls and zero-spend disclosure with no

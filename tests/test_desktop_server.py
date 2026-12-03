@@ -361,7 +361,9 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
             on_event("Running tool: read_file")
             on_delta("partial")
             sent.set()
-            assert release.wait(5)
+            # The full Windows suite can be heavily contended; keep the fake
+            # stream alive long enough for the requesting test thread to run.
+            assert release.wait(15)
             raise RuntimeError("fixture failure")
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
@@ -378,7 +380,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
     def chat():
         request = urllib.request.Request(base + "/v1/chat", data=json.dumps({"prompt": "fixture", "stream_id": "fail-1"}).encode(), headers=headers, method="POST")
         try:
-            urllib.request.urlopen(request, timeout=10)
+            urllib.request.urlopen(request, timeout=20)
         except urllib.error.HTTPError as exc:
             status.append(exc.code)
             failures.append(json.loads(exc.read()))
@@ -386,12 +388,12 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
     worker = threading.Thread(target=chat)
     worker.start()
     try:
-        assert sent.wait(5)
-        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=fail-1", headers=headers), timeout=2) as response:
+        assert sent.wait(15)
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/stream?id=fail-1", headers=headers), timeout=5) as response:
             stream = json.loads(response.read())
         assert stream["text"] == "partial" and stream["session_id"]
         release.set()
-        worker.join(5)
+        worker.join(15)
         assert status == [502]
         assert failures == [{"error": "fixture failure", "session_id": stream["session_id"], "activity": ["Running tool: read_file"]}]
         with urllib.request.urlopen(urllib.request.Request(base + "/v1/sessions/" + stream["session_id"], headers=headers), timeout=2) as response:
@@ -399,10 +401,10 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
         assert any(item["role"] == "user" and item["content"] == "fixture" for item in messages)
     finally:
         release.set()
-        worker.join(5)
+        worker.join(15)
         server.shutdown()
         server.server_close()
-        thread.join(5)
+        thread.join(15)
 
 
 def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_path):

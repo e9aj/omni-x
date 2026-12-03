@@ -1423,6 +1423,9 @@ $migrationPathValue = $migrationPathControl.GetCurrentPattern([System.Windows.Au
 if ($migrationPathValue -cne $migrationSourceName) { throw "Packaged ChatGPT export path did not reach the exact workspace-relative value (observed '$migrationPathValue')" }
 $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button)
 if (-not $inspectExportControl.Current.IsEnabled) { throw 'Packaged Inspect export stayed disabled after setting the synthetic export path' }
+$migrationSelectionControl = $null
+$migrationImportFailure = $null
+$migrationStatusDiagnostics = @()
 try { $inspectExportControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 catch {
   $inspectExportControl.SetFocus()
@@ -1455,29 +1458,34 @@ catch {
   $migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 2
   $observedMigrationPath = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   $inspectExportEnabled = $inspectExportControl -and $inspectExportControl.Current.IsEnabled
-  throw "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$inspectExportEnabled; visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+  $migrationImportFailure = "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$inspectExportEnabled; visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
   }
 }
-$migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
-if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
-$migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
-$migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
-if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
-if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
-Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
-Invoke-DesktopButton 'Import selected conversation'
-Confirm-DesktopDialog 'OK'
-[void](Find-DesktopTextContaining 'Imported 2 messages')
-Invoke-DesktopButton 'Open imported Brain note'
-$importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
-$importedContent = $importedEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-if ($importedContent -notmatch 'Synthetic migration question' -or $importedContent -notmatch 'Synthetic migration answer' -or $importedContent -match 'Private analysis') { throw 'Selective conversation import included private or missing message content' }
-$importedReadback = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3
-if ($importedReadback.content -notmatch [regex]::Escape("Source SHA-256: ``$migrationSourceHash``") -or $importedReadback.content -notmatch 'Source export: `') { throw 'Imported Brain note did not retain the exact source SHA-256 and file provenance' }
-$taskCountAfterImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
-if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
-Remove-Item -LiteralPath $migrationSourcePath -Force
-Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
+if ($migrationSelectionControl) {
+  $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
+  if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
+  $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
+  $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
+  if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
+  if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
+  Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
+  Invoke-DesktopButton 'Import selected conversation'
+  Confirm-DesktopDialog 'OK'
+  [void](Find-DesktopTextContaining 'Imported 2 messages')
+  Invoke-DesktopButton 'Open imported Brain note'
+  $importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
+  $importedContent = $importedEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($importedContent -notmatch 'Synthetic migration question' -or $importedContent -notmatch 'Synthetic migration answer' -or $importedContent -match 'Private analysis') { throw 'Selective conversation import included private or missing message content' }
+  $importedReadback = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3
+  if ($importedReadback.content -notmatch [regex]::Escape("Source SHA-256: ``$migrationSourceHash``") -or $importedReadback.content -notmatch 'Source export: `') { throw 'Imported Brain note did not retain the exact source SHA-256 and file provenance' }
+  $taskCountAfterImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
+  Remove-Item -LiteralPath $migrationSourcePath -Force
+  Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
+} else {
+  Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue
+  Write-Warning "Selective conversation migration assertions blocked; continuing independent desktop journeys. $migrationImportFailure"
+}
 
 # Import a user-selected Markdown/Obsidian note into a new project folder. The
 # preview hash is checked again at import time and the exact stored note is
@@ -2575,3 +2583,4 @@ if (-not $connection -or $connection.endpoint -cne $connectionEndpoint -or $conn
 Invoke-DesktopButton 'Load custom connections'
 [void](Find-DesktopTextContaining $connectionName)
 Write-Host 'Packaged Provider Hub UI journey passed: strict-free .invalid connection configured and read back without network or OAuth'
+if ($migrationImportFailure) { throw $migrationImportFailure }

@@ -54,3 +54,9 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   exclude zero/missing records from sample count, remain bounded and omit task
   content/IDs. Verify UI labels distinguish tokens from cost and avoid quality
   or efficiency claims.
+
+- Applying an approved learning proposal must require selecting an existing
+  same-role Workforce target, show an explicit confirmation, stage exact text
+  only in an unsaved instruction draft, preserve model/tools/permissions, and
+  require normal CAS-protected save. Packaged journey must verify new history
+  revision and no task/provider execution.

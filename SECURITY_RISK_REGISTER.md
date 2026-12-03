@@ -42,3 +42,7 @@ The local history stores up to 50 prior configurations per saved team, including
 ### 2026-12-03 — Workforce usage aggregates
 
 The learning dashboard now displays only provider-reported non-zero token usage for a bounded set of recent delegated jobs. It returns numeric totals and sample counts without prompts, outputs or IDs and labels the figures as neither cost nor complexity-normalised comparisons. Residual low risk: providers may omit/incompletely report usage, and role-level aggregates do not prove model/task efficiency. Hosted validation for the incremental metrics change is pending.
+
+### 2026-12-03 — explicit proposal application
+
+An approved proposal can now enter only an unsaved Workforce instruction draft after explicit target selection and confirmation. It is not applied until the standard CAS-protected update is separately confirmed. Existing model/tool/permission fields are preserved by the draft operation, and the prior prompt is retained by bounded version history. Residual medium risk: role text is not a stable identity or project boundary; review untrusted proposal text before saving. Exact packaged acceptance is pending.

@@ -489,6 +489,8 @@ export function App() {
   const [learningFeedback, setLearningFeedback] = useState("");
   const [learningProposal, setLearningProposal] = useState("");
   const [learningBusy, setLearningBusy] = useState(false);
+  const [learningProposalTargets, setLearningProposalTargets] = useState<Record<string, string>>({});
+  const [learningDraftProposalId, setLearningDraftProposalId] = useState<string>();
   const [taskPrompt, setTaskPrompt] = useState("");
   const [taskScheduleExpression, setTaskScheduleExpression] = useState("every 1h");
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
@@ -1056,6 +1058,10 @@ export function App() {
     if (!status.connected || section !== "Agents" || navigationSelection !== "Workforce") return;
     void refreshWorkforceLearning().catch((error) => setModelsError(String(error)));
   }, [status.connected, section, navigationSelection]);
+  useEffect(() => {
+    if (!status.connected || section !== "Memory") return;
+    void refreshWorkforce().catch((error) => setModelsError(String(error)));
+  }, [status.connected, section]);
   useEffect(() => { setWorkforceHistory(undefined); setWorkforceVersionSelected(undefined); }, [workforceEditing?.id, workforceEditing?.revision]);
 
   function newChat() {
@@ -1716,6 +1722,7 @@ export function App() {
     try {
       if (update && workforceEditing) await invoke("backend_workforce_update", { id: workforceEditing.id, revision: workforceEditing.revision, name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
       else await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
+      if (learningDraftProposalId) setLearningDraftProposalId(undefined);
       setWorkforceEditing((selected) => selected?.id === workforceEditing?.id && selected?.revision === workforceEditing?.revision ? undefined : selected);
       try { await refreshWorkforce(); }
       catch { setModelsError("Team saved, but the team list could not be refreshed. Use Load saved teams to retry."); }
@@ -2022,6 +2029,26 @@ export function App() {
       await refreshLearning();
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
+  }
+  function stageApprovedLearningProposal(review: LearningReview) {
+    if (review.state !== "approved" || !review.instruction_proposal.trim()) return;
+    const [teamId, indexText] = (learningProposalTargets[review.id] ?? "").split(":");
+    const index = Number(indexText);
+    const team = workforce.find((item) => item.id === teamId);
+    const specialist = team?.tasks[index];
+    if (!team || !specialist || specialist.role !== review.agent_role) {
+      setModelsError("Choose a saved team role with the same label as the reviewed proposal, then refresh saved teams if needed.");
+      return;
+    }
+    if (!window.confirm(`Stage this reviewed proposal for ${specialist.role} in “${team.name}”? It replaces only the instruction in an unsaved Workforce draft. The saved team, model, tools and permissions remain unchanged until you review and save. Saving creates a restorable history version.`)) return;
+    setWorkforceName(team.name);
+    setSwarmTasks(team.tasks.map((item, taskIndex) => taskIndex === index ? { ...item, prompt: review.instruction_proposal } : item));
+    setSwarmContext(team.shared_context);
+    setWorkforceEditing(team);
+    setLearningDraftProposalId(review.id);
+    setSection("Agents");
+    setNavigationSelection("Workforce");
+    setModelsError(undefined);
   }
   async function draftLearnedWorkflow(taskId: string) {
     await draftWorkflowFromTask(taskId);
@@ -2639,7 +2666,7 @@ export function App() {
               {learning.reviews.length === 0 ? <p className="muted">No task evaluations yet.</p> : learning.reviews.slice(0, 20).map((review) => <article className="candidate" key={review.id}>
                 <strong>{review.agent_role} · {review.rating}/5</strong><span>Task {review.task_id.slice(0, 8)} · {review.evidence.duration_seconds == null ? "duration unavailable" : `${Math.round(review.evidence.duration_seconds)} seconds`} · {review.evidence.attempts} attempt{review.evidence.attempts === 1 ? "" : "s"}</span>
                 {review.feedback && <p>{review.feedback}</p>}
-                {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}<small>Approval does not apply this text to agents. Add it to a saved Workforce configuration yourself after review.</small></details>}
+                {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}{review.state === "approved" && <div><label>Saved Workforce role<select aria-label={`Workforce target for proposal ${review.id}`} value={learningProposalTargets[review.id] ?? ""} onChange={(event) => setLearningProposalTargets((items) => ({ ...items, [review.id]: event.target.value }))}><option value="">Choose {review.agent_role}</option>{workforce.flatMap((team) => team.tasks.flatMap((task, index) => task.role === review.agent_role ? [<option key={`${team.id}:${index}`} value={`${team.id}:${index}`}>{team.name} · {task.role} · agent {index + 1}</option>] : []))}</select></label><button type="button" disabled={!status.connected || !learningProposalTargets[review.id]} onClick={() => stageApprovedLearningProposal(review)}>Review proposal in Workforce draft</button><small>Nothing is saved automatically. The draft replaces only the selected instruction; inspect it and use the normal versioned Save control to apply. Permissions, tools and models do not change.</small></div>}<small>Approval records permission for manual use only; this proposal stays untrusted text until you choose a saved role and explicitly save the reviewed draft.</small></details>}
                 <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
                 {review.rating >= 4 && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
               </article>)}
@@ -2817,6 +2844,7 @@ export function App() {
             </section>}
             {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>
+              {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
               <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
               <label><input type="checkbox" checked={swarmExternalAllowed} onChange={(event) => setSwarmExternalAllowed(event.target.checked)} /> Allow approved external specialists for this run</label>

@@ -1347,8 +1347,47 @@ $restoredTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -Timeo
 if (-not $restoredTeam -or $restoredTeam.shared_context -cne $initialContext -or $restoredTeam.tasks[0].prompt -cne $assignment -or $restoredTeam.revision -ceq $updatedTeam.revision) {
   throw 'Workforce rollback did not restore the earlier version as a new revision'
 }
+if ($LearningTaskId) {
+  Invoke-DesktopButton 'Chat'
+  Invoke-DesktopButton 'Brain'
+  $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
+  $approvedReview = @($learningState.reviews | Where-Object { $_.task_id -ceq $LearningTaskId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
+  if (-not $approvedReview -or -not $approvedReview.instruction_proposal) { throw 'Approved synthetic proposal was unavailable for Workforce review' }
+  $proposalTargetName = "Workforce target for proposal $($approvedReview.id)"
+  $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
+  $targetValue = "$($savedTeam.id):0"
+  try { $proposalTarget.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($targetValue) } catch { }
+  $targetReadback = Get-DesktopSelectedValue $proposalTarget
+  if ($targetReadback -cne $targetValue) {
+    $proposalTarget.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Start-Sleep -Milliseconds 100
+    Refresh-DesktopWindow
+    $proposalOption = Find-DesktopControlContaining "$teamName · $role · agent 1" ([System.Windows.Automation.ControlType]::ListItem)
+    $proposalOption.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 100
+    $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
+    $targetReadback = Get-DesktopSelectedValue $proposalTarget
+  }
+  if ($targetReadback -cne $targetValue) { throw "Approved proposal target did not persist: [$targetReadback]" }
+  Invoke-DesktopButton 'Review proposal in Workforce draft'
+  Confirm-DesktopDialog 'OK'
+  $proposalDraft = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
+  if ($proposalDraft.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $approvedReview.instruction_proposal) {
+    throw 'Approved proposal was not staged as the selected Workforce instruction'
+  }
+  Invoke-DesktopButton 'Update saved team'
+  Confirm-DesktopDialog 'OK'
+  $proposalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+  if (-not $proposalTeam -or $proposalTeam.tasks[0].prompt -cne $approvedReview.instruction_proposal -or $proposalTeam.shared_context -cne $initialContext -or $proposalTeam.tasks[1].prompt -cne $secondAssignment -or $proposalTeam.revision -ceq $restoredTeam.revision) {
+    throw 'Explicit proposal save did not create a new Workforce version or changed unrelated configuration'
+  }
+  if ($proposalTeam.tasks[0].model -cne $restoredTeam.tasks[0].model -or (@($proposalTeam.tasks[0].allowed_tools) -join ',') -cne (@($restoredTeam.tasks[0].allowed_tools) -join ',')) {
+    throw 'Applying the instruction proposal changed its specialist model or permissions'
+  }
+  Write-Host 'Packaged learning proposal journey passed: approved proposal was staged only after target selection, reviewed in draft, explicitly saved and retained existing model/tools'
+}
 Invoke-DesktopButton 'Chat'
-Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, compare history, restore prior configuration as a new revision and reload'
+Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, compare history, restore prior configuration and review an approved proposal'
 Write-Host 'Packaged UI journey passed: navigate to Memory, create, edit, save, reopen and search an isolated note'
 
 # A two-step synthetic workflow runs a local text transform, then waits for an

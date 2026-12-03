@@ -164,3 +164,7 @@ Portable profile JSON is limited to local appearance, communication and reasonin
 ## Workforce instruction history — local source validation only
 
 WIP from `5a6212e` adds bounded authenticated Workforce history and explicit compare/restore. The additive migration backs up and validates an existing database before schema changes, backfills teams and caps history at 50 versions. Focused synthetic tests cover backup, migration, cap, deletion cascade, authentication, compare-and-swap and tamper rejection. It is not committed or hosted/package validated yet. Parent CI `47059266094` and Security `47059266151` passed; parent Windows `47059266049` was still running at last check. Installer and release status are unchanged; no production release is authorised.
+
+## Governed Task Learning proposal application — awaiting package test
+
+Source adds an explicit path from an approved proposal to a same-role Workforce draft. Draft staging is confirmed and unsaved; applying requires the existing review and CAS-protected update, creates a version history entry, and keeps model/tools/permissions unchanged. No provider/task execution occurs. Local frontend build and PowerShell syntax pass; exact packaged workflow for current source must establish this journey. This does not establish autonomous improvement, stable agent identity, workspace isolation, causal quality gains, or release readiness.

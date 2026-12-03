@@ -27,6 +27,7 @@ This roadmap is the execution index for the Master Development Directive V2.0. I
 | P1-05 | Local voice interaction | Separate local recording/transcription/playback plus one-step governed record→transcribe journey implemented in `c3e56f2`; exact-head packaged validation pending | Validate visible control in packaged UI; actual recording requires a microphone, local model and two approvals. |
 | P1-06 | Intelligence Governor | Request-local exact large tool-result deduplication and prompt/schema/output-allowance forecast implemented locally | Verify exact provider behavior and meaningful provider-token savings on an authorised free route; no live or paid request is authorised by this change. |
 | P1-07 | Autonomous task lifecycle | Task Queue provides explicit schedule creation plus persistent list/pause/resume/delete for task and workflow schedules; per-run security and cost policy remains authoritative | Hosted packaged acceptance pending. Scheduler currently provides at-most-once claim semantics: a crash between advancing a due schedule and enqueue can lose that occurrence. Pause/delete do not cancel already-claimed work. |
+| P2-08 | Idle runtime resource use | Task worker uses event-driven waiting bounded by next schedule/30-second clock horizon, with wake on local queue lifecycle updates | Polling frequency reduced by design; process-tree CPU and RAM benchmark still required. External cross-process schedule changes may wait up to 30 seconds. |
 
 ## P2–P4 — deferred expansion
 

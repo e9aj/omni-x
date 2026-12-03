@@ -27,6 +27,15 @@ def _parse_schedule(value: str) -> tuple[str, float, float | None]:
     return parse_schedule(value)
 
 
+def _idle_wait_timeout(next_run_at: float | None, now: float, maximum: float = 30.0) -> float:
+    """Bound idle worker sleep by the next schedule while tolerating clock shifts."""
+    if not isinstance(maximum, (int, float)) or maximum <= 0:
+        raise ValueError("maximum idle wait must be positive")
+    if next_run_at is None:
+        return float(maximum)
+    return min(float(maximum), max(0.05, float(next_run_at) - float(now)))
+
+
 class _WorkflowStop:
     """Combine caller cancellation with an internal sibling-stop signal."""
     def __init__(self, caller: threading.Event):
@@ -319,6 +328,7 @@ class TaskService:
         cancel = threading.Event()
         self._workflow_cancel[run_id] = cancel
         self._pool.submit(self._run_workflow_background, workflow_id, run_id, cancel)
+        self._wake.set()
         return run_id
 
     def cancel_workflow(self, run_id: str) -> None:
@@ -329,6 +339,7 @@ class TaskService:
         if event:
             event.set()
         self.store.finish_workflow_run(run_id, "cancelled", error="cancelled by user")
+        self._wake.set()
 
     def _run_workflow_background(self, workflow_id: str, run_id: str, cancel: threading.Event) -> None:
         try:
@@ -337,6 +348,7 @@ class TaskService:
             pass
         finally:
             self._workflow_cancel.pop(run_id, None)
+            self._wake.set()
 
     @staticmethod
     def _workflow_steps(definition: dict) -> list[WorkflowStep]:
@@ -448,15 +460,23 @@ class TaskService:
         self.start(); idle_since = time.monotonic()
         try:
             while not self._stop.is_set():
-                rows = self.store.jobs(100)
+                self._wake.clear()
                 with self.store._lock:
-                    schedules = self.store.db.execute("SELECT 1 FROM schedules WHERE enabled=1 LIMIT 1").fetchone()
-                active = any(row["state"] in {"queued", "running"} for row in rows)
+                    schedules = self.store.db.execute("SELECT MIN(next_run_at) FROM schedules WHERE enabled=1").fetchone()[0]
+                    queued_jobs = self.store.db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running') LIMIT 1").fetchone()
+                    workflows = self.store.db.execute("SELECT 1 FROM workflow_runs WHERE state='running' LIMIT 1").fetchone()
+                active = queued_jobs is not None or workflows is not None
                 if active or schedules:
                     idle_since = time.monotonic()
                 elif time.monotonic() - idle_since >= idle_seconds:
                     break
-                time.sleep(.25)
+                if schedules is not None:
+                    timeout = _idle_wait_timeout(float(schedules), time.time())
+                elif active:
+                    timeout = 30.0
+                else:
+                    timeout = min(0.25, max(0.05, idle_seconds - (time.monotonic() - idle_since)))
+                self._wake.wait(timeout)
         finally:
             self.close()
 
@@ -470,6 +490,9 @@ class TaskService:
             self.store.recover_orphaned_jobs()
             self._recovered = True
         while not self._stop.is_set():
+            # Clear before inspecting SQLite: changes arriving after this point
+            # set the event and cannot be lost between the scan and wait.
+            self._wake.clear()
             now = time.time()
             for row in self.store.due_schedules(now):
                 if self._stop.is_set():
@@ -507,7 +530,13 @@ class TaskService:
                         if self._stop.is_set():
                             return
                         raise
-            self._wake.wait(0.25); self._wake.clear()
+            with self.store._lock:
+                next_schedule = self.store.db.execute("SELECT MIN(next_run_at) FROM schedules WHERE enabled=1").fetchone()[0]
+            # The nearest due time drives idle sleep. A 30-second ceiling
+            # bounds response to wall-clock changes without constant SQLite
+            # polling; enqueue, schedule changes and completion signal wake.
+            timeout = _idle_wait_timeout(next_schedule, time.time())
+            self._wake.wait(timeout)
 
     def _run(self, job_id: str) -> None:
         # Multiple pollers may see a row; the atomic claim ensures one owner.
@@ -553,6 +582,7 @@ class TaskService:
                 self._cancel.pop(job_id, None)
             db.db.close()
             with self._inflight_lock: self._inflight.discard(job_id)
+            self._wake.set()
 
     def _job_settings(self, row: dict) -> Settings:
         policy = json.loads(row.get("policy_json") or "{}")

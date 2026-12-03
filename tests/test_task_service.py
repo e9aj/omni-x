@@ -10,6 +10,7 @@ from pathlib import Path
 from omnix.config import Settings
 from omnix.store import Store
 from omnix.task_service import TaskService
+from omnix.task_service import _idle_wait_timeout
 from omnix.tools import ToolRegistry
 
 
@@ -205,6 +206,15 @@ def test_elapsed_one_time_schedule_cannot_be_resumed(tmp_path: Path):
     finally:
         service.close()
         store.db.close()
+
+
+def test_worker_idle_wait_tracks_next_schedule_without_fast_polling():
+    assert _idle_wait_timeout(None, 1000) == 30.0
+    assert _idle_wait_timeout(1100, 1000) == 30.0
+    assert _idle_wait_timeout(1002, 1000) == 2.0
+    assert _idle_wait_timeout(999, 1000) == 0.05
+    with pytest.raises(ValueError, match="must be positive"):
+        _idle_wait_timeout(None, 1000, 0)
 
 
 def test_second_service_does_not_recover_live_workers(tmp_path: Path):

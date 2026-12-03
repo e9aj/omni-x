@@ -423,7 +423,7 @@ class Store:
     @_locked
     def schedules(self, limit: int = 500) -> list[dict]:
         safe_limit = max(1, min(int(limit), 1000))
-        rows = self.db.execute(f"SELECT id,prompt,schedule,kind,next_run_at,last_run_at,enabled,missed_runs,created,updated,workflow_id FROM schedules ORDER BY enabled DESC,next_run_at LIMIT {safe_limit}").fetchall()
+        rows = self.db.execute("SELECT id,prompt,schedule,kind,next_run_at,last_run_at,enabled,missed_runs,created,updated,workflow_id FROM schedules ORDER BY enabled DESC,next_run_at LIMIT ?", (safe_limit,)).fetchall()
         return [dict(row) for row in rows]
 
     @_locked

@@ -36,6 +36,7 @@ type ChatResult = {
 };
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
 type ChatSession = { id: string; title: string; updated: number };
+type SavedPrompt = { id: string; name: string; text: string };
 type Approval = { id: string; action: string; expires_at: number };
 type CouncilResult = {
   answer: string;
@@ -441,6 +442,18 @@ export function App() {
   const statusRequest = useRef(0);
   const statusInFlight = useRef<Promise<boolean | undefined> | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>(() => {
+    try {
+      const stored = localStorage.getItem("omnix-saved-prompts") ?? "[]";
+      if (stored.length > 160_000) return [];
+      const value: unknown = JSON.parse(stored);
+      if (!Array.isArray(value)) return [];
+      return value.filter((item): item is SavedPrompt => Boolean(item && typeof item.id === "string" && /^[a-f0-9-]{36}$/i.test(item.id) && typeof item.name === "string" && item.name.trim().length > 0 && item.name.length <= 80 && typeof item.text === "string" && item.text.trim().length > 0 && item.text.length <= 4000)).slice(0, 40);
+    } catch { return []; }
+  });
+  const [savedPromptName, setSavedPromptName] = useState("");
+  const [selectedSavedPrompt, setSelectedSavedPrompt] = useState("");
+  const [promptStorageError, setPromptStorageError] = useState(false);
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
@@ -801,6 +814,36 @@ export function App() {
       setPinnedStorageError(false);
     } catch { setPinnedStorageError(true); }
   }, [pinnedSessionIds]);
+  useEffect(() => {
+    try {
+      const serialized = JSON.stringify(savedPrompts);
+      if (serialized.length > 160_000) throw new Error("Saved prompts exceed the local storage limit.");
+      localStorage.setItem("omnix-saved-prompts", serialized);
+      setPromptStorageError(false);
+    } catch { setPromptStorageError(true); }
+  }, [savedPrompts]);
+
+  function saveCurrentPrompt() {
+    const name = savedPromptName.trim();
+    const text = prompt.trim();
+    if (!name || name.length > 80 || !text || text.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
+    setSavedPrompts((items) => [...items, { id: crypto.randomUUID(), name, text }]);
+    setSavedPromptName("");
+  }
+
+  function useSavedPrompt() {
+    const saved = savedPrompts.find((item) => item.id === selectedSavedPrompt);
+    if (!saved) return;
+    setPrompt(saved.text);
+    setSelectedSavedPrompt("");
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus());
+  }
+
+  function deleteSavedPrompt() {
+    if (!selectedSavedPrompt || !window.confirm("Delete this saved prompt from this WebView? This does not affect sent conversations.")) return;
+    setSavedPrompts((items) => items.filter((item) => item.id !== selectedSavedPrompt));
+    setSelectedSavedPrompt("");
+  }
   useEffect(() => {
     const missionApprovalsVisible = appearance.contextVisible && missionTab === "Mission Control";
     if ((section !== "Tools & Skills" && !missionApprovalsVisible) || !status.connected) {
@@ -2415,6 +2458,18 @@ export function App() {
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>
+            <details className="saved-prompt-library">
+              <summary>Reusable prompts · {savedPrompts.length}</summary>
+              <div className="saved-prompt-controls">
+                <label>Saved prompt<select aria-label="Saved chat prompts" value={selectedSavedPrompt} onChange={(event) => setSelectedSavedPrompt(event.target.value)}><option value="">Choose a saved prompt</option>{savedPrompts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <button type="button" disabled={!selectedSavedPrompt} onClick={useSavedPrompt}>Load into composer</button>
+                <button type="button" disabled={!selectedSavedPrompt} onClick={deleteSavedPrompt}>Delete</button>
+                <label>Save current draft as<input aria-label="Reusable prompt name" maxLength={80} value={savedPromptName} onChange={(event) => setSavedPromptName(event.target.value)} placeholder="Prompt name" /></label>
+                <button type="button" disabled={!savedPromptName.trim() || !prompt.trim() || prompt.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === savedPromptName.trim().toLocaleLowerCase())} onClick={saveCurrentPrompt}>Save draft</button>
+                <small>Prompts stay in this WebView on this device. Do not save credentials or secrets. Loading only fills the composer; it never sends the prompt.</small>
+                {promptStorageError && <small role="alert">Saved prompts could not be stored in this WebView. Export or copy important prompts before closing.</small>}
+              </div>
+            </details>
             {usage && (
               <p className="muted usage">
                 {usage} · {routingMode} mode · {model}

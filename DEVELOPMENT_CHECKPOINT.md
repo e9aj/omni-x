@@ -1028,3 +1028,7 @@ Hosted Windows `47072574814` built the installer, then failed in the Brain proje
 ### 2026-12-03 — universal search exact-record navigation
 
 Task and saved-memory search hits now open the exact referenced local record. Memory reads use an exact bound key; task reads reuse the authenticated task-detail route. No inference, migration or dependency was added. The isolated Python suite passed (`581 passed, 49 skipped`); focused search/branch/runtime tests, frontend typecheck/build, Rust (`18 passed`) and PowerShell AST parsing passed. The packaged UI journey now asserts opening the exact synthetic task hit; parent `1924a6f` CI `47074927785` and Security `47074927766` passed, while Windows `47074927804` remains in smoke/UI automation. This change requires its own exact-head packaged result. Search still spans the shared local database and may add latency as it grows.
+
+### 2026-12-03 — reusable chat prompts
+
+Chat supports explicit save/load/delete of prompt drafts in this WebView's localStorage, bounded to 40 prompts, 4,000 characters each and 160 KB total; loading only fills the composer. The packaged journey exercises save, exact load, no submission (message history count unchanged) and delete. UI typecheck/build and PowerShell AST parse pass. Storage is local but not encrypted, so the UI warns against saving credentials. Current-head hosted CI/Security/Windows validation is pending.

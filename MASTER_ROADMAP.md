@@ -41,6 +41,10 @@ Continue independent P2–P4 work while release blockers remain open. Browser/co
 
 Universal Search now opens the exact saved-memory value and task detail for a selected result rather than landing on a general page. Reads use authenticated local commands, fetch only the selected record and make no provider request. Focused API and frontend tests pass. Exact-head packaged click-through is pending.
 
+### 2026-12-03 — reusable chat prompts
+
+Chat now offers explicit save, load and delete for named prompt drafts using bounded device-local WebView storage. Loading fills the composer only; packaged coverage checks that conversation history does not change. This is separate from Brain memory and never injects prompts into future chats automatically. No schema, network or dependency change.
+
 ## 2026-12-03 — governed task learning
 
 IMP-032 adds local, authenticated, bounded feedback and explicit evaluation for completed tasks. Feedback is retained per task and delegated role; it is not sent to a model. User-written instruction suggestions remain inert until separately reviewed; approval is for manual use only. A strong evaluation can open the existing workflow editor with a draft copied from the task, which remains editable and does not run automatically. The SQLite migration is additive and preserves a verified pre-change backup. Per-project data partitioning, stable agent identities, recurrence analysis, model/tool recommendations and automatic test/compare/rollback remain open work. Current source tests pass; packaged Windows UI acceptance is pending.

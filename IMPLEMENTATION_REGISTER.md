@@ -77,3 +77,7 @@ Status: implemented locally; exact-head hosted package validation pending. The C
 ## IMP-043 — Universal search exact-record navigation
 
 Status: implemented locally; packaged click-through pending. Opening a task hit retrieves the exact authenticated task record; opening a saved-memory hit retrieves only the exact key/value pair through a bound SQLite query. Tauri validates identifiers and memory keys. Previews render as text only after an explicit result click; nothing is sent to inference. Focused API tests cover encoded keys, exact-record isolation and unauthenticated rejection. The Windows UI journey now checks the exact task preview as well as the existing note path selection. No schema/dependency change. Roll back detail endpoints, commands, UI previews and tests together. Residual: all records share the current local runtime authority rather than project ACLs.
+
+## IMP-044 — Device-local reusable chat prompts
+
+Status: implemented locally; packaged journey pending. Users can explicitly save a named composer draft, load it into the composer without submission, or delete it. Storage is limited to 40 prompts, 80-character names, 4,000-character content and 160 KB total; duplicate names and malformed stored entries are rejected or ignored. The UI discloses WebView-local persistence and warns against saving secrets. No inference, schema, network or dependency change. Rollback the prompt UI/state, styles and packaged fixture together. Residual: localStorage is not encrypted storage and remains available to the current WebView profile.

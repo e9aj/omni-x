@@ -402,6 +402,14 @@ button:disabled { cursor: not-allowed; }
 .composer-submit:hover:not(:disabled) { background: #fff; }
 .composer-submit.stop { color: #eee; background: #2a2a2a; border-color: #555; font-size: 15px; }
 .composer-submit:disabled { color: #777; background: #303030; border-color: #444; }
+.saved-prompt-library { margin: 4px 8px 0; color: var(--text-secondary); font-size: 11px; }
+.saved-prompt-library summary { width: fit-content; cursor: pointer; }
+.saved-prompt-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; max-width: 720px; padding: 10px 0; }
+.saved-prompt-controls label { display: grid; gap: 4px; color: var(--text-muted); }
+.saved-prompt-controls input, .saved-prompt-controls select { min-width: 150px; max-width: 260px; padding: 6px 8px; color: var(--text-primary); background: var(--ink-1); border: 1px solid var(--hairline); border-radius: 5px; }
+.saved-prompt-controls button { min-height: 30px; padding: 5px 9px; color: var(--text-primary); background: var(--ink-1); border: 1px solid var(--hairline); border-radius: 5px; }
+.saved-prompt-controls button:disabled { opacity: .5; }
+.saved-prompt-controls small { flex-basis: 100%; color: var(--text-muted); }
 .usage { margin: 5px 8px 0; text-align: end; font-size: 10px; }
 .context-panel { display: flex; min-width: 0; height: 100vh; flex-direction: column; overflow: hidden; background: var(--ink-0); border-left: 1px solid var(--hairline); }
 .context-panel-header { display: flex; align-items: center; min-height: 48px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--hairline); }
@@ -481,6 +489,7 @@ button:disabled { cursor: not-allowed; }
 .app-shell.theme-light .context-tabs button, .app-shell.theme-light .context-link { color: var(--text-primary); }
 .app-shell.theme-light .composer { background: #fafafa; }
 .app-shell.theme-light .composer-shortcuts > button, .app-shell.theme-light .mode-control select { color: #222; background: #fff; border-color: #c7c7c7; }
+.app-shell.theme-light .saved-prompt-controls input, .app-shell.theme-light .saved-prompt-controls select, .app-shell.theme-light .saved-prompt-controls button { color: #222; background: #fff; border-color: #c7c7c7; }
 @media (max-width: 1100px) {
   /* Keep the conversation usable on compact Windows desktops even when the
      user's saved wide-screen sidebar and Mission Control widths are larger. */

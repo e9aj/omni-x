@@ -2006,6 +2006,32 @@ if ($SkipChatGPT) {
   }
   Write-Host 'Packaged conversation branching passed: the new local chat copied history without a provider request'
 
+  # Reusable prompt management is device-local. Exercise save -> load into the
+  # composer -> delete, and prove that loading never submits a message.
+  $promptDraft = 'Synthetic reusable prompt draft; do not submit.'
+  $promptName = 'UI prompt ' + [guid]::NewGuid().ToString('N')
+  $promptComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
+  $promptComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($promptDraft)
+  $promptDisclosure = Find-DesktopControlContaining 'Reusable prompts' ([System.Windows.Automation.ControlType]::Button)
+  try { $promptDisclosure.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  catch { $promptDisclosure.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' ') }
+  Set-DesktopValue 'Reusable prompt name' $promptName
+  Invoke-DesktopButton 'Save draft'
+  $promptSelector = Find-DesktopControl 'Saved chat prompts' ([System.Windows.Automation.ControlType]::ComboBox)
+  $promptSelector.SetFocus()
+  [System.Windows.Forms.SendKeys]::SendWait($promptName)
+  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  Invoke-DesktopButton 'Load into composer'
+  $promptComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
+  if ($promptComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $promptDraft) { throw 'Reusable prompt did not load into the composer exactly' }
+  $messagesAfterPromptLoad = @(Invoke-RestMethod -Uri "$Base/v1/sessions/$($branchConversation.id)" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty messages)
+  if ($messagesAfterPromptLoad.Count -ne $branchMessages.Count) { throw 'Loading a reusable prompt submitted or changed conversation history' }
+  Invoke-DesktopButton 'Delete'
+  Confirm-DesktopDialog 'OK'
+  $promptUiElements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  if (@($promptUiElements | Where-Object { $_.Current.Name -and $_.Current.Name.Contains($promptName) }).Count -gt 0) { throw 'Deleted reusable prompt remained in the local prompt list' }
+  Write-Host 'Packaged reusable prompt journey passed: save, load without submission and delete'
+
   foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Browser', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
     Invoke-DesktopButton $navigationLabel
     if ($navigationLabel -eq 'Council') {

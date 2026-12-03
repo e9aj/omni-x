@@ -259,6 +259,16 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   # to the previous React view and its rectangle can point at a different item.
   Refresh-DesktopWindow
   $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
+  if ($ForcePointer) {
+    # Settings and profile actions live below the fold. A valid UIA rectangle
+    # can still be outside the viewport, where a pointer event cannot activate
+    # it. Scroll the actual control into view and re-query before clicking.
+    try { $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+    Start-Sleep -Milliseconds 100
+    Refresh-DesktopWindow
+    $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
+    if ($button.Current.IsOffscreen) { throw "Packaged desktop button remained offscreen after scrolling: $name" }
+  }
   $bounds = $button.Current.BoundingRectangle
   if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged desktop button has no clickable bounds: $name" }
   $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))

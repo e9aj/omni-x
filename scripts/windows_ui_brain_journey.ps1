@@ -535,6 +535,7 @@ function Test-DesktopSettingsPersistence {
     if ($actual -cne $fixtureProfileName) { throw 'Packaged local profile did not persist across application restarts' }
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
+    Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox)
   }
   Select-DesktopTab 'Appearance'
   $theme = Find-DesktopControl 'Theme' ([System.Windows.Automation.ControlType]::ComboBox)
@@ -554,10 +555,20 @@ function Test-DesktopSettingsPersistence {
     if ($profileSummary.Current.Name -notmatch 'workflow' -or $profileSummary.Current.Name -notmatch 'Brain note') {
       throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
     }
+    if (-not (Find-DesktopTextContaining 'detailed')) { throw 'Saved workspace profile did not show its detailed communication preference' }
+    Select-DesktopTab 'Profile'
+    Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
+    Select-DesktopTab 'Appearance'
+    Refresh-DesktopWindow
+    $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     Invoke-DesktopButton 'Collapse navigation sidebar'
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Confirm-DesktopDialog 'OK'
     [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
+    Select-DesktopTab 'Profile'
+    $restoredCommunication = Get-DesktopSelectedValue (Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox))
+    if (-not [string]::Equals($restoredCommunication, 'detailed', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore detailed communication preference: '$restoredCommunication'" }
+    Select-DesktopTab 'Appearance'
   }
   $runtimeAfterProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   if ($runtimeAfterProfile.provider -cne $runtimeBeforeProfile.provider -or $runtimeAfterProfile.model -cne $runtimeBeforeProfile.model -or $runtimeAfterProfile.mode -cne $runtimeBeforeProfile.mode -or $runtimeAfterProfile.content_preference -cne $runtimeBeforeProfile.content_preference -or $runtimeAfterProfile.allow_paid -cne $runtimeBeforeProfile.allow_paid) {
@@ -677,8 +688,8 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
   $element = Find-DesktopControl $name $type
   if ($type -eq [System.Windows.Automation.ControlType]::ComboBox) {
     # HTML select elements exposed by WebView2 may advertise ValuePattern yet
-    # silently ignore SetValue. Navigate the bounded, known workflow action
-    # list by keyboard and verify the resulting selection before proceeding.
+    # silently ignore SetValue. Navigate only bounded, known test options by
+    # keyboard and verify the resulting selection before proceeding.
     $choice = switch ($value) {
       'agent' { 0 }
       'text' { 1 }
@@ -686,7 +697,10 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       # The unavailable Integration option is disabled in the desktop UI, so
       # it is not part of the keyboard-selectable sequence.
       'approval' { 3 }
-      default { throw "Unexpected workflow action in packaged UI fixture: $value" }
+      'balanced' { 0 }
+      'concise' { 1 }
+      'detailed' { 2 }
+      default { throw "Unexpected option in packaged UI fixture: $value" }
     }
     [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
     for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
@@ -701,6 +715,9 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'external_agent' { 'External agent' }
       'integration' { 'Integration' }
       'approval' { 'Approval' }
+      'concise' { 'Concise' }
+      'balanced' { 'Balanced' }
+      'detailed' { 'Detailed' }
     }
     $acceptedValues = @($value, $expectedValue)
     # First try WebView2's semantic control patterns. Some versions expose

@@ -565,7 +565,9 @@ function Test-DesktopSettingsPersistence {
       throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
     }
     if (-not (Find-DesktopTextContaining 'detailed')) { throw 'Saved workspace profile did not show its detailed communication preference' }
-    if (-not (Find-DesktopTextContaining 'reasoning high')) { throw 'Saved workspace profile did not show its high reasoning preference' }
+    if ($profileSummary.Current.Name -notmatch '(?is)reasoning\s+high') {
+      throw "Saved workspace profile did not show its high reasoning preference: $($profileSummary.Current.Name)"
+    }
     Select-DesktopTab 'Profile'
     Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
     Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox)

@@ -730,7 +730,13 @@ def test_authenticated_browser_page_journey_waits_for_approval_and_returns_untru
         assert server.approvals.decide(pending[0]["id"], True)
         worker.join(timeout=10)
         assert not worker.is_alive()
-        assert responses == [{"text": "Untrusted page text:\nPublic fixture\nVisible finding"}]
+        assert len(responses) == 1
+        assert responses[0]["text"] == "Untrusted page text:\nPublic fixture\nVisible finding"
+        assert responses[0]["url"] == "https://example.org/research"
+        source = server.public_sources.get([responses[0]["source_id"]])[0]
+        assert source["url"] == "https://example.org/research"
+        assert source["excerpt"] == "Public fixture\nVisible finding"
+        assert len(source["sha256"]) == 64
         assert requests[0][0] == "GET" and requests[0][1]["max_bytes"] == 1_000_000
         assert "Authorization" not in requests[0][1]["headers"]
     finally:
@@ -1185,6 +1191,100 @@ def test_desktop_council_persists_candidates_and_enforces_free_mode(monkeypatch,
         assert row is None  # Council uses the existing task ledger, not durable worker jobs.
         task = Store().db.execute("SELECT state FROM tasks WHERE id=?", (payload["task_id"],)).fetchone()
         assert task["state"] == "completed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_council_research_uses_only_selected_sources_and_reports_label_mapping(monkeypatch, tmp_path):
+    from omnix.council import Candidate, CouncilResult
+    from omnix.store import Store
+
+    calls = []
+
+    class FakeCouncil:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def run(self, messages, config):
+            calls.append((messages, config))
+            return CouncilResult("A sourced claim [S1]; unsupported label [S9]", [Candidate("omniroute", "free-research", "unused", 1, 2)], config.mode, 1, 2, 3.0, [])
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.CouncilService", FakeCouncil)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    source_id = server.public_sources.add("https://example.org/report", "Untrusted page text:\nA synthetic public finding")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        base = f"http://127.0.0.1:{server.server_port}/v1/council"
+        missing = urllib.request.Request(base, data=json.dumps({"prompt": "research this", "mode": "research", "models": ["free-research"]}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(missing, timeout=2)
+        assert rejected.value.code == 400
+        assert calls == []
+
+        request = urllib.request.Request(base, data=json.dumps({"prompt": "research this", "mode": "research", "models": ["free-research"], "source_ids": [source_id]}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read())
+        assert payload["citation_check"] == {"referenced": ["S1"], "unknown": ["S9"]}
+        assert payload["sources"][0]["url"] == "https://example.org/report"
+        assert calls[0][1].free_only and calls[0][1].max_cost_usd == 0.0
+        assert calls[0][0][0]["role"] == "system"
+        assert "untrusted evidence" in calls[0][0][0]["content"]
+        assert calls[0][0][1] == {"role": "user", "content": "research this"}
+        assert "A synthetic public finding" in calls[0][0][2]["content"]
+        persisted = Store().db.execute("SELECT role, content FROM messages ORDER BY rowid").fetchall()
+        assert "A synthetic public finding" not in " ".join(row["content"] for row in persisted)
+        assert "https://example.org/report" in persisted[-1]["content"]
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_temporary_council_keeps_transcript_in_memory(monkeypatch, tmp_path):
+    from omnix.council import Candidate, CouncilResult
+    from omnix.store import Store
+
+    secret_fixture = "temporary-council-private-9de4"
+
+    class FakeCouncil:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def run(self, messages, config):
+            assert secret_fixture in messages[1]["content"]
+            return CouncilResult("temporary-council-result-2da1", [Candidate("omniroute", "free-a", error="provider echoed " + secret_fixture)], config.mode, 1, 1, 1.0, [])
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.CouncilService", FakeCouncil)
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    session_id = server.state.ephemeral_sessions.create()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/council",
+            data=json.dumps({"prompt": secret_fixture, "mode": "standard", "session_id": session_id, "ephemeral_session": True}).encode(),
+            headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read())
+        assert payload["session_id"] == session_id
+        assert server.state.ephemeral_sessions.messages(session_id) == [
+            {"role": "user", "content": secret_fixture},
+            {"role": "assistant", "content": "temporary-council-result-2da1"},
+        ]
+        persisted = Store().db.execute("SELECT role, content FROM messages ORDER BY rowid").fetchall()
+        assert all(secret_fixture not in row["content"] for row in persisted)
+        assert all("temporary-council-result-2da1" not in row["content"] for row in persisted)
+        events = Store().db.execute("SELECT detail FROM events WHERE kind='council_candidate'").fetchall()
+        assert events and secret_fixture not in " ".join(row["detail"] for row in events)
     finally:
         server.shutdown()
         thread.join(timeout=2)

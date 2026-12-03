@@ -47,7 +47,11 @@ Added an opt-in temporary Chat session within the existing Chat module. Bounded 
 
 ### 2026-12-03 — Council answer ordering and score honesty
 
-Removed a text-length/diversity heuristic that had been presented as a Council score and used to select the synthesized answer. Candidates now remain in configured model order, and the answer is selected from the first successful configured candidate; the UI explicitly states that OMNI-X computes no confidence or quality score. No citations are fabricated, but verifiable source-backed research and claim comparison are still open capabilities.
+Removed a text-length/diversity heuristic that had been presented as a Council score and used to select the synthesized answer. Candidates now remain in configured model order, and the answer is selected from the first successful configured candidate; the UI explicitly states that OMNI-X computes no confidence or quality score.
+
+### 2026-12-03 — bounded Council source research
+
+Council Research now accepts explicitly selected excerpts from the existing approval-gated pinned HTTPS Browser fetch path. It shows source URLs, excerpt hashes, and whether returned citation labels map to the selected sources. This is provenance and label matching, not verification that a cited source supports a claim; no confidence score is inferred. Source excerpts are bounded and held in process memory for 30 minutes, and provider transfer is disclosed. Research remains FREE-only. Temporary Council transcripts now follow the existing in-memory session store; generic task, usage and audit metadata remain durable. Full isolated Python regression passes (`591 passed, 49 skipped`), Rust `18/18`, and frontend build passes. Exact-head hosted CI/Security/package validation is pending. Next: add comparative evidence and contradiction presentation without representing label matching as a fact-check.
 
 ### 2026-12-03 — reusable chat prompts
 

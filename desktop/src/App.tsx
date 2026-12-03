@@ -42,6 +42,8 @@ type CouncilResult = {
   answer: string;
   session_id: string;
   mode: string;
+  sources: Array<{ reference: string; url: string; excerpt: string; sha256: string }>;
+  citation_check: { referenced: string[]; unknown: string[] };
   candidates: Array<{
     provider: string;
     model: string;
@@ -495,6 +497,7 @@ export function App() {
   const [councilModels, setCouncilModels] = useState("");
   const [councilPrompt, setCouncilPrompt] = useState("");
   const [councilResult, setCouncilResult] = useState<CouncilResult>();
+  const [councilSources, setCouncilSources] = useState<Array<{ source_id: string; url: string }>>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string>();
   const [tasksError, setTasksError] = useState<string>();
@@ -549,6 +552,8 @@ export function App() {
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserResult, setBrowserResult] = useState("");
+  const [browserSourceId, setBrowserSourceId] = useState("");
+  const [browserSourceUrl, setBrowserSourceUrl] = useState("");
   const [browserMessage, setBrowserMessage] = useState("");
   const [browserBusy, setBrowserBusy] = useState(false);
   const [browserRequestId, setBrowserRequestId] = useState("");
@@ -1522,7 +1527,9 @@ export function App() {
           .map((item) => item.trim())
           .filter(Boolean)
           .slice(0, 5),
-        sessionId: temporarySession ? undefined : sessionId,
+        sourceIds: councilSources.map((source) => source.source_id),
+        sessionId,
+        ephemeralSession: temporarySession,
       });
       setCouncilResult(result);
       if (!temporarySession) {
@@ -1910,11 +1917,11 @@ export function App() {
     if (!status.connected || browserBusy || !browserUrl.trim()) return;
     const requestId = crypto.randomUUID();
     browserRequestRef.current = requestId;
-    setBrowserRequestId(requestId); setBrowserBusy(true); setBrowserResult(""); setBrowserMessage("Request submitted. Review it in Hands → Pending approvals; it expires after one minute.");
+    setBrowserRequestId(requestId); setBrowserBusy(true); setBrowserResult(""); setBrowserSourceId(""); setBrowserSourceUrl(""); setBrowserMessage("Request submitted. Review it in Hands → Pending approvals; it expires after one minute.");
     try {
-      const result = await invoke<{ text: string }>("backend_browser_fetch", { url: browserUrl.trim(), requestId });
-      if (!result || typeof result.text !== "string" || result.text.length > 110_000) throw new Error("Page result was invalid or exceeded the display limit.");
-      if (browserRequestRef.current === requestId) { setBrowserResult(result.text); setBrowserMessage("Page retrieved. Treat its content as untrusted input."); }
+      const result = await invoke<{ text: string; source_id: string; url: string }>("backend_browser_fetch", { url: browserUrl.trim(), requestId });
+      if (!result || typeof result.text !== "string" || result.text.length > 110_000 || typeof result.source_id !== "string" || !/^[a-f0-9-]{36}$/i.test(result.source_id) || typeof result.url !== "string" || result.url.length > 2048) throw new Error("Page result was invalid or exceeded the display limit.");
+      if (browserRequestRef.current === requestId) { setBrowserResult(result.text); setBrowserSourceId(result.source_id); setBrowserSourceUrl(result.url); setBrowserMessage("Page retrieved and held in local memory for up to 30 minutes. Treat its content as untrusted input."); }
     } catch (error) { if (browserRequestRef.current === requestId) setBrowserMessage(String(error)); }
     finally {
       if (browserRequestRef.current === requestId) { browserRequestRef.current = null; setBrowserRequestId(""); setBrowserBusy(false); }
@@ -1934,6 +1941,14 @@ export function App() {
       }
     } catch (error) { setBrowserMessage(String(error)); }
     finally { setBrowserCancelBusy(false); }
+  }
+  function addBrowserSourceToCouncil() {
+    if (!browserSourceId || !browserResult || !browserSourceUrl) return;
+    if (councilSources.length >= 5) { setModelsError("Council accepts up to five approved page sources."); return; }
+    if (councilSources.some((source) => source.source_id === browserSourceId)) { setModelsError("This page is already selected for Council."); return; }
+    setCouncilSources((sources) => [...sources, { source_id: browserSourceId, url: browserSourceUrl }]);
+    setCouncilResult(undefined);
+    navigateTo("Council", "Council");
   }
   async function refreshConnections() {
     const result = await invoke<{ connections: CustomConnection[] }>("backend_connections");
@@ -2531,9 +2546,13 @@ export function App() {
             <h2>Ask the Council</h2>
             <p className="muted">
               Standard uses one model by default. Council uses three, Advanced
-              five, and Research requires an explicit model group. Your
-              provider, FREE mode and spending settings apply to every answer.
+              five, and Research requires an explicit model group plus at least
+              one page fetched and approved in Browser. Selected excerpts are
+              sent to the configured free-eligible provider; source text is
+              untrusted. OMNI-X checks citation labels against those fetched
+              pages, not whether each claim is supported.
             </p>
+            {temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary Council · the prompt and answer stay in this runtime’s bounded in-memory transcript; task and usage metadata remain local. Selected excerpts are sent to your configured providers, whose retention rules apply.</p>}
             <form className="council-form" onSubmit={runCouncil}>
               <label>
                 Mode{" "}
@@ -2544,7 +2563,7 @@ export function App() {
                   <option value="standard">Standard · 1 model</option>
                   <option value="council">Council · 3 models</option>
                   <option value="advanced">Advanced · 5 models</option>
-                  <option value="research">Research · configured group</option>
+                  <option value="research">Research · sourced model group</option>
                 </select>
               </label>
               <label>
@@ -2562,9 +2581,18 @@ export function App() {
                 placeholder="What should the Council compare?"
                 rows={5}
               />
+              <section className="council-sources" aria-label="Council evidence sources">
+                <strong>Approved page sources ({councilSources.length}/5)</strong>
+                {!councilSources.length ? <p className="muted">Fetch public pages in Browser and add them here. Research mode requires a source.</p> : councilSources.map((source, index) => (
+                  <div className="council-source-row" key={source.source_id}>
+                    <span>[S{index + 1}] {source.url}</span>
+                    <button type="button" aria-label={`Remove Council source ${index + 1}`} onClick={() => { setCouncilSources((items) => items.filter((item) => item.source_id !== source.source_id)); setCouncilResult(undefined); }}>Remove</button>
+                  </div>
+                ))}
+              </section>
               <button
                 type="submit"
-                disabled={!status.connected || running || !councilPrompt.trim()}
+                disabled={!status.connected || running || !councilPrompt.trim() || (councilMode === "research" && !councilSources.length)}
               >
                 {running ? "Working…" : "Run Council"}
               </button>
@@ -2573,6 +2601,14 @@ export function App() {
               <div className="council-result">
                 <p className="muted">Responses follow your configured model order. OMNI-X does not assign a confidence or quality score.</p>
                 <h3>{councilResult.answer}</h3>
+                {councilResult.sources.length > 0 && <section className="council-result-sources" aria-label="Fetched sources and citation check">
+                  <p className="muted">Citation-label check: {councilResult.citation_check.unknown.length ? `unknown labels ${councilResult.citation_check.unknown.join(", ")}` : councilResult.citation_check.referenced.length ? `references map to ${councilResult.citation_check.referenced.join(", ")}` : "no fetched-source labels were returned"}. Label matching does not verify claim support; compare the source excerpts below.</p>
+                  {councilResult.sources.map((source) => <article className="candidate" key={source.reference}>
+                    <a href={source.url} target="_blank" rel="noreferrer">[{source.reference}] {source.url}</a>
+                    <pre>{source.excerpt}</pre>
+                    <small>Fetched excerpt SHA-256: {source.sha256}</small>
+                  </article>)}
+                </section>}
                 {councilResult.candidates.map((candidate) => (
                   <article
                     className="candidate"
@@ -3149,7 +3185,7 @@ export function App() {
               {browserRequestId && <button type="button" disabled={browserCancelBusy} onClick={() => void cancelPublicPage()}>{browserCancelBusy ? "Cancelling…" : "Cancel page request"}</button>}
             </form>
             {browserMessage && <p className="muted" role="status" aria-live="polite">{browserMessage}</p>}
-            {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre></section>}
+            {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button></section>}
           </section>
         ) : section === "Tools & Skills" ? (
           <section className="panel panel-skills">

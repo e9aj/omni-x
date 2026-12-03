@@ -1134,8 +1134,10 @@ blocking_backend_command! {
         mode: String,
         models: Vec<String>,
         session_id: Option<String>,
+        source_ids: Vec<String>,
+        ephemeral_session: bool,
     ) state {
-        if prompt.trim().is_empty() || models.len() > 5 {
+        if prompt.trim().is_empty() || models.len() > 5 || source_ids.len() > 5 {
             return Err("invalid Council request".into());
         }
         request(
@@ -1143,7 +1145,7 @@ blocking_backend_command! {
             "POST",
             "/v1/council",
             Some(json!({
-                "prompt": prompt, "mode": mode, "models": models, "session_id": session_id
+                "prompt": prompt, "mode": mode, "models": models, "session_id": session_id, "source_ids": source_ids, "ephemeral_session": ephemeral_session
             })),
         )
     }

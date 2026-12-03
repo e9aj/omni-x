@@ -2063,10 +2063,13 @@ async fn backend_sessions(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn backend_temporary_session_start(app: AppHandle) -> Result<Value, String> {
+async fn backend_temporary_session_start(expires_after_seconds: u64, app: AppHandle) -> Result<Value, String> {
+    if ![300, 900, 1800, 3600].contains(&expires_after_seconds) {
+        return Err("Temporary conversation duration is invalid".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BackendState>();
-        request(&state, "POST", "/v1/chat/temporary/start", Some(json!({})))
+        request(&state, "POST", "/v1/chat/temporary/start", Some(json!({ "expires_after_seconds": expires_after_seconds })))
     })
     .await
     .map_err(|_| "Temporary conversation worker stopped unexpectedly".to_string())?

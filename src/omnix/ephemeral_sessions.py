@@ -16,18 +16,19 @@ class EphemeralSessions:
     MAX_MESSAGES = 100
     MAX_CHARACTERS = 200_000
     IDLE_SECONDS = 30 * 60
+    IDLE_OPTIONS = (5 * 60, 15 * 60, 30 * 60, 60 * 60)
 
     def __init__(self, clock=time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.RLock()
-        self._sessions: OrderedDict[str, tuple[float, list[dict[str, str]], int]] = OrderedDict()
+        self._sessions: OrderedDict[str, tuple[float, list[dict[str, str]], int, int]] = OrderedDict()
         self._timers: dict[str, threading.Timer] = {}
 
-    def _schedule_expiry(self, session_id: str, touched: float) -> None:
+    def _schedule_expiry(self, session_id: str, touched: float, idle_seconds: int) -> None:
         previous = self._timers.pop(session_id, None)
         if previous:
             previous.cancel()
-        timer = threading.Timer(self.IDLE_SECONDS, self._expire_one, args=(session_id, touched))
+        timer = threading.Timer(idle_seconds, self._expire_one, args=(session_id, touched))
         timer.daemon = True
         self._timers[session_id] = timer
         timer.start()
@@ -44,14 +45,16 @@ class EphemeralSessions:
 
     def _expire(self) -> None:
         now = self._clock()
-        for session_id, (touched, _messages, _characters) in list(self._sessions.items()):
-            if now - touched >= self.IDLE_SECONDS:
+        for session_id, (touched, _messages, _characters, idle_seconds) in list(self._sessions.items()):
+            if now - touched >= idle_seconds:
                 self._sessions.pop(session_id, None)
                 timer = self._timers.pop(session_id, None)
                 if timer:
                     timer.cancel()
 
-    def create(self) -> str:
+    def create(self, idle_seconds: int = IDLE_SECONDS) -> str:
+        if isinstance(idle_seconds, bool) or idle_seconds not in self.IDLE_OPTIONS:
+            raise ValueError("temporary conversation duration is invalid")
         with self._lock:
             self._expire()
             while len(self._sessions) >= self.MAX_SESSIONS:
@@ -60,8 +63,8 @@ class EphemeralSessions:
                 if timer:
                     timer.cancel()
             session_id = str(uuid.uuid4())
-            self._sessions[session_id] = (self._clock(), [], 0)
-            self._schedule_expiry(session_id, self._sessions[session_id][0])
+            self._sessions[session_id] = (self._clock(), [], 0, idle_seconds)
+            self._schedule_expiry(session_id, self._sessions[session_id][0], idle_seconds)
             return session_id
 
     def clear(self, session_id: str) -> bool:
@@ -92,8 +95,8 @@ class EphemeralSessions:
                 raise ValueError("temporary conversation expired or was ended")
             self._sessions.move_to_end(session_id)
             touched = self._clock()
-            self._sessions[session_id] = (touched, entry[1], entry[2])
-            self._schedule_expiry(session_id, touched)
+            self._sessions[session_id] = (touched, entry[1], entry[2], entry[3])
+            self._schedule_expiry(session_id, touched, entry[3])
             return [dict(item) for item in entry[1]]
 
     def add_message(self, session_id: str, role: str, content: str) -> None:
@@ -110,8 +113,8 @@ class EphemeralSessions:
             messages.append({"role": role, "content": content})
             self._sessions.move_to_end(session_id)
             touched = self._clock()
-            self._sessions[session_id] = (touched, messages, characters + len(content))
-            self._schedule_expiry(session_id, touched)
+            self._sessions[session_id] = (touched, messages, characters + len(content), entry[3])
+            self._schedule_expiry(session_id, touched, entry[3])
 
 
 class EphemeralStoreView:

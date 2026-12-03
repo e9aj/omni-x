@@ -1639,6 +1639,8 @@ $temporaryChatFailure = $null
 try {
   Invoke-DesktopButton 'Chat'
   $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
+  Set-DesktopComboSelection 'Temporary chat duration' '900'
+  if ((Get-DesktopSelectedValue (Find-DesktopControl 'Temporary chat duration' ([System.Windows.Automation.ControlType]::ComboBox))) -ne '900') { throw 'Temporary chat duration did not persist its selected 15-minute limit' }
   # Force an actual click: this state-changing control has no navigation
   # postcondition in Invoke-DesktopButton, and WebView2 may expose a no-op
   # InvokePattern for its accessible button.
@@ -1646,6 +1648,7 @@ try {
   Refresh-DesktopWindow
   [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
   [void](Find-DesktopTextContaining 'Transcript stays in memory')
+  [void](Find-DesktopTextContaining '15 minutes of inactivity')
   Invoke-DesktopButton 'End temporary chat' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $historyAfterTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5

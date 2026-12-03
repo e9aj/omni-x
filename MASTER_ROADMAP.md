@@ -142,3 +142,7 @@ Extended the existing local writing-sample analysis beyond sentence length. It d
 ### Voice meeting actions
 
 The Voice transcript editor locally surfaces only explicit `Action:` lines or bullets under an `Actions:` heading. A reviewed action can be placed into the existing Task Queue as an editable unsent draft after confirmation. It is labelled untrusted and must still be reviewed and explicitly queued. This reuses Voice and Task Queue rather than adding a module or inferred commitments. Hosted Windows acceptance is pending. Automated schedules, microphone consent, Brain selection and task execution continue to use their existing gates.
+
+### Configurable temporary-chat retention
+
+The existing temporary-chat control now allows an explicit 5/15/30/60-minute inactivity window, defaulting to 30. The authenticated API and Rust IPC enforce the same exact allowlist; the in-memory store retains per-session expiry and refreshes only that session's timer. The disclosure renders the selected duration. Tests validate duration selection, bounds and no durable transcript storage. Hosted packaged acceptance pending. This is an inactivity timer, not secure erasure, and provider retention remains external.

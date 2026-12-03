@@ -405,7 +405,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if self.path == "/v1/chat/temporary/start":
-                self._json(201, {"session_id": self.server.state.ephemeral_sessions.create(), "expires_after_seconds": EphemeralSessions.IDLE_SECONDS})
+                body = self._body()
+                idle_seconds = body.get("expires_after_seconds", EphemeralSessions.IDLE_SECONDS)
+                if isinstance(idle_seconds, bool) or idle_seconds not in EphemeralSessions.IDLE_OPTIONS:
+                    raise ValueError("temporary conversation duration is invalid")
+                self._json(201, {"session_id": self.server.state.ephemeral_sessions.create(idle_seconds), "expires_after_seconds": idle_seconds})
             elif self.path == "/v1/chat/temporary/clear":
                 session_id = self._body().get("session_id")
                 if not isinstance(session_id, str) or len(session_id) != 36 or any(char not in "0123456789abcdefABCDEF-" for char in session_id):

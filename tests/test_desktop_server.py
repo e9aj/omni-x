@@ -221,7 +221,18 @@ def test_temporary_chat_api_keeps_transcript_ephemeral_and_requires_authenticate
 
         start = urllib.request.Request(base + "/v1/chat/temporary/start", data=b"{}", headers=headers, method="POST")
         with urllib.request.urlopen(start, timeout=5) as response:
-            session_id = json.loads(response.read())["session_id"]
+            started = json.loads(response.read())
+        session_id = started["session_id"]
+        assert started["expires_after_seconds"] == 1800
+        selected_start = urllib.request.Request(base + "/v1/chat/temporary/start", data=json.dumps({"expires_after_seconds": 900}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(selected_start, timeout=5) as response:
+            selected = json.loads(response.read())
+        assert selected["expires_after_seconds"] == 900
+        invalid_start = urllib.request.Request(base + "/v1/chat/temporary/start", data=json.dumps({"expires_after_seconds": 301}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(invalid_start, timeout=5)
+        assert invalid.value.code == 400
+        server.state.ephemeral_sessions.clear(selected["session_id"])
         private_text = "temporary synthetic private text"
         mismatched = json.dumps({"prompt": private_text, "session_id": session_id, "ephemeral_session": False}).encode()
         mismatch_request = urllib.request.Request(base + "/v1/chat", data=mismatched, headers=headers, method="POST")

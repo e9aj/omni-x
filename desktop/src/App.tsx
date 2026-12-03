@@ -575,6 +575,7 @@ export function App() {
     savedSession,
   );
   const [temporarySession, setTemporarySession] = useState(false);
+  const [temporaryDurationSeconds, setTemporaryDurationSeconds] = useState(1800);
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
@@ -1337,8 +1338,8 @@ export function App() {
     if (runningRef.current || !status.connected) return;
     try {
       if (temporarySession && sessionId) await invoke("backend_temporary_session_clear", { sessionId });
-      const result = await invoke<{ session_id: string; expires_after_seconds: number }>("backend_temporary_session_start");
-      if (!result || !/^[a-f0-9-]{36}$/i.test(result.session_id) || result.expires_after_seconds !== 1800) throw new Error("The temporary conversation response was invalid.");
+      const result = await invoke<{ session_id: string; expires_after_seconds: number }>("backend_temporary_session_start", { expiresAfterSeconds: temporaryDurationSeconds });
+      if (!result || !/^[a-f0-9-]{36}$/i.test(result.session_id) || result.expires_after_seconds !== temporaryDurationSeconds) throw new Error("The temporary conversation response was invalid.");
       forgetSession();
       setTemporarySession(true);
       setSessionId(result.session_id);
@@ -2783,6 +2784,7 @@ export function App() {
             <h1>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</h1>
           </div>
           {section === "Chat" && temporarySession && <button type="button" disabled={running} onClick={() => void endTemporaryChat()}>End temporary chat</button>}
+          {section === "Chat" && !temporarySession && <label className="temporary-chat-duration">Temporary duration<select aria-label="Temporary chat duration" value={temporaryDurationSeconds} onChange={(event) => setTemporaryDurationSeconds(Number(event.target.value))}><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={1800}>30 minutes</option><option value={3600}>60 minutes</option></select></label>}
           {section === "Chat" && !temporarySession && <button type="button" disabled={!status.connected || running} onClick={() => void startTemporaryChat()}>Temporary chat</button>}
           {section === "Chat" && sessionId && !temporarySession && <button type="button" aria-label="Branch conversation" title="Create a new chat with this conversation's messages" disabled={!status.connected || running || sessionLoading} onClick={() => void branchConversation()}>Branch chat</button>}
           {section === "Integrations" && (
@@ -2795,7 +2797,7 @@ export function App() {
             The current conversation may not reopen correctly next time.
           </p>
         )}
-        {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to 30 minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
+        {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to {temporaryDurationSeconds / 60} minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.

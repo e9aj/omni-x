@@ -75,3 +75,31 @@ def test_ocr_is_disabled_by_default_for_images(tmp_path: Path):
     (tmp_path / "scan.png").write_bytes(b"not-an-image")
     with pytest.raises(DocumentError, match="OCR is disabled"):
         DocumentExtractor(tmp_path).extract("scan.png")
+
+
+def test_document_reader_rejects_redirects_and_hardlinks(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private outside file", encoding="utf-8")
+    try:
+        (workspace / "redirect.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlink creation is unavailable")
+    extractor = DocumentExtractor(workspace)
+    with pytest.raises(DocumentError):
+        extractor.read_bytes("redirect.txt")
+    hardlink = workspace / "linked.txt"
+    try:
+        hardlink.hardlink_to(outside)
+    except OSError:
+        pytest.skip("hardlink creation is unavailable")
+    with pytest.raises(DocumentError, match="missing, redirected or unavailable"):
+        extractor.read_bytes("linked.txt")
+
+
+def test_document_reader_rejects_traversal_and_non_json_suffixes(tmp_path: Path):
+    with pytest.raises(DocumentError, match="escapes workspace"):
+        DocumentExtractor(tmp_path).read_bytes("../outside.json")
+    with pytest.raises(DocumentError, match="unsupported document type"):
+        DocumentExtractor(tmp_path).read_bytes("unsupported.exe")

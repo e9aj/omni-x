@@ -65,6 +65,7 @@ type ModelInfo = {
   capabilities: Record<string, boolean>;
 };
 type BrainNote = { path: string; size: number; updated: number };
+type MigrationConversation = { id: string; title: string; preview: string; message_count: number };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
@@ -691,6 +692,14 @@ export function App() {
   const [documentPath, setDocumentPath] = useState("");
   const [documentResult, setDocumentResult] = useState<string>();
   const [ocrEnabled, setOcrEnabled] = useState(false);
+  const [migrationPath, setMigrationPath] = useState("");
+  const [migrationDestination, setMigrationDestination] = useState("imports/chatgpt-conversation.md");
+  const [migrationItems, setMigrationItems] = useState<MigrationConversation[]>([]);
+  const [migrationSourceHash, setMigrationSourceHash] = useState("");
+  const [migrationSelection, setMigrationSelection] = useState("");
+  const [migrationImportedPath, setMigrationImportedPath] = useState("");
+  const [migrationStatus, setMigrationStatus] = useState("");
+  const [migrationBusy, setMigrationBusy] = useState(false);
   const [voiceCapabilities, setVoiceCapabilities] =
     useState<VoiceCapabilities>();
   const [voicePath, setVoicePath] = useState("");
@@ -1727,6 +1736,38 @@ export function App() {
       const result = await invoke<{ text: string }>("backend_brain_document", { path: documentPath.trim(), allowOcr: ocrEnabled });
       setDocumentResult(result.text.slice(0, 4000));
     } catch (error) { setModelsError(String(error)); }
+  }
+  async function inspectConversationExport() {
+    const path = migrationPath.trim();
+    if (!path || migrationBusy) return;
+    setMigrationBusy(true);
+    setMigrationStatus("");
+    setMigrationImportedPath("");
+    try {
+      const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; truncated: boolean }>("backend_brain_import_conversations", { path });
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1)) throw new Error("Conversation export preview was invalid.");
+      setMigrationItems(result.conversations);
+      setMigrationSourceHash(result.source_sha256);
+      setMigrationSelection(result.conversations[0]?.id ?? "");
+      setMigrationStatus(result.conversations.length ? `${result.conversations.length} conversations available${result.truncated ? " · showing first 200" : ""}. Select one to import.` : "No supported user/assistant text conversations were found.");
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationStatus(String(error)); }
+    finally { setMigrationBusy(false); }
+  }
+  async function importSelectedConversation() {
+    const selected = migrationItems.find((item) => item.id === migrationSelection);
+    const destination = migrationDestination.trim();
+    if (!selected || !migrationSourceHash || !destination || migrationBusy) return;
+    if (!window.confirm(`Import “${selected.title}” (${selected.message_count} messages) into a new local Brain note at ${destination}? This reads no other conversations, makes no provider request and does not add the material to agent memory.`)) return;
+    setMigrationBusy(true);
+    setMigrationStatus("");
+    try {
+      const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination });
+      if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
+      setMigrationImportedPath(result.path);
+      setMigrationStatus(`Imported ${result.message_count} messages from “${result.title}” as a new Brain note. No provider was called.`);
+      setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+    } catch (error) { setMigrationStatus(String(error)); }
+    finally { setMigrationBusy(false); }
   }
   async function transcribeVoice() {
     try { const result = await invoke<{ text: string }>("backend_voice_transcribe", { path: voicePath, model: voiceModel }); setVoiceText(result.text); }
@@ -3119,6 +3160,20 @@ export function App() {
             </div>
             </div>
             <h3>Document import and OCR</h3><p className="muted">Documents are read locally from the backend workspace. OCR is opt-in and requires reviewed local OCR engines.</p><label>Document path<input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="relative/path/to/document.pdf" /></label><label><input type="checkbox" checked={ocrEnabled} onChange={(event) => setOcrEnabled(event.target.checked)} /> Enable local OCR</label><button disabled={!status.connected} onClick={() => void inspectDocument()}>Inspect document</button>{documentResult && <pre className="document-preview">{documentResult}</pre>}
+            <section className="candidate" aria-label="Selective ChatGPT conversation import">
+              <h3>Selective ChatGPT history import</h3>
+              <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace, inspect its conversation list, then import one selected conversation into a new Brain note. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; imports are capped at 100 messages and 100,000 characters.</p>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => setMigrationPath(event.target.value)} placeholder="relative/path/to/export.zip" /></label>
+              <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
+              {migrationItems.length > 0 && <>
+                <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => setMigrationSelection(event.target.value)}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
+                {migrationItems.find((item) => item.id === migrationSelection) && <pre className="document-preview" aria-label="Selected conversation preview">{migrationItems.find((item) => item.id === migrationSelection)?.preview}</pre>}
+                <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => setMigrationDestination(event.target.value)} placeholder="imports/conversation.md" /></label>
+                <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Import selected conversation"}</button>
+              </>}
+              {migrationStatus && <p className="muted" role="status">{migrationStatus}</p>}
+              {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
+            </section>
             {selectedNote && (
               <>
                 <input value={selectedNote} aria-label="Selected note path" readOnly />

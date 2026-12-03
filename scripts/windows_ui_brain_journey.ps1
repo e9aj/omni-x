@@ -2,6 +2,7 @@ param(
   [Parameter(Mandatory)][IntPtr]$WindowHandle,
   [Parameter(Mandatory)][string]$Base,
   [Parameter(Mandatory)][hashtable]$Headers,
+  [string]$WorkspaceRoot = '',
   [switch]$ChatGPTOnly,
   [switch]$SkipChatGPT,
   [string]$LearningTaskId = ''
@@ -1215,6 +1216,8 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
 if (-not $ChatGPTOnly) {
 $projectFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
 $notePath = $projectFolder + '/overview.md'
+$migrationFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
+$migrationNotePath = $migrationFolder + '/imported-chat.md'
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.' + "`n" + '**Preview heading**' + "`n" + '- Preview item' + "`n" + '<script>window.omnixPreviewExecuted = true</script>'
 Invoke-DesktopButton 'Brain'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
@@ -1265,11 +1268,15 @@ $editorValue = ''
 $normalisedEditorValue = ''
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
   $editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-  $normalisedEditorValue = ([string]$editorValue).Replace("`r`n", "`n")
-  if ($normalisedEditorValue -ceq $fixture) { break }
+  # WebView2 UIA exposes multiline textarea values with platform-dependent
+  # whitespace normalisation. Preserve strict text/order checks here, then the
+  # authenticated readback below still checks the exact persisted source.
+  $normalisedEditorValue = ([regex]::Replace(([string]$editorValue).Trim(), '\s+', ' '))
+  $expectedVisibleEditorValue = ([regex]::Replace($fixture.Trim(), '\s+', ' '))
+  if ($normalisedEditorValue -ceq $expectedVisibleEditorValue) { break }
   Start-Sleep -Milliseconds 100
 }
-if ($normalisedEditorValue -cne $fixture) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
+if ($normalisedEditorValue -cne $expectedVisibleEditorValue) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
 Invoke-DesktopButton 'Save note'
 
 $saved = $false
@@ -1311,6 +1318,43 @@ Invoke-DesktopButton 'Edit note'
 $previewRoundTrip = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 if ($previewRoundTrip.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixture) { throw 'Safe Markdown preview changed the editable note source' }
 Write-Host 'Packaged Brain Markdown preview passed: headings/lists render and script-like content remains inert text'
+
+# Import one selected conversation from a synthetic ChatGPT export. The source
+# stays under the installed app workspace and is removed after the no-inference
+# import journey; the Brain note itself remains inside the isolated test vault.
+if (-not $WorkspaceRoot) { throw 'Packaged selective import journey requires the explicit synthetic workspace path' }
+$migrationSourceName = 'omnix-ui-conversation-' + [guid]::NewGuid().ToString('N') + '.json'
+$migrationSourcePath = Join-Path $WorkspaceRoot $migrationSourceName
+$migrationPayload = @(@{
+  id = 'synthetic-migration-conversation'; title = 'Synthetic ChatGPT migration fixture'
+  mapping = @{
+    user = @{ message = @{ author = @{ role = 'user' }; content = @{ parts = @('Synthetic migration question') }; create_time = 1; metadata = @{} } }
+    analysis = @{ message = @{ author = @{ role = 'assistant' }; content = @{ parts = @('Private analysis must not be imported') }; create_time = 2; metadata = @{ channel = 'analysis' } } }
+    final = @{ message = @{ author = @{ role = 'assistant' }; content = @{ parts = @('Synthetic migration answer') }; create_time = 3; metadata = @{ channel = 'final' } } }
+  }
+}) | ConvertTo-Json -Depth 12 -Compress
+[System.IO.File]::WriteAllText($migrationSourcePath, $migrationPayload, [System.Text.UTF8Encoding]::new($false))
+$taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+Set-DesktopValue 'ChatGPT export path' $migrationSourceName
+Invoke-DesktopButton 'Inspect export'
+[void](Find-DesktopTextContaining 'Synthetic ChatGPT migration fixture')
+[void](Find-DesktopTextContaining 'Synthetic migration question')
+$migrationPreview = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 3
+if ($migrationPreview.conversations.Count -ne 1 -or $migrationPreview.conversations[0].title -cne 'Synthetic ChatGPT migration fixture' -or $migrationPreview.conversations[0].message_count -ne 2 -or $migrationPreview.source_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Packaged selective import did not expose the exact synthetic conversation selection' }
+Set-DesktopValue 'Imported conversation note path' $migrationNotePath
+Invoke-DesktopButton 'Import selected conversation'
+Confirm-DesktopDialog 'OK'
+[void](Find-DesktopTextContaining 'Imported 2 messages')
+Invoke-DesktopButton 'Open imported Brain note'
+$importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
+$importedContent = $importedEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+if ($importedContent -notmatch 'Synthetic migration question' -or $importedContent -notmatch 'Synthetic migration answer' -or $importedContent -match 'Private analysis') { throw 'Selective conversation import included private or missing message content' }
+$importedReadback = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3
+if ($importedReadback.content -notmatch 'Source SHA-256: `[a-f0-9]{64}`' -or $importedReadback.content -notmatch 'Source export: `') { throw 'Imported Brain note did not retain source provenance' }
+$taskCountAfterImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
+Remove-Item -LiteralPath $migrationSourcePath -Force
+Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Brain'
 Start-Sleep -Milliseconds 300

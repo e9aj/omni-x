@@ -3,9 +3,22 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import os
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from defusedxml import ElementTree
+
+from .brain import (
+    VaultError,
+    _open_posix_beneath,
+    _reject_windows_devices,
+    _require_private_regular_file,
+    _windows_final_path,
+    _windows_open_pinned_regular_file,
+    _windows_pin_directories,
+)
 
 
 class DocumentError(ValueError):
@@ -18,38 +31,76 @@ class DocumentExtractor:
         self.allow_ocr, self.audit = allow_ocr, audit
 
     def _path(self, path: str) -> Path:
-        candidate = (self.root / path).resolve()
-        try:
-            candidate.relative_to(self.root)
-        except ValueError as exc:
-            raise DocumentError("document path escapes workspace") from exc
-        if not candidate.is_file() or candidate.stat().st_size > 25_000_000:
-            raise DocumentError("document is missing or exceeds the 25 MB limit")
-        if candidate.suffix.lower() not in {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg"}:
+        if not isinstance(path, str) or not path.strip() or len(path) > 400 or "\x00" in path:
+            raise DocumentError("document path is invalid")
+        portable = path.replace("\\", "/")
+        relative = Path(portable)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise DocumentError("document path escapes workspace")
+        candidate = self.root / relative
+        if not candidate.is_relative_to(self.root):
+            raise DocumentError("document path escapes workspace")
+        if candidate.suffix.lower() not in {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".json", ".zip"}:
             raise DocumentError("unsupported document type")
         return candidate
+
+    def read_bytes(self, path: str, *, max_bytes: int = 25_000_000) -> bytes:
+        """Read a workspace file through a verified handle beneath the workspace root."""
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 25_000_000:
+            raise DocumentError("document size limit is invalid")
+        candidate = self._path(path)
+        if os.name == "nt":
+            _reject_windows_devices(candidate)
+            pinned = _windows_pin_directories(self.root, candidate.parent)
+        else:
+            pinned = nullcontext()
+        try:
+            with pinned:
+                fd = _windows_open_pinned_regular_file(candidate) if os.name == "nt" else _open_posix_beneath(candidate, self.root)
+                with os.fdopen(fd, "rb") as source:
+                    _require_private_regular_file(source.fileno())
+                    if os.name == "nt":
+                        opened = _windows_final_path(source)
+                        if opened != candidate or not opened.is_relative_to(self.root):
+                            raise DocumentError("document is outside the workspace")
+                    if os.fstat(source.fileno()).st_size > max_bytes:
+                        raise DocumentError("document is missing or exceeds the 25 MB limit")
+                    raw = source.read(max_bytes + 1)
+        except DocumentError:
+            raise
+        except (OSError, VaultError) as exc:
+            raise DocumentError("document is missing, redirected or unavailable") from exc
+        if len(raw) > max_bytes:
+            raise DocumentError("document is missing or exceeds the 25 MB limit")
+        return raw
 
     def extract(self, path: str) -> dict[str, object]:
         candidate = self._path(path)
         suffix = candidate.suffix.lower()
+        if suffix in {".json", ".zip"}:
+            raise DocumentError("JSON and ZIP are supported only by the selective conversation importer")
+        raw = self.read_bytes(path)
         truncated = False
         if suffix in {".txt", ".md"}:
-            text = candidate.read_text(encoding="utf-8")
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise DocumentError("text document is not UTF-8") from exc
             pages = 1
         elif suffix in {".png", ".jpg", ".jpeg"}:
             if not self.allow_ocr:
                 raise DocumentError("OCR is disabled; enable it explicitly for this local image")
-            text = self._ocr(candidate)
+            text = self._ocr(raw)
             pages = 1
         elif suffix == ".docx":
-            text = self._docx(candidate)
+            text = self._docx(raw)
             pages = 1
         else:
             if importlib.util.find_spec("pypdf") is None:
                 raise DocumentError("pypdf is not installed")
             from pypdf import PdfReader
             try:
-                reader = PdfReader(str(candidate), strict=True)
+                reader = PdfReader(io.BytesIO(raw), strict=True)
                 pages = len(reader.pages)
                 if pages > 1000:
                     raise DocumentError("PDF exceeds the 1000-page limit")
@@ -78,14 +129,14 @@ class DocumentExtractor:
             self.audit("document_extracted", candidate.suffix.lower())
         return {"path": path, "type": suffix[1:], "pages": pages, "text": text[:10_000_000], "characters": len(text), "truncated": truncated or len(text) > 10_000_000}
 
-    def _ocr(self, path: Path) -> str:
+    def _ocr(self, raw: bytes) -> str:
         try:
             from PIL import Image  # type: ignore[import-not-found]
             import pytesseract  # type: ignore[import-not-found]
         except ImportError as exc:
             raise DocumentError("local OCR requires Pillow and pytesseract") from exc
         try:
-            with Image.open(path) as image:
+            with Image.open(io.BytesIO(raw)) as image:
                 width, height = image.size
                 if width < 1 or height < 1 or width * height > 20_000_000:
                     raise DocumentError("image exceeds the OCR pixel limit")
@@ -99,9 +150,9 @@ class DocumentExtractor:
             self.audit("document_ocr", path.suffix.lower())
         return text[:5_000_000]
 
-    def _docx(self, path: Path) -> str:
+    def _docx(self, raw: bytes) -> str:
         try:
-            with zipfile.ZipFile(path) as archive:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                 entries = archive.infolist()
                 if len(entries) > 1000 or sum(item.file_size for item in entries) > 25_000_000:
                     raise DocumentError("DOCX archive exceeds safe extraction limits")

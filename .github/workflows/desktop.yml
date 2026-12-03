@@ -1066,7 +1066,7 @@ jobs:
             Start-Sleep -Milliseconds 250
           }
           if (-not $journeyReady) { throw 'Fresh packaged UI journey backend did not reach authenticated readiness' }
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -SkipChatGPT -LearningTaskId $learningFixtureTaskId
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $installDir -SkipChatGPT -LearningTaskId $learningFixtureTaskId
           if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           [void][OmnixWindowCapture]::PostMessage($journeyWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
           if (-not $journeyDesktop.WaitForExit(20000)) { $journeyDesktop.Kill(); throw 'Fresh packaged UI journey desktop did not shut down' }

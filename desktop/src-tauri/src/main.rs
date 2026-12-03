@@ -1480,6 +1480,28 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_conversations(path: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) {
+            return Err("choose a bounded ChatGPT conversations.json or export ZIP path".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations?path={}", encode_query(&path)), None)
+    }
+}
+
+blocking_backend_command! {
+    backend_brain_import_conversation(path: String, conversation_id: String, source_sha256: String, destination: String) state {
+        if path.trim().is_empty() || path.len() > 400 || conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
+            destination.trim().is_empty() || destination.len() > 400 {
+            return Err("conversation import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_tasks() state {
         request(&state, "GET", "/v1/tasks", None)
     }
@@ -2294,6 +2316,8 @@ fn main() {
             backend_brain_history_version,
             backend_brain_from_session,
             backend_brain_document,
+            backend_brain_import_conversations,
+            backend_brain_import_conversation,
             backend_tasks,
             backend_task_detail,
             backend_brain_memory_item,

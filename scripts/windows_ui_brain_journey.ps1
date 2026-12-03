@@ -565,10 +565,7 @@ function Test-DesktopSettingsPersistence {
       throw "Saved workspace profile did not include its selected team, workflow and Brain note: $($profileSummary.Current.Name)"
     }
     if (-not (Find-DesktopTextContaining 'detailed')) { throw 'Saved workspace profile did not show its detailed communication preference' }
-    $reasoningSummary = Find-DesktopTextContaining 'reasoning'
-    if ($reasoningSummary.Current.Name -notmatch '(?is)reasoning\s+high') {
-      throw "Saved workspace profile did not show its high reasoning preference: $($reasoningSummary.Current.Name)"
-    }
+    [void](Find-DesktopTextMatching '(?is)reasoning\s+high')
     Select-DesktopTab 'Profile'
     Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
     Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox)
@@ -995,6 +992,21 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
     Start-Sleep -Milliseconds 100
   }
   throw "Packaged desktop text unavailable: $fragment"
+}
+
+function Find-DesktopTextMatching([string]$pattern, [int]$attempts = 30) {
+  $matcher = [regex]::new($pattern)
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    Refresh-DesktopWindow
+    $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($text in $texts) {
+      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and
+          $matcher.IsMatch($text.Current.Name)) { return $text }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop text did not match: $pattern"
 }
 
 function Confirm-DesktopDialog([string]$expectedButtonName) {

@@ -182,3 +182,9 @@ Conversation branching is implemented in the authenticated local Store/API path 
 - CI `47078327213` and Security/compliance `47078327195` passed. Windows Desktop `47078326963` built and uploaded an unsigned installer and passed ten consecutive launches, recovery, streaming, cancellation and lifecycle checks, but failed before completing UI acceptance because Brain project filtering stayed at `All projects`. The reusable-prompts UI path was not reached. Exact selector readback remains mandatory; the harness now types using Windows Unicode input and requires exact readback.
 - Cold accessible input was 8,939 ms (backend readiness 1,809 ms; composer marker 4,217 ms; post-ready UIA value round-trip 65 ms). This is above the 3-second target and is not evidence of a causal startup improvement.
 - No production release, deployment or live paid inference occurred.
+
+## Exact-head run — `3a3b629` (2026-12-03)
+
+- CI `47082960931` and Security/compliance `47082961083` passed. Windows Desktop `47082960844` built an unsigned installer (SHA-256 `8750C0D4AAF4AA8A35203C571A42853F3ED6C48E17D8D2822ADD1522143B4919`; status `NotSigned`), passed ten launches and the lifecycle, streaming and cancellation checks. The Brain project filter passed. UI acceptance then failed when the harness expected the task UUID as exposed text; the result click had opened the preview but WebView2 UIA did not surface UUID text, and the fixture's search phrase referred to the parent rather than the child ID. The harness is corrected to search the child prompt and verify exact ID/reference through the authenticated API plus visible prompt text. The reusable-prompt user journey was not reached.
+- Cold accessible input was 15,245 ms; backend readiness 1,839 ms, frontend frame marker 9,356 ms and post-ready UIA value round-trip 53 ms. Performance target remains unmet.
+- No production release or deployment occurred.

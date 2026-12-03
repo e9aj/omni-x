@@ -1329,12 +1329,19 @@ if ($reopenedBySearch.GetCurrentPattern([System.Windows.Automation.ValuePattern]
   throw 'Opening a universal search result did not select the exact Brain note'
 }
 if ($LearningTaskId) {
-  $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Packaged task learning synthetic fixture')
+  $taskSearchQuery = 'Synthetic Workforce history fixture'
+  $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($taskSearchQuery)
   Invoke-DesktopButton 'Search all'
+  $encodedTaskSearchQuery = [uri]::EscapeDataString($taskSearchQuery)
+  $taskSearchApi = Invoke-RestMethod -Uri "$Base/v1/brain/universal-search?q=$encodedTaskSearchQuery" -Headers $Headers -TimeoutSec 3
+  $exactTaskSearchHit = @($taskSearchApi.results | Where-Object { $_.entity -ceq 'task' -and $_.reference -ceq $LearningTaskId } | Select-Object -First 1)[0]
+  if (-not $exactTaskSearchHit) { throw 'Universal search API did not return the exact synthetic task ID' }
+  $exactTaskDetail = Invoke-RestMethod -Uri "$Base/v1/tasks/$LearningTaskId" -Headers $Headers -TimeoutSec 3
+  if (-not $exactTaskDetail.task -or $exactTaskDetail.task.id -cne $LearningTaskId -or $exactTaskDetail.task.prompt -cne $taskSearchQuery) { throw 'Task detail API returned a different synthetic task' }
   $taskSearchResult = Find-DesktopControl 'Open task: Task · completed' ([System.Windows.Automation.ControlType]::Button)
   if (-not $taskSearchResult) { throw 'Universal search did not return the completed synthetic task' }
   $taskSearchResult.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-  if (-not (Find-DesktopTextContaining $LearningTaskId)) { throw 'Opening the task search result did not show the exact task detail' }
+  if (-not (Find-DesktopTextContaining $taskSearchQuery)) { throw 'Opening the task search result did not show the exact task prompt in the desktop detail preview' }
   Invoke-DesktopButton 'Brain'
   [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
   Invoke-DesktopButton 'Evaluate'

@@ -960,11 +960,19 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
 }
 
 function Set-DesktopComboSelection([string]$name, [string]$value) {
+  $optionName = switch ($name) {
+    'Temporary chat duration' {
+      switch ($value) { '300' { '5 minutes' } '900' { '15 minutes' } '1800' { '30 minutes' } '3600' { '60 minutes' } default { throw "Unexpected temporary-chat duration: $value" } }
+    }
+    default { $value }
+  }
+  $acceptedReadbacks = @($value)
+  if ($name -eq 'Temporary chat duration') { $acceptedReadbacks += $optionName }
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
   try { $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value) } catch { }
   Start-Sleep -Milliseconds 150
   $selected = Get-DesktopSelectedValue $element
-  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+  if ($selected -notin $acceptedReadbacks) {
     # This dynamic Brain project select is driven through its native popup
     # below. Expanding it here and then clicking its control toggles it closed
     # in WebView2, so retain this semantic path only for the other stable lists.
@@ -974,7 +982,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
         Start-Sleep -Milliseconds 100
         Refresh-DesktopWindow
         $optionCondition = [System.Windows.Automation.AndCondition]::new(
-          [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $value),
+          [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $optionName),
           [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
         $option = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
         if ($option) { $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
@@ -985,7 +993,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
     $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
     $selected = Get-DesktopSelectedValue $element
   }
-  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+  if ($selected -notin $acceptedReadbacks) {
     # Some WebView2 HTML selects acknowledge SelectionItem/ValuePattern calls
     # without changing React state. Derive the target's live option index, then
     # use a real focused keyboard selection and still require exact readback.
@@ -1000,8 +1008,11 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
           [System.Windows.Automation.ControlType]::ListItem)
         $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemsCondition)
         for ($index = 0; $index -lt $items.Count; $index++) {
-          if ([string]::Equals($items[$index].Current.Name, $value, [System.StringComparison]::Ordinal)) { $choice = $index; break }
+          if ([string]::Equals($items[$index].Current.Name, $optionName, [System.StringComparison]::Ordinal)) { $choice = $index; break }
         }
+      }
+      if ($name -eq 'Temporary chat duration' -and $choice -lt 0) {
+        $choice = switch ($value) { '300' { 0 } '900' { 1 } '1800' { 2 } '3600' { 3 } default { -1 } }
       }
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
       $bounds = $element.Current.BoundingRectangle
@@ -1042,7 +1053,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       throw "Packaged desktop keyboard selection failed: $name = $value ($($_.Exception.Message))"
     }
   }
-  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+  if ($selected -notin $acceptedReadbacks) {
     throw "Packaged desktop selection did not read back: $name = $value (observed '$selected')"
   }
 }
@@ -1648,7 +1659,8 @@ try {
   Invoke-DesktopButton 'Chat'
   $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
   Set-DesktopComboSelection 'Temporary chat duration' '900'
-  if ((Get-DesktopSelectedValue (Find-DesktopControl 'Temporary chat duration' ([System.Windows.Automation.ControlType]::ComboBox))) -ne '900') { throw 'Temporary chat duration did not persist its selected 15-minute limit' }
+  $selectedTemporaryDuration = Get-DesktopSelectedValue (Find-DesktopControl 'Temporary chat duration' ([System.Windows.Automation.ControlType]::ComboBox))
+  if ($selectedTemporaryDuration -notin @('900', '15 minutes')) { throw "Temporary chat duration did not persist its selected 15-minute limit (observed '$selectedTemporaryDuration')" }
   # Force an actual click: this state-changing control has no navigation
   # postcondition in Invoke-DesktopButton, and WebView2 may expose a no-op
   # InvokePattern for its accessible button.

@@ -936,16 +936,21 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
   Start-Sleep -Milliseconds 150
   $selected = Get-DesktopSelectedValue $element
   if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
-    try {
-      $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-      Start-Sleep -Milliseconds 100
-      Refresh-DesktopWindow
-      $optionCondition = [System.Windows.Automation.AndCondition]::new(
-        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $value),
-        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
-      $option = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
-      if ($option) { $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
-    } catch { }
+    # This dynamic Brain project select is driven through its native popup
+    # below. Expanding it here and then clicking its control toggles it closed
+    # in WebView2, so retain this semantic path only for the other stable lists.
+    if ($name -ne 'Filter Brain notes by project') {
+      try {
+        $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Start-Sleep -Milliseconds 100
+        Refresh-DesktopWindow
+        $optionCondition = [System.Windows.Automation.AndCondition]::new(
+          [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $value),
+          [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+        $option = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
+        if ($option) { $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+      } catch { }
+    }
     Start-Sleep -Milliseconds 150
     Refresh-DesktopWindow
     $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
@@ -956,16 +961,18 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
     # without changing React state. Derive the target's live option index, then
     # use a real focused keyboard selection and still require exact readback.
     try {
-      $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-      Start-Sleep -Milliseconds 100
-      Refresh-DesktopWindow
-      $itemsCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::ListItem)
-      $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemsCondition)
       $choice = -1
-      for ($index = 0; $index -lt $items.Count; $index++) {
-        if ([string]::Equals($items[$index].Current.Name, $value, [System.StringComparison]::Ordinal)) { $choice = $index; break }
+      if ($name -ne 'Filter Brain notes by project') {
+        $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Start-Sleep -Milliseconds 100
+        Refresh-DesktopWindow
+        $itemsCondition = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+          [System.Windows.Automation.ControlType]::ListItem)
+        $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemsCondition)
+        for ($index = 0; $index -lt $items.Count; $index++) {
+          if ([string]::Equals($items[$index].Current.Name, $value, [System.StringComparison]::Ordinal)) { $choice = $index; break }
+        }
       }
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
       $bounds = $element.Current.BoundingRectangle

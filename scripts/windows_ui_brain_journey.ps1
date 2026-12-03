@@ -572,7 +572,9 @@ function Test-DesktopSettingsPersistence {
   }
   $runtimeAfterProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   if ($runtimeAfterProfile.provider -cne $runtimeBeforeProfile.provider -or $runtimeAfterProfile.model -cne $runtimeBeforeProfile.model -or $runtimeAfterProfile.mode -cne $runtimeBeforeProfile.mode -or $runtimeAfterProfile.content_preference -cne $runtimeBeforeProfile.content_preference -or $runtimeAfterProfile.allow_paid -cne $runtimeBeforeProfile.allow_paid) {
-    throw 'Applying the saved workspace profile changed runtime policy or did not restore the selected provider settings'
+    $beforeSummary = [ordered]@{ provider = $runtimeBeforeProfile.provider; model = $runtimeBeforeProfile.model; mode = $runtimeBeforeProfile.mode; content_preference = $runtimeBeforeProfile.content_preference; allow_paid = $runtimeBeforeProfile.allow_paid }
+    $afterSummary = [ordered]@{ provider = $runtimeAfterProfile.provider; model = $runtimeAfterProfile.model; mode = $runtimeAfterProfile.mode; content_preference = $runtimeAfterProfile.content_preference; allow_paid = $runtimeAfterProfile.allow_paid }
+    throw "Applying the saved workspace profile changed runtime policy or did not restore the selected provider settings: before=$($beforeSummary | ConvertTo-Json -Compress) after=$($afterSummary | ConvertTo-Json -Compress)"
   }
   if (-not $ChatGPTOnly) {
     Invoke-DesktopButton 'Workforce'

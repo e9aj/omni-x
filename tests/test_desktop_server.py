@@ -771,6 +771,10 @@ def test_cancelling_approval_unblocks_and_removes_pending_request():
 def test_desktop_content_preference_is_backend_owned(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    # Applying a workspace profile submits this same partial settings update.
+    # Its content-style field must not alter provider, routing or spending policy.
+    save_settings(Settings(provider="omniroute", model="fixture-free", mode="SMART",
+                           allow_paid=False, max_cost_usd=0.0, free_models=["fixture-free"]))
     server = DesktopServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -782,7 +786,11 @@ def test_desktop_content_preference_is_backend_owned(monkeypatch, tmp_path):
             assert json.loads(response.read())["content_preference"] == "standard"
         request = urllib.request.Request(base + "/v1/settings", headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
-            assert json.loads(response.read())["content_preference"] == "standard"
+            payload = json.loads(response.read())
+            assert payload["content_preference"] == "standard"
+            assert (payload["provider"], payload["model"], payload["mode"], payload["allow_paid"]) == (
+                "omniroute", "fixture-free", "SMART", False,
+            )
     finally:
         server.shutdown()
         thread.join(timeout=2)

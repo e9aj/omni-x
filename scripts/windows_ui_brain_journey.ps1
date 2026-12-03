@@ -1273,6 +1273,14 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 if ($firstLineValue -cne '# Packaged UI fixture') { throw "Keyboard input did not replace Brain note content with the verified first line; value=[$firstLineValue]" }
 if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Windows keyboard input could not insert a line break in the Brain editor' }
 if (-not [OmnixUiNativeWindow]::SendUnicodeText('Created and saved through desktop controls.')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
+# The acceptance fixture includes formatted Markdown and script-like text. Type
+# every remaining line through real keyboard input before comparing the full
+# editor value; the API readback below independently checks exact persistence.
+$fixtureLines = $fixture -split "`n"
+for ($lineIndex = 2; $lineIndex -lt $fixtureLines.Length; $lineIndex++) {
+  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Windows keyboard input could not insert a Brain fixture line break' }
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($fixtureLines[$lineIndex])) { throw 'Windows keyboard input could not type a complete Brain fixture line' }
+}
 Start-Sleep -Milliseconds 300
 $editorValue = ''
 $normalisedEditorValue = ''

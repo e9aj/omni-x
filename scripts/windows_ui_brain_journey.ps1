@@ -1423,9 +1423,22 @@ $migrationPathValue = $migrationPathControl.GetCurrentPattern([System.Windows.Au
 if ($migrationPathValue -cne $migrationSourceName) { throw "Packaged ChatGPT export path did not reach the exact workspace-relative value (observed '$migrationPathValue')" }
 $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button)
 if (-not $inspectExportControl.Current.IsEnabled) { throw 'Packaged Inspect export stayed disabled after setting the synthetic export path' }
-Invoke-DesktopButton 'Inspect export' -ForcePointer
-try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 30 }
+try { $inspectExportControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 catch {
+  $inspectExportControl.SetFocus()
+  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Inspect export could not be activated by its accessible keyboard control' }
+}
+try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 5 }
+catch {
+  Refresh-DesktopWindow
+  try { $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button) 2 }
+  catch { $inspectExportControl = $null }
+  if ($inspectExportControl -and $inspectExportControl.Current.IsEnabled) {
+    $inspectExportControl.SetFocus()
+    if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Inspect export keyboard retry could not be sent' }
+  }
+  try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 30 }
+  catch {
   Refresh-DesktopWindow
   $migrationStatusDiagnostics = @()
   $migrationTextNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
@@ -1441,8 +1454,9 @@ catch {
   }
   $migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 2
   $observedMigrationPath = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-  $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button) 2
-  throw "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$($inspectExportControl.Current.IsEnabled); visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+  $inspectExportEnabled = $inspectExportControl -and $inspectExportControl.Current.IsEnabled
+  throw "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$inspectExportEnabled; visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+  }
 }
 $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
 if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }

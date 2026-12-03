@@ -594,10 +594,12 @@ function Test-DesktopSettingsPersistence {
     [void](Find-DesktopTextContaining 'Writing sample analysed locally and discarded')
     if ((Find-DesktopControl 'Authorised writing sample' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '') { throw 'Writing sample remained in the desktop form after local analysis' }
     $learnedStyle = Find-DesktopControl 'Reviewed communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
-    if ((Get-DesktopSelectedValue $learnedStyle) -cne 'concise') { throw 'Local writing sample did not produce the expected short-sentence preference' }
+    $learnedStyleValue = Get-DesktopSelectedValue $learnedStyle
+    if (-not [string]::Equals($learnedStyleValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Local writing sample did not produce the expected short-sentence preference (observed '$learnedStyleValue')" }
     Invoke-DesktopButton 'Apply to future chats'
     $communication = Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
-    if ((Get-DesktopSelectedValue $communication) -cne 'concise') { throw 'Reviewed writing preference was not applied to the local profile' }
+    $communicationValue = Get-DesktopSelectedValue $communication
+    if (-not [string]::Equals($communicationValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Reviewed writing preference was not applied to the local profile (observed '$communicationValue')" }
     Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox)
     Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
   }
@@ -1167,6 +1169,19 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
   throw "Packaged desktop text unavailable: $fragment"
 }
 
+function Get-DesktopAccessibleText($element, [int]$maximumCharacters = 4000) {
+  try {
+    $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($value) { return $value }
+  } catch { }
+  try {
+    $range = $element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange
+    $value = $range.GetText($maximumCharacters)
+    if ($value) { return $value }
+  } catch { }
+  return $element.Current.Name
+}
+
 function Test-DesktopTextIncludesAll([string[]]$fragments, [int]$attempts = 30) {
   for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
     Refresh-DesktopWindow
@@ -1356,8 +1371,12 @@ $migrationPayload = @(@{
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValue 'ChatGPT export path' $migrationSourceName
 Invoke-DesktopButton 'Inspect export'
-[void](Find-DesktopTextContaining 'Synthetic ChatGPT migration fixture')
-[void](Find-DesktopTextContaining 'Synthetic migration question')
+$migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox)
+$migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
+if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
+$migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
+$migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
+if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
 $migrationPreview = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 3
 if ($migrationPreview.conversations.Count -ne 1 -or $migrationPreview.conversations[0].title -cne 'Synthetic ChatGPT migration fixture' -or $migrationPreview.conversations[0].message_count -ne 2 -or $migrationPreview.source_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Packaged selective import did not expose the exact synthetic conversation selection' }
 Set-DesktopValue 'Imported conversation note path' $migrationNotePath

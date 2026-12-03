@@ -1672,6 +1672,12 @@ export function App() {
       setRunning(false);
     }
   }
+  function prepareEvidenceCheckPrompt() {
+    const existing = councilPrompt.trim() || "Claims to verify:\n- Add one claim per line";
+    const rules = "Evidence requirements:\n- Compare each claim only with the approved source excerpts selected below.\n- Classify it as supported, contradicted, or not established by these excerpts.\n- Cite only the supplied [S1], [S2], … labels and quote the relevant passage.\n- Identify conflicting passages and explain differences in date or scope when visible.\n- Mark missing context and uncertainty explicitly. Do not invent sources or confidence scores.";
+    setCouncilPrompt(existing.includes("Evidence requirements:") ? existing : `${existing}\n\n${rules}`);
+    setCouncilMode("research");
+  }
   async function openNote(path: string, discardConfirmed = false): Promise<boolean> {
     if (selectedNote && noteContent !== savedNoteContent && !discardConfirmed && !window.confirm("Discard unsaved changes to the current note?")) return false;
     const revision = ++noteRequestRevision.current;
@@ -2788,6 +2794,7 @@ export function App() {
                 placeholder="What should the Council compare?"
                 rows={5}
               />
+              <button type="button" onClick={prepareEvidenceCheckPrompt}>Prepare evidence-check prompt</button>
               <section className="council-sources" aria-label="Council evidence sources">
                 <strong>Approved page sources ({councilSources.length}/5)</strong>
                 {!councilSources.length ? <p className="muted">Fetch public pages in Browser and add them here. Research mode requires a source.</p> : councilSources.map((source, index) => (

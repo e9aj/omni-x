@@ -2182,16 +2182,22 @@ if ($SkipChatGPT) {
     if ($navigationLabel -eq 'Council') {
       [void](Find-DesktopControl 'Council prompt' ([System.Windows.Automation.ControlType]::Edit))
       Set-DesktopValue 'Council prompt' 'Synthetic no-provider research control check'
-      Set-DesktopComboSelection 'Mode' 'Research · sourced model group'
+      $councilTasksBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+      Invoke-DesktopButton 'Prepare evidence-check prompt'
+      $evidencePrompt = (Find-DesktopControl 'Council prompt' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+      if ($evidencePrompt -notmatch 'Evidence requirements:' -or $evidencePrompt -notmatch 'not established' -or $evidencePrompt -notmatch 'uncertainty explicitly' -or $evidencePrompt -notmatch [regex]::Escape('Synthetic no-provider research control check')) { throw 'Council evidence prompt did not preserve the claim and its bounded uncertainty/source instructions' }
+      if ((Get-DesktopSelectedValue (Find-DesktopControl 'Mode' ([System.Windows.Automation.ControlType]::ComboBox))) -cne 'Research · sourced model group') { throw 'Evidence-check prompt did not select source-gated Research mode' }
       $runButtonCondition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Run Council'),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
       Refresh-DesktopWindow
       $researchRunButton = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $runButtonCondition)
       if (-not $researchRunButton -or $researchRunButton.Current.IsEnabled) { throw 'Research mode allowed execution without an approved fetched source' }
+      $councilTasksAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+      if ($councilTasksAfter -ne $councilTasksBefore) { throw 'Preparing the evidence-check prompt started a task before explicit Run Council' }
       Set-DesktopComboSelection 'Mode' 'Standard · 1 model'
       Set-DesktopValue 'Council prompt' ''
-      Write-Host 'Packaged Council source gate passed without sending a provider request'
+      Write-Host 'Packaged Council evidence prompt and source gate passed without a provider request or task'
     } else {
       Assert-DesktopHeading $navigationLabel
     }

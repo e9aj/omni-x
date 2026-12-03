@@ -2087,6 +2087,25 @@ if ($skill.enabled) { throw 'Skill inspection unexpectedly enabled the synthetic
 Invoke-DesktopButton 'Close review'
 Write-Host "Packaged skill UI journey passed: approved local fixture creation and manifest inspection only; enabled=$($skill.enabled)"
 
+# Hands reads only an explicitly requested synthetic clipboard value, previews
+# it as text, and places it into Chat without submitting a task/provider call.
+$clipboardFixture = 'OMNIX_SYNTHETIC_CLIPBOARD_' + [guid]::NewGuid().ToString('N')
+Set-Clipboard -Value $clipboardFixture
+$clipboardTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+Invoke-DesktopButton 'Hands'
+Invoke-DesktopButton 'Read clipboard into preview'
+$clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20
+if ((Get-DesktopAccessibleText $clipboardPreview) -cne $clipboardFixture) { throw 'Hands did not expose the exact synthetic clipboard text for review' }
+Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft'
+$clipboardComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
+$clipboardDraft = $clipboardComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+if ($clipboardDraft -notmatch [regex]::Escape($clipboardFixture) -or $clipboardDraft -notmatch 'untrusted reference material') { throw 'Clipboard assistance did not create an accurately labelled unsent Chat draft' }
+$clipboardTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+if ($clipboardTaskCountAfter -ne $clipboardTaskCountBefore) { throw 'Clipboard assistance started a task or provider request before explicit Send' }
+Invoke-DesktopButton 'Hands'
+Invoke-DesktopButton 'Clear clipboard preview'
+Write-Host 'Packaged Hands clipboard journey passed: synthetic text reviewed locally, staged as an unsent untrusted Chat draft, no task/provider request started'
+
 }
 
 if (-not $SkipChatGPT) {

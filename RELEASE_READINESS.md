@@ -248,3 +248,7 @@ Windows `47159533887` for `7530bab` installed the development build and passed t
 ### Brain searchable project filter and Markdown import — packaged validation pending
 
 The Brain project filter is now searchable and the existing selective migration area can preview/import one local Markdown file into a new project note. Focused tests and frontend build pass; full-suite result and current-head hosted CI/Windows package validation are pending. Acceptance requires exact project-filter readback, source-hash-bound import, visible untrusted/source provenance, create-only destination and unchanged task count. Existing failed native dropdown runs remain recorded as failures.
+
+### Hands clipboard handoff — packaged validation pending
+
+Hands now provides an explicit local clipboard-read preview and a second action to stage reviewed text as an unsent, untrusted Chat draft. Staging makes no backend request or task; provider disclosure applies only if the user presses Send. The hosted Windows journey verifies exact synthetic text and unchanged task count. Browser clipboard permission in packaged WebView2 remains unverified until the current-head Windows run passes.

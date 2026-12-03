@@ -904,6 +904,32 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
   $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
 }
 
+function Set-DesktopComboSelection([string]$name, [string]$value) {
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
+  try { $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value) } catch { }
+  Start-Sleep -Milliseconds 150
+  $selected = Get-DesktopSelectedValue $element
+  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+    try {
+      $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+      Start-Sleep -Milliseconds 100
+      Refresh-DesktopWindow
+      $optionCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $value),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+      $option = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
+      if ($option) { $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+    Refresh-DesktopWindow
+    $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
+    $selected = Get-DesktopSelectedValue $element
+  }
+  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+    throw "Packaged desktop selection did not read back: $name = $value (observed '$selected')"
+  }
+}
+
 function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
@@ -1128,12 +1154,18 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
 }
 
 if (-not $ChatGPTOnly) {
-$notePath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
+$projectFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
+$notePath = $projectFolder + '/overview.md'
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.'
 Invoke-DesktopButton 'Brain'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
 $pathInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($notePath)
 Invoke-DesktopButton 'Create note'
+$projectFilter = Find-DesktopControl 'Filter Brain notes by project' ([System.Windows.Automation.ControlType]::ComboBox)
+Set-DesktopComboSelection 'Filter Brain notes by project' $projectFolder
+$projectNote = Find-DesktopControl $notePath ([System.Windows.Automation.ControlType]::Button)
+if (-not $projectNote) { throw 'Selecting the Brain project folder did not display its note' }
+Set-DesktopComboSelection 'Filter Brain notes by project' 'All projects'
 $selectedPath = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
 $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 if ($selectedPattern.Current.Value -ne $notePath) { throw 'UI created a different note than requested' }

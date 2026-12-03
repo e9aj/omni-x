@@ -61,6 +61,11 @@ type ModelInfo = {
   capabilities: Record<string, boolean>;
 };
 type BrainNote = { path: string; size: number; updated: number };
+function brainProjectForPath(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  if (parts[0]?.toLowerCase() === "projects" && parts.length > 2) return parts.slice(0, 2).join("/");
+  return parts.length > 1 ? parts[0] : "Root notes";
+}
 type TaskItem = {
   id: string;
   prompt: string;
@@ -472,6 +477,7 @@ export function App() {
   const [modelsRefresh, setModelsRefresh] = useState(0);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [notes, setNotes] = useState<BrainNote[]>([]);
+  const [brainProjectFilter, setBrainProjectFilter] = useState("All projects");
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const [savedNoteContent, setSavedNoteContent] = useState("");
@@ -2175,6 +2181,8 @@ export function App() {
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
   const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id) || task.prompt === "Specialist group") : tasks;
+  const brainProjectOptions = Array.from(new Set(notes.map((note) => brainProjectForPath(note.path)))).sort((left, right) => left.localeCompare(right));
+  const visibleBrainNotes = brainProjectFilter === "All projects" ? notes : notes.filter((note) => brainProjectForPath(note.path) === brainProjectFilter);
   const activeNavigationGroup = navigation.find((group) => group.items.some((item) => item.label === navigationSelection))?.label ?? "Workspace";
   const pageTitle = navigation.flatMap((group) => group.items).find((item) => item.label === navigationSelection)?.label ?? section;
   const currentConversationTitle = sessions.find((item) => item.id === sessionId)?.title || "New task";
@@ -2725,16 +2733,24 @@ export function App() {
               <input
                 value={newNotePath}
                 onChange={(event) => setNewNotePath(event.target.value)}
+                placeholder="projects/Project name/overview.md"
               />
             </label>
             <button disabled={!status.connected} onClick={() => void createNote()}>Create note</button>
+            <label>Project folder{" "}
+              <select aria-label="Filter Brain notes by project" value={brainProjectFilter} onChange={(event) => setBrainProjectFilter(event.target.value)}>
+                <option value="All projects">All projects</option>
+                {brainProjectOptions.map((project) => <option key={project} value={project}>{project}</option>)}
+              </select>
+            </label>
+            <p className="muted">Brain projects are ordinary vault folders. Use <code>projects/&lt;name&gt;/</code> in a note path to keep project knowledge together.</p>
             <div className="note-list">
-              {notes.length === 0 ? (
+              {visibleBrainNotes.length === 0 ? (
                 <p className="muted">
-                  {!status.connected ? "Connect the local runtime to load Brain notes." : modelsError ? "Brain notes may be incomplete." : "No Markdown notes yet. Create one in the Brain vault to begin."}
+                  {!status.connected ? "Connect the local runtime to load Brain notes." : modelsError ? "Brain notes may be incomplete." : notes.length ? "This Brain project has no notes." : "No Markdown notes yet. Create one in the Brain vault to begin."}
                 </p>
               ) : (
-                notes.map((note) => (
+                visibleBrainNotes.map((note) => (
                   <span key={note.path}><button className="note-link" disabled={!status.connected} onClick={() => void openNote(note.path)}>{note.path}</button><button onClick={() => addCanvasNote(note.path)}>Add to canvas</button></span>
                 ))
               )}

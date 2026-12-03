@@ -343,6 +343,10 @@ jobs:
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+            [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
             public static IntPtr FindVisibleProcessWindow(int processId, string expectedTitle) {
               IntPtr found = IntPtr.Zero;
               EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
@@ -446,6 +450,68 @@ jobs:
                 Write-Host "Installed view capture saved: $view (requires visual review)"
               } finally { $bitmap.Dispose() }
             } catch { Write-Host "Installed view capture unavailable: $view ($($_.Exception.GetType().Name))" }
+          }
+          # Capture and measure the actual packaged Chat view at the approved
+          # reference size and a common laptop size. Restore the original bounds
+          # before the remaining UI, shutdown and lifecycle checks.
+          $originalWindowRect = New-Object OmnixWindowCapture+Rect
+          if (-not [OmnixWindowCapture]::GetWindowRect($desktop.MainWindowHandle, [ref]$originalWindowRect)) { throw 'Could not record packaged window bounds before responsive captures' }
+          $originalWidth = $originalWindowRect.Right - $originalWindowRect.Left
+          $originalHeight = $originalWindowRect.Bottom - $originalWindowRect.Top
+          try {
+            foreach ($layout in @(@{ Width = 1680; Height = 945 }, @{ Width = 1366; Height = 768 })) {
+              [void][OmnixWindowCapture]::SetForegroundWindow($desktop.MainWindowHandle)
+              $resizeFlags = [uint32](0x0004 -bor 0x0010) # SWP_NOZORDER | SWP_NOACTIVATE
+              if (-not [OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $layout.Width, $layout.Height, $resizeFlags)) {
+                throw "Could not resize packaged window to $($layout.Width)x$($layout.Height)"
+              }
+              Start-Sleep -Milliseconds 500
+              $resizedRect = New-Object OmnixWindowCapture+Rect
+              if (-not [OmnixWindowCapture]::GetWindowRect($desktop.MainWindowHandle, [ref]$resizedRect)) { throw 'Could not read resized packaged window bounds' }
+              $actualWidth = $resizedRect.Right - $resizedRect.Left
+              $actualHeight = $resizedRect.Bottom - $resizedRect.Top
+              if ($actualWidth -ne $layout.Width -or $actualHeight -ne $layout.Height) { throw "Packaged window resize mismatch: expected=$($layout.Width)x$($layout.Height), actual=${actualWidth}x${actualHeight}" }
+              $root = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+              $composerCondition = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X'),
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
+              $composer = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $composerCondition)
+              if (-not $composer -or -not $composer.Current.IsEnabled) { throw "Chat composer unavailable at $($layout.Width)x$($layout.Height)" }
+              $regions = @()
+              foreach ($column in @(@{ Name = 'Primary navigation'; Minimum = 0.0 }, @{ Name = 'Conversation'; Minimum = 0.15 }, @{ Name = 'Mission Control'; Minimum = 0.45 })) {
+                $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $column.Name)
+                $matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                $candidates = @()
+                foreach ($item in $matches) {
+                  try {
+                    $rect = $item.Current.BoundingRectangle
+                    if ($rect.Width -gt 0 -and $rect.Height -gt 0 -and $rect.Left -ge ($resizedRect.Left + ($actualWidth * $column.Minimum))) {
+                      $candidates += [pscustomobject]@{ Name = $column.Name; Rect = $rect }
+                    }
+                  } catch { }
+                }
+                if (-not $candidates) { throw "Responsive layout region unavailable at $($layout.Width)x$($layout.Height): $($column.Name)" }
+                $region = $candidates | Sort-Object { $_.Rect.Width } -Descending | Select-Object -First 1
+                $regions += $region
+              }
+              if (-not ($regions[0].Rect.Right -le $regions[1].Rect.Left -and $regions[1].Rect.Right -le $regions[2].Rect.Left) -or $regions[1].Rect.Width -lt 380) {
+                throw "Packaged three-column layout overlaps or squeezes Chat at $($layout.Width)x$($layout.Height)"
+              }
+              $bitmap = [System.Drawing.Bitmap]::new($actualWidth, $actualHeight)
+              try {
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                $hdc = $graphics.GetHdc()
+                try { $captured = [OmnixWindowCapture]::PrintWindow($desktop.MainWindowHandle, $hdc, 2) } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+                if (-not $captured) { throw "Could not capture packaged window at $($layout.Width)x$($layout.Height)" }
+                $sizeName = "$($layout.Width)x$($layout.Height)"
+                $bitmap.Save((Join-Path $env:RUNNER_TEMP "omnix-layout-$sizeName.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              } finally { $bitmap.Dispose() }
+              Write-Host "Packaged responsive Chat capture passed: requested=$($layout.Width)x$($layout.Height); actual=${actualWidth}x${actualHeight}; columns=$([int]$regions[0].Rect.Width),$([int]$regions[1].Rect.Width),$([int]$regions[2].Rect.Width)"
+            }
+          } finally {
+            $restoreFlags = [uint32](0x0004 -bor 0x0010)
+            [void][OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $originalWidth, $originalHeight, $restoreFlags)
+            Start-Sleep -Milliseconds 250
           }
           # Keep process handles as well as identities: a PID can be reused
           # before the later shutdown assertion and create a false orphan.
@@ -986,4 +1052,5 @@ jobs:
           path: |
             ${{ runner.temp }}/omnix-window.png
             ${{ runner.temp }}/omnix-view-*.png
+            ${{ runner.temp }}/omnix-layout-*.png
           if-no-files-found: warn

@@ -1165,7 +1165,7 @@ def test_desktop_council_persists_candidates_and_enforces_free_mode(monkeypatch,
 
         def run(self, messages, config):
             assert config.free_only is True and config.max_cost_usd == 0.0
-            return CouncilResult("council answer", [Candidate("omniroute", "free-a", "answer", 80.0, 2, 3, 4.0)], config.mode, 2, 3, 5.0, [])
+            return CouncilResult("council answer", [Candidate("omniroute", "free-a", "answer", 2, 3, 4.0)], config.mode, 2, 3, 5.0, [])
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
@@ -1180,6 +1180,7 @@ def test_desktop_council_persists_candidates_and_enforces_free_mode(monkeypatch,
             payload = json.loads(response.read())
         assert payload["answer"] == "council answer"
         assert payload["candidates"][0]["model"] == "free-a"
+        assert "score" not in payload["candidates"][0]
         row = Store().job(payload["task_id"])
         assert row is None  # Council uses the existing task ledger, not durable worker jobs.
         task = Store().db.execute("SELECT state FROM tasks WHERE id=?", (payload["task_id"],)).fetchone()

@@ -45,6 +45,10 @@ Universal Search now opens the exact saved-memory value and task detail for a se
 
 Added an opt-in temporary Chat session within the existing Chat module. Bounded process-memory transcript storage expires after 30 minutes idle and clears on explicit end or runtime shutdown. SQLite retains task status, provider usage and bounded audit metadata, not transcript messages or prompts. Provider failure/health records retain only a generic temporary-chat error instead of raw provider diagnostics. Provider disclosure and the fact that approved local tools can still change the workspace are visible. Specialist delegation is unavailable in this mode to prevent prompt persistence in child job records. API/runtime regression tests pass; the Windows packaged control journey is pending. This does not guarantee provider-side deletion or secure erasure from OS memory facilities.
 
+### 2026-12-03 — Council answer ordering and score honesty
+
+Removed a text-length/diversity heuristic that had been presented as a Council score and used to select the synthesized answer. Candidates now remain in configured model order, and the answer is selected from the first successful configured candidate; the UI explicitly states that OMNI-X computes no confidence or quality score. No citations are fabricated, but verifiable source-backed research and claim comparison are still open capabilities.
+
 ### 2026-12-03 — reusable chat prompts
 
 Chat now offers explicit save, load and delete for named prompt drafts using bounded device-local WebView storage. Loading fills the composer only; packaged coverage checks that conversation history does not change. This is separate from Brain memory and never injects prompts into future chats automatically. No schema, network or dependency change.

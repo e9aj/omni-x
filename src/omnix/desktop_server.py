@@ -1049,11 +1049,11 @@ class Handler(BaseHTTPRequestHandler):
             store.add_message(result_session, "assistant", result.answer)
             for candidate in result.candidates:
                 store.record_usage(task_id, candidate.provider, candidate.model, candidate.input_tokens, candidate.output_tokens, 0.0)
-                store.event(task_id, "council_candidate", json.dumps({"provider": candidate.provider, "model": candidate.model, "score": candidate.score, "latency_ms": candidate.latency_ms, "error": candidate.error}, sort_keys=True))
+                store.event(task_id, "council_candidate", json.dumps({"provider": candidate.provider, "model": candidate.model, "latency_ms": candidate.latency_ms, "error": candidate.error}, sort_keys=True))
             store.event(task_id, "council_completed", json.dumps({"mode": result.mode, "latency_ms": result.latency_ms, "errors": result.errors}, sort_keys=True))
             store.update_task(task_id, "completed")
             self._json(200, {"answer": result.answer, "session_id": result_session, "task_id": task_id, "mode": result.mode,
-                             "candidates": [{"provider": item.provider, "model": item.model, "score": item.score, "latency_ms": item.latency_ms, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "error": item.error} for item in result.candidates],
+                             "candidates": [{"provider": item.provider, "model": item.model, "latency_ms": item.latency_ms, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "error": item.error} for item in result.candidates],
                              "usage": [{"provider": item.provider, "model": item.model, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "estimated_cost": 0.0} for item in result.candidates]})
         except Exception as exc:
             store.update_task(task_id, "failed", str(exc))

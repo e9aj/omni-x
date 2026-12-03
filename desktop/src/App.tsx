@@ -45,7 +45,6 @@ type CouncilResult = {
   candidates: Array<{
     provider: string;
     model: string;
-    score: number;
     latency_ms: number;
     input_tokens: number;
     output_tokens: number;
@@ -2572,6 +2571,7 @@ export function App() {
             </form>
             {councilResult && (
               <div className="council-result">
+                <p className="muted">Responses follow your configured model order. OMNI-X does not assign a confidence or quality score.</p>
                 <h3>{councilResult.answer}</h3>
                 {councilResult.candidates.map((candidate) => (
                   <article
@@ -2582,7 +2582,6 @@ export function App() {
                       {candidate.provider}/{candidate.model}
                     </strong>
                     <span>
-                      score {candidate.score.toFixed(1)} ·{" "}
                       {Math.round(candidate.latency_ms)}ms ·{" "}
                       {candidate.input_tokens + candidate.output_tokens} tokens
                     </span>

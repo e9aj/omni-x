@@ -39,6 +39,8 @@ def test_council_runs_three_models_and_passes_adaptive_parameters():
     assert len(result.candidates) == 3
     assert len(FakeRouter.calls) == 3
     assert all(call[2]["temperature"] == 0.1 and call[2]["max_tokens"] == 2048 for call in FakeRouter.calls)
+    assert [candidate.model for candidate in result.candidates] == ["m1", "m2", "m3"]
+    assert result.answer == "answer from m1 with distinct evidence"
 
 
 def test_research_requires_explicit_model_group():

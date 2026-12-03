@@ -2,9 +2,11 @@
 
 Updated: 2026-12-03
 
-## Follow-up on source `4967c98` — temporary Chat (new revision pending)
+## Temporary Chat — hosted validation pending
 
 Local end-to-end temporary Chat controls are implemented in the existing Chat screen: an authenticated memory-only session can be started and ended, and the packaged journey verifies persistent conversation count does not change. The transcript uses bounded process memory with idle expiry; provider messages, provider-side retention, local task/usage audit and approved tool actions are disclosed. Provider exception details are now redacted from durable provider failure/health rows, and a mismatch between a temporary session ID and persistent-chat mode is rejected. Full isolated Python suite passed `587 passed, 49 skipped`; focused temporary/runtime/desktop API suite passed `65`; Rust passed `18/18`; frontend typecheck and production build passed; PowerShell parsing, Python compileall and `git diff --check` passed. These are local tests only. Exact-head hosted CI, security, installer digest, packaged temporary-chat UI journey and screenshot review are pending; no release or deployment is authorised. The prior Windows UIA `Memory` failure is addressed by checking exact backend role/count/state separately from accessible fragments, retaining both assertions. The previously reported installer digest belongs to the prior build and must not be attributed to this revision.
+
+Council follow-up (new commit pending) removes the ungrounded lexical “score” and keeps responses in configured model order. Focused Council/API tests and frontend typecheck/build pass; the full Python regression suite and exact-head hosted package validation are in progress. No quality/confidence estimate is shown.
 
 ## Current branch evidence — 3 December 2026
 

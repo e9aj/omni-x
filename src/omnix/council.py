@@ -41,12 +41,12 @@ class Candidate:
     provider: str
     model: str
     content: str = ""
-    score: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
     estimated_cost: float = 0.0
     error: str | None = None
+    order: int = field(default=0, repr=False)
 
 
 @dataclass
@@ -92,7 +92,7 @@ class CouncilService:
         candidates: list[Candidate] = []
         workers = max(1, min(config.max_concurrency, count))
         pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="omnix-council")
-        futures: list[Future[Candidate]] = [pool.submit(self._ask, ref, messages, config) for ref in refs]
+        futures: list[Future[Candidate]] = [pool.submit(self._ask, ref, messages, config, index) for index, ref in enumerate(refs)]
         try:
             for future in as_completed(futures, timeout=max(0.1, config.timeout_seconds)):
                 candidate = future.result()
@@ -102,11 +102,13 @@ class CouncilService:
         except FuturesTimeoutError:
             for future in futures:
                 future.cancel()
-            candidates.extend(Candidate(ref.provider, ref.model, error="CouncilTimeout")
-                              for ref, future in zip(refs, futures) if not future.done())
+            candidates.extend(Candidate(ref.provider, ref.model, error="CouncilTimeout", order=index)
+                              for index, (ref, future) in enumerate(zip(refs, futures)) if not future.done())
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
-        candidates.sort(key=lambda item: (-item.score, item.latency_ms, item.model))
+        # Preserve the user's configured model order. Completion speed and
+        # lexical properties are not evidence that one answer is more correct.
+        candidates.sort(key=lambda item: item.order)
         successful = [item for item in candidates if not item.error and item.content.strip()]
         answer = self._synthesise(successful)
         return CouncilResult(answer, candidates, config.mode,
@@ -115,9 +117,9 @@ class CouncilService:
                              (perf_counter() - started) * 1000,
                              [item.error for item in candidates if item.error])
 
-    def _ask(self, ref: ModelRef, messages: list[dict[str, Any]], config: CouncilConfig) -> Candidate:
+    def _ask(self, ref: ModelRef, messages: list[dict[str, Any]], config: CouncilConfig, order: int) -> Candidate:
         started = perf_counter()
-        candidate = Candidate(ref.provider, ref.model)
+        candidate = Candidate(ref.provider, ref.model, order=order)
         try:
             mode = "FREE" if config.free_only else self.settings.mode
             settings = Settings(**{**self.settings.__dict__, "provider": ref.provider, "model": ref.model,
@@ -130,7 +132,6 @@ class CouncilService:
             candidate.input_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
             candidate.output_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
             candidate.provider, candidate.model = route.provider, route.model
-            candidate.score = self._evaluate(candidate.content)
         except Exception as exc:  # isolate one model failure from the Council
             candidate.error = type(exc).__name__ + ": " + str(exc)[:300]
         candidate.latency_ms = (perf_counter() - started) * 1000
@@ -141,15 +142,6 @@ class CouncilService:
         params.setdefault("temperature", {"standard": 0.2, "council": 0.4, "advanced": 0.5, "research": 0.6}[config.mode])
         params.setdefault("max_tokens", 2048)
         return params
-
-    @staticmethod
-    def _evaluate(content: str) -> float:
-        text = content.strip()
-        if not text:
-            return 0.0
-        words = text.split()
-        diversity = len(set(word.lower() for word in words)) / max(1, len(words))
-        return min(100.0, 50.0 + min(len(words), 500) / 10.0 + diversity * 20.0)
 
     @staticmethod
     def _synthesise(candidates: list[Candidate]) -> str:

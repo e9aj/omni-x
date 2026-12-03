@@ -1066,7 +1066,11 @@ jobs:
             Start-Sleep -Milliseconds 250
           }
           if (-not $journeyReady) { throw 'Fresh packaged UI journey backend did not reach authenticated readiness' }
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $installDir -SkipChatGPT -LearningTaskId $learningFixtureTaskId
+          $journeyBackendProcess = Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe' and ParentProcessId = $($journeyDesktop.Id)" | Select-Object -First 1
+          if (-not $journeyBackendProcess -or -not $journeyBackendProcess.ExecutablePath) { throw 'Could not resolve the packaged backend executable directory for its isolated synthetic workspace' }
+          $journeyWorkspaceRoot = Split-Path -Parent $journeyBackendProcess.ExecutablePath
+          Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (from the owned packaged backend executable path)"
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId
           if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           [void][OmnixWindowCapture]::PostMessage($journeyWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
           if (-not $journeyDesktop.WaitForExit(20000)) { $journeyDesktop.Kill(); throw 'Fresh packaged UI journey desktop did not shut down' }

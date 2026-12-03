@@ -1267,11 +1267,20 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not $reopened) { throw 'Saved note could not be reopened in the desktop editor' }
-$search = Find-DesktopControl 'Search the Brain vault' ([System.Windows.Automation.ControlType]::Edit)
+$search = Find-DesktopControl 'Search all OMNI-X data' ([System.Windows.Automation.ControlType]::Edit)
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Packaged')
-Invoke-DesktopButton 'Search'
-if (-not (Find-DesktopControl '1 matching notes' ([System.Windows.Automation.ControlType]::Text))) {
-  throw 'Desktop search did not return the saved note'
+Invoke-DesktopButton 'Search all'
+if (-not (Find-DesktopTextContaining 'local result')) {
+  throw 'Desktop universal search did not report a result count'
+}
+$searchResult = Find-DesktopControl "Open note: $notePath" ([System.Windows.Automation.ControlType]::Button)
+if (-not $searchResult) {
+  throw 'Desktop universal search did not return the saved Brain project note'
+}
+$searchResult.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+$reopenedBySearch = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
+if ($reopenedBySearch.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $notePath) {
+  throw 'Opening a universal search result did not select the exact Brain note'
 }
 if ($LearningTaskId) {
   Invoke-DesktopButton 'Brain'

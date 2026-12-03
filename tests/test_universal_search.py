@@ -1,0 +1,52 @@
+from pathlib import Path
+
+from omnix.store import Store
+
+
+def test_local_universal_search_covers_existing_runtime_records(tmp_path: Path):
+    store = Store(tmp_path / "search.sqlite3")
+    session = store.new_session("Weather resilience")
+    store.add_message(session, "user", "Compare flood planning approaches for coastal towns")
+    task = store.create_job("Review flood maps for the coastal resilience programme")
+    workflow = store.save_workflow("Coastal review", {"steps": [{"prompt": "Compare flood maps"}]})
+    store.save_workforce("Risk team", [{"role": "Analyst", "prompt": "Review coastal flood exposure"}], "")
+    suggestion = store.add_memory_suggestion("coastal-planning", "Flood exposure is a key planning concern")
+    store.decide_memory_suggestion(suggestion, "approved")
+
+    found = store.search_records("coastal flood")
+    entities = {item["entity"] for item in found["results"]}
+    assert {"conversation", "task", "workflow", "workforce", "agent", "memory"} <= entities
+    assert next(item for item in found["results"] if item["entity"] == "conversation")["reference"] == session
+    assert next(item for item in found["results"] if item["entity"] == "task")["reference"] == task
+    assert next(item for item in found["results"] if item["entity"] == "workflow")["reference"] == workflow
+    assert found["method"] == "local-keyword-search"
+    store.db.close()
+
+
+def test_universal_search_bounds_results_and_redacts_secret_like_previews(tmp_path: Path):
+    store = Store(tmp_path / "search-redaction.sqlite3")
+    for index in range(25):
+        store.new_session(f"Project Alpha {index}")
+        store.add_memory_suggestion(f"alpha-{index}", f"Alpha note {index} api_key=secret-value")
+    for suggestion in store.memory_suggestions("pending"):
+        store.decide_memory_suggestion(suggestion["id"], "approved")
+
+    found = store.search_records("alpha", per_type=4)
+    assert len(found["results"]) <= 50
+    assert found["truncated"] is True
+    memory = next(item for item in found["results"] if item["entity"] == "memory")
+    assert "secret-value" not in memory["snippet"]
+    assert "[redacted]" in memory["snippet"]
+    store.db.close()
+
+
+def test_universal_search_rejects_empty_and_unsearchable_queries(tmp_path: Path):
+    store = Store(tmp_path / "search-validation.sqlite3")
+    for query in ("", "   ", "!!!", "x" * 201):
+        try:
+            store.search_records(query)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid query was accepted: {query!r}")
+    store.db.close()

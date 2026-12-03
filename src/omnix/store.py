@@ -781,6 +781,112 @@ class Store:
         return [dict(row) for row in rows]
 
     @_locked
+    def search_records(self, query: str, per_type: int = 12) -> dict:
+        """Search local conversation, task, memory, Workforce and workflow records.
+
+        Results expose only a bounded, secret-redacted preview and a local
+        reference. They are never sent to an inference provider.
+        """
+        if not isinstance(query, str) or not query.strip() or len(query) > 200:
+            raise ValueError("search query is invalid")
+        terms = list(dict.fromkeys(token.casefold() for token in re.findall(r"[\w][\w'-]{1,63}", query, re.UNICODE)))[:10]
+        if not terms:
+            raise ValueError("search query must contain a word of at least two characters")
+        limit = max(1, min(int(per_type), 20))
+        def escape_like(value: str) -> str:
+            return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+        patterns = [f"%{escape_like(term)}%" for term in terms]
+        now = time.time()
+
+        def matches(*values: object) -> int:
+            text = " ".join(str(value or "") for value in values).casefold()
+            return sum(1 for term in terms if term in text)
+
+        def preview(value: object, size: int = 240) -> str:
+            text = re.sub(r"\s+", " ", str(value or "")).strip()
+            return _LEARNING_SECRET_MARKERS.sub("[redacted]", text)[:size]
+
+        results: list[dict] = []
+        def search_clause(*columns: str) -> tuple[str, tuple[str, ...]]:
+            pieces = [f"lower({column}) LIKE lower(?) ESCAPE '!'" for column in columns for _ in patterns]
+            values = tuple(pattern for _ in columns for pattern in patterns)
+            return "(" + " OR ".join(pieces) + ")", values
+
+        # Keep SQL identifiers static and bind every user-supplied term.
+        clauses, bindings = search_clause("s.title", "m.content")
+        session_rows = self.db.execute(
+            f"""SELECT s.id, s.title, s.updated, m.content, m.role
+                FROM sessions s LEFT JOIN messages m ON m.session_id=s.id
+                WHERE {clauses} ORDER BY s.updated DESC, m.id DESC LIMIT ?""",
+            (*bindings, limit * 4 + 1),
+        ).fetchall()
+        seen_sessions: set[str] = set()
+        for row in session_rows:
+            if row["id"] in seen_sessions:
+                continue
+            seen_sessions.add(row["id"])
+            results.append({"entity": "conversation", "reference": row["id"], "title": preview(row["title"], 160),
+                            "snippet": preview(row["content"] or row["title"]), "updated": float(row["updated"]),
+                            "matched_terms": matches(row["title"], row["content"])})
+            if len(seen_sessions) >= limit:
+                break
+
+        clauses, bindings = search_clause("prompt", "COALESCE(result,'')")
+        jobs = self.db.execute(
+            "SELECT id,prompt,result,state,updated FROM jobs WHERE " + clauses +
+            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
+        ).fetchall()
+        for row in jobs[:limit]:
+            results.append({"entity": "task", "reference": row["id"], "title": f"Task · {row['state']}",
+                            "snippet": preview(row["prompt"] if matches(row["prompt"]) else row["result"]),
+                            "updated": float(row["updated"]), "matched_terms": matches(row["prompt"], row["result"])})
+
+        clauses, bindings = search_clause("key", "value")
+        memories = self.db.execute(
+            "SELECT key,value,updated FROM memories WHERE " + clauses +
+            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
+        ).fetchall()
+        for row in memories[:limit]:
+            results.append({"entity": "memory", "reference": row["key"], "title": preview(row["key"], 160),
+                            "snippet": preview(row["value"]), "updated": float(row["updated"]),
+                            "matched_terms": matches(row["key"], row["value"])})
+
+        clauses, bindings = search_clause("name", "definition_json")
+        workflows = self.db.execute(
+            "SELECT id,name,definition_json,updated FROM workflows WHERE " + clauses +
+            " ORDER BY updated DESC LIMIT ?", (*bindings, limit + 1),
+        ).fetchall()
+        for row in workflows[:limit]:
+            results.append({"entity": "workflow", "reference": row["id"], "title": preview(row["name"], 160),
+                            "snippet": preview(row["definition_json"]), "updated": float(row["updated"]),
+                            "matched_terms": matches(row["name"], row["definition_json"])})
+
+        team_count = int(self.db.execute("SELECT COUNT(*) FROM workforce").fetchone()[0])
+        teams = self.db.execute("SELECT id,name,definition_json,created FROM workforce ORDER BY created DESC LIMIT 500").fetchall()
+        for row in teams:
+            if not matches(row["name"], row["definition_json"]):
+                continue
+            definition = json.loads(row["definition_json"])
+            tasks = [item for item in definition.get("tasks", []) if isinstance(item, dict)]
+            results.append({"entity": "workforce", "reference": row["id"], "title": preview(row["name"], 160),
+                            "snippet": preview(", ".join(str(item.get("role", "specialist")) for item in tasks)),
+                            "updated": float(row["created"]), "matched_terms": matches(row["name"], row["definition_json"])})
+            for index, item in enumerate(tasks):
+                if matches(item.get("role"), item.get("prompt")):
+                    results.append({"entity": "agent", "reference": row["id"], "title": preview(f"{item.get('role', 'Specialist')} · {row['name']}", 160),
+                                    "snippet": preview(item.get("prompt")), "updated": float(row["created"]),
+                                    "matched_terms": matches(item.get("role"), item.get("prompt")), "agent_index": index})
+            if sum(item["entity"] == "workforce" for item in results) >= limit:
+                break
+
+        for item in results:
+            item["score"] = int(item.pop("matched_terms")) + (1 if query.casefold() in f"{item['title']} {item['snippet']}".casefold() else 0)
+        results.sort(key=lambda item: (-int(item["score"]), -float(item["updated"]), item["entity"], item["title"].casefold()))
+        return {"results": results[:50], "truncated": len(session_rows) > limit or len(jobs) > limit or len(memories) > limit or len(workflows) > limit or team_count > 500,
+                "searched_at": now, "method": "local-keyword-search"}
+
+    @_locked
     def add_message(self, session_id: str, role: str, content: str) -> None:
         self.db.execute("INSERT INTO messages(session_id, role, content, created) VALUES (?, ?, ?, ?)", (session_id, role, content, time.time()))
         self.db.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time(), session_id))

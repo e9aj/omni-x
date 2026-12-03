@@ -61,6 +61,7 @@ type ModelInfo = {
   capabilities: Record<string, boolean>;
 };
 type BrainNote = { path: string; size: number; updated: number };
+type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 function brainProjectForPath(path: string): string {
   const parts = path.split("/").filter(Boolean);
   if (parts[0]?.toLowerCase() === "projects" && parts.length > 2) return parts.slice(0, 2).join("/");
@@ -563,9 +564,7 @@ export function App() {
   });
   const brainGraphRevision = useRef(0);
   const [brainQuery, setBrainQuery] = useState("");
-  const [brainResults, setBrainResults] = useState<
-    Array<{ path: string; snippet: string }>
-  >([]);
+  const [brainResults, setBrainResults] = useState<UniversalSearchResult[]>([]);
   const [brainSearchSummary, setBrainSearchSummary] = useState("");
   const [brainCanvas, setBrainCanvas] = useState<BrainCanvas>({
     nodes: [],
@@ -1999,16 +1998,39 @@ export function App() {
     if (!brainQuery.trim()) return;
     try {
       const result = await invoke<{
-        results: Array<{ path: string; snippet: string }>;
+        results: UniversalSearchResult[];
         truncated: boolean;
-        skipped: number;
-      }>("backend_brain_semantic_search", { query: brainQuery });
-      setBrainResults(result.results);
-      setBrainSearchSummary(`${result.results.length} matching notes${result.truncated ? " · search limit reached" : ""}${result.skipped ? ` · ${result.skipped} unavailable` : ""}`);
+      }>("backend_brain_universal_search", { query: brainQuery });
+      if (!result || !Array.isArray(result.results) || !result.results.every((item) => item && ["conversation", "task", "memory", "workflow", "workforce", "agent", "note"].includes(item.entity) && typeof item.reference === "string" && typeof item.title === "string" && typeof item.snippet === "string" && Number.isFinite(item.updated) && Number.isFinite(item.score))) throw new Error("Universal search returned invalid results.");
+      setBrainResults(result.results.slice(0, 50));
+      const counts = new Map<string, number>();
+      for (const item of result.results) counts.set(item.entity, (counts.get(item.entity) ?? 0) + 1);
+      const sources = [...counts.entries()].map(([kind, count]) => `${count} ${kind}${count === 1 ? "" : "s"}`).join(" · ");
+      setBrainSearchSummary(`${result.results.length} local result${result.results.length === 1 ? "" : "s"}${sources ? ` · ${sources}` : ""}${result.truncated ? " · more matches omitted by the result limit" : ""}`);
     } catch (error) {
       setBrainSearchSummary("");
       setModelsError(String(error));
     }
+  }
+  function openUniversalSearchResult(result: UniversalSearchResult) {
+    if (result.entity === "note") { navigateTo("Memory", "Brain"); void openNote(result.reference); return; }
+    if (result.entity === "conversation") { navigateTo("Chat"); openSession(result.reference); return; }
+    if (result.entity === "task") { navigateTo("Tasks", "Task Queue"); return; }
+    if (result.entity === "workflow") {
+      navigateTo("Workflows");
+      const workflow = workflows.find((item) => item.id === result.reference);
+      if (workflow) loadWorkflowDefinition(workflow);
+      return;
+    }
+    if (result.entity === "workforce" || result.entity === "agent") {
+      navigateTo("Agents", "Workforce"); setMissionTab("Team");
+      const team = workforce.find((item) => item.id === result.reference);
+      if (team && window.confirm(`Load “${team.name}” into the Workforce editor? This replaces its current unsaved contents.`)) {
+        setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team);
+      }
+      return;
+    }
+    navigateTo("Memory", "Brain");
   }
   async function refreshLearning() {
     const result = await invoke<LearningOverview>("backend_learning");
@@ -2681,19 +2703,21 @@ export function App() {
             </section>
             <div className="memory-layout">
             <div className="memory-library">
+            <h3>Search all OMNI-X</h3>
+            <p className="muted">Search local conversations, tasks, memories, Workforce, workflows and the Brain vault. Search stays on this device; previews redact common credential patterns.</p>
             <form className="council-form" onSubmit={searchBrain}>
               <input
-                aria-label="Search the Brain vault"
+                aria-label="Search all OMNI-X data"
                 value={brainQuery}
                 onChange={(event) => setBrainQuery(event.target.value)}
-                placeholder="Search the Brain vault"
+                placeholder="Search conversations, notes, tasks…"
               />
-              <button type="submit" disabled={!status.connected}>Search</button>
+              <button type="submit" disabled={!status.connected || !brainQuery.trim()}>Search all</button>
             </form>
             {brainSearchSummary && <p className="muted" role="status">{brainSearchSummary}</p>}
             {brainResults.map((result) => (
-              <article className="candidate" key={result.path}>
-                <button type="button" disabled={!status.connected} onClick={() => void openNote(result.path)}>{result.path}</button>
+              <article className="candidate" key={`${result.entity}:${result.reference}:${result.agent_index ?? ""}`}>
+                <button type="button" disabled={!status.connected} onClick={() => openUniversalSearchResult(result)}>Open {result.entity}: {result.title}</button>
                 <small>{result.snippet}</small>
               </article>
             ))}

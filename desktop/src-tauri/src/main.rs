@@ -1357,6 +1357,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_universal_search(
+        query: String,
+    ) state {
+        if query.trim().is_empty() || query.len() > 200 {
+            return Err("search query is invalid".into());
+        }
+        request(
+            &state,
+            "GET",
+            &format!("/v1/brain/universal-search?q={}", encode_query(&query)),
+            None,
+        )
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect(
         path: String,
     ) state {
@@ -2193,6 +2209,7 @@ fn main() {
             backend_memory_decide,
             backend_brain_search,
             backend_brain_semantic_search,
+            backend_brain_universal_search,
             backend_brain_inspect,
             backend_brain_note,
             backend_brain_save,

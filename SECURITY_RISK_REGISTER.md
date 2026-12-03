@@ -50,3 +50,7 @@ An approved proposal can now enter only an unsaved Workforce instruction draft a
 ### 2026-12-03 — proposal lineage integrity
 
 History rows may reference the approved proposal used to create the revision. Approval, exact text, matching role and current revision are checked transactionally. Existing stores back up before adding the field; older versions remain unlinked. Residual medium risk is identity/workspace ambiguity and local history retention. Hosted migration and packaged evidence are pending.
+
+### 2026-12-03 — local universal search
+
+Brain Universal Search queries the current shared local database and Markdown vault across conversations, task records, memories, Workforce, workflows and notes. Its authenticated endpoint returns bounded previews, redacts common credential assignment patterns and makes no provider request. Residual medium risk: workspace profiles are not data boundaries, so results are not project-isolated. Substring queries scan existing tables and may add latency on large databases. Tests cover query validation, preview redaction, authentication and record categories.

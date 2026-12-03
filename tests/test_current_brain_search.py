@@ -1,6 +1,7 @@
 """Current-vault search does not reuse stale, cross-vault database entries."""
 import json
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -42,6 +43,35 @@ def test_authenticated_search_ignores_persisted_other_vault_entries(tmp_path, mo
             result = json.load(response)
         assert [item["path"] for item in result["results"]] == ["current.md"]
         assert result["method"] == "local-keyword-ranking"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_authenticated_universal_search_combines_vault_and_local_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
+    store = Store()
+    session_id = store.new_session("Coastal planning")
+    store.add_message(session_id, "user", "Searchable coastal risk discussion")
+    store.db.close()
+    MarkdownVault(tmp_path / "vault").write("projects/coastal/overview.md", "Searchable coastal project notes")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/brain/universal-search?q=coastal"
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer synthetic-token", "Origin": "tauri://localhost"})
+        with urllib.request.urlopen(req, timeout=3) as response:
+            result = json.load(response)
+        assert {item["entity"] for item in result["results"]} >= {"conversation", "note"}
+        assert next(item for item in result["results"] if item["entity"] == "conversation")["reference"] == session_id
+        assert result["method"] == "local-keyword-search"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=3)
+        assert error.value.code == 401
     finally:
         server.shutdown()
         server.server_close()

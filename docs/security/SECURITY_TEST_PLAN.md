@@ -67,3 +67,11 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   must be backed up/integrity checked before migration; old snapshots remain
   unlinked. Test pending/rejected, mismatched text/role, approved writes, stale
   CAS, migration backup and packaged compare display.
+
+- Brain Universal Search must remain behind the authenticated desktop API,
+  bind/escape every query parameter, reject empty/oversized terms, cap returned
+  previews, and never call an inference provider. Test current vault-note
+  containment, conversations, tasks, memories, Workforce/roles, workflows,
+  secret-pattern redaction, and unauthenticated rejection. State clearly that
+  workspace profiles are not access-control boundaries and test the packaged
+  search journey on the exact current head.

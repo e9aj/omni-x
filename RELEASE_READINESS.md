@@ -168,3 +168,7 @@ WIP from `5a6212e` adds bounded authenticated Workforce history and explicit com
 ## Governed Task Learning proposal application — awaiting package test
 
 Source adds an explicit path from an approved proposal to a same-role Workforce draft. Draft staging is confirmed and unsaved; applying requires the existing review and CAS-protected update, creates a version history entry, and keeps model/tools/permissions unchanged. No provider/task execution occurs. Local frontend build and PowerShell syntax pass; exact packaged workflow for current source must establish this journey. This does not establish autonomous improvement, stable agent identity, workspace isolation, causal quality gains, or release readiness.
+
+## Brain Universal Search — `4999447` follow-up
+
+The local source now queries current Brain Markdown notes and local SQLite conversations, tasks, memories, saved Workforce/roles and workflows. Results are capped, previews are short and common credential assignment markers are redacted. The authenticated endpoint makes no inference request. This is not a workspace/project access boundary and does not index arbitrary PDF/Office attachment contents. The synthetic Windows journey has been updated to verify a project note appears in universal search. Local full tests and exact-head hosted CI/Security/Windows packaging are required; no release or signing status changes.

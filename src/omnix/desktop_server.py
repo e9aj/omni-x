@@ -267,6 +267,21 @@ class Handler(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/v1/brain/search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             self._json(200, {"results": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).search(query)})
+        elif urlsplit(self.path).path == "/v1/brain/universal-search":
+            query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
+            try:
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                stored = self._store().search_records(query)
+                notes = search_current_notes(vault, query)
+                results = list(stored["results"])
+                results.extend({"entity": "note", "reference": item["path"], "title": item["path"],
+                                "snippet": item["snippet"], "updated": 0, "score": item["score"]}
+                               for item in notes["results"])
+                results.sort(key=lambda item: (-int(item.get("score", 0)), -float(item.get("updated", 0)), str(item["entity"]), str(item["title"]).casefold()))
+                self._json(200, {"results": results[:50], "truncated": bool(stored["truncated"] or notes["truncated"]),
+                                 "searched_at": stored["searched_at"], "method": "local-keyword-search"})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
         elif urlsplit(self.path).path == "/v1/brain/semantic-search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))

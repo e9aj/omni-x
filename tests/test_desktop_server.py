@@ -191,6 +191,63 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
         server.server_close()
 
 
+def test_temporary_chat_api_keeps_transcript_ephemeral_and_requires_authenticated_session(monkeypatch, tmp_path):
+    observed = []
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, messages, _schemas, _record, **_kwargs):
+            observed.append([dict(message) for message in messages])
+            return {"choices": [{"message": {"content": "ephemeral answer"}}]}, type("Route", (), {"provider": "openai", "model": "gpt-5.2"})()
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    save_settings(Settings(provider="openai", model="gpt-5.2", mode="SMART", allow_paid=True))
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.state = DesktopState()
+    server.tasks = SimpleNamespace(store=Store())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/temporary/start", data=b"{}", method="POST"), timeout=5)
+        assert denied.value.code == 401
+
+        start = urllib.request.Request(base + "/v1/chat/temporary/start", data=b"{}", headers=headers, method="POST")
+        with urllib.request.urlopen(start, timeout=5) as response:
+            session_id = json.loads(response.read())["session_id"]
+        private_text = "temporary synthetic private text"
+        mismatched = json.dumps({"prompt": private_text, "session_id": session_id, "ephemeral_session": False}).encode()
+        mismatch_request = urllib.request.Request(base + "/v1/chat", data=mismatched, headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as mismatch:
+            urllib.request.urlopen(mismatch_request, timeout=5)
+        assert mismatch.value.code == 400
+        assert server.tasks.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        body = json.dumps({"prompt": private_text, "session_id": session_id, "ephemeral_session": True}).encode()
+        request = urllib.request.Request(base + "/v1/chat", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read())
+        assert result["answer"] == "ephemeral answer" and result["session_id"] == session_id
+        assert any(message.get("content") == private_text for message in observed[0])
+        assert server.tasks.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        assert server.tasks.store.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        assert server.state.ephemeral_sessions.messages(session_id)[-1]["content"] == "ephemeral answer"
+        assert not server.tasks.store.db.execute("SELECT 1 FROM events WHERE detail LIKE ?", ("%" + private_text + "%",)).fetchone()
+
+        clear = urllib.request.Request(base + "/v1/chat/temporary/clear", data=json.dumps({"session_id": session_id}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(clear, timeout=5) as response:
+            assert json.loads(response.read())["cleared"] is True
+        assert not server.state.ephemeral_sessions.has(session_id)
+    finally:
+        server.shutdown()
+        thread.join(2)
+        server.state.ephemeral_sessions.close()
+        server.tasks.store.db.close()
+        server.server_close()
+
+
 def test_desktop_chat_rejects_unknown_communication_preference(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

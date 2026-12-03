@@ -1354,10 +1354,24 @@ if ($LearningTaskId) {
   Write-Host "Packaged Task Learning journey passed: evaluated and approved a proposal for manual review; task=$LearningTaskId"
 }
 Invoke-DesktopButton 'Chat'
+$historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
+Invoke-DesktopButton 'Temporary chat'
+[void](Find-DesktopTextContaining 'Temporary chat')
+[void](Find-DesktopTextContaining 'Transcript stays in memory')
+Invoke-DesktopButton 'End temporary chat'
+Confirm-DesktopDialog 'OK'
+$historyAfterTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
+if (@($historyAfterTemporary.sessions).Count -ne @($historyBeforeTemporary.sessions).Count) { throw 'Packaged temporary chat was written into persistent conversation history' }
+if (Test-DesktopTextIncludesAll @('Transcript stays in memory') 1) { throw 'Ending the packaged temporary chat left temporary mode active' }
+Write-Host 'Packaged temporary chat start/end passed; persistent conversation count stayed unchanged and no inference was sent'
 Invoke-DesktopButton 'Workforce'
+$workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
+$syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
+if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
 $workforceHistoryMarker = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
-  try { $workforceHistoryMarker = Find-DesktopTextContaining 'Synthetic reviewer · 1 observed task'; break } catch { Start-Sleep -Milliseconds 100 }
+  if (Test-DesktopTextIncludesAll @('Synthetic reviewer', '1 observed task') 1) { $workforceHistoryMarker = $true; break }
+  Start-Sleep -Milliseconds 100
 }
 if (-not $workforceHistoryMarker) { throw 'Workforce learning dashboard did not show the synthetic delegated execution history' }
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')

@@ -16,6 +16,7 @@ from .skills_manager import SkillsManager
 from .hermes_bridge import TOOL_CALL_CONTRACT
 from .agent_backend import AgentExecutionBackend
 from .governor import UsageGovernor
+from .ephemeral_sessions import EphemeralStoreView, EphemeralSessions
 
 
 SYSTEM = "You are OMNI-X, a careful autonomous agent. Use tools only when useful. Never claim an action succeeded unless the tool result proves it. Ask for approval before sensitive actions. Keep answers concise and explain limitations. When a task asks for a specialist, invoke the supplied delegate_task function immediately; do not merely narrate that you will delegate. Use the supplied function tools; if the provider cannot emit standard tool calls, follow this text tool-call contract: " + TOOL_CALL_CONTRACT + " Never invent a tool result."
@@ -43,7 +44,7 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", reasoning_effort: str | None = None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", reasoning_effort: str | None = None, ephemeral_sessions: EphemeralSessions | None = None):
         self.settings = settings
         self.communication_preference = (communication_preference if isinstance(communication_preference, str)
                                          and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
@@ -53,7 +54,9 @@ class AgentRuntime:
                     or not supports_reasoning_effort(settings.provider, settings.model)):
                 raise ValueError("reasoning effort is unavailable for the selected provider/model")
             self.provider_parameters["reasoning_effort"] = reasoning_effort
-        self.store = store or Store()
+        base_store = store or Store()
+        self.ephemeral_sessions = ephemeral_sessions
+        self.store = EphemeralStoreView(base_store, ephemeral_sessions) if ephemeral_sessions is not None else base_store
         self.workspace = Path(workspace or Path.cwd()).resolve()
         try:
             self.router = Router(settings, self.store.provider_health, self.store.record_provider_health, self.store.record_provider_failure, self.store.model_health)
@@ -84,6 +87,11 @@ class AgentRuntime:
             self.tools.tools = {}
         if allowed_tools is not None:
             self.tools.tools = {name: tool for name, tool in self.tools.tools.items() if name in allowed_tools}
+        if ephemeral_sessions is not None:
+            # Delegation writes prompt/context to the durable job ledger. Keep
+            # temporary transcript content in this process unless the user
+            # explicitly starts a normal, persistent task.
+            self.tools.tools.pop("delegate_task", None)
         self.max_steps = settings.max_steps
         self.timeout_seconds = getattr(settings, "agent_execution_timeout_seconds", settings.request_timeout_seconds * max(1, settings.max_steps))
 
@@ -91,7 +99,8 @@ class AgentRuntime:
         self.cancel_event.set()
 
     def run(self, prompt: str, session_id: str | None = None, on_text: Callable[[str], None] | None = None, on_delta: Callable[[str], None] | None = None, on_event: Callable[[str], None] | None = None) -> tuple[str, str]:
-        session_id = session_id or self.store.new_session(prompt[:80])
+        if session_id is None:
+            session_id = self.ephemeral_sessions.create() if self.ephemeral_sessions is not None else self.store.new_session(prompt[:80])
         task_id = self.store.start_task(session_id)
         self.last_task_id = task_id
         # A branched transcript deliberately omits the source system prompt.
@@ -172,8 +181,12 @@ class AgentRuntime:
                 except Exception:
                     # Preserve the original failure if the store is unavailable.
                     pass
-            self.store.update_task(task_id, "cancelled" if str(exc) == "Task cancelled" else "failed", str(exc))
-            self.store.event(task_id, "failed", str(exc))
+            if self.ephemeral_sessions is not None:
+                failure_detail = "temporary chat cancelled" if str(exc) == "Task cancelled" else "temporary chat failed"
+            else:
+                failure_detail = str(exc)
+            self.store.update_task(task_id, "cancelled" if str(exc) == "Task cancelled" else "failed", failure_detail)
+            self.store.event(task_id, "failed", failure_detail)
             raise
 
     def _record_usage(self, task_id: str, route: Route, usage: dict, latency_ms: float) -> None:

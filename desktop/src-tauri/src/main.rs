@@ -1060,6 +1060,7 @@ async fn backend_chat(
     plan_account_id: Option<String>,
     communication_preference: Option<String>,
     reasoning_effort: Option<String>,
+    ephemeral_session: bool,
     app: AppHandle,
 ) -> Result<Value, String> {
     if prompt.trim().is_empty() {
@@ -1081,7 +1082,8 @@ async fn backend_chat(
                 json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id,
                         "plan_usage_confirmed": plan_usage_confirmed, "plan_account_id": plan_account_id,
                         "communication_preference": communication_preference,
-                        "reasoning_effort": reasoning_effort}),
+                        "reasoning_effort": reasoning_effort,
+                        "ephemeral_session": ephemeral_session}),
             ),
         )
     })
@@ -1983,6 +1985,29 @@ async fn backend_sessions(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn backend_temporary_session_start(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        request(&state, "POST", "/v1/chat/temporary/start", Some(json!({})))
+    })
+    .await
+    .map_err(|_| "Temporary conversation worker stopped unexpectedly".to_string())?
+}
+
+#[tauri::command]
+async fn backend_temporary_session_clear(session_id: String, app: AppHandle) -> Result<Value, String> {
+    if session_id.len() != 36 || !session_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+        return Err("temporary conversation id is invalid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        request(&state, "POST", "/v1/chat/temporary/clear", Some(json!({"session_id": session_id})))
+    })
+    .await
+    .map_err(|_| "Temporary conversation worker stopped unexpectedly".to_string())?
+}
+
+#[tauri::command]
 async fn backend_session(session_id: String, app: AppHandle) -> Result<Value, String> {
     if session_id.trim().is_empty() || session_id.len() > 200 {
         return Err("session id is invalid".into());
@@ -2317,6 +2342,8 @@ fn main() {
             backend_workflow_runs,
             backend_integration_action,
             backend_sessions,
+            backend_temporary_session_start,
+            backend_temporary_session_clear,
             backend_session_branch,
             backend_session,
             backend_set_content_preference

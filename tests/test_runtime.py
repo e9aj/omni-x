@@ -244,6 +244,71 @@ def test_communication_preference_is_ephemeral_per_request(monkeypatch, tmp_path
         store.db.close()
 
 
+def test_temporary_runtime_keeps_transcript_in_memory_and_disables_delegation(monkeypatch, tmp_path: Path):
+    observed = []
+
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, messages, schemas, _record, **_kwargs):
+            observed.append((list(messages), list(schemas)))
+            return {"choices": [{"message": {"content": "temporary response"}}]}, type("Route", (), {"provider": "test", "model": "synthetic"})()
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "temporary.sqlite3")
+    from omnix.ephemeral_sessions import EphemeralSessions
+    sessions = EphemeralSessions()
+    ident = sessions.create()
+    marker = "temporary-private-marker"
+    try:
+        runtime = AgentRuntime(Settings(), store, tmp_path, ephemeral_sessions=sessions)
+        answer, returned_id = runtime.run("Please answer " + marker, ident)
+        assert answer == "temporary response" and returned_id == ident
+        assert "delegate_task" not in runtime.tools.tools
+        assert len(observed) == 1
+        assert any(item["content"] == "Please answer " + marker for item in observed[0][0])
+        assert sessions.messages(ident)[-1] == {"role": "assistant", "content": "temporary response"}
+        assert store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        assert store.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        assert store.db.execute("SELECT state FROM tasks").fetchone()[0] == "completed"
+        assert marker not in " ".join(str(row) for row in store.db.execute("SELECT detail FROM events").fetchall())
+    finally:
+        sessions.close()
+        store.db.close()
+
+
+def test_temporary_runtime_redacts_exception_text_from_durable_audit(monkeypatch, tmp_path: Path):
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, *_args, **_kwargs):
+            raise RuntimeError("synthetic provider error echoed temporary-private-marker")
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "temporary-error.sqlite3")
+    from omnix.ephemeral_sessions import EphemeralSessions
+    sessions = EphemeralSessions()
+    ident = sessions.create()
+    try:
+        runtime = AgentRuntime(Settings(), store, tmp_path, ephemeral_sessions=sessions)
+        with pytest.raises(RuntimeError, match="temporary-private-marker"):
+            runtime.run("temporary-private-marker", ident)
+        # Provider diagnostics are durable and shared, so exception content
+        # must be removed by the temporary store adapter as well.
+        runtime.store.record_provider_failure("synthetic", "provider_error", "temporary-private-marker", 1.0)
+        runtime.store.record_provider_health("synthetic", False, 1.0, "temporary-private-marker")
+        task = store.db.execute("SELECT error FROM tasks").fetchone()
+        event_details = [row[0] for row in store.db.execute("SELECT detail FROM events")]
+        provider_errors = [row[0] for row in store.db.execute("SELECT error FROM provider_failures")]
+        provider_health_error = store.provider_health("synthetic")["synthetic"]["last_error"]
+        assert task[0] == "temporary chat failed"
+        assert "temporary-private-marker" not in " ".join(event_details)
+        assert "temporary-private-marker" not in " ".join(provider_errors)
+        assert "temporary-private-marker" not in str(provider_health_error)
+        assert "temporary-private-marker" in sessions.messages(ident)[1]["content"]
+    finally:
+        sessions.close()
+        store.db.close()
+
+
 def test_skill_instruction_snapshot_stays_fixed_during_a_turn(monkeypatch, tmp_path: Path):
     skill = tmp_path / "skills" / "specialist-review"
     skill.mkdir(parents=True)

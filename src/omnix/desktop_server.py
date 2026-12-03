@@ -30,6 +30,7 @@ from .store import Store
 from .semantic_index import search_current_notes
 from .chatgpt_oauth import manager as chatgpt_oauth_manager
 from .openrouter_oauth import OpenRouterOAuthManager
+from .ephemeral_sessions import EphemeralSessions
 
 
 class DesktopState:
@@ -44,6 +45,7 @@ class DesktopState:
         self.stream_text = ""
         self.stream_status = ""
         self.stream_events: deque[str] = deque(maxlen=50)
+        self.ephemeral_sessions = EphemeralSessions()
 
 
 class ApprovalManager:
@@ -390,7 +392,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/chat":
+            if self.path == "/v1/chat/temporary/start":
+                self._json(201, {"session_id": self.server.state.ephemeral_sessions.create(), "expires_after_seconds": EphemeralSessions.IDLE_SECONDS})
+            elif self.path == "/v1/chat/temporary/clear":
+                session_id = self._body().get("session_id")
+                if not isinstance(session_id, str) or len(session_id) != 36 or any(char not in "0123456789abcdefABCDEF-" for char in session_id):
+                    raise ValueError("temporary conversation id is invalid")
+                self._json(200, {"cleared": self.server.state.ephemeral_sessions.clear(session_id)})
+            elif self.path == "/v1/chat":
                 self._chat(self._body())
             elif self.path.startswith("/v1/sessions/") and self.path.endswith("/branch"):
                 session_id = self.path[len("/v1/sessions/"):-len("/branch")].rstrip("/")
@@ -872,10 +881,17 @@ class Handler(BaseHTTPRequestHandler):
         stream_id = body.get("stream_id")
         communication_preference = body.get("communication_preference")
         reasoning_effort = body.get("reasoning_effort")
+        ephemeral_session = body.get("ephemeral_session", False)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000:
             raise ValueError("prompt must be a non-empty string under 100000 characters")
         if session_id is not None and (not isinstance(session_id, str) or len(session_id) > 200):
             raise ValueError("session_id is invalid")
+        if not isinstance(ephemeral_session, bool):
+            raise ValueError("ephemeral_session must be a boolean")
+        if ephemeral_session and (not isinstance(session_id, str) or not self.server.state.ephemeral_sessions.has(session_id)):
+            raise ValueError("temporary conversation expired or was ended")
+        if not ephemeral_session and isinstance(session_id, str) and self.server.state.ephemeral_sessions.has(session_id):
+            raise ValueError("temporary conversation requires ephemeral_session=true")
         if stream_id is not None and (not isinstance(stream_id, str) or not 1 <= len(stream_id) <= 80 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in stream_id)):
             raise ValueError("stream_id is invalid")
         if communication_preference is not None and (not isinstance(communication_preference, str)
@@ -945,12 +961,14 @@ class Handler(BaseHTTPRequestHandler):
                                           and body.get("plan_usage_confirmed") is True),
                 "plan_account_id": plan_account_id,
             }
+            if ephemeral_session:
+                runtime_options["ephemeral_sessions"] = self.server.state.ephemeral_sessions
             if communication_preference is not None:
                 runtime_options["communication_preference"] = communication_preference
             if reasoning_effort is not None:
                 runtime_options["reasoning_effort"] = reasoning_effort
             runtime = AgentRuntime(settings, store, Path.cwd(), **runtime_options)
-            session_id = session_id or store.new_session(prompt[:80])
+            session_id = session_id if ephemeral_session else (session_id or store.new_session(prompt[:80]))
             session_ready = True
             with self.server.state.lock:
                 if self.server.state.stream_id == stream_id:
@@ -1080,6 +1098,7 @@ class DesktopServer(ThreadingHTTPServer):
             for cancel in self.browser_requests.values():
                 cancel.set()
         self.state.chat_finished.wait(timeout=20)
+        self.state.ephemeral_sessions.close()
         self.tasks.close()
         super().server_close()
 

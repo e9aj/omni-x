@@ -457,6 +457,7 @@ export function App() {
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
+  const [temporarySession, setTemporarySession] = useState(false);
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
@@ -775,6 +776,7 @@ export function App() {
     return () => { stopped = true; statusRequest.current++; window.clearTimeout(timer); unlisten?.(); };
   }, []);
   useEffect(() => {
+    if (temporarySession) { setSessionLoading(false); setSessionLoadError(false); return; }
     if (!sessionId || !status.connected) { setSessionLoading(false); return; }
     if (running) return;
     let current = true;
@@ -794,7 +796,7 @@ export function App() {
       .catch(() => { if (current) setSessionLoadError(true); })
       .finally(() => { if (current) setSessionLoading(false); });
     return () => { current = false; };
-  }, [sessionId, status.connected, sessionRefresh]);
+  }, [sessionId, status.connected, sessionRefresh, temporarySession]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running) return;
     let current = true;
@@ -1130,8 +1132,13 @@ export function App() {
   }, [status.connected, section]);
   useEffect(() => { setWorkforceHistory(undefined); setWorkforceVersionSelected(undefined); }, [workforceEditing?.id, workforceEditing?.revision]);
 
-  function newChat() {
+  async function newChat() {
     if (runningRef.current) return;
+    if (temporarySession && sessionId) {
+      try { await invoke("backend_temporary_session_clear", { sessionId }); }
+      catch (error) { setModelsError(`The temporary transcript could not be cleared: ${String(error)}`); return; }
+    }
+    setTemporarySession(false);
     setSessionId("");
     setMessages([]);
     setSessionLoadError(false);
@@ -1140,8 +1147,13 @@ export function App() {
     setSessionRestoreUnavailable(!forgetSession());
   }
 
-  function openSession(id: string) {
+  async function openSession(id: string) {
     if (runningRef.current) return;
+    if (temporarySession && sessionId) {
+      try { await invoke("backend_temporary_session_clear", { sessionId }); }
+      catch (error) { setModelsError(`The temporary transcript could not be cleared: ${String(error)}`); return; }
+    }
+    setTemporarySession(false);
     if (id === sessionId) { if (sessionLoadError) setSessionRefresh((value) => value + 1); return; }
     setMessages([]);
     setSessionLoadError(false);
@@ -1149,6 +1161,37 @@ export function App() {
     setUsage(undefined);
     setSessionId(id);
     setSessionRestoreUnavailable(!rememberSession(id));
+  }
+
+  async function startTemporaryChat() {
+    if (runningRef.current || !status.connected) return;
+    try {
+      if (temporarySession && sessionId) await invoke("backend_temporary_session_clear", { sessionId });
+      const result = await invoke<{ session_id: string; expires_after_seconds: number }>("backend_temporary_session_start");
+      if (!result || !/^[a-f0-9-]{36}$/i.test(result.session_id) || result.expires_after_seconds !== 1800) throw new Error("The temporary conversation response was invalid.");
+      forgetSession();
+      setTemporarySession(true);
+      setSessionId(result.session_id);
+      setMessages([]);
+      setSessionLoadError(false);
+      setSessionLoading(false);
+      setSessionRestoreUnavailable(false);
+      setUsage(undefined);
+      navigateTo("Chat", "Chat");
+    } catch (error) { setModelsError(error instanceof Error ? error.message : String(error)); }
+  }
+
+  async function endTemporaryChat() {
+    if (!temporarySession || runningRef.current || !window.confirm("End this temporary conversation and clear its in-memory transcript? Task audit and provider usage records remain local.")) return;
+    try {
+      if (sessionId) await invoke("backend_temporary_session_clear", { sessionId });
+      setTemporarySession(false);
+      setSessionId("");
+      setMessages([]);
+      setPrompt("");
+      setUsage(undefined);
+      setSessionRestoreUnavailable(!forgetSession());
+    } catch (error) { setModelsError(error instanceof Error ? error.message : String(error)); }
   }
 
   async function branchConversation() {
@@ -1201,7 +1244,7 @@ export function App() {
           if (polling && typeof result?.session_id === "string" && result.session_id && result.session_id !== observedSession) {
             observedSession = result.session_id;
             setSessionId(result.session_id);
-            setSessionRestoreUnavailable(!rememberSession(result.session_id));
+            if (!temporarySession) setSessionRestoreUnavailable(!rememberSession(result.session_id));
           }
           if (polling && typeof result?.text === "string" && typeof result.status === "string" && (result.text || result.status)) {
             streamTextRef.current = result.text;
@@ -1223,13 +1266,14 @@ export function App() {
         streamId,
         planUsageConfirmed: provider === "chatgpt",
         planAccountId: selectedPlanAccount?.client_id ?? null,
+        ephemeralSession: temporarySession,
         communicationPreference: profile.communication,
         reasoningEffort: supportsReasoningEffort(provider, model)
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
       });
       setSessionId(result.session_id);
-      setSessionRestoreUnavailable(!rememberSession(result.session_id));
+      if (!temporarySession) setSessionRestoreUnavailable(!rememberSession(result.session_id));
       setModel(result.model ?? model);
       setProvider(result.provider ?? provider);
       setRoutingMode(result.mode);
@@ -1257,7 +1301,7 @@ export function App() {
         if (failure && typeof failure === "object" && "omnix_chat_error" in failure && "session_id" in failure &&
             typeof failure.omnix_chat_error === "string" && typeof failure.session_id === "string" && failure.session_id) {
           setSessionId(failure.session_id);
-          setSessionRestoreUnavailable(!rememberSession(failure.session_id));
+          if (!temporarySession) setSessionRestoreUnavailable(!rememberSession(failure.session_id));
           errorMessage = failure.omnix_chat_error;
           if ("activity" in failure && Array.isArray(failure.activity)) {
             failedActivity = failure.activity.filter((event): event is string => typeof event === "string").slice(-50);
@@ -1479,11 +1523,13 @@ export function App() {
           .map((item) => item.trim())
           .filter(Boolean)
           .slice(0, 5),
-        sessionId,
+        sessionId: temporarySession ? undefined : sessionId,
       });
       setCouncilResult(result);
-      setSessionId(result.session_id);
-      setSessionRestoreUnavailable(!rememberSession(result.session_id));
+      if (!temporarySession) {
+        setSessionId(result.session_id);
+        setSessionRestoreUnavailable(!rememberSession(result.session_id));
+      }
     } catch (error) {
       setMessages((items) => [
         ...items,
@@ -2299,7 +2345,7 @@ export function App() {
   const visibleBrainNotes = brainProjectFilter === "All projects" ? notes : notes.filter((note) => brainProjectForPath(note.path) === brainProjectFilter);
   const activeNavigationGroup = navigation.find((group) => group.items.some((item) => item.label === navigationSelection))?.label ?? "Workspace";
   const pageTitle = navigation.flatMap((group) => group.items).find((item) => item.label === navigationSelection)?.label ?? section;
-  const currentConversationTitle = sessions.find((item) => item.id === sessionId)?.title || "New task";
+  const currentConversationTitle = temporarySession ? "Temporary chat" : (sessions.find((item) => item.id === sessionId)?.title || "New task");
   const selectedTeam = workforce.find((item) => item.id === workforceEditing?.id);
   const teamToInspect = selectedTeam ?? workforce[0];
   const activeTasks = tasks.filter((item) => item.state === "running" || item.state === "queued");
@@ -2382,7 +2428,9 @@ export function App() {
             <p className="breadcrumbs"><span>{pageTitle === "Chat" ? "Chat" : activeNavigationGroup}</span><span aria-hidden="true">›</span><span>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</span></p>
             <h1>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</h1>
           </div>
-          {section === "Chat" && sessionId && <button type="button" aria-label="Branch conversation" title="Create a new chat with this conversation's messages" disabled={!status.connected || running || sessionLoading} onClick={() => void branchConversation()}>Branch chat</button>}
+          {section === "Chat" && temporarySession && <button type="button" disabled={running} onClick={() => void endTemporaryChat()}>End temporary chat</button>}
+          {section === "Chat" && !temporarySession && <button type="button" disabled={!status.connected || running} onClick={() => void startTemporaryChat()}>Temporary chat</button>}
+          {section === "Chat" && sessionId && !temporarySession && <button type="button" aria-label="Branch conversation" title="Create a new chat with this conversation's messages" disabled={!status.connected || running || sessionLoading} onClick={() => void branchConversation()}>Branch chat</button>}
           {section === "Integrations" && (
             <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
           )}
@@ -2393,6 +2441,7 @@ export function App() {
             The current conversation may not reopen correctly next time.
           </p>
         )}
+        {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to 30 minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.

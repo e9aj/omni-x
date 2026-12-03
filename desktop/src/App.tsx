@@ -24,6 +24,15 @@ type ChatResult = {
     input_tokens: number;
     output_tokens: number;
   }>;
+  governor?: {
+    estimated_prompt_tokens: number;
+    original_estimated_prompt_tokens: number;
+    estimated_tokens_saved: number;
+    duplicate_tool_results: number;
+    estimated_output_token_ceiling: number;
+    forecast_total_tokens: number;
+    context_budget_tokens: number;
+  } | null;
 };
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
 type ChatSession = { id: string; title: string; updated: number };
@@ -61,6 +70,17 @@ type TaskItem = {
   parent_job_id?: string | null;
   created: number;
   updated: number;
+};
+type ScheduledTask = {
+  id: string;
+  prompt_preview: string;
+  schedule: string;
+  kind: string;
+  next_run_at: number;
+  last_run_at: number | null;
+  enabled: boolean;
+  missed_runs: number;
+  workflow_id: string | null;
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
 type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
@@ -400,6 +420,10 @@ export function App() {
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("");
+  const [taskScheduleExpression, setTaskScheduleExpression] = useState("every 1h");
+  const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
+  const [schedulesLoading, setSchedulesLoading] = useState(false);
+  const [schedulesError, setSchedulesError] = useState<string>();
   const [swarmTasks, setSwarmTasks] = useState<Specialist[]>([{ role: "Researcher", prompt: "" }, { role: "Reviewer", prompt: "" }]);
   const [swarmLimit, setSwarmLimit] = useState(6);
   const [swarmTokenLimit, setSwarmTokenLimit] = useState(100000);
@@ -849,6 +873,20 @@ export function App() {
     return () => { current = false; if (timer) clearTimeout(timer); };
   }, [section, status.connected, appearance.contextVisible]);
   useEffect(() => {
+    if (section !== "Tasks" || !status.connected) return;
+    let current = true;
+    setSchedulesLoading(true);
+    void invoke<{ schedules: ScheduledTask[] }>("backend_schedules")
+      .then((result) => {
+        const items = requireList<ScheduledTask>(result?.schedules, "schedules");
+        if (!items.every((item) => item && typeof item.id === "string" && typeof item.prompt_preview === "string" && typeof item.schedule === "string" && typeof item.enabled === "boolean" && Number.isFinite(item.next_run_at))) throw new Error("Could not load schedules.");
+        if (current) { setSchedules(items); setSchedulesError(undefined); }
+      })
+      .catch((error) => { if (current) setSchedulesError(String(error)); })
+      .finally(() => { if (current) setSchedulesLoading(false); });
+    return () => { current = false; };
+  }, [section, status.connected]);
+  useEffect(() => {
     if (section !== "Tools & Skills" || !status.connected) return;
     let current = true;
     void invoke<{ skills: SkillItem[] }>("backend_skills")
@@ -1026,14 +1064,16 @@ export function App() {
       setProvider(result.provider ?? provider);
       setRoutingMode(result.mode);
       setLastUsage(Array.isArray(result.usage) ? result.usage.filter((item) => item && typeof item.provider === "string" && typeof item.model === "string" && Number.isFinite(item.input_tokens) && Number.isFinite(item.output_tokens)) : []);
-      setUsage(
-        result.usage
-          ?.map(
-            (item) =>
-              `${item.provider}/${item.model}: ${item.input_tokens + item.output_tokens} tokens`,
-          )
-          .join(" · "),
-      );
+      const providerUsage = result.usage
+        ?.map((item) => `${item.provider}/${item.model}: ${item.input_tokens + item.output_tokens} provider-reported tokens`)
+        .join(" · ");
+      const governor = result.governor;
+      const validGovernor = governor && [governor.estimated_prompt_tokens, governor.estimated_output_token_ceiling, governor.forecast_total_tokens, governor.estimated_tokens_saved]
+        .every((value) => Number.isSafeInteger(value) && value >= 0);
+      const estimate = governor && validGovernor
+        ? `Estimate ${governor.estimated_prompt_tokens.toLocaleString()} prompt + ${governor.estimated_output_token_ceiling.toLocaleString()} output ceiling = ${governor.forecast_total_tokens.toLocaleString()} tokens (heuristic, not billing)${governor.estimated_tokens_saved > 0 ? ` · deduplicated ${governor.estimated_tokens_saved.toLocaleString()}` : ""}`
+        : undefined;
+      setUsage([estimate, providerUsage].filter(Boolean).join(" · ") || undefined);
       setMessages((items) => [
         ...items,
         { role: "assistant", content: result.answer, activity: Array.isArray(result.activity) ? result.activity.filter((event): event is string => typeof event === "string").slice(-50) : [] },
@@ -1459,6 +1499,32 @@ export function App() {
         },
       ],
     }));
+  }
+  async function refreshSchedules() {
+    const result = await invoke<{ schedules: ScheduledTask[] }>("backend_schedules");
+    const items = requireList<ScheduledTask>(result?.schedules, "schedules");
+    if (!items.every((item) => item && typeof item.id === "string" && typeof item.prompt_preview === "string" && typeof item.schedule === "string" && typeof item.enabled === "boolean" && Number.isFinite(item.next_run_at))) throw new Error("Could not load schedules.");
+    setSchedules(items);
+    setSchedulesError(undefined);
+  }
+  async function createScheduledTask() {
+    const promptText = taskPrompt.trim();
+    const scheduleText = taskScheduleExpression.trim();
+    if (!promptText || !scheduleText) return;
+    try {
+      await invoke("backend_task_action", { action: "schedule", prompt: promptText, taskId: null, schedule: scheduleText });
+      setTaskPrompt("");
+      await refreshSchedules();
+      setModelsError(undefined);
+    } catch (error) { setSchedulesError(String(error)); }
+  }
+  async function changeSchedule(schedule: ScheduledTask, action: "pause" | "resume" | "delete") {
+    if (action === "delete" && !window.confirm(`Delete this schedule? Future runs will stop; existing task history and any already-running task will remain.`)) return;
+    try {
+      await invoke("backend_schedule_action", { id: schedule.id, action });
+      await refreshSchedules();
+      setModelsError(undefined);
+    } catch (error) { setSchedulesError(String(error)); }
   }
   async function enqueueTask(event: FormEvent) {
     event.preventDefault();
@@ -2522,8 +2588,21 @@ export function App() {
                 >
                   Queue task
                 </button>
+                <label>Recurring or one-time schedule<input aria-label="Task schedule expression" maxLength={200} value={taskScheduleExpression} onChange={(event) => setTaskScheduleExpression(event.target.value)} placeholder="every 1h or cron expression" /></label>
+                <button type="button" disabled={!status.connected || !taskPrompt.trim() || !taskScheduleExpression.trim()} onClick={() => void createScheduledTask()}>Schedule task</button>
               </form>
             )}
+            {section === "Tasks" && <section className="schedule-manager" aria-label="Scheduled tasks and workflows">
+              <h3>Schedules</h3>
+              <p className="muted">Schedules are stored locally and run through the native TaskService. Creating a schedule explicitly authorises unattended starts; tool actions and provider spending rules still apply at execution time. Pausing prevents future starts; an already-claimed or running task continues.</p>
+              {schedulesLoading ? <p className="muted">Loading schedules…</p> : schedulesError ? <p className="muted" role="alert">{schedulesError}</p> : schedules.length === 0 ? <p className="muted">No scheduled tasks or workflows.</p> : schedules.map((schedule) => <article className="candidate" key={schedule.id}>
+                <strong>{schedule.enabled ? "Enabled" : "Paused"} · {schedule.kind}</strong>
+                <span>{schedule.workflow_id ? `Workflow ${schedule.workflow_id}` : schedule.prompt_preview}</span>
+                <small>{schedule.schedule} · {schedule.enabled ? `Next: ${new Date(schedule.next_run_at * 1000).toLocaleString()}` : "No automatic starts while paused"}{schedule.last_run_at ? ` · Last: ${new Date(schedule.last_run_at * 1000).toLocaleString()}` : " · Not run yet"}{schedule.missed_runs ? ` · Missed: ${schedule.missed_runs}` : ""}</small>
+                {schedule.enabled ? <button type="button" disabled={!status.connected} aria-label={`Pause schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "pause")}>Pause</button> : <button type="button" disabled={!status.connected} aria-label={`Resume schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "resume")}>Resume</button>}
+                <button type="button" disabled={!status.connected} aria-label={`Delete schedule ${schedule.id}`} onClick={() => void changeSchedule(schedule, "delete")}>Delete schedule</button>
+              </article>)}
+            </section>}
             {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>

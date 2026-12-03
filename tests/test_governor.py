@@ -14,6 +14,41 @@ def test_tool_exchanges_and_repeated_results_remain_complete():
     decision = UsageGovernor().prepare(messages)
     assert decision.messages == messages
     assert decision.max_output_tokens == 2048
+    assert decision.duplicate_tool_results == 0
+
+
+def test_governor_deduplicates_only_large_exact_results_and_keeps_call_ids():
+    result = "stable synthetic tool result: " + ("detail " * 500)
+    messages = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call-a", "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call-a", "name": "read_file", "content": result},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call-b", "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call-b", "name": "read_file", "content": result},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call-c", "function": {"name": "search_text", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call-c", "name": "search_text", "content": result},
+    ]
+    original = [dict(message) for message in messages]
+    decision = UsageGovernor().prepare(messages)
+    assert messages == original  # the stored conversation is never mutated
+    assert decision.messages[1]["content"] == result
+    assert "Exact duplicate of tool result call-a" in decision.messages[3]["content"]
+    assert decision.messages[3]["tool_call_id"] == "call-b"
+    assert decision.messages[5]["content"] == result  # different tool, so no cross-tool alias
+    assert decision.duplicate_tool_results == 1
+    assert decision.estimated_tokens_saved > 0
+    assert decision.estimated_prompt_tokens < decision.original_prompt_tokens
+    assert decision.forecast_total_tokens == decision.estimated_prompt_tokens + decision.max_output_tokens
+
+
+def test_governor_savings_are_request_local_and_small_results_are_untouched():
+    messages = [
+        {"role": "tool", "tool_call_id": "a", "name": "read_file", "content": "same"},
+        {"role": "tool", "tool_call_id": "b", "name": "read_file", "content": "same"},
+    ]
+    first = UsageGovernor().prepare(messages)
+    second = UsageGovernor().prepare(messages)
+    assert first.messages == second.messages == messages
+    assert first.duplicate_tool_results == second.duplicate_tool_results == 0
 
 
 def test_oversized_metadata_and_many_empty_messages_fail_closed():
@@ -22,6 +57,8 @@ def test_oversized_metadata_and_many_empty_messages_fail_closed():
         governor.prepare([{"role": "assistant", "tool_calls": [{"arguments": "x" * 2000}]}])
     with pytest.raises(ValueError, match="context exceeds"):
         governor.prepare([{"role": "user", "content": ""}] * 500)
+    with pytest.raises(ValueError, match="context exceeds"):
+        governor.prepare([{"role": "system", "content": "policy"}], additional_context=[{"function": {"name": "large_schema", "description": "x" * 2000}}])
 
 
 def test_governor_rejects_unusable_budgets():

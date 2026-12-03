@@ -608,7 +608,7 @@ fn request(
     let quick_request = matches!(
         path,
         "/v1/health" | "/v1/approvals" | "/v1/stop" | "/v1/shutdown" | "/v1/sessions"
-    ) || (method == "GET" && path == "/v1/tasks")
+    ) || (method == "GET" && (path == "/v1/tasks" || path == "/v1/schedules"))
         || path.starts_with("/v1/chat/stream?")
         || path.starts_with("/v1/sessions/");
     request_on_stream(
@@ -1466,6 +1466,20 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_schedules() state {
+        request(&state, "GET", "/v1/schedules", None)
+    }
+}
+
+blocking_backend_command! {
+    backend_schedule_action(id: String, action: String) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid schedule identifier".into()); }
+        if !matches!(action.as_str(), "pause" | "resume" | "delete") { return Err("invalid schedule action".into()); }
+        request(&state, "POST", &format!("/v1/schedules/{id}"), Some(json!({"action": action})))
+    }
+}
+
+blocking_backend_command! {
     backend_swarm_start(tasks: Vec<Value>, request_limit: u32, token_limit: u32, shared_context: String, external_allowed: bool) state {
         request(&state, "POST", "/v1/swarms", Some(json!({"tasks": tasks, "request_limit": request_limit, "token_limit": token_limit, "shared_context": shared_context, "external_allowed": external_allowed})))
     }
@@ -2140,6 +2154,8 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_tasks,
+            backend_schedules,
+            backend_schedule_action,
             backend_swarm_start,
             backend_swarm_status,
             backend_workforce,

@@ -141,13 +141,27 @@ def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
 def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp_path):
     observed = []
     class FakeRuntime:
-        def __init__(self, *_args, communication_preference=None, reasoning_effort=None, **_kwargs):
+        def __init__(self, _settings, store, *_args, communication_preference=None, reasoning_effort=None, **_kwargs):
+            self.store = store
             self.communication_preference = communication_preference
             self.reasoning_effort = reasoning_effort
+            self.last_task_id = None
 
         def run(self, prompt, session_id=None):
             assert prompt == "hello"
             observed.append((session_id, self.communication_preference, self.reasoning_effort))
+            self.last_task_id = "synthetic-task"
+            self.store.event(self.last_task_id, "prompt_metrics", json.dumps({
+                "estimate_kind": "JSON character-count heuristic; not provider billing",
+                "estimated_prompt_tokens": 100,
+                "original_estimated_prompt_tokens": 120,
+                "estimated_tokens_saved": 20,
+                "duplicate_tool_results": 1,
+                "estimated_output_token_ceiling": 2048,
+                "forecast_total_tokens": 2148,
+                "context_budget_tokens": 12000,
+            }))
+            self.store.record_usage(self.last_task_id, "openai", "gpt-5.2", 96, 18, 0)
             return "real-runtime-result", session_id or "session-1"
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
@@ -169,6 +183,8 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
         assert payload["session_id"] and payload["session_id"] == observed[0][0]
         assert observed[0][1] == "detailed"
         assert observed[0][2] == "high"
+        assert payload["governor"]["estimated_tokens_saved"] == 20
+        assert payload["usage"][0]["input_tokens"] == 96
     finally:
         server.shutdown()
         thread.join(timeout=2)
@@ -197,6 +213,42 @@ def test_desktop_chat_rejects_unknown_communication_preference(monkeypatch, tmp_
         server.shutdown()
         thread.join(2)
         server.server_close()
+
+
+def test_authenticated_schedule_controls_endpoint(monkeypatch):
+    from types import SimpleNamespace
+    token = "synthetic-schedule-token"
+    ident = "2f1359ef-cc82-4be8-a41b-2b5bdd317e0f"
+    observed = []
+    class Tasks:
+        def schedules(self):
+            return [{"id": ident, "prompt_preview": "synthetic recurring task", "schedule": "every 1h", "kind": "interval", "next_run_at": 4_000_000_000, "last_run_at": None, "enabled": True, "missed_runs": 0, "workflow_id": None}]
+        def schedule_action(self, schedule_id, action):
+            observed.append((schedule_id, action))
+            return {"schedule_id": schedule_id, "state": "paused", "changed": True}
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", token)
+    with closing(socket()) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.tasks = Tasks()
+    server.state = DesktopState()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    headers = {"Authorization": "Bearer " + token, "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "/v1/schedules", headers=headers), timeout=5) as response:
+            assert json.load(response)["schedules"][0]["id"] == ident
+        request = urllib.request.Request(base + f"/v1/schedules/{ident}", data=json.dumps({"action": "pause"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert json.load(response)["state"] == "paused"
+        assert observed == [(ident, "pause")]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 def test_desktop_chat_rejects_unsupported_reasoning_before_runtime(monkeypatch, tmp_path):

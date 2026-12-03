@@ -421,9 +421,42 @@ class Store:
         return [dict(r) for r in self.db.execute("SELECT * FROM schedules WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at", (now,)).fetchall()]
 
     @_locked
+    def schedules(self, limit: int = 500) -> list[dict]:
+        safe_limit = max(1, min(int(limit), 1000))
+        rows = self.db.execute(f"SELECT id,prompt,schedule,kind,next_run_at,last_run_at,enabled,missed_runs,created,updated,workflow_id FROM schedules ORDER BY enabled DESC,next_run_at LIMIT {safe_limit}").fetchall()
+        return [dict(row) for row in rows]
+
+    @_locked
+    def schedule(self, schedule_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone()
+        return dict(row) if row else None
+
+    @_locked
+    def set_schedule_enabled(self, schedule_id: str, enabled: bool, next_run_at: float | None = None) -> bool:
+        if type(enabled) is not bool or (enabled and (not isinstance(next_run_at, (int, float)) or next_run_at <= 0)):
+            raise ValueError("schedule state is invalid")
+        with self.db:
+            if enabled:
+                changed = self.db.execute("UPDATE schedules SET enabled=1,next_run_at=?,updated=? WHERE id=? AND enabled=0", (float(next_run_at), time.time(), schedule_id)).rowcount
+            else:
+                changed = self.db.execute("UPDATE schedules SET enabled=0,updated=? WHERE id=? AND enabled=1", (time.time(), schedule_id)).rowcount
+        return changed == 1
+
+    @_locked
+    def delete_schedule(self, schedule_id: str) -> bool:
+        with self.db:
+            return self.db.execute("DELETE FROM schedules WHERE id=?", (schedule_id,)).rowcount == 1
+
+    @_locked
     def advance_schedule(self, schedule_id: str, next_run_at: float | None, last_run_at: float, missed: int = 0) -> None:
         with self._lock:
             self.db.execute("UPDATE schedules SET next_run_at=?, last_run_at=?, missed_runs=missed_runs+?, enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END, updated=? WHERE id=?", (next_run_at, last_run_at, missed, next_run_at, time.time(), schedule_id)); self.db.commit()
+
+    @_locked
+    def claim_due_schedule(self, schedule_id: str, now: float, next_run_at: float | None) -> bool:
+        with self.db:
+            changed = self.db.execute("UPDATE schedules SET next_run_at=?,last_run_at=?,enabled=CASE WHEN ? IS NULL THEN 0 ELSE enabled END,updated=? WHERE id=? AND enabled=1 AND next_run_at<=?", (next_run_at, now, next_run_at, time.time(), schedule_id, now)).rowcount
+        return changed == 1
 
     @_locked
     def create_job(self, prompt: str, schedule_id: str | None = None, parent_job_id: str | None = None, deadline: float | None = None, policy: dict | None = None, delegation_role: str | None = None, require_running_parent: bool = False) -> str:

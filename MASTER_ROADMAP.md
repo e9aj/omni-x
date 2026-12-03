@@ -25,6 +25,8 @@ This roadmap is the execution index for the Master Development Directive V2.0. I
 | P1-03 | Workflows | Persistent editor, runs, cancellation and scheduling implemented | Add conditional/parallel/checkpoint features only after P0 evidence. |
 | P1-04 | Skills and integrations | Catalogue and bounded adapters implemented | Keep external activation explicit and credential-scoped. |
 | P1-05 | Local voice interaction | Separate local recording/transcription/playback plus one-step governed record→transcribe journey implemented in `c3e56f2`; exact-head packaged validation pending | Validate visible control in packaged UI; actual recording requires a microphone, local model and two approvals. |
+| P1-06 | Intelligence Governor | Request-local exact large tool-result deduplication and prompt/schema/output-allowance forecast implemented locally | Verify exact provider behavior and meaningful provider-token savings on an authorised free route; no live or paid request is authorised by this change. |
+| P1-07 | Autonomous task lifecycle | Task Queue provides explicit schedule creation plus persistent list/pause/resume/delete for task and workflow schedules; per-run security and cost policy remains authoritative | Hosted packaged acceptance pending. Scheduler currently provides at-most-once claim semantics: a crash between advancing a due schedule and enqueue can lose that occurrence. Pause/delete do not cancel already-claimed work. |
 
 ## P2–P4 — deferred expansion
 
@@ -43,6 +45,8 @@ Workspace profiles now snapshot active provider/model/routing, content and commu
 Mission Control now reads Windows GPU Engine PDH 3D utilisation for processes in the OMNI-X process tree. The counter is rate-sampled at the existing three-second, visible-panel interval and fails to “Not reported” when unsupported. Exact-head package `47021926095` passed CPU/RAM and process-scoped GPU availability checks. It reports only OMNI-X process-tree 3D engine utilisation, not total device utilisation or compute/copy engines.
 
 The saved-profile packaged journey emits bounded before/after route and paid-policy values when its existing invariance assertion fails. A synthetic strict-no-spend regression verifies content-style updates preserve provider, model, mode and `allow_paid=false`. This is diagnostic and regression coverage, not a policy change. Exact-head package `47021926095` now passes profile save/change/apply/restore; the harness reads split WebView2 UIA text within the profile-card ancestor anchored to its Apply button and retains the exact restored reasoning-value assertion.
+
+The Governor now counts serialized messages and tool schemas before provider routing, fails closed over the configured context ceiling, and reports a conservative JSON character-count estimate plus output-token ceiling. Within one request it replaces only repeated tool results of at least 256 characters when both tool name and exact result content match, retaining the first full result and all later tool-call/result IDs. The desktop chat usage line distinguishes the estimate from provider-reported usage. This is deterministic and request-local; model choice, policy, provider billing and persistent memory are unaffected. Exact packaged acceptance and live provider-token comparisons remain pending.
 
 ## Current dependency work
 

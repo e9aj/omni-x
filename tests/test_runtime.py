@@ -71,12 +71,18 @@ def test_runtime_passes_cancellation_to_non_streaming_router(monkeypatch, tmp_pa
             return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
 
     monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
-    runtime = AgentRuntime(Settings(), Store(tmp_path / "db.sqlite3"), tmp_path, cancel_event=cancel)
+    store = Store(tmp_path / "db.sqlite3")
+    runtime = AgentRuntime(Settings(), store, tmp_path, cancel_event=cancel)
     assert runtime.run("Complete this task")[0] == "Done."
     assert len(observed) == 1
     assert observed[0][:2] == (True, cancel)
     assert observed[0][2] > time.monotonic()
     assert runtime.tools.deadline == observed[0][2]
+    import json
+    metric = json.loads(store.db.execute("SELECT detail FROM events WHERE kind='prompt_metrics' ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert metric["estimated_prompt_tokens"] > 0
+    assert metric["context_remaining_tokens"] == metric["context_budget_tokens"] - metric["estimated_prompt_tokens"]
+    assert metric["forecast_total_tokens"] == metric["estimated_prompt_tokens"] + metric["estimated_output_token_ceiling"]
 
 
 def test_toolless_specialist_does_not_require_tool_capable_model(monkeypatch, tmp_path: Path):

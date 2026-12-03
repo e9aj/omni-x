@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import hashlib
 import inspect
-import math
 import time
 from typing import Any, Callable
 
@@ -91,10 +90,22 @@ class AgentExecutionBackend:
             if on_event:
                 on_event("Thinking")
             schemas = self.tools.schemas()
-            decision = self.governor.prepare(messages)
+            decision = self.governor.prepare(messages, additional_context=schemas)
             messages = decision.messages
-            role_chars = {role: sum(len(str(item.get("content") or "")) for item in messages if item.get("role") == role) for role in ("system", "user", "assistant", "tool")}
-            self.store.event(task_id, "prompt_metrics", json.dumps({**role_chars, "tool_schema_chars": len(json.dumps(schemas, sort_keys=True)), "message_count": len(messages), "estimated_prompt_tokens": math.ceil(sum(role_chars.values()) / 4)}, sort_keys=True))
+            prompt_estimate = decision.estimated_prompt_tokens
+            original_estimate = decision.original_prompt_tokens
+            self.store.event(task_id, "prompt_metrics", json.dumps({
+                "message_count": len(messages),
+                "estimated_prompt_tokens": prompt_estimate,
+                "original_estimated_prompt_tokens": original_estimate,
+                "estimated_tokens_saved": decision.estimated_tokens_saved,
+                "duplicate_tool_results": decision.duplicate_tool_results,
+                "estimated_output_token_ceiling": decision.max_output_tokens,
+                "forecast_total_tokens": prompt_estimate + decision.max_output_tokens,
+                "context_budget_tokens": self.governor.context_token_budget,
+                "context_remaining_tokens": max(0, self.governor.context_token_budget - prompt_estimate),
+                "estimate_kind": "JSON character-count heuristic; not provider billing",
+            }, sort_keys=True))
             options = {"requires_tools": bool(schemas), "cancel_event": self.cancel_event, "deadline": deadline,
                        "parameters": {"max_tokens": decision.max_output_tokens, **self.provider_parameters}}
             if on_delta is not None:

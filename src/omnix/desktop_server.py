@@ -304,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "swarm not found"})
         elif self.path == "/v1/tasks":
             self._json(200, {"tasks": self.server.tasks.status()})
+        elif self.path == "/v1/schedules":
+            self._json(200, {"schedules": self.server.tasks.schedules()})
         elif self.path == "/v1/sessions":
             self._json(200, {"sessions": self._store().recent_sessions()})
         elif self.path == "/v1/skills":
@@ -756,6 +758,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("task action must be cancel")
                 cancelled = self.server.tasks.cancel(task_id)
                 self._json(200, {"task_id": task_id, "cancelled": cancelled})
+            elif self.path.startswith("/v1/schedules/"):
+                schedule_id = self.path.rsplit("/", 1)[-1]
+                body = self._body()
+                if set(body) != {"action"} or body.get("action") not in {"pause", "resume", "delete"}:
+                    raise ValueError("schedule action is invalid")
+                try:
+                    self._json(200, self.server.tasks.schedule_action(schedule_id, body["action"]))
+                except KeyError:
+                    self._json(404, {"error": "schedule not found"})
             elif self.path == "/v1/skills/draft":
                 body = self._body()
                 if set(body) != {"name", "description", "instructions"}:
@@ -900,15 +911,24 @@ class Handler(BaseHTTPRequestHandler):
             task_id = getattr(runtime, "last_task_id", None)
             usage = []
             tool_events = []
+            governor = None
             if task_id:
                 with store._lock:
                     usage = [dict(row) for row in store.db.execute("SELECT provider, model, input_tokens, output_tokens, estimated_cost FROM usage WHERE task_id=? ORDER BY id", (task_id,)).fetchall()]
                     tool_events = [dict(row) for row in store.db.execute("SELECT kind, detail, created FROM events WHERE task_id=? AND kind LIKE 'tool_%' ORDER BY id", (task_id,)).fetchall()]
+                    metric = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='prompt_metrics' ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+                if metric:
+                    try:
+                        candidate = json.loads(metric["detail"])
+                        if isinstance(candidate, dict) and candidate.get("estimate_kind") == "JSON character-count heuristic; not provider billing":
+                            governor = candidate
+                    except (TypeError, ValueError):
+                        governor = None
             actual_model = usage[-1]["model"] if usage else settings.model
             actual_provider = usage[-1]["provider"] if usage else settings.provider
             with self.server.state.lock:
                 activity = list(self.server.state.stream_events) if stream_id and self.server.state.stream_id == stream_id else []
-            self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "tool_events": tool_events, "activity": activity})
+            self._json(200, {"answer": answer, "session_id": result_session, "mode": settings.mode, "runtime": "omnix", "allow_paid": settings.allow_paid, "model": actual_model, "provider": actual_provider, "usage": usage, "governor": governor, "tool_events": tool_events, "activity": activity})
         except Exception as exc:
             with self.server.state.lock:
                 activity = list(self.server.state.stream_events) if stream_id and self.server.state.stream_id == stream_id else []

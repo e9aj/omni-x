@@ -164,6 +164,49 @@ def test_persistent_one_shot_schedule_and_restart_recovery(tmp_path: Path):
     after.close()
 
 
+def test_schedule_pause_resume_and_delete_preserve_queue_authority(tmp_path: Path):
+    store = Store(tmp_path / "schedule-controls.sqlite3")
+    service = TaskService(Settings(), store, tmp_path, executor=lambda prompt, session: "done")
+    try:
+        schedule_id = service.schedule("synthetic recurring task", "every 1h", start_worker=False)
+        listed = service.schedules()
+        assert len(listed) == 1 and listed[0]["id"] == schedule_id
+        assert listed[0]["enabled"] is True and listed[0]["prompt_preview"] == "synthetic recurring task"
+        assert listed[0]["prompt_length"] == len("synthetic recurring task") and "prompt" not in listed[0]
+
+        assert service.schedule_action(schedule_id, "pause")["changed"] is True
+        paused = store.schedule(schedule_id)
+        assert paused and paused["enabled"] == 0
+        now = time.time() + 7200
+        assert store.due_schedules(now) == []
+        # A row fetched before the pause cannot be claimed after it.
+        assert store.claim_due_schedule(schedule_id, now, now + 3600) is False
+
+        resumed = service.schedule_action(schedule_id, "resume")
+        assert resumed["state"] == "enabled" and resumed["changed"] is True
+        enabled = store.schedule(schedule_id)
+        assert enabled and enabled["enabled"] == 1 and time.time() < enabled["next_run_at"] <= time.time() + 3600
+        assert service.schedule_action(schedule_id, "resume")["changed"] is False
+        assert service.schedule_action(schedule_id, "delete")["changed"] is True
+        assert store.schedule(schedule_id) is None
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_elapsed_one_time_schedule_cannot_be_resumed(tmp_path: Path):
+    store = Store(tmp_path / "expired-schedule.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        schedule_id = store.create_schedule("synthetic", "2000-01-01T00:00:00Z", "once", 1)
+        store.set_schedule_enabled(schedule_id, False)
+        with pytest.raises(ValueError, match="has elapsed"):
+            service.schedule_action(schedule_id, "resume")
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_second_service_does_not_recover_live_workers(tmp_path: Path):
     path = tmp_path / "owned-queue.sqlite3"
     started, release, second_started = threading.Event(), threading.Event(), threading.Event()

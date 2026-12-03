@@ -1487,6 +1487,53 @@ Invoke-DesktopButton 'Task Queue'
 [void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')
 Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancelledRun.id); state=$($cancelledRun.state); task overview accessible"
 
+# Exercise a durable recurring task from the desktop controls. The 24-hour
+# interval prevents this synthetic unattended task from firing during CI; the
+# test pauses, resumes and deletes it through the UI before leaving the page.
+$scheduledPrompt = "Synthetic packaged schedule lifecycle $([guid]::NewGuid().ToString('N'))"
+Set-DesktopValue 'Background task' $scheduledPrompt
+Set-DesktopValue 'Task schedule expression' 'every 24h'
+Invoke-DesktopButton 'Schedule task'
+$scheduledFixture = $null
+for ($attempt = 0; $attempt -lt 80; $attempt++) {
+  try {
+    $scheduleResponse = Invoke-RestMethod -Uri "$Base/v1/schedules" -Headers $Headers -TimeoutSec 2
+    $scheduledFixture = @($scheduleResponse.schedules | Where-Object { $_.prompt_preview -eq $scheduledPrompt -and $_.enabled } | Select-Object -First 1)[0]
+    if ($scheduledFixture) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $scheduledFixture) { throw 'Desktop Schedule task did not create the synthetic recurring task' }
+Invoke-DesktopButton "Pause schedule $($scheduledFixture.id)"
+$pausedFixture = $null
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  $scheduleResponse = Invoke-RestMethod -Uri "$Base/v1/schedules" -Headers $Headers -TimeoutSec 2
+  $pausedFixture = @($scheduleResponse.schedules | Where-Object { $_.id -ceq $scheduledFixture.id -and -not $_.enabled } | Select-Object -First 1)[0]
+  if ($pausedFixture) { break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $pausedFixture) { throw "Desktop Pause control did not persist schedule $($scheduledFixture.id)" }
+Invoke-DesktopButton "Resume schedule $($scheduledFixture.id)"
+$resumedFixture = $null
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  $scheduleResponse = Invoke-RestMethod -Uri "$Base/v1/schedules" -Headers $Headers -TimeoutSec 2
+  $resumedFixture = @($scheduleResponse.schedules | Where-Object { $_.id -ceq $scheduledFixture.id -and $_.enabled -and $_.next_run_at -gt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | Select-Object -First 1)[0]
+  if ($resumedFixture) { break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $resumedFixture) { throw "Desktop Resume control did not schedule a future run for $($scheduledFixture.id)" }
+Invoke-DesktopButton "Delete schedule $($scheduledFixture.id)"
+Confirm-DesktopDialog 'OK'
+$deletedFixture = $true
+for ($attempt = 0; $attempt -lt 40; $attempt++) {
+  $scheduleResponse = Invoke-RestMethod -Uri "$Base/v1/schedules" -Headers $Headers -TimeoutSec 2
+  if (@($scheduleResponse.schedules | Where-Object { $_.id -ceq $scheduledFixture.id }).Count -eq 0) { $deletedFixture = $true; break }
+  $deletedFixture = $false
+  Start-Sleep -Milliseconds 100
+}
+if (-not $deletedFixture) { throw "Desktop Delete schedule control did not remove $($scheduledFixture.id)" }
+Write-Host "Packaged recurring schedule journey passed: created, paused, resumed for a future run, and deleted synthetic schedule $($scheduledFixture.id)"
+
 # Create and inspect a disabled synthetic skill through the desktop. Approval
 # authorises only draft creation. This journey never enables or executes it.
 Invoke-DesktopButton 'Hands'

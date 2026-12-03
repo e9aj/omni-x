@@ -122,6 +122,41 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
+    def schedules(self) -> list[dict]:
+        """Return bounded local schedule controls without exposing full prompts."""
+        rows = self.store.schedules()
+        result = []
+        for row in rows:
+            prompt = row.pop("prompt")
+            result.append({**row, "enabled": bool(row["enabled"]), "prompt_preview": prompt[:300], "prompt_length": len(prompt)})
+        return result
+
+    def schedule_action(self, schedule_id: str, action: str) -> dict:
+        if not isinstance(schedule_id, str) or not schedule_id or len(schedule_id) > 64 or any(char not in "0123456789abcdef-" for char in schedule_id):
+            raise ValueError("schedule identifier is invalid")
+        row = self.store.schedule(schedule_id)
+        if row is None:
+            raise KeyError("schedule not found")
+        if action == "pause":
+            changed = self.store.set_schedule_enabled(schedule_id, False)
+            state = "paused"
+        elif action == "resume":
+            if row["enabled"]:
+                return {"schedule_id": schedule_id, "state": "enabled", "changed": False}
+            kind, next_due, _recurrence = _parse_schedule(row["schedule"])
+            if kind == "once" and next_due <= time.time():
+                raise ValueError("this one-time schedule has elapsed; create a new schedule instead")
+            changed = self.store.set_schedule_enabled(schedule_id, True, next_due)
+            state = "enabled"
+            self.start()
+        elif action == "delete":
+            changed = self.store.delete_schedule(schedule_id)
+            state = "deleted"
+        else:
+            raise ValueError("schedule action must be pause, resume or delete")
+        self._wake.set()
+        return {"schedule_id": schedule_id, "state": state, "changed": changed}
+
     def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False, start_worker: bool = True, specialist_policy: dict | None = None) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
         policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
@@ -444,7 +479,11 @@ class TaskService:
                     # Re-parse cron expressions after each fire; intervals use
                     # a fixed duration and one-shot schedules do not recur.
                     next_run = (now + recurrence) if recurrence else (parsed_next if kind == "cron" else None)
-                    self.store.advance_schedule(row["id"], next_run, now, missed=0)
+                    # Atomic claim lets a pause win if it commits before the
+                    # due row is claimed; otherwise that already-claimed run
+                    # is allowed to finish and pause affects later runs.
+                    if not self.store.claim_due_schedule(row["id"], now, next_run):
+                        continue
                     if row.get("workflow_id"):
                         self.start_workflow(row["workflow_id"])
                     else:

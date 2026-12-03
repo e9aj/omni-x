@@ -485,6 +485,7 @@ export function App() {
   const [localSpeechVoice, setLocalSpeechVoice] = useState("");
   const [localSpeechStatus, setLocalSpeechStatus] = useState("");
   const [localSpeechActive, setLocalSpeechActive] = useState(false);
+  const localSpeechGeneration = useRef(0);
   const [voiceNotePath, setVoiceNotePath] = useState("voice-notes/recording.wav");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [workflowName, setWorkflowName] = useState("My workflow");
@@ -515,11 +516,13 @@ export function App() {
     speech.addEventListener("voiceschanged", refreshVoices);
     return () => {
       speech.removeEventListener("voiceschanged", refreshVoices);
+      localSpeechGeneration.current++;
       speech.cancel();
     };
   }, []);
   useEffect(() => {
     if (section === "Voice") return;
+    localSpeechGeneration.current++;
     window.speechSynthesis?.cancel();
     setLocalSpeechActive(false);
     setLocalSpeechStatus("");
@@ -1371,17 +1374,31 @@ export function App() {
       setLocalSpeechStatus(!voice ? "No local Windows voice is available in this WebView." : "Enter up to 20,000 characters to speak.");
       return;
     }
+    const generation = ++localSpeechGeneration.current;
     window.speechSynthesis.cancel();
     setLocalSpeechActive(false);
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.voice = voice;
-    utterance.onstart = () => { setLocalSpeechActive(true); setLocalSpeechStatus("Speaking with a local Windows voice."); };
-    utterance.onend = () => { setLocalSpeechActive(false); setLocalSpeechStatus("Speech finished."); };
-    utterance.onerror = (event) => { setLocalSpeechActive(false); setLocalSpeechStatus(event.error === "canceled" ? "Speech stopped." : "Local speech playback failed."); };
+    utterance.onstart = () => {
+      if (localSpeechGeneration.current !== generation) return;
+      setLocalSpeechActive(true);
+      setLocalSpeechStatus("Speaking with a local Windows voice.");
+    };
+    utterance.onend = () => {
+      if (localSpeechGeneration.current !== generation) return;
+      setLocalSpeechActive(false);
+      setLocalSpeechStatus("Speech finished.");
+    };
+    utterance.onerror = (event) => {
+      if (localSpeechGeneration.current !== generation) return;
+      setLocalSpeechActive(false);
+      setLocalSpeechStatus(event.error === "canceled" ? "Speech stopped." : "Local speech playback failed.");
+    };
     setLocalSpeechStatus("Starting local speech.");
     window.speechSynthesis.speak(utterance);
   }
   function stopLocalWindowsSpeech() {
+    localSpeechGeneration.current++;
     window.speechSynthesis?.cancel();
     setLocalSpeechActive(false);
     setLocalSpeechStatus("Speech stopped.");

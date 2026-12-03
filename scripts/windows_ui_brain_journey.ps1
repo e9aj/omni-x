@@ -585,6 +585,39 @@ function Test-DesktopSettingsPersistence {
     $restoredReasoning = Get-DesktopSelectedValue (Find-DesktopControl 'Default reasoning effort' ([System.Windows.Automation.ControlType]::ComboBox))
     if (-not [string]::Equals($restoredReasoning, 'high', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore high reasoning effort: '$restoredReasoning'" }
     Select-DesktopTab 'Appearance'
+    [void](Find-DesktopControl "Export workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button))
+    $importSummary = Find-DesktopControl 'Import a profile file' ([System.Windows.Automation.ControlType]::Button)
+    $importSummary.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $portableName = 'Portable UI acceptance'
+    $portableProfile = [ordered]@{
+      version = 1; name = $portableName
+      appearance = [ordered]@{ theme = 'dark'; density = 'comfortable'; fontSize = 14; sidebarWidth = 296; contextWidth = 428; contextVisible = $true; reducedMotion = $false; accent = 'white' }
+      sidebarCollapsed = $false; communication = 'concise'; reasoning = 'low'
+    }
+    Set-DesktopValue 'Workspace profile JSON' ($portableProfile | ConvertTo-Json -Depth 6 -Compress)
+    Invoke-DesktopButton 'Validate and import profile'
+    $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
+    $portableSummary = Get-DesktopProfileCardSummary $portableName
+    if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
+    $importedProfile.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Confirm-DesktopDialog 'OK'
+    if (-not (Find-DesktopTextContaining 'Imported “Portable UI acceptance”')) { throw 'Portable workspace profile did not report a successful import and safe field scope' }
+    Invoke-DesktopButton "Export workspace profile: $portableName"
+    if (-not (Find-DesktopTextContaining 'without provider, account, path or team identifiers')) { throw 'Profile export did not confirm its non-sensitive portable field scope' }
+    $unsafePortable = [ordered]@{
+      version = $portableProfile.version; name = 'Rejected UI acceptance'; appearance = $portableProfile.appearance
+      sidebarCollapsed = $portableProfile.sidebarCollapsed; communication = $portableProfile.communication; reasoning = $portableProfile.reasoning
+      api_key = 'synthetic-must-not-import'
+    }
+    Set-DesktopValue 'Workspace profile JSON' ($unsafePortable | ConvertTo-Json -Depth 6 -Compress)
+    Invoke-DesktopButton 'Validate and import profile'
+    if (-not (Find-DesktopTextContaining 'unsupported fields')) { throw 'Portable workspace importer accepted a credential-shaped unsupported field' }
+    Refresh-DesktopWindow
+    $rejectedName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Apply workspace profile: Rejected UI acceptance')
+    $rejectedType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $rejectedCondition = [System.Windows.Automation.AndCondition]::new($rejectedName, $rejectedType)
+    if ($window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $rejectedCondition)) { throw 'Rejected portable profile unexpectedly created a workspace profile' }
+    Write-Host 'Packaged portable workspace profile import/export passed; unsupported credential fields were rejected'
   }
   $runtimeAfterProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   if ($runtimeAfterProfile.provider -cne $runtimeBeforeProfile.provider -or $runtimeAfterProfile.model -cne $runtimeBeforeProfile.model -or $runtimeAfterProfile.mode -cne $runtimeBeforeProfile.mode -or $runtimeAfterProfile.content_preference -cne $runtimeBeforeProfile.content_preference -or $runtimeAfterProfile.allow_paid -cne $runtimeBeforeProfile.allow_paid) {

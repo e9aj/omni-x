@@ -217,6 +217,40 @@ type WorkspaceProfile = {
   provider?: string; model?: string; mode?: "FREE" | "SMART" | "PERFORMANCE"; contentPreference?: "standard" | "creative" | "open";
   workforceId?: string; workflowId?: string; brainNotePath?: string;
 };
+type PortableWorkspaceProfile = {
+  version: 1;
+  name: string;
+  appearance: AppearancePreferences;
+  sidebarCollapsed: boolean;
+  communication: "concise" | "balanced" | "detailed";
+  reasoning: "low" | "standard" | "high";
+};
+function exportableWorkspaceProfile(item: WorkspaceProfile): PortableWorkspaceProfile {
+  return {
+    version: 1,
+    name: item.name,
+    appearance: { ...item.appearance },
+    sidebarCollapsed: item.sidebarCollapsed,
+    communication: item.communication ?? "balanced",
+    reasoning: item.reasoning ?? "standard",
+  };
+}
+function parsePortableWorkspaceProfile(raw: string): PortableWorkspaceProfile {
+  if (new TextEncoder().encode(raw).byteLength > 64 * 1024) throw new Error("Profile JSON must be 64 KB or smaller.");
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose a valid OMNI-X profile export.");
+  const item = value as Record<string, unknown>;
+  const exactKeys = ["version", "name", "appearance", "sidebarCollapsed", "communication", "reasoning"];
+  if (Object.keys(item).some((key) => !exactKeys.includes(key)) || exactKeys.some((key) => !(key in item))) throw new Error("This profile contains unsupported fields. Exported profiles never include provider, account, path or team identifiers.");
+  if (item.version !== 1 || typeof item.name !== "string" || !item.name.trim() || item.name.length > 50 || /[\u0000-\u001f\u007f]/.test(item.name) || typeof item.sidebarCollapsed !== "boolean" || (item.communication !== "concise" && item.communication !== "balanced" && item.communication !== "detailed") || (item.reasoning !== "low" && item.reasoning !== "standard" && item.reasoning !== "high")) throw new Error("Profile version or preference values are invalid.");
+  if (!item.appearance || typeof item.appearance !== "object" || Array.isArray(item.appearance)) throw new Error("Profile appearance settings are missing.");
+  const appearance = item.appearance as Record<string, unknown>;
+  const appearanceKeys = ["theme", "density", "fontSize", "sidebarWidth", "contextWidth", "contextVisible", "reducedMotion", "accent"];
+  if (Object.keys(appearance).some((key) => !appearanceKeys.includes(key)) || appearanceKeys.some((key) => !(key in appearance))) throw new Error("Profile appearance contains unsupported fields.");
+  const { theme, density, accent, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion } = appearance;
+  if ((theme !== "dark" && theme !== "light" && theme !== "system") || (density !== "comfortable" && density !== "compact") || (accent !== "white" && accent !== "silver" && accent !== "grey") || typeof fontSize !== "number" || !Number.isFinite(fontSize) || fontSize < 12 || fontSize > 18 || typeof sidebarWidth !== "number" || !Number.isFinite(sidebarWidth) || sidebarWidth < 208 || sidebarWidth > 300 || typeof contextWidth !== "number" || !Number.isFinite(contextWidth) || contextWidth < 280 || contextWidth > 440 || typeof contextVisible !== "boolean" || typeof reducedMotion !== "boolean") throw new Error("Profile appearance values are invalid or outside supported limits.");
+  return { version: 1, name: item.name.trim(), appearance: { theme, density, accent, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion }, sidebarCollapsed: item.sidebarCollapsed, communication: item.communication, reasoning: item.reasoning } as PortableWorkspaceProfile;
+}
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
 function loadWorkspaceProfiles(): WorkspaceProfile[] {
@@ -358,6 +392,7 @@ export function App() {
   const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>(loadWorkspaceProfiles);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
+  const [workspaceProfileImport, setWorkspaceProfileImport] = useState("");
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
@@ -1188,6 +1223,27 @@ export function App() {
     setWorkspaceProfiles((items) => [...items, item]);
     setWorkspaceProfileName("");
     setWorkspaceProfileNotice(`Saved “${name}” on this device.`);
+  }
+  function exportWorkspaceProfile(item: WorkspaceProfile) {
+    const payload = JSON.stringify(exportableWorkspaceProfile(item), null, 2);
+    const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `omnix-profile-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace"}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    setWorkspaceProfileNotice(`Exported “${item.name}” without provider, account, path or team identifiers.`);
+  }
+  function importWorkspaceProfile() {
+    try {
+      const portable = parsePortableWorkspaceProfile(workspaceProfileImport);
+      if (workspaceProfiles.length >= 12) throw new Error("Delete a saved profile before importing; this device supports up to 12 profiles.");
+      if (workspaceProfiles.some((item) => item.name.toLocaleLowerCase() === portable.name.toLocaleLowerCase())) throw new Error("A profile with that name already exists. Rename the imported profile and try again.");
+      const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      setWorkspaceProfiles((items) => [...items, { id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative", workforceId: "", workflowId: "", brainNotePath: "" }]);
+      setWorkspaceProfileImport("");
+      setWorkspaceProfileNotice(`Imported “${portable.name}”. Provider, account, paths and team references were not imported.`);
+    } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
   }
   async function applyWorkspaceProfile(item: WorkspaceProfile) {
     if (runningRef.current) { setWorkspaceProfileNotice("Wait for the active task to finish before applying a workspace profile."); return; }
@@ -2943,11 +2999,12 @@ export function App() {
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.contextVisible} onChange={(event) => updateAppearance("contextVisible", event.target.checked)} /> Show Mission Control panel by default</label>
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.reducedMotion} onChange={(event) => updateAppearance("reducedMotion", event.target.checked)} /> Reduce interface motion</label>
                 <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
-                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save a local snapshot of appearance, provider/model preferences, a saved Workforce team, workflow and selected Brain note. Credentials, spending permissions, budgets and execution approvals are never included. Applying a profile never runs a task.</p>
+                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
+                  <details className="workspace-profile-import"><summary>Import a profile file</summary><label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => setWorkspaceProfileImport(event.target.value)} placeholder="Paste an OMNI-X profile export" /></label><button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Validate and import profile</button></details>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? " · Workforce team" : ""}{item.workflowId ? " · workflow" : ""}{item.brainNotePath ? " · Brain note" : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? " · Workforce team" : ""}{item.workflowId ? " · workflow" : ""}{item.brainNotePath ? " · Brain note" : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>
               </div>
             </section> : <div className="settings-workbench">

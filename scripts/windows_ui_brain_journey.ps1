@@ -1631,7 +1631,9 @@ try {
   [void](Find-DesktopTextContaining $failedTaskPrompt)
   Invoke-DesktopButton 'Evaluate'
   Set-DesktopValue 'What should be remembered?' 'Narrow the assignment before retrying.'
-  Invoke-DesktopButton 'Save review'
+  # This is a write action without an InvokePattern postcondition. Force the
+  # actual desktop click before asserting the durable feedback readback.
+  Invoke-DesktopButton 'Save review' -ForcePointer
   $failedLearningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 3
   $failedTaskReview = @($failedLearningState.reviews | Where-Object { $_.task_id -ceq $FailedLearningTaskId -and $_.evidence.task_state -ceq 'failed' } | Select-Object -First 1)[0]
   if (-not $failedTaskReview -or $failedTaskReview.feedback -cne 'Narrow the assignment before retrying.') { throw 'Failed task feedback was not saved with its actual outcome state' }

@@ -60,6 +60,15 @@ public static class OmnixUiNativeWindow {
     }
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
+  public static bool SendKey(ushort virtualKey) {
+    const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
+    var inputs = new Input[2];
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].value.keyboard = new KeyboardInput { virtualKey = virtualKey };
+    inputs[1].type = INPUT_KEYBOARD;
+    inputs[1].value.keyboard = new KeyboardInput { virtualKey = virtualKey, flags = KEYEVENTF_KEYUP };
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
   public static bool SendUnicodeText(string text) {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
     const int CHUNK_CHARACTERS = 16;
@@ -993,9 +1002,17 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       } else {
         # HTML select popups on hosted WebView2 may expose options, but the
         # flattened UIA list index is not necessarily the popup's option index.
-        # For dynamic Brain project names, use native type-ahead even when UIA
-        # lists the item, then require exact selection readback.
-        if (-not [OmnixUiNativeWindow]::SendUnicodeText($value)) { throw "Could not type the exact option label into select: $name" }
+        # Use native keyboard selection for this isolated, one-project fixture.
+        if ($value -eq 'All projects') {
+          if (-not [OmnixUiNativeWindow]::SendKey(0x24)) { throw "Could not select the first option in: $name" } # HOME
+        } else {
+          # This packaged fixture creates exactly one project folder. Select its
+          # option by native keyboard order; WebView2's popup does not reliably
+          # deliver Unicode type-ahead, and flattened UIA indices are not native
+          # option indices. Exact selected-value readback below remains required.
+          if (-not [OmnixUiNativeWindow]::SendKey(0x24)) { throw "Could not focus the first option in: $name" } # HOME
+          if (-not [OmnixUiNativeWindow]::SendKey(0x28)) { throw "Could not select the fixture project option in: $name" } # DOWN
+        }
       }
       if (-not [OmnixUiNativeWindow]::SendEnter()) { throw "Could not confirm the selected option: $name" }
       Start-Sleep -Milliseconds 150

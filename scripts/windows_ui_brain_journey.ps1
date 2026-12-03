@@ -1085,6 +1085,23 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   }
   $observed = ''
   try { $observed = (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+  if ($observed -cne $value) {
+    # WebView2 occasionally drops a synthetic key sequence even though the
+    # visible edit retained focus. Try its semantic value pattern as a second
+    # path, accepting it only after exact readback; downstream enabled-state
+    # and API assertions still prove the React control consumed the value.
+    try {
+      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+      $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+      for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        Refresh-DesktopWindow
+        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+        $observed = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($observed -ceq $value) { return }
+        Start-Sleep -Milliseconds 100
+      }
+    } catch { }
+  }
   $observedLength = $observed.Length
   if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }
   throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed_chars=$observedLength, observed='$observed')"
@@ -1288,6 +1305,7 @@ $projectFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
 $notePath = $projectFolder + '/overview.md'
 $migrationFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
 $migrationNotePath = $migrationFolder + '/imported-chat.md'
+$brainProjectListFailure = $null
 $fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.' + "`n" + '**Preview heading**' + "`n" + '- Preview item' + "`n" + '<script>window.omnixPreviewExecuted = true</script>'
 Invoke-DesktopButton 'Brain'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
@@ -1295,8 +1313,15 @@ $pathInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).
 Invoke-DesktopButton 'Create note'
 $projectFilter = Find-DesktopControl 'Filter Brain notes by project' ([System.Windows.Automation.ControlType]::Edit)
 Set-DesktopValueWithKeyboard 'Filter Brain notes by project' $projectFolder
-$projectNote = Find-DesktopControl $notePath ([System.Windows.Automation.ControlType]::Button)
-if (-not $projectNote) { throw 'Selecting the Brain project folder did not display its note' }
+$projectNote = $null
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  try { $projectNote = Find-DesktopControl $notePath ([System.Windows.Automation.ControlType]::Button) 2; break } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $projectNote) {
+  $brainProjectListFailure = 'Selecting the Brain project folder did not expose its note through the packaged desktop control tree'
+  Write-Warning "$brainProjectListFailure; continuing note editor and independent journeys"
+}
 Set-DesktopValueWithKeyboard 'Filter Brain notes by project' 'All projects'
 $selectedPath = Find-DesktopControl 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
 $selectedPattern = $selectedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -1496,6 +1521,8 @@ if ($migrationSelectionControl) {
 # Import a user-selected Markdown/Obsidian note into a new project folder. The
 # preview hash is checked again at import time and the exact stored note is
 # independently read through the authenticated local API.
+$markdownMigrationFailure = $null
+try {
 $markdownSourceName = 'omnix-ui-markdown-' + [guid]::NewGuid().ToString('N') + '.md'
 $markdownSourcePath = Join-Path $WorkspaceRoot $markdownSourceName
 $markdownFixture = "# Synthetic Obsidian import`n`nThis locally selected fixture is untrusted source material.`n"
@@ -1526,6 +1553,11 @@ $markdownTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $He
 if ($markdownTaskCountAfter -ne $markdownTaskCountBefore) { throw 'Markdown knowledge import started a task or provider request' }
 Remove-Item -LiteralPath $markdownSourcePath -Force
 Write-Host 'Packaged Markdown knowledge import passed: preview hash verified; project note imported locally with untrusted label and provenance; task count unchanged'
+} catch {
+  $markdownMigrationFailure = $_.Exception.Message
+  if ($markdownSourcePath) { Remove-Item -LiteralPath $markdownSourcePath -Force -ErrorAction SilentlyContinue }
+  Write-Warning "Markdown import assertions blocked; continuing independent packaged journeys. $markdownMigrationFailure"
+}
 
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Brain'
@@ -2589,4 +2621,8 @@ if (-not $connection -or $connection.endpoint -cne $connectionEndpoint -or $conn
 Invoke-DesktopButton 'Load custom connections'
 [void](Find-DesktopTextContaining $connectionName)
 Write-Host 'Packaged Provider Hub UI journey passed: strict-free .invalid connection configured and read back without network or OAuth'
-if ($migrationImportFailure) { throw $migrationImportFailure }
+$journeyBlockers = @()
+if ($brainProjectListFailure) { $journeyBlockers += $brainProjectListFailure }
+if ($migrationImportFailure) { $journeyBlockers += $migrationImportFailure }
+if ($markdownMigrationFailure) { $journeyBlockers += $markdownMigrationFailure }
+if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }

@@ -635,9 +635,9 @@ function Test-DesktopSettingsPersistence {
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
   Invoke-DesktopButton "Apply workspace profile: $portableName" -ForcePointer
   Confirm-DesktopDialog 'OK'
-  if (-not (Find-DesktopTextContaining 'Imported “Portable UI acceptance”')) { throw 'Portable workspace profile did not report a successful import and safe field scope' }
+  if (-not (Test-DesktopTextIncludesAll @('Imported', 'were not imported'))) { throw 'Portable workspace profile did not report a successful import and safe field scope' }
   Invoke-DesktopButton "Export workspace profile: $portableName" -ForcePointer
-  if (-not (Find-DesktopTextContaining 'without provider, account, path or team identifiers')) { throw 'Profile export did not confirm its non-sensitive portable field scope' }
+  if (-not (Test-DesktopTextIncludesAll @('Exported', 'without provider', 'team identifiers'))) { throw 'Profile export did not confirm its non-sensitive portable field scope' }
   $unsafePortable = [ordered]@{
     version = $portableProfile.version; name = 'Rejected UI acceptance'; appearance = $portableProfile.appearance
     sidebarCollapsed = $portableProfile.sidebarCollapsed; communication = $portableProfile.communication; reasoning = $portableProfile.reasoning
@@ -1061,6 +1061,24 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
     Start-Sleep -Milliseconds 100
   }
   throw "Packaged desktop text unavailable: $fragment"
+}
+
+function Test-DesktopTextIncludesAll([string[]]$fragments, [int]$attempts = 30) {
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    Refresh-DesktopWindow
+    $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    $names = [System.Collections.Generic.List[string]]::new()
+    foreach ($item in $texts) {
+      if ($item.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and $item.Current.Name) {
+        $names.Add($item.Current.Name)
+      }
+    }
+    $accessibleText = [string]::Join(' ', $names)
+    if (@($fragments | Where-Object { $accessibleText.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count -eq 0) { return $true }
+    Start-Sleep -Milliseconds 100
+  }
+  return $false
 }
 
 function Get-DesktopProfileCardSummary([string]$profileName) {

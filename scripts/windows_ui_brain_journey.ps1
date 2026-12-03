@@ -1370,14 +1370,22 @@ $migrationPayload = @(@{
 [System.IO.File]::WriteAllText($migrationSourcePath, $migrationPayload, [System.Text.UTF8Encoding]::new($false))
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValue 'ChatGPT export path' $migrationSourceName
-Invoke-DesktopButton 'Inspect export'
+Invoke-DesktopButton 'Inspect export' -ForcePointer
+$migrationPreview = $null
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  try {
+    $migrationPreview = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 3
+    if ($migrationPreview.conversations.Count -gt 0) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $migrationPreview -or $migrationPreview.conversations.Count -ne 1) { throw 'Packaged import inspection did not return the exact synthetic conversation through the authenticated API' }
 $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox)
 $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
 if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
 $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
 $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
 if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
-$migrationPreview = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 3
 if ($migrationPreview.conversations.Count -ne 1 -or $migrationPreview.conversations[0].title -cne 'Synthetic ChatGPT migration fixture' -or $migrationPreview.conversations[0].message_count -ne 2 -or $migrationPreview.source_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Packaged selective import did not expose the exact synthetic conversation selection' }
 Set-DesktopValue 'Imported conversation note path' $migrationNotePath
 Invoke-DesktopButton 'Import selected conversation'

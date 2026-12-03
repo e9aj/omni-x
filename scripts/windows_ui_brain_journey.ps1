@@ -1587,6 +1587,13 @@ if ($SkipChatGPT) {
   if (-not (Test-DesktopVisibleControl 'Speak with local Windows voice' ([System.Windows.Automation.ControlType]::Button))) {
     throw 'Packaged Voice page did not expose local WebView speech playback'
   }
+  $recordAndTranscribeControl = Find-DesktopNamedElement 'Record and transcribe locally' 10
+  try { $recordAndTranscribeControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  if (-not (Test-DesktopVisibleControl 'Record and transcribe locally' ([System.Windows.Automation.ControlType]::Button))) {
+    throw 'Packaged Voice page did not expose the governed record-and-transcribe journey'
+  }
   if (-not (Test-DesktopVisibleControl 'Stop local speech' ([System.Windows.Automation.ControlType]::Button))) {
     throw 'Packaged Voice page did not expose local speech cancellation'
   }

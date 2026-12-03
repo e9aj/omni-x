@@ -469,6 +469,7 @@ export function App() {
   const [voicePath, setVoicePath] = useState("");
   const [voiceModel, setVoiceModel] = useState("");
   const [voiceText, setVoiceText] = useState("");
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localSpeechVoice, setLocalSpeechVoice] = useState("");
@@ -1375,6 +1376,33 @@ export function App() {
     try { await invoke("backend_voice_record", { path: voiceNotePath, durationSeconds: 5, device: null }); setVoicePath(voiceNotePath); }
     catch (error) { setModelsError(String(error)); }
   }
+
+  async function recordAndTranscribeVoice() {
+    if (voiceBusy || !voiceNotePath.trim() || !voiceModel.trim()) return;
+    setVoiceBusy(true);
+    setModelsError(undefined);
+    setLocalSpeechStatus("Recording locally. Approve microphone access when prompted.");
+    try {
+      await invoke<{ path: string }>("backend_voice_record", {
+        path: voiceNotePath, durationSeconds: 5, device: null,
+      });
+      // The backend returns a resolved filesystem path for display. The next
+      // API intentionally accepts only workspace-relative input, so retain the
+      // validated path the user entered instead of reusing the absolute result.
+      setVoicePath(voiceNotePath);
+      setLocalSpeechStatus("Recording saved locally. Approve local transcription when prompted.");
+      const transcription = await invoke<{ text: string }>("backend_voice_transcribe", {
+        path: voiceNotePath, model: voiceModel,
+      });
+      setVoiceText(transcription.text);
+      setLocalSpeechStatus("Transcription complete. Text remains here until you choose what to do with it.");
+    } catch (error) {
+      setLocalSpeechStatus("Voice task stopped. Any recording already made remains at the selected local path.");
+      setModelsError(String(error));
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
   function addCanvasNote(path: string) {
     setBrainCanvas((canvas) => ({
       ...canvas,
@@ -2144,6 +2172,8 @@ export function App() {
             <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="audio/recording.wav" /></label>
             <label>Local Whisper model directory<input value={voiceModel} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
             <button disabled={!status.connected || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            <button type="button" disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>{voiceBusy ? "Recording and transcribing…" : "Record and transcribe locally"}</button>
+            <p className="muted">Records five seconds, then uses the selected on-device Whisper model. Microphone and transcription each require approval. No audio or transcript is uploaded or sent to chat.</p>
             </section>
             <section>
             <h3>Speech and voice notes</h3>

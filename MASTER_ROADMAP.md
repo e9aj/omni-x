@@ -1,6 +1,6 @@
 # OMNI-X Master Roadmap
 
-Updated: 2026-12-02
+Updated: 2026-12-03
 Branch: `codex/critical-overhaul`
 
 This roadmap is the execution index for the Master Development Directive V2.0. It records scope without presenting fixture tests or documentation as shipped capability.
@@ -24,6 +24,7 @@ This roadmap is the execution index for the Master Development Directive V2.0. I
 | P1-02 | Brain and governed memory | Deterministic/local features implemented | Validate recovery and privacy boundaries in packaged app. |
 | P1-03 | Workflows | Persistent editor, runs, cancellation and scheduling implemented | Add conditional/parallel/checkpoint features only after P0 evidence. |
 | P1-04 | Skills and integrations | Catalogue and bounded adapters implemented | Keep external activation explicit and credential-scoped. |
+| P1-05 | Local voice interaction | Separate local recording/transcription/playback plus one-step governed record→transcribe journey implemented; exact-head packaged validation pending | Validate visible control in packaged UI; actual recording requires a microphone, local model and two approvals. |
 
 ## P2–P4 — deferred expansion
 

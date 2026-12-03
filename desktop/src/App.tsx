@@ -135,7 +135,12 @@ function renderSafeMarkdown(markdown: string): ReactNode[] {
     if (quoteMatch) {
       const quoted = [quoteMatch[1]];
       index++;
-      while (index < lines.length && quote(lines[index])) quoted.push(quote(lines[index++] )![1]);
+      while (index < lines.length) {
+        const continuedQuote = quote(lines[index]);
+        if (!continuedQuote) break;
+        quoted.push(continuedQuote[1]);
+        index++;
+      }
       blocks.push(<blockquote key={`quote-${index}`}>{renderMarkdownInline(quoted.join(" "))}</blockquote>);
       continue;
     }

@@ -999,7 +999,7 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
 
 function Get-DesktopProfileCardSummary([string]$profileName) {
   $apply = Find-DesktopControl "Apply workspace profile: $profileName" ([System.Windows.Automation.ControlType]::Button)
-  $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParentElement($apply)
+  $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($apply)
   for ($depth = 0; $depth -lt 10 -and $node; $depth++) {
     $names = [System.Collections.Generic.List[string]]::new()
     if ($node.Current.Name) { $names.Add($node.Current.Name) }
@@ -1012,7 +1012,7 @@ function Get-DesktopProfileCardSummary([string]$profileName) {
     }
     $summary = [string]::Join(' ', $names)
     if ($summary.IndexOf($profileName, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $summary }
-    $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParentElement($node)
+    $node = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node)
   }
   throw "Could not read the saved workspace profile card for '$profileName'"
 }

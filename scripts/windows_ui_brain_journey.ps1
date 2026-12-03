@@ -609,7 +609,9 @@ function Test-DesktopSettingsPersistence {
     Select-DesktopTab 'Appearance'
   }
   [void](Find-DesktopControl "Export workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button))
-  Invoke-DesktopButton 'Import from JSON'
+  # WebView2 exposes InvokePattern for this toggle on some builds but does not
+  # dispatch the event. Use one pointer activation and assert the editor below.
+  Invoke-DesktopButton 'Import from JSON' -ForcePointer
   $portableName = 'Portable UI acceptance'
   $portableProfile = [ordered]@{
     version = 1; name = $portableName
@@ -617,14 +619,14 @@ function Test-DesktopSettingsPersistence {
     sidebarCollapsed = $false; communication = 'concise'; reasoning = 'low'
   }
   Set-DesktopValue 'Workspace profile JSON' ($portableProfile | ConvertTo-Json -Depth 6 -Compress)
-  Invoke-DesktopButton 'Validate and import profile'
+  Invoke-DesktopButton 'Validate and import profile' -ForcePointer
   $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
   $portableSummary = Get-DesktopProfileCardSummary $portableName
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
-  Invoke-DesktopButton "Apply workspace profile: $portableName"
+  Invoke-DesktopButton "Apply workspace profile: $portableName" -ForcePointer
   Confirm-DesktopDialog 'OK'
   if (-not (Find-DesktopTextContaining 'Imported “Portable UI acceptance”')) { throw 'Portable workspace profile did not report a successful import and safe field scope' }
-  Invoke-DesktopButton "Export workspace profile: $portableName"
+  Invoke-DesktopButton "Export workspace profile: $portableName" -ForcePointer
   if (-not (Find-DesktopTextContaining 'without provider, account, path or team identifiers')) { throw 'Profile export did not confirm its non-sensitive portable field scope' }
   $unsafePortable = [ordered]@{
     version = $portableProfile.version; name = 'Rejected UI acceptance'; appearance = $portableProfile.appearance
@@ -632,7 +634,7 @@ function Test-DesktopSettingsPersistence {
     api_key = 'synthetic-must-not-import'
   }
   Set-DesktopValue 'Workspace profile JSON' ($unsafePortable | ConvertTo-Json -Depth 6 -Compress)
-  Invoke-DesktopButton 'Validate and import profile'
+  Invoke-DesktopButton 'Validate and import profile' -ForcePointer
   if (-not (Find-DesktopTextContaining 'unsupported fields')) { throw 'Portable workspace importer accepted a credential-shaped unsupported field' }
   Refresh-DesktopWindow
   $rejectedName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Apply workspace profile: Rejected UI acceptance')

@@ -2936,7 +2936,7 @@ export function App() {
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">
               <h3>Prepare meeting drafts</h3>
-              <p className="muted">These actions open an editable, unsent Chat draft. The transcript goes to your selected provider only if you press Send; provider retention and the existing usage confirmation apply.</p>
+              <p className="muted">These actions open an editable, unsent Chat draft. The transcript goes to your selected provider only if you press Send; provider retention and usage confirmation apply. Sending in normal Chat also stores the conversation in local history. Start Temporary Chat first if you do not want OMNI-X to keep that history.</p>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("summary")}>Draft meeting summary</button>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("decisions-actions")}>Extract decisions and actions</button>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("follow-up")}>Draft follow-up email</button>

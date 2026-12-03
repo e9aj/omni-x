@@ -2221,6 +2221,7 @@ if ($SkipChatGPT) {
   }
   Write-Host 'Packaged redesigned navigation passed: every destination opened its page heading or interactive Council prompt'
   Invoke-DesktopButton 'Voice'
+  [void](Find-DesktopTextContaining 'Start Temporary Chat first')
   $voiceSpeakControl = Find-DesktopNamedElement 'Speak with local Windows voice' 10
   try { $voiceSpeakControl.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
   Start-Sleep -Milliseconds 100

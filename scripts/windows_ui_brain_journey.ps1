@@ -958,10 +958,11 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
         for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
       } else {
         # HTML select popups on hosted WebView2 may not expose their options to
-        # UI Automation. Type the exact option label into the focused select.
-        [System.Windows.Forms.SendKeys]::SendWait($value)
+        # UI Automation. Send Unicode text to the focused native popup so its
+        # built-in type-ahead can choose the exact option label.
+        if (-not [OmnixUiNativeWindow]::SendUnicodeText($value)) { throw "Could not type the exact option label into select: $name" }
       }
-      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      if (-not [OmnixUiNativeWindow]::SendEnter()) { throw "Could not confirm the selected option: $name" }
       Start-Sleep -Milliseconds 150
       Refresh-DesktopWindow
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10

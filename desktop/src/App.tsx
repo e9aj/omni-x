@@ -2467,7 +2467,7 @@ export function App() {
                 <label>Save current draft as<input aria-label="Reusable prompt name" maxLength={80} value={savedPromptName} onChange={(event) => setSavedPromptName(event.target.value)} placeholder="Prompt name" /></label>
                 <button type="button" disabled={!savedPromptName.trim() || !prompt.trim() || prompt.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === savedPromptName.trim().toLocaleLowerCase())} onClick={saveCurrentPrompt}>Save draft</button>
                 <small>Prompts stay in this WebView on this device. Do not save credentials or secrets. Loading only fills the composer; it never sends the prompt.</small>
-                {promptStorageError && <small role="alert">Saved prompts could not be stored in this WebView. Export or copy important prompts before closing.</small>}
+                {promptStorageError && <small role="alert">The saved prompt list could not be written to this WebView. Changes may be lost when the app closes.</small>}
               </div>
             </details>
             {usage && (

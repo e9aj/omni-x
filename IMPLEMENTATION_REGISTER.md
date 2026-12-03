@@ -81,3 +81,5 @@ Status: implemented locally; packaged click-through pending. Opening a task hit 
 ## IMP-044 — Device-local reusable chat prompts
 
 Status: implemented locally; packaged journey pending. Users can explicitly save a named composer draft, load it into the composer without submission, or delete it. Storage is limited to 40 prompts, 80-character names, 4,000-character content and 160 KB total; duplicate names and malformed stored entries are rejected or ignored. The UI discloses WebView-local persistence and warns against saving secrets. No inference, schema, network or dependency change. Rollback the prompt UI/state, styles and packaged fixture together. Residual: localStorage is not encrypted storage and remains available to the current WebView profile.
+
+The exact-head Windows run built the installer and passed ten launches, but failed earlier in the Brain project-filter harness; therefore the prompt journey was not reached. Current CI and Security passed. UI selector fallback now sends Unicode type-ahead text to the focused native popup and retains exact value readback; packaged retest required.

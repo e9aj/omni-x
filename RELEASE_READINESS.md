@@ -176,3 +176,9 @@ The local source now queries current Brain Markdown notes and local SQLite conve
 Chat pinning uses bounded local WebView storage for conversation IDs only. TypeScript/build and UI script parse pass; the next packaged Windows journey must verify pinning in the installed application. This does not change release/signing status.
 
 Conversation branching is implemented in the authenticated local Store/API path with explicit desktop confirmation and bounded transactional copying. The copied messages exclude old system instructions; AgentRuntime puts the current OMNI-X system policy first before any later inference. Branch creation itself makes no provider call. Full isolated suite `580 passed, 49 skipped`; Rust `18/18`; frontend typecheck/build and PowerShell parser pass. Exact-head hosted Windows journey remains pending. This increases local retention by making a copy; it is not a release-readiness claim.
+
+## Exact-head run — `5c30c63` (2026-12-03)
+
+- CI `47078327213` and Security/compliance `47078327195` passed. Windows Desktop `47078326963` built and uploaded an unsigned installer and passed ten consecutive launches, recovery, streaming, cancellation and lifecycle checks, but failed before completing UI acceptance because Brain project filtering stayed at `All projects`. The reusable-prompts UI path was not reached. Exact selector readback remains mandatory; the harness now types using Windows Unicode input and requires exact readback.
+- Cold accessible input was 8,939 ms (backend readiness 1,809 ms; composer marker 4,217 ms; post-ready UIA value round-trip 65 ms). This is above the 3-second target and is not evidence of a causal startup improvement.
+- No production release, deployment or live paid inference occurred.

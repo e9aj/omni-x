@@ -1451,7 +1451,7 @@ if (-not $inspectExportControl.Current.IsEnabled) { throw 'Packaged Inspect expo
 $migrationSelectionControl = $null
 $migrationImportFailure = $null
 $migrationStatusDiagnostics = @()
-try { $inspectExportControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+try { Invoke-DesktopButton 'Inspect export' -ForcePointer }
 catch {
   $inspectExportControl.SetFocus()
   if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Inspect export could not be activated by its accessible keyboard control' }
@@ -1500,10 +1500,10 @@ if ($migrationSelectionControl) {
   if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
-  Invoke-DesktopButton 'Import selected conversation'
+  Invoke-DesktopButton 'Import selected conversation' -ForcePointer
   Confirm-DesktopDialog 'OK'
   [void](Find-DesktopTextContaining 'Imported 2 messages')
-  Invoke-DesktopButton 'Open imported Brain note'
+  Invoke-DesktopButton 'Open imported Brain note' -ForcePointer
   $importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
   $importedContent = $importedEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   if ($importedContent -notmatch 'Synthetic migration question' -or $importedContent -notmatch 'Synthetic migration answer' -or $importedContent -match 'Private analysis') { throw 'Selective conversation import included private or missing message content' }
@@ -1544,7 +1544,7 @@ if (-not $markdownPreview -or $markdownPreview.source_sha256 -cne $markdownHash 
 $markdownPreviewControl = Find-DesktopNamedElement 'Markdown knowledge preview' 30
 if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obsidian import') { throw 'Markdown import preview did not expose the expected local note' }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
-Invoke-DesktopButton 'Import Markdown into Brain'
+Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3

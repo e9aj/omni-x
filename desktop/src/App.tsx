@@ -65,12 +65,86 @@ type ModelInfo = {
   capabilities: Record<string, boolean>;
 };
 type BrainNote = { path: string; size: number; updated: number };
+const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
 function brainProjectForPath(path: string): string {
   const parts = path.split("/").filter(Boolean);
   if (parts[0]?.toLowerCase() === "projects" && parts.length > 2) return parts.slice(0, 2).join("/");
   return parts.length > 1 ? parts[0] : "Root notes";
+}
+
+function renderMarkdownInline(value: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokens = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+  let cursor = 0;
+  for (const match of value.matchAll(tokens)) {
+    const index = match.index ?? 0;
+    const token = match[0];
+    if (index > cursor) nodes.push(value.slice(cursor, index));
+    if (token.startsWith("**")) nodes.push(<strong key={`strong-${index}`}>{token.slice(2, -2)}</strong>);
+    else if (token.startsWith("`")) nodes.push(<code key={`code-${index}`}>{token.slice(1, -1)}</code>);
+    else nodes.push(<em key={`em-${index}`}>{token.slice(1, -1)}</em>);
+    cursor = index + token.length;
+  }
+  if (cursor < value.length) nodes.push(value.slice(cursor));
+  return nodes;
+}
+
+function renderSafeMarkdown(markdown: string): ReactNode[] {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  const heading = (line: string) => /^(#{1,3})\s+(.+)$/.exec(line);
+  const unordered = (line: string) => /^\s*[-*+]\s+(.+)$/.exec(line);
+  const ordered = (line: string) => /^\s*\d{1,3}[.)]\s+(.+)$/.exec(line);
+  const quote = (line: string) => /^>\s?(.*)$/.exec(line);
+  const isBlockStart = (line: string) => Boolean(heading(line) || unordered(line) || ordered(line) || quote(line) || line.startsWith("```"));
+  for (let index = 0; index < lines.length;) {
+    const line = lines[index];
+    if (!line.trim()) { index++; continue; }
+    if (line.startsWith("```")) {
+      const code: string[] = [];
+      index++;
+      while (index < lines.length && !lines[index].startsWith("```")) code.push(lines[index++]);
+      if (index < lines.length) index++;
+      blocks.push(<pre key={`pre-${index}`}><code>{code.join("\n")}</code></pre>);
+      continue;
+    }
+    const headingMatch = heading(line);
+    if (headingMatch) {
+      const Tag = `h${headingMatch[1].length}` as "h1" | "h2" | "h3";
+      blocks.push(<Tag key={`heading-${index}`}>{renderMarkdownInline(headingMatch[2])}</Tag>);
+      index++;
+      continue;
+    }
+    const listMatch = unordered(line) ?? ordered(line);
+    if (listMatch) {
+      const isOrdered = ordered(line) !== null;
+      const items: ReactNode[] = [];
+      while (index < lines.length) {
+        const item = isOrdered ? ordered(lines[index]) : unordered(lines[index]);
+        if (!item) break;
+        items.push(<li key={`item-${index}`}>{renderMarkdownInline(item[1])}</li>);
+        index++;
+      }
+      const List = isOrdered ? "ol" : "ul";
+      blocks.push(<List key={`list-${index}`}>{items}</List>);
+      continue;
+    }
+    const quoteMatch = quote(line);
+    if (quoteMatch) {
+      const quoted = [quoteMatch[1]];
+      index++;
+      while (index < lines.length && quote(lines[index])) quoted.push(quote(lines[index++] )![1]);
+      blocks.push(<blockquote key={`quote-${index}`}>{renderMarkdownInline(quoted.join(" "))}</blockquote>);
+      continue;
+    }
+    const paragraph = [line.trim()];
+    index++;
+    while (index < lines.length && lines[index].trim() && !isBlockStart(lines[index])) paragraph.push(lines[index++].trim());
+    blocks.push(<p key={`paragraph-${index}`}>{renderMarkdownInline(paragraph.join(" "))}</p>);
+  }
+  return blocks;
 }
 type TaskItem = {
   id: string;
@@ -510,6 +584,7 @@ export function App() {
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const [savedNoteContent, setSavedNoteContent] = useState("");
+  const [notePreview, setNotePreview] = useState(false);
   const noteRequestRevision = useRef(0);
   const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
@@ -1561,6 +1636,7 @@ export function App() {
       setSelectedNote(path);
       setNoteContent(result.content);
       setSavedNoteContent(result.content);
+      setNotePreview(false);
       setNoteHistory([]);
       setHistoryPreview(undefined);
       return true;
@@ -1595,6 +1671,7 @@ export function App() {
       setSelectedNote(path);
       setNoteContent("# New note\n");
       setSavedNoteContent("# New note\n");
+      setNotePreview(false);
       noteRequestRevision.current++;
       setNotes((items) => [
         ...items.filter((item) => item.path !== path),
@@ -3040,12 +3117,13 @@ export function App() {
             {selectedNote && (
               <>
                 <input value={selectedNote} aria-label="Selected note path" readOnly />
-                <textarea
+                <div className="note-editor-toolbar"><button type="button" aria-pressed={!notePreview} onClick={() => setNotePreview(false)}>Edit note</button><button type="button" aria-pressed={notePreview} onClick={() => setNotePreview(true)}>Preview note</button><span>{noteContent === savedNoteContent ? "Saved content" : "Previewing unsaved edits"}</span></div>
+                {notePreview ? <article className="markdown-note-preview" aria-label="Markdown note preview"><p className="muted">Safe Markdown preview · raw HTML is shown as text</p>{noteContent.length > MAX_MARKDOWN_PREVIEW_CHARS && <p role="status">Preview limited to the first {MAX_MARKDOWN_PREVIEW_CHARS.toLocaleString()} characters</p>}{renderSafeMarkdown(noteContent.slice(0, MAX_MARKDOWN_PREVIEW_CHARS))}</article> : <textarea
                   value={noteContent}
                   aria-label="Note content"
                   onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); }}
                   rows={14}
-                />
+                />}
                 <button disabled={!status.connected} onClick={() => void saveNote()}>Save note</button>
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;

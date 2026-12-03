@@ -1215,7 +1215,7 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
 if (-not $ChatGPTOnly) {
 $projectFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
 $notePath = $projectFolder + '/overview.md'
-$fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.'
+$fixture = '# Packaged UI fixture' + "`n" + 'Created and saved through desktop controls.' + "`n" + '**Preview heading**' + "`n" + '- Preview item' + "`n" + '<script>window.omnixPreviewExecuted = true</script>'
 Invoke-DesktopButton 'Brain'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
 $pathInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($notePath)
@@ -1303,6 +1303,14 @@ if (-not $saved) {
     ForEach-Object { $_.Current.Name } | Where-Object { $_ -and $_.Length -le 240 } | Select-Object -First 20) -join ' | '
   throw "Desktop UI note edit was not persisted; activation=$script:LastDesktopButtonActivation; save_enabled=$($saveButton.Current.IsEnabled); expected_chars=$($fixture.Length); readback=[$lastReadback]; visible_text=[$saveErrorText]"
 }
+Invoke-DesktopButton 'Preview note'
+[void](Find-DesktopTextContaining 'Preview heading')
+[void](Find-DesktopTextContaining 'Preview item')
+[void](Find-DesktopTextContaining '<script>window.omnixPreviewExecuted = true</script>')
+Invoke-DesktopButton 'Edit note'
+$previewRoundTrip = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
+if ($previewRoundTrip.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixture) { throw 'Safe Markdown preview changed the editable note source' }
+Write-Host 'Packaged Brain Markdown preview passed: headings/lists render and script-like content remains inert text'
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Brain'
 Start-Sleep -Milliseconds 300

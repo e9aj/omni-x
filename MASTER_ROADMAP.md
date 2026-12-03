@@ -23,7 +23,7 @@ Latest current-head lifecycle recheck: Windows `47082960844` built unsigned inst
 | ID | Area | Status | Next evidence |
 |---|---|---|---|
 | P1-01 | Premium monochrome UI and branding | Packaged visual review completed at reference/laptop sizes | Windows `47048588992` captures and exact three-column geometry passed at 1680×945 and 1366×768. Dense Brain, Workflow, Voice, Settings and Mission Control layouts now reflow to the centre pane; screenshots were visually reviewed. Preserve official logo and continue the remaining accessibility and per-screen interaction audit. |
-| P1-02 | Brain and governed memory | Deterministic/local features implemented | Validate recovery and privacy boundaries in packaged app. |
+| P1-02 | Brain and governed memory | Deterministic/local features implemented, including safe Markdown editing preview | Validate recovery, preview rendering, and privacy boundaries in packaged app. |
 | P1-03 | Workflows | Persistent editor, deterministic transforms, runs, cancellation, scheduling and local natural-language draft creation implemented | Add conditional/parallel/checkpoint features only after P0 evidence; validate the packaged instruction-draft journey. |
 | P1-04 | Skills and integrations | Catalogue and bounded adapters implemented | Keep external activation explicit and credential-scoped. |
 | P1-05 | Local voice interaction | Packaged local playback controls and transcript handoff passed at `7e39ad1` | `47048588992` validates speech play/stop controls and exact transcript handoff without submission. Synthetic runner reports no local STT engine; microphone recording and speech recognition still require supported local hardware/engine and explicit approvals. |
@@ -56,6 +56,10 @@ Council Research now accepts explicitly selected excerpts from the existing appr
 ### 2026-12-03 — natural-language workflow drafts
 
 The existing Workflows page now turns up to 12 user-authored instruction lines into editable sequential agent steps. Drafting is deterministic and local: it sends no provider request, saves nothing and starts no workflow. Users can inspect instructions, simulate policy/permissions and save explicitly; the UI warns that step output is not implicitly passed to later agent steps. API and service tests check authentication, bounds, plan ordering and no persistence/execution. Packaged desktop journey is added; exact-head hosted validation is pending.
+
+### 2026-12-03 — safe Brain Markdown preview
+
+The existing Brain editor now switches between source editing and a formatted preview for a small Markdown subset. React renders all source as text; raw HTML, script-like text and remote resources are not interpreted or fetched. Preview reflects unsaved editor content, and only the existing explicit Save action persists. A packaged regression checks formatting, inert script-like text and exact source round-trip; hosted acceptance is pending.
 
 ### 2026-12-03 — reusable chat prompts
 

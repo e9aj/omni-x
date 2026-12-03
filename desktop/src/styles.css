@@ -189,6 +189,22 @@ button:disabled { cursor: not-allowed; }
 .mission-feed-list > .candidate > strong { color: #fff; }
 .mission-feed-list .candidate > div { flex-basis: 100%; }
 .document-preview { max-height: 240px; overflow: auto; padding: 12px; background: #1a1a1a; border-radius: 8px; white-space: pre-wrap; }
+.note-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 8px; }
+.note-editor-toolbar span { color: var(--text-muted); font-size: 12px; }
+.markdown-note-preview { min-height: 260px; max-height: 560px; overflow: auto; margin: 8px 0 12px; padding: 20px; color: var(--text-primary); background: #141414; border: 1px solid #3a3a3a; border-radius: 10px; line-height: 1.65; overflow-wrap: anywhere; }
+.markdown-note-preview h1, .markdown-note-preview h2, .markdown-note-preview h3 { margin: 1.1em 0 .45em; line-height: 1.25; }
+.markdown-note-preview h1 { font-size: 1.55rem; }
+.markdown-note-preview h2 { font-size: 1.3rem; }
+.markdown-note-preview h3 { font-size: 1.1rem; }
+.markdown-note-preview p { margin: .6em 0; white-space: pre-wrap; }
+.markdown-note-preview ul, .markdown-note-preview ol { padding-left: 1.6em; }
+.markdown-note-preview blockquote { margin: .8em 0; padding-left: 14px; border-left: 2px solid #777; color: var(--text-secondary); }
+.markdown-note-preview code { padding: 1px 4px; background: #242424; border-radius: 4px; font-family: ui-monospace, Consolas, monospace; }
+.markdown-note-preview pre { overflow: auto; padding: 12px; background: #202020; border: 1px solid #383838; border-radius: 8px; }
+.markdown-note-preview pre code { padding: 0; background: transparent; }
+.app-shell.theme-light .markdown-note-preview { color: #171717; background: #fff; border-color: #bbb; }
+.app-shell.theme-light .markdown-note-preview code { background: #eee; }
+.app-shell.theme-light .markdown-note-preview pre { background: #f1f1f1; border-color: #ccc; }
 .workflow-canvas { position: relative; min-height: 360px; margin: 20px 0; overflow: auto; border: 1px solid #383838; border-radius: 10px; background-color: #161616; background-image: linear-gradient(#252525 1px, transparent 1px), linear-gradient(90deg, #252525 1px, transparent 1px); background-size: 40px 40px; }
 .canvas-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .canvas-toolbar span { color: #aaa; font-size: 12px; }

@@ -333,6 +333,10 @@ button:disabled { cursor: not-allowed; }
 .sidebar-recent-heading { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--text-secondary); font-size: 11px; font-weight: 600; }
 .sidebar-recent-heading button { padding: 0 4px; color: inherit; background: transparent; border: 0; }
 .recent-session { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 30px; padding: 5px 8px; overflow: hidden; color: var(--text-secondary); background: transparent; border: 1px solid transparent; border-radius: 5px; text-align: left; font-size: 11px; }
+.recent-session-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 2px; align-items: center; min-width: 0; }
+.recent-session-pin { width: 28px; height: 28px; padding: 0; color: var(--text-secondary); background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 15px; }
+.recent-session-pin:hover, .recent-session-pin:focus-visible { color: var(--text-primary); background: var(--surface-2); }
+.sidebar-pinned { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid var(--hairline); }
 .recent-session svg { flex: 0 0 15px; }
 .recent-session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-session:hover, .recent-session.active { color: #fff; background: #252525; }

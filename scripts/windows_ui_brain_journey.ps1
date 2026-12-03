@@ -926,6 +926,46 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
     $selected = Get-DesktopSelectedValue $element
   }
   if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
+    # Some WebView2 HTML selects acknowledge SelectionItem/ValuePattern calls
+    # without changing React state. Derive the target's live option index, then
+    # use a real focused keyboard selection and still require exact readback.
+    try {
+      $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+      Start-Sleep -Milliseconds 100
+      Refresh-DesktopWindow
+      $itemsCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::ListItem)
+      $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemsCondition)
+      $choice = -1
+      for ($index = 0; $index -lt $items.Count; $index++) {
+        if ([string]::Equals($items[$index].Current.Name, $value, [System.StringComparison]::Ordinal)) { $choice = $index; break }
+      }
+      if ($choice -lt 0) { throw "The requested select option was not exposed: $value" }
+      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
+      $bounds = $element.Current.BoundingRectangle
+      if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Select control has no visible bounds: $name" }
+      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) { Start-Sleep -Milliseconds 50 }
+      if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not focus the desktop before selecting the Brain project filter' }
+      if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
+        throw "Could not position pointer over select control: $name"
+      }
+      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 100
+      [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+      for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      Start-Sleep -Milliseconds 150
+      Refresh-DesktopWindow
+      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
+      $selected = Get-DesktopSelectedValue $element
+    } catch {
+      throw "Packaged desktop keyboard selection failed: $name = $value ($($_.Exception.Message))"
+    }
+  }
+  if (-not [string]::Equals($selected, $value, [System.StringComparison]::Ordinal)) {
     throw "Packaged desktop selection did not read back: $name = $value (observed '$selected')"
   }
 }
@@ -1917,6 +1957,17 @@ if ($SkipChatGPT) {
   $streamedConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   [void](Find-DesktopTextContaining 'fixture response')
   Write-Host 'Packaged conversation history passed: opened the saved streamed fixture response through Recent'
+  $pinConversation = Find-DesktopControlContaining 'Pin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 10
+  $pinConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  if (-not (Find-DesktopControlContaining 'Unpin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5)) {
+    throw 'Pinning a conversation did not move it into the persistent Pinned list'
+  }
+  $unpinConversation = Find-DesktopControlContaining 'Unpin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5
+  $unpinConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  if (-not (Find-DesktopControlContaining 'Pin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5)) {
+    throw 'Unpinning a conversation did not return it to Recent'
+  }
+  Write-Host 'Packaged conversation pinning passed: saved chat moved from Recent to Pinned and back'
 
   foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Browser', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
     Invoke-DesktopButton $navigationLabel

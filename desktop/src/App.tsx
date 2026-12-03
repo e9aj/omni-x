@@ -445,6 +445,15 @@ export function App() {
   );
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem("omnix-pinned-conversations") ?? "[]";
+      if (stored.length > 32_768) return [];
+      const value: unknown = JSON.parse(stored);
+      return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 128))].slice(0, 200) : [];
+    } catch { return []; }
+  });
+  const [pinnedStorageError, setPinnedStorageError] = useState(false);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [sessionsRefresh, setSessionsRefresh] = useState(0);
   const [sessionLoadError, setSessionLoadError] = useState(false);
@@ -783,6 +792,12 @@ export function App() {
       .catch(() => { if (current) setSessionsState("error"); });
     return () => { current = false; };
   }, [section, status.connected, sessionId, running, sessionsRefresh]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("omnix-pinned-conversations", JSON.stringify(pinnedSessionIds));
+      setPinnedStorageError(false);
+    } catch { setPinnedStorageError(true); }
+  }, [pinnedSessionIds]);
   useEffect(() => {
     const missionApprovalsVisible = appearance.contextVisible && missionTab === "Mission Control";
     if ((section !== "Tools & Skills" && !missionApprovalsVisible) || !status.connected) {
@@ -2217,6 +2232,22 @@ export function App() {
   const workflowReady = Boolean(workflowName.trim()) && workflowNodes.length > 0 && workflowNodes.every((node) =>
     node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : node.action === "text" ? (!node.payload?.source_step || node.depends_on.includes(node.payload.source_step)) && (node.payload?.operation !== "replace" || Boolean(node.payload?.find)) : false);
 
+  const pinnedSessions = sessions
+    .filter((item) => pinnedSessionIds.includes(item.id))
+    .sort((a, b) => pinnedSessionIds.indexOf(a.id) - pinnedSessionIds.indexOf(b.id));
+  function togglePinnedConversation(id: string) {
+    setPinnedSessionIds((items) => items.includes(id)
+      ? items.filter((item) => item !== id)
+      : [...items, id].slice(-200));
+  }
+  const renderRecentSession = (item: ChatSession) => {
+    const isPinned = pinnedSessionIds.includes(item.id);
+    const title = item.title || "Untitled conversation";
+    return <div className="recent-session-row" key={item.id}>
+      <button type="button" className={`recent-session${item.id === sessionId ? " active" : ""}`} title={title} onClick={() => { navigateTo("Chat", "Chat"); void openSession(item.id); }}><Icon name="chat" size={15} /><span>{title}</span></button>
+      <button type="button" className="recent-session-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
+    </div>;
+  };
   return (
     <div className={`app-shell theme-${appearance.theme} density-${appearance.density} accent-${appearance.accent}${appearance.reducedMotion ? " reduced-motion" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}${appearance.contextVisible ? "" : " context-collapsed"}`} style={{ "--sidebar-width": `${sidebarCollapsed ? 68 : appearance.sidebarWidth}px`, "--context-width": `${appearance.contextVisible ? appearance.contextWidth : 48}px`, "--ui-font-size": `${appearance.fontSize}px` } as CSSProperties}>
       {booting && (
@@ -2251,10 +2282,15 @@ export function App() {
             ))}
           </nav>
           {!sidebarCollapsed && <section className="sidebar-recent" aria-label="Recent conversations">
+            {pinnedSessions.length > 0 && <div className="sidebar-pinned" aria-label="Pinned conversations">
+              <div className="sidebar-recent-heading"><span>Pinned</span></div>
+              {pinnedSessions.map(renderRecentSession)}
+            </div>}
             <div className="sidebar-recent-heading"><span>Recent</span><button type="button" onClick={() => navigateTo("Chat", "Chat")} aria-label="View recent conversations">⌃</button></div>
+            {pinnedStorageError && <p className="sidebar-note" role="status">Pinned conversations could not be saved in this WebView.</p>}
             {sessionsState === "loading" && <p className="sidebar-note">Loading conversations…</p>}
             {sessionsState === "error" && <button className="sidebar-retry" type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry conversation list</button>}
-            {sessions.slice(0, 6).map((item) => <button type="button" key={item.id} className={`recent-session${item.id === sessionId ? " active" : ""}`} title={item.title || "Untitled conversation"} onClick={() => { navigateTo("Chat", "Chat"); void openSession(item.id); }}><Icon name="chat" size={15} /><span>{item.title || "Untitled conversation"}</span></button>)}
+            {sessions.filter((item) => !pinnedSessionIds.includes(item.id)).slice(0, 6).map(renderRecentSession)}
             {sessions.length === 0 && sessionsState === "ready" && <p className="sidebar-note">No conversations yet</p>}
           </section>}
         </div>

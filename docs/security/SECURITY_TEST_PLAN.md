@@ -75,3 +75,9 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   secret-pattern redaction, and unauthenticated rejection. State clearly that
   workspace profiles are not access-control boundaries and test the packaged
   search journey on the exact current head.
+
+- Pinned conversations store at most 200 bounded session identifiers in the
+  desktop WebView only. Do not store message content, credentials or provider
+  tokens for this feature. Ignore malformed/oversized storage values and report
+  persistence failure; packaged UI verifies pin and unpin controls against a
+  synthetic saved conversation.

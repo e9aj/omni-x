@@ -1642,7 +1642,39 @@ if ($SkipChatGPT) {
     if (-not $stopSpeechEnabled) {
       throw "Packaged local speech did not enter a cancellable state: $(Get-DesktopNamedControlEvidence 'Stop local speech')"
     }
-    Invoke-DesktopButton 'Stop local speech' -ForcePointer
+    $stopSpeechControl = Find-DesktopControl 'Stop local speech' ([System.Windows.Automation.ControlType]::Button)
+    $stopSpeechInvoke = $null
+    try { $stopSpeechInvoke = $stopSpeechControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) } catch { }
+    if ($stopSpeechInvoke) { $stopSpeechInvoke.Invoke() }
+    $speechStopped = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+      Refresh-DesktopWindow
+      $stopSpeechControl = Find-DesktopNamedElement 'Stop local speech' 1
+      if (-not $stopSpeechControl.Current.IsEnabled) { $speechStopped = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $speechStopped) {
+      # UIA can advertise InvokePattern without dispatching it. Retry only
+      # while the same stop control still reports active playback, then retain
+      # the explicit disabled-state and status assertions below.
+      $stopSpeechControl = Find-DesktopControl 'Stop local speech' ([System.Windows.Automation.ControlType]::Button)
+      $stopBounds = $stopSpeechControl.Current.BoundingRectangle
+      if ($stopSpeechControl.Current.IsOffscreen -or $stopBounds.Width -le 0 -or $stopBounds.Height -le 0) {
+        throw "Active local speech stop control was not visible: $(Get-DesktopNamedControlEvidence 'Stop local speech')"
+      }
+      if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($stopBounds.Left + ($stopBounds.Width / 2)), [int]($stopBounds.Top + ($stopBounds.Height / 2)))) {
+        throw 'Could not position pointer over the active local speech stop control'
+      }
+      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        Refresh-DesktopWindow
+        $stopSpeechControl = Find-DesktopNamedElement 'Stop local speech' 1
+        if (-not $stopSpeechControl.Current.IsEnabled) { $speechStopped = $true; break }
+        Start-Sleep -Milliseconds 100
+      }
+    }
+    if (-not $speechStopped) { throw "Packaged local speech remained active after the stop action: $(Get-DesktopNamedControlEvidence 'Stop local speech')" }
     [void](Find-DesktopTextContaining 'Speech stopped.' 10)
   } else {
     [void](Find-DesktopTextContaining 'No device-local WebView voice is exposed' 10)

@@ -941,7 +941,6 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       for ($index = 0; $index -lt $items.Count; $index++) {
         if ([string]::Equals($items[$index].Current.Name, $value, [System.StringComparison]::Ordinal)) { $choice = $index; break }
       }
-      if ($choice -lt 0) { throw "The requested select option was not exposed: $value" }
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
       $bounds = $element.Current.BoundingRectangle
       if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Select control has no visible bounds: $name" }
@@ -954,8 +953,14 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
       [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
       Start-Sleep -Milliseconds 100
-      [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
-      for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
+      if ($choice -ge 0) {
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
+      } else {
+        # HTML select popups on hosted WebView2 may not expose their options to
+        # UI Automation. Type the exact option label into the focused select.
+        [System.Windows.Forms.SendKeys]::SendWait($value)
+      }
       [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       Start-Sleep -Milliseconds 150
       Refresh-DesktopWindow
@@ -1968,6 +1973,32 @@ if ($SkipChatGPT) {
     throw 'Unpinning a conversation did not return it to Recent'
   }
   Write-Host 'Packaged conversation pinning passed: saved chat moved from Recent to Pinned and back'
+  $sourceConversation = $null
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    try {
+      $sourceConversation = @(Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty sessions | Where-Object { $_.title -like 'Return the fixture response*' } | Select-Object -First 1)[0]
+      if ($sourceConversation) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $sourceConversation) { throw 'Could not identify the saved source chat for the branch journey' }
+  Invoke-DesktopButton 'Branch conversation'
+  Confirm-DesktopDialog 'OK'
+  $branchConversation = $null
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    try {
+      $branchConversation = @(Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty sessions | Where-Object { $_.title -like 'Branch of Return the fixture response*' } | Select-Object -First 1)[0]
+      if ($branchConversation -and $branchConversation.id -ne $sourceConversation.id) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $branchConversation -or $branchConversation.id -eq $sourceConversation.id) { throw 'Packaged Branch conversation did not create an independent saved chat' }
+  $sourceMessages = @(Invoke-RestMethod -Uri "$Base/v1/sessions/$($sourceConversation.id)" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty messages)
+  $branchMessages = @(Invoke-RestMethod -Uri "$Base/v1/sessions/$($branchConversation.id)" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty messages)
+  if ($branchMessages.Count -lt 2 -or $branchMessages.Count -ge $sourceMessages.Count -or -not ($branchMessages | Where-Object { $_.content -like '*fixture response*' })) {
+    throw 'Packaged conversation branch did not copy the bounded user/assistant history into its own session'
+  }
+  Write-Host 'Packaged conversation branching passed: the new local chat copied history without a provider request'
 
   foreach ($navigationLabel in @('Workforce', 'Swarms', 'Task Queue', 'Workflows', 'Brain', 'Models', 'Hands', 'Browser', 'Extensions', 'Connections', 'Mission Control', 'Voice', 'Settings', 'Chat', 'Council')) {
     Invoke-DesktopButton $navigationLabel

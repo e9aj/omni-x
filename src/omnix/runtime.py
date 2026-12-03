@@ -94,7 +94,10 @@ class AgentRuntime:
         session_id = session_id or self.store.new_session(prompt[:80])
         task_id = self.store.start_task(session_id)
         self.last_task_id = task_id
-        if not self.store.messages(session_id):
+        # A branched transcript deliberately omits the source system prompt.
+        # Every persisted session therefore receives the current policy on its
+        # first turn, even when it already contains copied user/assistant text.
+        if not any(item.get("role") == "system" for item in self.store.messages(session_id)):
             preference = self.settings.content_preference if self.settings.content_preference in CONTENT_INSTRUCTIONS else "creative"
             content = SYSTEM + "\n\nContent preference: " + CONTENT_INSTRUCTIONS[preference]
             self.store.add_message(session_id, "system", content)
@@ -105,6 +108,9 @@ class AgentRuntime:
         # rewrites history or persists a style instruction in the conversation.
         style_message = {"role": "system", "content": "Communication preference: " + COMMUNICATION_INSTRUCTIONS[self.communication_preference]}
         system_index = next((index for index, message in enumerate(messages) if message.get("role") == "system"), None)
+        if system_index is not None and system_index != 0:
+            messages.insert(0, messages.pop(system_index))
+            system_index = 0
         messages.insert((system_index + 1) if system_index is not None else 0, style_message)
         # Older versions persisted skill text in our system message, making
         # revocation ineffective in continued sessions. Strip that legacy

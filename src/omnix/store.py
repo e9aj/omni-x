@@ -775,6 +775,43 @@ class Store:
         return session_id
 
     @_locked
+    def branch_session(self, source_session_id: str) -> str:
+        """Create an independent local chat seeded from a bounded transcript."""
+        if not isinstance(source_session_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", source_session_id):
+            raise ValueError("source conversation id is invalid")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            source = self.db.execute("SELECT title FROM sessions WHERE id=?", (source_session_id,)).fetchone()
+            if source is None:
+                raise ValueError("source conversation was not found")
+            size = self.db.execute(
+                "SELECT COUNT(*) AS count,COALESCE(SUM(length(content)),0) AS characters "
+                "FROM messages WHERE session_id=? AND role IN ('user','assistant')",
+                (source_session_id,),
+            ).fetchone()
+            if int(size["count"]) > 1000 or int(size["characters"]) > 2_000_000:
+                raise ValueError("conversation is too large to branch safely")
+            transcript = self.db.execute(
+                "SELECT role,content,created FROM messages "
+                "WHERE session_id=? AND role IN ('user','assistant') ORDER BY id LIMIT 1001",
+                (source_session_id,),
+            ).fetchall()
+            branch_id = str(uuid.uuid4())
+            now = time.time()
+            source_title = str(source["title"] or "Conversation").strip()[:100]
+            title = f"Branch of {source_title}"[:120]
+            self.db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (branch_id, title, now, now))
+            self.db.executemany(
+                "INSERT INTO messages(session_id,role,content,created) VALUES (?,?,?,?)",
+                ((branch_id, row["role"], row["content"], row["created"]) for row in transcript),
+            )
+            self.db.commit()
+            return branch_id
+        except Exception:
+            self.db.rollback()
+            raise
+
+    @_locked
     def recent_sessions(self, limit: int = 50) -> list[dict]:
         limit = max(1, min(int(limit), 50))
         rows = self.db.execute("SELECT id, title, updated FROM sessions ORDER BY updated DESC, id DESC LIMIT ?", (limit,)).fetchall()

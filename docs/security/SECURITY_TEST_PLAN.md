@@ -81,3 +81,9 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   tokens for this feature. Ignore malformed/oversized storage values and report
   persistence failure; packaged UI verifies pin and unpin controls against a
   synthetic saved conversation.
+
+- Conversation branching must remain authenticated and require explicit user
+  confirmation. Test its 1,000-message/2 MB bounds, atomic rollback, omission of
+  old system/error messages, source-history immutability, reinsertion of the
+  current runtime system policy before inference, and that branch creation makes
+  no provider call. Verify the complete packaged UI path on exact head.

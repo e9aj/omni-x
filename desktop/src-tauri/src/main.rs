@@ -1979,6 +1979,29 @@ async fn backend_session(session_id: String, app: AppHandle) -> Result<Value, St
     .map_err(|_| "Session worker stopped unexpectedly".to_string())?
 }
 
+#[tauri::command]
+async fn backend_session_branch(session_id: String, app: AppHandle) -> Result<Value, String> {
+    if session_id.trim().is_empty()
+        || session_id.len() > 64
+        || !session_id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        return Err("session id is invalid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        request(
+            &state,
+            "POST",
+            &format!("/v1/sessions/{session_id}/branch"),
+            Some(json!({})),
+        )
+    })
+    .await
+    .map_err(|_| "Conversation branch worker stopped unexpectedly".to_string())?
+}
+
 blocking_backend_command! {
     backend_set_content_preference(
         preference: String,
@@ -2276,6 +2299,7 @@ fn main() {
             backend_workflow_runs,
             backend_integration_action,
             backend_sessions,
+            backend_session_branch,
             backend_session,
             backend_set_content_preference
         ])

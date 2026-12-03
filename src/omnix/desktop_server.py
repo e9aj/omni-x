@@ -384,6 +384,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/v1/chat":
                 self._chat(self._body())
+            elif self.path.startswith("/v1/sessions/") and self.path.endswith("/branch"):
+                session_id = self.path[len("/v1/sessions/"):-len("/branch")].rstrip("/")
+                if not session_id or len(session_id) > 64 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id):
+                    self._json(400, {"error": "source conversation id is invalid"})
+                    return
+                store = self.server.tasks.store if getattr(self.server, "tasks", None) is not None else self._store()
+                branch_id = store.branch_session(session_id)
+                self._json(201, {"session_id": branch_id, "branched_from": session_id})
             elif self.path == "/v1/council":
                 self._council(self._body())
             elif self.path == "/v1/stop":

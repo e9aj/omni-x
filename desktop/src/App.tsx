@@ -1105,6 +1105,20 @@ export function App() {
     setSessionRestoreUnavailable(!rememberSession(id));
   }
 
+  async function branchConversation() {
+    if (!sessionId || running || sessionLoading || !window.confirm("Create a new conversation seeded with this chat's user and assistant messages? The original stays unchanged. This only copies local history and does not call an AI provider.")) return;
+    try {
+      const result = await invoke<{ session_id: string; branched_from: string }>("backend_session_branch", { sessionId });
+      if (!result || !/^[a-f0-9-]{36}$/i.test(result.session_id) || result.branched_from !== sessionId) throw new Error("The conversation branch response was invalid.");
+      setSessionLoadError(false);
+      setMessages([]);
+      setSessionRestoreUnavailable(!rememberSession(result.session_id));
+      setSessionId(result.session_id);
+      setSessionsRefresh((value) => value + 1);
+      navigateTo("Chat", "Chat");
+    } catch (error) { setModelsError(String(error)); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
@@ -2305,6 +2319,7 @@ export function App() {
             <p className="breadcrumbs"><span>{pageTitle === "Chat" ? "Chat" : activeNavigationGroup}</span><span aria-hidden="true">›</span><span>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</span></p>
             <h1>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</h1>
           </div>
+          {section === "Chat" && sessionId && <button type="button" aria-label="Branch conversation" title="Create a new chat with this conversation's messages" disabled={!status.connected || running || sessionLoading} onClick={() => void branchConversation()}>Branch chat</button>}
           {section === "Integrations" && (
             <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
           )}

@@ -252,3 +252,5 @@ The Brain project filter is now searchable and the existing selective migration 
 ### Hands clipboard handoff — packaged validation pending
 
 Hands now provides an explicit local clipboard-read preview and a second action to stage reviewed text as an unsent, untrusted Chat draft. Staging makes no backend request or task; provider disclosure applies only if the user presses Send. The hosted Windows journey verifies exact synthetic text and unchanged task count. Browser clipboard permission in packaged WebView2 remains unverified until the current-head Windows run passes.
+
+Hosted current-head Brain failure review (`ffa22cf`, Windows Desktop `47168264661`): the run passed Brain project filtering and local Markdown preview, then the extra direct PowerShell conversation-preview probe lost its loopback connection while the desktop also inspected the same synthetic export. The test now relies on the actual desktop selection/preview for that step and verifies exact source SHA-256 in the imported note readback. API auth/change-hash protections remain under unit tests. Fresh packaged validation is required; no import acceptance claim is made yet.

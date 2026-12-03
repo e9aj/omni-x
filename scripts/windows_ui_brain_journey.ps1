@@ -622,7 +622,10 @@ function Test-DesktopSettingsPersistence {
   # WebView2 exposes InvokePattern for this toggle on some builds but does not
   # dispatch the event. Use one pointer activation and assert the editor below.
   Invoke-DesktopButton 'Import from JSON' -ForcePointer
-  $portableName = 'Portable UI acceptance'
+  # The packaged workflow exercises Settings twice in one WebView profile
+  # (ChatGPT-only and general journeys); unique fixture names keep the second
+  # import distinct while retaining the duplicate-name rejection behavior.
+  $portableName = 'Portable UI ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
   $portableProfile = [ordered]@{
     version = 1; name = $portableName
     appearance = [ordered]@{ theme = 'dark'; density = 'comfortable'; fontSize = 14; sidebarWidth = 296; contextWidth = 428; contextVisible = $true; reducedMotion = $false; accent = 'white' }

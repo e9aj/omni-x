@@ -346,17 +346,39 @@ function Find-DesktopTab([string]$name) {
 
 function Select-DesktopTab([string]$name) {
   $tab = Find-DesktopTab $name
-  try { $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
-  catch { $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-  $readbackAttempts = [Math]::Max(30, [Math]::Min(200, [int][Math]::Ceiling($value.Length / 16)))
-  for ($attempt = 0; $attempt -lt $readbackAttempts; $attempt++) {
+  $destination = switch ($name) {
+    'Profile' { 'Display name' }
+    'Appearance' { 'Theme' }
+    default { $null }
+  }
+  $selected = $false
+  try { $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); $selected = $true }
+  catch {
+    try { $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $selected = $true }
+    catch { }
+  }
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
     $tab = Find-DesktopTab $name
     try { if ($tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return } }
     catch { }
+    if ($destination -and ((Test-DesktopControlPresent $destination ([System.Windows.Automation.ControlType]::ComboBox)) -or
+      ($name -eq 'Profile' -and (Test-DesktopControlPresent $destination ([System.Windows.Automation.ControlType]::Edit))))) { return }
     Start-Sleep -Milliseconds 100
   }
-  throw "Packaged desktop tab did not become selected: $name"
+  # WebView2 sometimes exposes these tab controls without either UIA action
+  # pattern. Use the visible button's screen bounds, then require the page's
+  # own labelled control as a postcondition so a stale tab click cannot pass.
+  if ($tab.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+    Invoke-DesktopButton $name -ForcePointer
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+      Refresh-DesktopWindow
+      if ($destination -and ((Test-DesktopControlPresent $destination ([System.Windows.Automation.ControlType]::ComboBox)) -or
+        ($name -eq 'Profile' -and (Test-DesktopControlPresent $destination ([System.Windows.Automation.ControlType]::Edit))))) { return }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+  throw "Packaged desktop tab did not become selected or expose its page control: $name (semantic_activation=$selected)"
 }
 
 function Invoke-DesktopToggleOnce([string]$name) {
@@ -534,9 +556,7 @@ function Test-DesktopSettingsPersistence {
   $workspaceProfileName = 'OMNI-X workspace fixture'
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
-  $profileTab = Find-DesktopTab 'Profile'
-  try { $profileTab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
-  catch { $profileTab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  Select-DesktopTab 'Profile'
   $displayName = Find-DesktopControl 'Display name' ([System.Windows.Automation.ControlType]::Edit)
   if ($SkipChatGPT) {
     $actual = $displayName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -589,8 +609,7 @@ function Test-DesktopSettingsPersistence {
     Select-DesktopTab 'Appearance'
   }
   [void](Find-DesktopControl "Export workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button))
-  $importSummary = Find-DesktopControl 'Import from JSON' ([System.Windows.Automation.ControlType]::Button)
-  $importSummary.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopButton 'Import from JSON'
   $portableName = 'Portable UI acceptance'
   $portableProfile = [ordered]@{
     version = 1; name = $portableName
@@ -602,7 +621,7 @@ function Test-DesktopSettingsPersistence {
   $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
   $portableSummary = Get-DesktopProfileCardSummary $portableName
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
-  $importedProfile.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopButton "Apply workspace profile: $portableName"
   Confirm-DesktopDialog 'OK'
   if (-not (Find-DesktopTextContaining 'Imported “Portable UI acceptance”')) { throw 'Portable workspace profile did not report a successful import and safe field scope' }
   Invoke-DesktopButton "Export workspace profile: $portableName"

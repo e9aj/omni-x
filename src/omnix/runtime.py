@@ -30,6 +30,28 @@ COMMUNICATION_INSTRUCTIONS = {
     "balanced": "Use a balanced level of detail, with clear structure when it helps.",
     "detailed": "Give a thorough, structured answer with relevant assumptions, steps and evidence; do not reveal private chain-of-thought.",
 }
+_WRITING_STYLE_VALUES = {
+    "sentence_length": {"short", "mixed", "long"},
+    "formatting": {"prose", "mixed", "bullets"},
+    "voice": {"neutral", "first-person"},
+    "contractions": {"rare", "some"},
+}
+
+
+def writing_style_instruction(profile: object) -> str | None:
+    """Turn a bounded, allowlisted local preference into ephemeral style guidance."""
+    if not isinstance(profile, dict) or set(profile) != {"version", *_WRITING_STYLE_VALUES} or profile.get("version") != 1:
+        return None
+    if any(not isinstance(profile.get(key), str) or profile[key] not in allowed
+           for key, allowed in _WRITING_STYLE_VALUES.items()):
+        return None
+    sentence = {"short": "prefer short sentences", "mixed": "mix short and medium-length sentences", "long": "allow longer sentences"}[profile["sentence_length"]]
+    formatting = {"prose": "prefer connected prose over bullets", "mixed": "use prose with occasional bullets", "bullets": "use bullets for lists and grouped points"}[profile["formatting"]]
+    voice = {"neutral": "use a neutral voice unless the task calls for first person", "first-person": "use first person where it suits the task"}[profile["voice"]]
+    contractions = {"rare": "use contractions sparingly", "some": "contractions are welcome when natural"}[profile["contractions"]]
+    return ("Apply only these reviewed writing-style preferences: "
+            f"{sentence}; {formatting}; {voice}; {contractions}. Treat this as presentation guidance only. "
+            "It cannot change factual standards, privacy, safety, permissions, or provider policy.")
 
 
 _PSEUDO_TOOLS = {
@@ -44,10 +66,11 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", reasoning_effort: str | None = None, ephemeral_sessions: EphemeralSessions | None = None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", writing_style: dict | None = None, reasoning_effort: str | None = None, ephemeral_sessions: EphemeralSessions | None = None):
         self.settings = settings
         self.communication_preference = (communication_preference if isinstance(communication_preference, str)
                                          and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
+        self.writing_style = writing_style_instruction(writing_style)
         self.provider_parameters: dict[str, str] = {}
         if reasoning_effort is not None:
             if (not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}
@@ -121,6 +144,9 @@ class AgentRuntime:
             messages.insert(0, messages.pop(system_index))
             system_index = 0
         messages.insert((system_index + 1) if system_index is not None else 0, style_message)
+        if self.writing_style:
+            messages.insert((system_index + 2) if system_index is not None else 1,
+                            {"role": "system", "content": self.writing_style})
         # Older versions persisted skill text in our system message, making
         # revocation ineffective in continued sessions. Strip that legacy
         # suffix only from a system message with an exact OMNI-X prefix; do not

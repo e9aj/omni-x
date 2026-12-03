@@ -596,9 +596,11 @@ function Test-DesktopSettingsPersistence {
   if ($SkipChatGPT) {
     $actual = $displayName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
     if ($actual -cne $fixtureProfileName) { throw 'Packaged local profile did not persist across application restarts' }
+    $savedStyleToggle = Find-DesktopControl 'Use learned writing style in chats' ([System.Windows.Automation.ControlType]::CheckBox)
+    if ($savedStyleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged learned writing-style sharing preference did not persist across application restart' }
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
-    $writingSample = 'We work carefully and communicate clearly. We keep useful notes and share decisions. Please send the final draft by Friday.'
+    $writingSample = "I keep my notes short and clear.`n- We need one clear decision.`n- I don't want extra detail.`nMy team and I review actions every morning."
     Set-DesktopValue 'Authorised writing sample' $writingSample
     Invoke-DesktopButton 'Analyse writing sample locally'
     [void](Find-DesktopTextContaining 'Writing sample analysed locally and discarded')
@@ -606,7 +608,17 @@ function Test-DesktopSettingsPersistence {
     $learnedStyle = Find-DesktopControl 'Reviewed communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
     $learnedStyleValue = Get-DesktopSelectedValue $learnedStyle
     if (-not [string]::Equals($learnedStyleValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Local writing sample did not produce the expected short-sentence preference (observed '$learnedStyleValue')" }
-    Invoke-DesktopButton 'Apply to future chats'
+    $styleFormat = Find-DesktopControl 'Reviewed writing format' ([System.Windows.Automation.ControlType]::ComboBox)
+    if (-not [string]::Equals((Get-DesktopSelectedValue $styleFormat), 'Bullets', [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Local analysis did not detect the synthetic bullet formatting' }
+    $styleVoice = Find-DesktopControl 'Reviewed writing voice' ([System.Windows.Automation.ControlType]::ComboBox)
+    if (-not [string]::Equals((Get-DesktopSelectedValue $styleVoice), 'First person', [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Local analysis did not detect the synthetic first-person voice' }
+    $styleContractions = Find-DesktopControl 'Reviewed use of contractions' ([System.Windows.Automation.ControlType]::ComboBox)
+    if (-not [string]::Equals((Get-DesktopSelectedValue $styleContractions), 'Sometimes', [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Local analysis did not detect synthetic contractions' }
+    Invoke-DesktopButton 'Save reviewed style profile'
+    $styleToggle = Find-DesktopControl 'Use learned writing style in chats' ([System.Windows.Automation.ControlType]::CheckBox)
+    if ($styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Learned style sharing was enabled without explicit owner consent' }
+    $styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    if ($styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Explicit writing-style sharing opt-in did not persist' }
     $communication = Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
     $communicationValue = Get-DesktopSelectedValue $communication
     if (-not [string]::Equals($communicationValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Reviewed writing preference was not applied to the local profile (observed '$communicationValue')" }
@@ -1400,7 +1412,23 @@ $migrationSourceHash = (Get-FileHash -LiteralPath $migrationSourcePath -Algorith
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValueWithKeyboard 'ChatGPT export path' $migrationSourceName
 Invoke-DesktopButton 'Inspect export' -ForcePointer
-$migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox)
+try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) }
+catch {
+  Refresh-DesktopWindow
+  $migrationStatusDiagnostics = @()
+  $migrationTextNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  foreach ($node in $migrationTextNodes) {
+    if ($migrationStatusDiagnostics.Count -ge 20) { break }
+    try {
+      if ($node.Current.ControlType.ProgrammaticName -notin @('ControlType.Text', 'ControlType.Document')) { continue }
+      $name = $node.Current.Name
+      if ($name -and $name -match '(?i)conversation|export|reading|supported|error|failed|invalid|found') {
+        $migrationStatusDiagnostics += $name.Substring(0, [Math]::Min(220, $name.Length))
+      }
+    } catch { }
+  }
+  throw "Packaged import selector was unavailable; visible import diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+}
 $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
 if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
 $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30

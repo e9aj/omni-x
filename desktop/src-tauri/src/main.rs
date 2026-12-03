@@ -1051,6 +1051,24 @@ async fn backend_status(app: AppHandle) -> Result<BackendStatus, String> {
     .map_err(|_| "Status worker stopped unexpectedly".to_string())
 }
 
+fn valid_writing_style(style: &Value) -> bool {
+    let Some(profile) = style.as_object() else { return false; };
+    if profile.len() != 5
+        || profile.get("version").and_then(Value::as_u64) != Some(1)
+    {
+        return false;
+    }
+    let allowed = [
+        ("sentence_length", &["short", "mixed", "long"][..]),
+        ("formatting", &["prose", "mixed", "bullets"][..]),
+        ("voice", &["neutral", "first-person"][..]),
+        ("contractions", &["rare", "some"][..]),
+    ];
+    allowed.iter().all(|(key, values)| {
+        profile.get(*key).and_then(Value::as_str).is_some_and(|value| values.contains(&value))
+    })
+}
+
 #[tauri::command]
 async fn backend_chat(
     prompt: String,
@@ -1059,6 +1077,7 @@ async fn backend_chat(
     plan_usage_confirmed: bool,
     plan_account_id: Option<String>,
     communication_preference: Option<String>,
+    writing_style: Option<Value>,
     reasoning_effort: Option<String>,
     ephemeral_session: bool,
     app: AppHandle,
@@ -1068,6 +1087,9 @@ async fn backend_chat(
     }
     if communication_preference.as_deref().is_some_and(|value| !matches!(value, "concise" | "balanced" | "detailed")) {
         return Err("communication preference must be concise, balanced or detailed".into());
+    }
+    if writing_style.as_ref().is_some_and(|value| !valid_writing_style(value)) {
+        return Err("writing style profile contains unsupported values".into());
     }
     if reasoning_effort.as_deref().is_some_and(|value| !matches!(value, "low" | "medium" | "high")) {
         return Err("reasoning effort must be low, medium or high".into());
@@ -1082,6 +1104,7 @@ async fn backend_chat(
                 json!({"prompt": prompt, "session_id": session_id, "stream_id": stream_id,
                         "plan_usage_confirmed": plan_usage_confirmed, "plan_account_id": plan_account_id,
                         "communication_preference": communication_preference,
+                        "writing_style": writing_style,
                         "reasoning_effort": reasoning_effort,
                         "ephemeral_session": ephemeral_session}),
             ),

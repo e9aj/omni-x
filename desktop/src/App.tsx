@@ -2,7 +2,7 @@ import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, us
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import logo from "./assets/website-logo-256.png";
-import { analyseWritingSample, WritingStyleObservation } from "./writing-style";
+import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 
 type BackendStatus = {
   connected: boolean;
@@ -519,6 +519,9 @@ export function App() {
   const [writingSample, setWritingSample] = useState("");
   const [writingStyleObservation, setWritingStyleObservation] = useState<WritingStyleObservation>();
   const [writingStyleChoice, setWritingStyleChoice] = useState<ProfilePreferences["communication"]>("balanced");
+  const [writingStyleDraft, setWritingStyleDraft] = useState<WritingStyleProfile>();
+  const [learnedWritingStyle, setLearnedWritingStyle] = useState<WritingStyleProfile | undefined>(() => normaliseWritingStyleProfile(localPreferences("omnix-learned-writing-style", null)));
+  const [writingStyleEnabled, setWritingStyleEnabled] = useState(() => { try { return localStorage.getItem("omnix-learned-writing-style-enabled") === "true" && !!normaliseWritingStyleProfile(localPreferences("omnix-learned-writing-style", null)); } catch { return false; } });
   const [writingStyleError, setWritingStyleError] = useState("");
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
@@ -775,6 +778,8 @@ export function App() {
     setLocalSpeechStatus("");
   }, [section]);
   useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
+  useEffect(() => { try { if (learnedWritingStyle) localStorage.setItem("omnix-learned-writing-style", JSON.stringify(learnedWritingStyle)); else localStorage.removeItem("omnix-learned-writing-style"); } catch { setModelsError("Learned writing-style preferences could not be saved locally."); } }, [learnedWritingStyle]);
+  useEffect(() => { try { localStorage.setItem("omnix-learned-writing-style-enabled", String(writingStyleEnabled)); } catch { setModelsError("Writing-style sharing preference could not be saved locally."); } }, [writingStyleEnabled]);
   useEffect(() => {
     if (section === "Settings" && settingsTab === "Profile") return;
     setWritingSample("");
@@ -1409,6 +1414,7 @@ export function App() {
         planAccountId: selectedPlanAccount?.client_id ?? null,
         ephemeralSession: temporarySession,
         communicationPreference: profile.communication,
+        writingStyle: writingStyleEnabled ? learnedWritingStyle ?? null : null,
         reasoningEffort: supportsReasoningEffort(provider, model)
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
@@ -1528,6 +1534,7 @@ export function App() {
       const observation = analyseWritingSample(writingSample);
       setWritingStyleObservation(observation);
       setWritingStyleChoice(observation.recommendation);
+      setWritingStyleDraft(observation.profile);
       setWritingStyleError("");
       setWritingSample("");
     } catch (error) {
@@ -1537,10 +1544,19 @@ export function App() {
   }
 
   function applyLearnedCommunicationPreference() {
-    if (!writingStyleObservation) return;
+    if (!writingStyleObservation || !writingStyleDraft) return;
     updateProfile("communication", writingStyleChoice);
+    setLearnedWritingStyle(writingStyleDraft);
     setWritingStyleObservation(undefined);
+    setWritingStyleDraft(undefined);
     setWritingStyleError("");
+  }
+  function clearLearnedWritingStyle() {
+    setLearnedWritingStyle(undefined);
+    setWritingStyleEnabled(false);
+    setWritingStyleObservation(undefined);
+    setWritingStyleDraft(undefined);
+    setWritingSample("");
   }
   function updateAppearance<K extends keyof AppearancePreferences>(key: K, value: AppearancePreferences[K]) {
     setAppearance((current) => ({ ...current, [key]: value }));
@@ -2796,6 +2812,7 @@ export function App() {
               />
               <div className="composer-footer">
                 <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>
+                {writingStyleEnabled && learnedWritingStyle && <small className="composer-style-status" role="status">Reviewed writing style included with this request</small>}
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>
@@ -3766,7 +3783,7 @@ export function App() {
                 <label>Communication preference<select value={profile.communication} onChange={(event) => updateProfile("communication", event.target.value)}><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
                 <section className="candidate writing-style-learner" aria-label="Learn a communication preference from an example">
                   <h4>Learn from an authorised example</h4>
-                  <p className="muted">A local length check can suggest concise, balanced or detailed replies. It does not send or save your example. Review the suggestion before applying it to future chats.</p>
+                  <p className="muted">Style traits are calculated on this device; the example itself is never saved or sent. Review the traits before saving. Nothing is sent to a provider unless you separately enable the style in Settings.</p>
                   <label>Writing sample for local style analysis<textarea aria-label="Authorised writing sample" value={writingSample} maxLength={10_000} rows={4} onChange={(event) => setWritingSample(event.target.value)} placeholder="Paste text you are authorised to use" /></label>
                   <button type="button" disabled={writingSample.trim().length < 80} onClick={learnCommunicationPreference}>Analyse writing sample locally</button>
                   {writingStyleError && <p role="alert">{writingStyleError}</p>}
@@ -3774,8 +3791,15 @@ export function App() {
                     <p>Writing sample analysed locally and discarded. {writingStyleObservation.wordCount} words across {writingStyleObservation.sentenceCount} sentences; average {writingStyleObservation.averageWordsPerSentence} words per sentence.</p>
                     <p>{writingStyleObservation.reason}</p>
                     <label>Reviewed communication preference<select aria-label="Reviewed communication preference" value={writingStyleChoice} onChange={(event) => setWritingStyleChoice(event.target.value as ProfilePreferences["communication"])}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
-                    <button type="button" className="primary-action" onClick={applyLearnedCommunicationPreference}>Apply to future chats</button>
+                    {writingStyleDraft && <div className="settings-grid" aria-label="Review writing style traits">
+                      <label>Sentence length<select aria-label="Reviewed sentence length" value={writingStyleDraft.sentenceLength} onChange={(event) => setWritingStyleDraft((current) => current ? { ...current, sentenceLength: event.target.value as WritingStyleProfile["sentenceLength"] } : current)}><option value="short">Short</option><option value="mixed">Mixed</option><option value="long">Long</option></select></label>
+                      <label>Formatting<select aria-label="Reviewed writing format" value={writingStyleDraft.formatting} onChange={(event) => setWritingStyleDraft((current) => current ? { ...current, formatting: event.target.value as WritingStyleProfile["formatting"] } : current)}><option value="prose">Mostly prose</option><option value="mixed">Mixed</option><option value="bullets">Bullets</option></select></label>
+                      <label>Voice<select aria-label="Reviewed writing voice" value={writingStyleDraft.voice} onChange={(event) => setWritingStyleDraft((current) => current ? { ...current, voice: event.target.value as WritingStyleProfile["voice"] } : current)}><option value="neutral">Neutral</option><option value="first-person">First person</option></select></label>
+                      <label>Contractions<select aria-label="Reviewed use of contractions" value={writingStyleDraft.contractions} onChange={(event) => setWritingStyleDraft((current) => current ? { ...current, contractions: event.target.value as WritingStyleProfile["contractions"] } : current)}><option value="rare">Rarely</option><option value="some">Sometimes</option></select></label>
+                    </div>}
+                    <button type="button" className="primary-action" disabled={!writingStyleDraft} onClick={applyLearnedCommunicationPreference}>Save reviewed style profile</button>
                   </div>}
+                  {learnedWritingStyle && <div className="saved-style-profile" aria-label="Saved writing style profile"><strong>Saved style profile</strong><p>{learnedWritingStyle.sentenceLength} sentences · {learnedWritingStyle.formatting} · {learnedWritingStyle.voice} voice · contractions {learnedWritingStyle.contractions}</p><label className="checkbox-row"><input aria-label="Use learned writing style in chats" type="checkbox" checked={writingStyleEnabled} onChange={(event) => setWritingStyleEnabled(event.target.checked)} /> Include these derived traits in future chat requests</label><small>When enabled, only these reviewed traits are sent with your prompt to the selected provider. The source example is not retained. This affects wording only, never permissions or spending.</small><button type="button" onClick={clearLearnedWritingStyle}>Delete style profile</button></div>}
                 </section>
                 <label>Default assistant behaviour<select value={profile.assistantBehaviour} onChange={(event) => { updateProfile("assistantBehaviour", event.target.value); void changeContentPreference(event.target.value); }}><option value="standard">Standard</option><option value="creative">Creative</option><option value="open">Open</option></select></label>
                 <label>Default model<select value={profile.defaultModel} disabled={!status.connected || modelsLoading} onChange={(event) => updateProfile("defaultModel", event.target.value)}><option value="">Use current runtime model</option>{models.filter((item) => item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")).map((item) => <option value={item.id} key={item.id}>{item.display_name || item.id} · {item.free ? "verified free" : "ChatGPT plan"}</option>)}</select></label>

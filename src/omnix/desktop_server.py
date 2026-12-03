@@ -17,7 +17,7 @@ from typing import Any
 
 from . import __version__
 from .config import Settings, config_path, load_settings, save_settings
-from .runtime import AgentRuntime
+from .runtime import AgentRuntime, writing_style_instruction
 from .council import CouncilConfig, CouncilService, ModelRef
 from .discovery import discover_omniroute
 from .brain import MarkdownVault
@@ -912,6 +912,7 @@ class Handler(BaseHTTPRequestHandler):
         session_id = body.get("session_id")
         stream_id = body.get("stream_id")
         communication_preference = body.get("communication_preference")
+        writing_style = body.get("writing_style")
         reasoning_effort = body.get("reasoning_effort")
         ephemeral_session = body.get("ephemeral_session", False)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000:
@@ -929,6 +930,8 @@ class Handler(BaseHTTPRequestHandler):
         if communication_preference is not None and (not isinstance(communication_preference, str)
                                                       or communication_preference not in {"concise", "balanced", "detailed"}):
             raise ValueError("communication_preference must be concise, balanced or detailed")
+        if writing_style is not None and writing_style_instruction(writing_style) is None:
+            raise ValueError("writing_style must contain only a supported, reviewed style profile")
         if reasoning_effort is not None and (not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}):
             raise ValueError("reasoning_effort must be low, medium or high")
         settings = load_settings()
@@ -997,6 +1000,8 @@ class Handler(BaseHTTPRequestHandler):
                 runtime_options["ephemeral_sessions"] = self.server.state.ephemeral_sessions
             if communication_preference is not None:
                 runtime_options["communication_preference"] = communication_preference
+            if writing_style is not None:
+                runtime_options["writing_style"] = writing_style
             if reasoning_effort is not None:
                 runtime_options["reasoning_effort"] = reasoning_effort
             runtime = AgentRuntime(settings, store, Path.cwd(), **runtime_options)

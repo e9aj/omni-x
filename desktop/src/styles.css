@@ -488,6 +488,14 @@ button:disabled { cursor: not-allowed; }
 .profile-preview small { color: var(--text-muted); }
 .profile-settings .muted, .appearance-settings .muted { font-size: 11px; }
 .profile-settings .primary-action { margin-top: 12px; color: #111; background: #eee; border-color: #eee; }
+.profile-settings .writing-style-learner { display: grid; align-items: start; }
+.writing-style-learner > label, .writing-style-learner > button, .writing-style-learner > p,
+.writing-style-learner > [role="status"] { width: 100%; }
+.writing-style-learner [aria-label="Review writing style traits"] { gap: 0 16px; }
+.saved-style-profile { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.saved-style-profile p, .saved-style-profile small { margin: 0; }
+.saved-style-profile .checkbox-row { margin: 0; }
+.composer-style-status { flex: 1; color: var(--text-secondary); font-size: 10px; text-align: right; }
 .appearance-settings input[type=range] { padding: 0; accent-color: var(--accent); }
 .workspace-profile-manager { display: grid; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 .workspace-profile-manager > h3, .workspace-profile-manager > p { margin: 0; }

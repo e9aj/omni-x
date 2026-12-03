@@ -25,3 +25,5 @@ the operating entity, target markets, data categories and launch scope.
 No item is marked accepted merely because a mitigation exists.
 
 | R-025 | Medium | Workforce history may expose old sensitive instructions or accept tampered snapshots during rollback | History is local/authenticated, capped at 50 per saved team, hash-checked on read and revalidated under current policy before compare-and-swap restore. Team deletion cascades history. | Old prompts/shared context remain in local SQLite and migration backups until pruned/deleted; no project/workspace partition exists. Packaged history/rollback journey is pending. Snapshots are not agent identity or quality evidence. |
+
+| R-026 | Low | Workforce token metrics could be misread as cost or comparable efficiency | Dashboard displays only provider-returned non-zero usage totals/counts for bounded recent delegated tasks; missing usage is excluded. UI states these figures are not cost and do not normalise task complexity. | No stable agent identity or controlled comparison; usage is not necessarily a complete bill. Hosted/package validation remains pending. |

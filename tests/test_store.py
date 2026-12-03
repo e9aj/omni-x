@@ -121,6 +121,8 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     with pytest.raises(ValueError, match="completed task"):
         store.evaluate_task_learning(parent, 5)
     store.finish_job(parent, "completed", result="parent result")
+    store.record_usage(child, "fixture-provider", "fixture-model", 120, 30)
+    store.record_usage(child, "fixture-provider", "fixture-model", 0, 0)
     review = store.evaluate_task_learning(child, 4, "Use fewer repeated checks", "Give the final answer as one concise summary")
     assert review["agent_role"] == "Researcher"
     assert review["state"] == "pending"
@@ -136,6 +138,9 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     assert workforce_history["roles_are_agent_identities"] is False
     assert researcher["sampled_tasks"] == 1 and researcher["completed"] == 1
     assert researcher["average_user_rating"] == 4 and researcher["user_rating_count"] == 1
+    assert researcher["provider_reported_tokens"] == 150
+    assert researcher["provider_reported_token_samples"] == 1
+    assert researcher["average_provider_reported_tokens"] == 150
     assert not ({"prompt", "result", "feedback", "task_id"} & researcher.keys())
     assert "not stable agent identities" in workforce_history["limitations"][0]
     approved = store.decide_task_learning(review["id"], "approved")

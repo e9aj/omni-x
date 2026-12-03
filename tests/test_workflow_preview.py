@@ -63,10 +63,13 @@ def test_preview_is_authenticated_read_only_and_validates_graph(monkeypatch, tmp
         child = store.create_job("private synthetic specialist prompt", parent_job_id=parent, delegation_role="Fixture reviewer")
         assert store.finish_job(child, "completed", result="private synthetic result")
         store.evaluate_task_learning(child, 5, "Strong result")
+        store.record_usage(child, "fixture-provider", "fixture-model", 23, 7)
         with urllib.request.urlopen(urllib.request.Request(learning_url, headers=headers), timeout=3) as response:
             populated = json.load(response)
         reviewer = next(metric for metric in populated["metrics"] if metric["role"] == "Fixture reviewer")
         assert reviewer["completed"] == 1 and reviewer["average_user_rating"] == 5
+        assert reviewer["provider_reported_tokens"] == 30 and reviewer["provider_reported_token_samples"] == 1
+        assert reviewer["average_provider_reported_tokens"] == 30
         assert "private synthetic prompt" not in json.dumps(populated)
         assert "private synthetic result" not in json.dumps(populated)
         body["definition"]["nodes"][0]["depends_on"] = ["b"]

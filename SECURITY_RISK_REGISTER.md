@@ -38,3 +38,7 @@ No public upstream vulnerability is recorded here without primary evidence. See 
 ### 2026-12-03 — Workforce history
 
 The local history stores up to 50 prior configurations per saved team, including specialist instructions, models, permissions and shared context. API access is authenticated; the desktop asks before restore; the backend revalidates current policy and uses compare-and-swap; snapshots whose contents no longer match their revision hashes are rejected. Team deletion cascades snapshots. Residual medium risk: old user-authored text can remain in SQLite and migration backups; project/workspace partitioning and packaged rollback validation remain open.
+
+### 2026-12-03 — Workforce usage aggregates
+
+The learning dashboard now displays only provider-reported non-zero token usage for a bounded set of recent delegated jobs. It returns numeric totals and sample counts without prompts, outputs or IDs and labels the figures as neither cost nor complexity-normalised comparisons. Residual low risk: providers may omit/incompletely report usage, and role-level aggregates do not prove model/task efficiency. Hosted validation for the incremental metrics change is pending.

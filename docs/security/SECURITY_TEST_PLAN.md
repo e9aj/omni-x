@@ -49,3 +49,8 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   backfill saved teams, cap snapshots per team, cascade deletion, reject tampered
   revision hashes and protect restore with current-revision CAS. Verify packaged
   compare/rollback with synthetic instructions only.
+
+- Workforce token aggregates may include only provider-returned usage, must
+  exclude zero/missing records from sample count, remain bounded and omit task
+  content/IDs. Verify UI labels distinguish tokens from cost and avoid quality
+  or efficiency claims.

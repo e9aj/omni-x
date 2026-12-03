@@ -102,7 +102,7 @@ type WorkforceVersion = { revision: string; name: string; tasks: Specialist[]; s
 type WorkforceHistory = { team_id: string; current_revision: string; versions: WorkforceVersion[]; limit: number };
 type WorkforceLearning = {
   sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
-  metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
+  metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -2809,10 +2809,11 @@ export function App() {
                 <strong>{metric.role} · {metric.sampled_tasks} observed task{metric.sampled_tasks === 1 ? "" : "s"}</strong>
                 <span>{metric.completed} completed · {metric.failed} failed · {metric.cancelled} cancelled · {metric.running_or_queued} active or queued</span>
                 <span>{metric.average_duration_seconds == null ? "Duration unavailable" : `${metric.average_duration_seconds} s average duration`} · {metric.average_attempts == null ? "attempt count unavailable" : `${metric.average_attempts} average attempts`}</span>
+                <span>{metric.average_provider_reported_tokens == null ? "No provider-reported token usage" : `${metric.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${metric.provider_reported_token_samples} usage records · ${metric.average_provider_reported_tokens.toLocaleString()} average per record`}</span>
                 <span>{metric.average_user_rating == null ? "No user ratings yet" : `${metric.average_user_rating}/5 from ${metric.user_rating_count} user rating${metric.user_rating_count === 1 ? "" : "s"}`} · {metric.manual_use_approved} proposal approvals for manual use · {metric.proposal_rejected} rejected</span>
               </article>)}
               {workforceLearning?.limitations.map((item) => <small className="muted" key={item}>{item}</small>)}
-              <p className="muted">Task ratings and written feedback are reviewed in Brain. Proposals never change team instructions automatically.</p>
+              <p className="muted">Provider-reported tokens are available only when a provider returns usage; these counts do not show cost or establish equal task complexity. Task ratings and written feedback are reviewed in Brain. Proposals never change team instructions automatically.</p>
             </section>}
             {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>

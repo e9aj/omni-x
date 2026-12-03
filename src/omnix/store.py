@@ -599,9 +599,14 @@ class Store:
         rows = self.db.execute(
             """SELECT j.state, j.attempts, j.started, j.finished,
                       COALESCE(d.role, 'specialist') AS role,
-                      l.rating, l.state AS review_state, l.instruction_proposal
+                      l.rating, l.state AS review_state, l.instruction_proposal,
+                      COALESCE(u.total_tokens, 0) AS reported_tokens,
+                      COALESCE(u.usage_samples, 0) AS usage_samples
                FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
                LEFT JOIN task_learning l ON l.task_id=j.id
+               LEFT JOIN (SELECT task_id, SUM(input_tokens + output_tokens) AS total_tokens,
+                                 SUM(CASE WHEN input_tokens > 0 OR output_tokens > 0 THEN 1 ELSE 0 END) AS usage_samples
+                          FROM usage WHERE task_id IS NOT NULL GROUP BY task_id) u ON u.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
                ORDER BY j.updated DESC LIMIT ?""", (safe_limit,)
         ).fetchall()
@@ -611,7 +616,8 @@ class Store:
             item = groups.setdefault(role, {"role": role, "sampled_tasks": 0, "completed": 0, "failed": 0,
                                              "cancelled": 0, "running_or_queued": 0, "attempts_total": 0,
                                              "duration_total": 0.0, "duration_samples": 0, "rating_total": 0,
-                                             "rating_samples": 0, "manual_use_approved": 0,
+                                             "rating_samples": 0, "reported_tokens": 0, "usage_samples": 0,
+                                             "manual_use_approved": 0,
                                              "proposal_rejected": 0})
             item["sampled_tasks"] += 1
             state = row["state"]
@@ -626,6 +632,8 @@ class Store:
             if row["rating"] is not None:
                 item["rating_total"] += int(row["rating"])
                 item["rating_samples"] += 1
+            item["reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
+            item["usage_samples"] += max(0, int(row["usage_samples"] or 0))
             if row["review_state"] == "approved" and row["instruction_proposal"]:
                 item["manual_use_approved"] += 1
             elif row["review_state"] == "rejected" and row["instruction_proposal"]:
@@ -638,6 +646,9 @@ class Store:
                 "running_or_queued": item["running_or_queued"],
                 "average_attempts": round(item["attempts_total"] / item["sampled_tasks"], 2) if item["sampled_tasks"] else None,
                 "average_duration_seconds": round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None,
+                "provider_reported_tokens": item["reported_tokens"],
+                "provider_reported_token_samples": item["usage_samples"],
+                "average_provider_reported_tokens": round(item["reported_tokens"] / item["usage_samples"]) if item["usage_samples"] else None,
                 "user_rating_count": item["rating_samples"],
                 "average_user_rating": round(item["rating_total"] / item["rating_samples"], 2) if item["rating_samples"] else None,
                 "manual_use_approved": item["manual_use_approved"], "proposal_rejected": item["proposal_rejected"],

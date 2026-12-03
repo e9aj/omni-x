@@ -1330,7 +1330,8 @@ if (-not $saved) {
 }
 Invoke-DesktopButton 'Preview note'
 [void](Find-DesktopTextContaining 'Preview heading')
-[void](Find-DesktopTextContaining 'Preview item')
+$previewListItem = Find-DesktopNamedElement 'Preview item' 30
+if ($previewListItem.Current.Name -cne 'Preview item') { throw 'Packaged Brain preview did not expose the exact list item text' }
 [void](Find-DesktopTextContaining '<script>window.omnixPreviewExecuted = true</script>')
 Invoke-DesktopButton 'Edit note'
 $previewRoundTrip = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)

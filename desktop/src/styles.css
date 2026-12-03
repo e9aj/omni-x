@@ -496,6 +496,11 @@ button:disabled { cursor: not-allowed; }
 .saved-style-profile p, .saved-style-profile small { margin: 0; }
 .saved-style-profile .checkbox-row { margin: 0; }
 .composer-style-status { flex: 1; color: var(--text-secondary); font-size: 10px; text-align: right; }
+.voice-action-tasks { display: grid; align-items: start; }
+.voice-action-tasks > p, .voice-action-tasks > label, .voice-action-tasks > button,
+.voice-action-tasks > .voice-action-list { width: 100%; }
+.voice-action-list > .candidate { display: grid; align-items: start; margin: 6px 0; }
+.voice-action-list > .candidate > button { justify-self: start; }
 .appearance-settings input[type=range] { padding: 0; accent-color: var(--accent); }
 .workspace-profile-manager { display: grid; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 .workspace-profile-manager > h3, .workspace-profile-manager > p { margin: 0; }

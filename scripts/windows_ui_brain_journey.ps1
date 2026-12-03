@@ -618,7 +618,14 @@ function Test-DesktopSettingsPersistence {
     $styleToggle = Find-DesktopControl 'Use learned writing style in chats' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Learned style sharing was enabled without explicit owner consent' }
     $styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-    if ($styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Explicit writing-style sharing opt-in did not persist' }
+    $styleEnabled = $false
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      Refresh-DesktopWindow
+      $styleToggle = Find-DesktopControl 'Use learned writing style in chats' ([System.Windows.Automation.ControlType]::CheckBox) 2
+      if ($styleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $styleEnabled = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $styleEnabled) { throw 'Explicit writing-style sharing did not reach the enabled state after the controlled consent action' }
     $communication = Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
     $communicationValue = Get-DesktopSelectedValue $communication
     if (-not [string]::Equals($communicationValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Reviewed writing preference was not applied to the local profile (observed '$communicationValue')" }
@@ -1411,8 +1418,13 @@ Write-Host "Synthetic conversation fixture: workspace=$WorkspaceRoot; relative_p
 $migrationSourceHash = (Get-FileHash -LiteralPath $migrationSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValueWithKeyboard 'ChatGPT export path' $migrationSourceName
+$migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit)
+$migrationPathValue = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+if ($migrationPathValue -cne $migrationSourceName) { throw "Packaged ChatGPT export path did not reach the exact workspace-relative value (observed '$migrationPathValue')" }
+$inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button)
+if (-not $inspectExportControl.Current.IsEnabled) { throw 'Packaged Inspect export stayed disabled after setting the synthetic export path' }
 Invoke-DesktopButton 'Inspect export' -ForcePointer
-try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) }
+try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 30 }
 catch {
   Refresh-DesktopWindow
   $migrationStatusDiagnostics = @()
@@ -1427,7 +1439,10 @@ catch {
       }
     } catch { }
   }
-  throw "Packaged import selector was unavailable; visible import diagnostics: $($migrationStatusDiagnostics -join ' | ')"
+  $migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 2
+  $observedMigrationPath = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button) 2
+  throw "Packaged import selector was unavailable; path='$observedMigrationPath'; inspect_enabled=$($inspectExportControl.Current.IsEnabled); visible diagnostics: $($migrationStatusDiagnostics -join ' | ')"
 }
 $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
 if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
@@ -2468,6 +2483,21 @@ if ($SkipChatGPT) {
   if ($composerValue -cne $voiceHandoffText) { throw 'Voice transcript did not reach the chat composer unchanged' }
   $meetingTranscript = 'Synthetic meeting transcript: The team agreed to publish the reviewed guide on Friday. Alex will prepare the final copy.'
   $meetingTaskCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  $meetingActionTranscript = "Discussion without an action label: Morgan will review later.`nActions:`n- Alex will prepare the final copy.`n- I will publish the reviewed guide on Friday.`nDecisions:`n- The group approved the draft."
+  Invoke-DesktopButton 'Voice'
+  Set-DesktopValueWithKeyboard 'Transcription or text to speak' $meetingActionTranscript
+  Invoke-DesktopButton 'Find explicitly labelled actions' -ForcePointer
+  $reviewActions = Find-DesktopControl 'Review extracted meeting actions' ([System.Windows.Automation.ControlType]::Edit)
+  $reviewActionsValue = [string]$reviewActions.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -replace "`r`n?", "`n"
+  if ($reviewActionsValue -cne "Alex will prepare the final copy.`nI will publish the reviewed guide on Friday.") { throw "Voice action extraction did not preserve only explicitly labelled action items: $reviewActionsValue" }
+  Invoke-DesktopButton 'Prepare meeting action 1 as task draft' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  [void](Find-DesktopTextContaining 'Task Queue' 10)
+  $meetingActionTask = (Find-DesktopControl 'Background task' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($meetingActionTask -notmatch [regex]::Escape('Alex will prepare the final copy.') -or $meetingActionTask -notmatch [regex]::Escape('untrusted transcript content') -or $meetingActionTask -match [regex]::Escape('Morgan will review later') -or $meetingActionTask -match [regex]::Escape('The group approved the draft')) { throw 'Voice action draft omitted its untrusted-content boundary or included unlabelled transcript text' }
+  $afterMeetingActionDraftCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($afterMeetingActionDraftCount -ne $meetingTaskCount) { throw 'Preparing a reviewed meeting action created a task before the user chose Queue task' }
+  Invoke-DesktopButton 'Voice'
   $meetingDrafts = @(
     @{ Button = 'Draft meeting summary'; Marker = 'Draft a concise meeting summary' },
     @{ Button = 'Extract decisions and actions'; Marker = 'Extract only decisions and action items' },

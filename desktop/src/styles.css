@@ -168,6 +168,9 @@ button:disabled { cursor: not-allowed; }
 .note-list { display: grid; gap: 8px; margin: 12px 0; }
 .note-list-content { display: grid; gap: 8px; }
 .note-list > span { display: flex; flex-wrap: wrap; align-items: center; }
+.brain-project-picker { margin: 8px 0; }
+.brain-project-picker summary { width: fit-content; cursor: pointer; color: #bcbcbc; }
+.brain-project-picker > div { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .queue-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 720px; margin: 24px 0; border-block: 1px solid #333; }
 .queue-summary div { display: grid; gap: 8px; padding: 16px 20px; border-right: 1px solid #333; }
 .queue-summary div:first-child { padding-left: 0; }

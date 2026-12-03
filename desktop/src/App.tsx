@@ -3273,12 +3273,9 @@ export function App() {
             </label>
             <button disabled={!status.connected} onClick={() => void createNote()}>Create note</button>
             <label>Project folder{" "}
-              <input aria-label="Filter Brain notes by project" list="brain-project-options" value={brainProjectFilter} onChange={(event) => setBrainProjectFilter(event.target.value)} placeholder="All projects or type a folder" />
-              <datalist id="brain-project-options">
-                <option value="All projects" />
-                {brainProjectOptions.map((project) => <option key={project} value={project} />)}
-              </datalist>
+              <input aria-label="Filter Brain notes by project" value={brainProjectFilter} onChange={(event) => setBrainProjectFilter(event.target.value)} placeholder="All projects or type a folder" />
             </label>
+            <details className="brain-project-picker"><summary>Browse project folders ({brainProjectOptions.length})</summary><div><button type="button" aria-pressed={brainProjectFilter === "All projects"} onClick={() => setBrainProjectFilter("All projects")}>All projects</button>{brainProjectOptions.map((project) => <button type="button" aria-pressed={brainProjectFilter === project} key={project} onClick={() => setBrainProjectFilter(project)}>{project}</button>)}</div></details>
             <p className="muted">Brain projects are ordinary vault folders. Use <code>projects/&lt;name&gt;/</code> in a note path to keep project knowledge together.</p>
             <div className="note-list">
               {visibleBrainNotes.length === 0 ? (

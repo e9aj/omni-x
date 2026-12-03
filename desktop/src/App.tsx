@@ -172,7 +172,7 @@ type LearningReview = {
   feedback: string;
   instruction_proposal: string;
   state: "pending" | "approved" | "rejected";
-  evidence: { task_state: string; attempts: number; duration_seconds: number | null };
+  evidence: { task_state: string; attempts: number; duration_seconds: number | null; workforce?: { team_id: string; agent_id: string; workforce_revision: string; workforce_name?: string } };
   created: number;
   updated: number;
 };
@@ -189,13 +189,14 @@ type ScheduledTask = {
   workflow_id: string | null;
 };
 type SwarmDetails = { budget: { used: number; limit_count: number }; token_budget?: { reserved: number; reported: number; unreported: number; limit_count: number }; children: Array<{ child_job_id: string; role: string; state: string; result?: string | null; error?: string | null }> };
-type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string };
+type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string; agent_id?: string };
 type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
 type WorkforceVersion = { revision: string; name: string; tasks: Specialist[]; shared_context: string; created: number; current: boolean; learning_proposal_id?: string | null };
 type WorkforceHistory = { team_id: string; current_revision: string; versions: WorkforceVersion[]; limit: number };
 type WorkforceLearning = {
   sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
+  agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; provider_reported_tokens: number; provider_reported_token_samples: number }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -2119,7 +2120,10 @@ export function App() {
     if (swarmSubmitting || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())) return;
     setSwarmSubmitting(true);
     try {
-      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), ...(item.connection_id?.trim() ? { connection_id: item.connection_id.trim() } : {}), allowed_tools: item.connection_id ? [] : (item.allowed_tools ?? []) })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext, externalAllowed: swarmExternalAllowed });
+      const normalise = (items: Specialist[]) => items.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), model: item.model?.trim() || "", connection_id: item.connection_id?.trim() || "", allowed_tools: item.connection_id ? [] : [...(item.allowed_tools ?? [])].sort(), agent_id: item.agent_id ?? "" }));
+      const savedTeamMatches = Boolean(workforceEditing && workforceEditing.name === workforceName && workforceEditing.shared_context === swarmContext && JSON.stringify(normalise(workforceEditing.tasks)) === JSON.stringify(normalise(swarmTasks)));
+      const executionTeam = savedTeamMatches ? workforceEditing : undefined;
+      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), ...(item.connection_id?.trim() ? { connection_id: item.connection_id.trim() } : {}), ...(item.agent_id ? { agent_id: item.agent_id } : {}), allowed_tools: item.connection_id ? [] : (item.allowed_tools ?? []) })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext, externalAllowed: swarmExternalAllowed, workforceId: executionTeam?.id ?? null, workforceRevision: executionTeam?.revision ?? null });
       try {
         const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
         setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));
@@ -2137,7 +2141,7 @@ export function App() {
   async function refreshWorkforce() {
     const result = await invoke<{ workforce: Workforce[] }>("backend_workforce");
     const teams = requireList<Workforce>(result?.workforce, "workforce");
-    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
+    if (!teams.every((team) => team && typeof team.id === "string" && typeof team.name === "string" && typeof team.revision === "string" && /^[a-f0-9]{64}$/.test(team.revision) && typeof team.shared_context === "string" && Array.isArray(team.tasks) && team.tasks.length >= 1 && team.tasks.length <= 3 && team.tasks.every((task) => task && typeof task.role === "string" && typeof task.prompt === "string" && typeof task.agent_id === "string" && /^[a-f0-9-]{36}$/.test(task.agent_id) && (task.model == null || typeof task.model === "string") && (task.connection_id == null || typeof task.connection_id === "string") && (task.allowed_tools == null || (Array.isArray(task.allowed_tools) && task.allowed_tools.every((tool) => typeof tool === "string")))))) throw new Error("Could not load workforce.");
     setWorkforce(teams);
     return teams;
   }
@@ -2169,7 +2173,7 @@ export function App() {
   }
   async function refreshWorkforceLearning() {
     const result = await invoke<WorkforceLearning>("backend_workforce_learning");
-    if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+    if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
     setWorkforceLearning(result);
   }
   async function saveWorkforce(update = false) {
@@ -2177,11 +2181,15 @@ export function App() {
     if (update && (!workforceEditing || !window.confirm(`Update the saved team “${workforceEditing.name}”? Existing runs will keep their own configuration.`))) return;
     setWorkforceSaving(true);
     try {
+      let savedId = workforceEditing?.id;
       if (update && workforceEditing) await invoke("backend_workforce_update", { id: workforceEditing.id, revision: workforceEditing.revision, name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext, learningProposalId: learningDraftProposalId ?? null });
-      else await invoke("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext });
+      else savedId = (await invoke<{ id: string }>("backend_workforce_save", { name: workforceName.trim(), tasks: swarmTasks, sharedContext: swarmContext })).id;
       if (learningDraftProposalId) setLearningDraftProposalId(undefined);
-      setWorkforceEditing((selected) => selected?.id === workforceEditing?.id && selected?.revision === workforceEditing?.revision ? undefined : selected);
-      try { await refreshWorkforce(); }
+      try {
+        const teams = await refreshWorkforce();
+        const saved = teams.find((item) => item.id === savedId);
+        if (saved) { setWorkforceEditing(saved); setWorkforceName(saved.name); setSwarmTasks(saved.tasks); setSwarmContext(saved.shared_context); }
+      }
       catch { setModelsError("Team saved, but the team list could not be refreshed. Use Load saved teams to retry."); }
     } catch (error) { setModelsError(String(error)); }
     finally { setWorkforceSaving(false); }
@@ -3482,7 +3490,7 @@ export function App() {
             </section>}
             {section === "Agents" && navigationSelection === "Workforce" && <section className="candidate learning-panel" aria-label="Workforce learning dashboard">
               <h3>Workforce learning dashboard</h3>
-              <p className="muted">Actual outcomes from the latest {workforceLearning?.sampled_task_limit ?? 500} stored delegated tasks. Roles are labels, not stable agent identities; metrics do not prove one configuration caused a better result.</p>
+              <p className="muted">Actual outcomes from the latest {workforceLearning?.sampled_task_limit ?? 500} stored delegated tasks. Stable identities and revision attribution are recorded only when an unchanged saved team is run. Ratings and usage are observational, not controlled quality comparisons.</p>
               <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforceLearning().catch((error) => setModelsError(String(error)))}>Refresh learning history</button>
               {!workforceLearning?.metrics.length ? <p className="muted">{workforceLearning ? "No delegated execution history is available yet." : "Loading delegated execution history…"}</p> : workforceLearning.metrics.map((metric) => <article className="candidate" key={metric.role}>
                 <strong>{metric.role} · {metric.sampled_tasks} observed task{metric.sampled_tasks === 1 ? "" : "s"}</strong>
@@ -3491,12 +3499,21 @@ export function App() {
                 <span>{metric.average_provider_reported_tokens == null ? "No provider-reported token usage" : `${metric.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${metric.provider_reported_token_samples} usage records · ${metric.average_provider_reported_tokens.toLocaleString()} average per record`}</span>
                 <span>{metric.average_user_rating == null ? "No user ratings yet" : `${metric.average_user_rating}/5 from ${metric.user_rating_count} user rating${metric.user_rating_count === 1 ? "" : "s"}`} · {metric.manual_use_approved} proposal approvals for manual use · {metric.proposal_rejected} rejected</span>
               </article>)}
+              {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">
+                <h4>Agent experience by saved revision</h4>
+                {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>
+                  <strong>{agent.team_name} · {agent.role} · agent {agent.agent_id.slice(0, 8)}</strong>
+                  <span>Team revision {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed · {agent.completed} completed · {agent.failed} failed · {agent.cancelled} cancelled</span>
+                  <span>{agent.average_user_rating == null ? "No user rating" : `${agent.average_user_rating}/5 across ${agent.rating_count} reviewed task${agent.rating_count === 1 ? "" : "s"}`} · {agent.provider_reported_token_samples ? `${agent.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${agent.provider_reported_token_samples} records` : "No provider-reported token usage"}</span>
+                </article>)}
+              </section> : null}
               {workforceLearning?.limitations.map((item) => <small className="muted" key={item}>{item}</small>)}
               <p className="muted">Provider-reported tokens are available only when a provider returns usage; these counts do not show cost or establish equal task complexity. Task ratings and written feedback are reviewed in Brain. Proposals never change team instructions automatically.</p>
             </section>}
             {section === "Agents" && navigationSelection !== "Mission Control" && <form className="council-form" onSubmit={startSwarm}>
               <h3>Run specialists</h3>
               {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
+              <p className="muted">Runs are attributed to a stable agent identity and exact team revision only when the editor matches a saved team. Unsaved runs remain in general role history.</p>
               <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
               <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
               <label><input type="checkbox" checked={swarmExternalAllowed} onChange={(event) => setSwarmExternalAllowed(event.target.checked)} /> Allow approved external specialists for this run</label>

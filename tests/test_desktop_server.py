@@ -1207,6 +1207,38 @@ def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, t
         server.server_close()
 
 
+def test_saved_workforce_swarm_attribution_api_requires_exact_revision(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    server.tasks.start = lambda: None
+    team_id = server.tasks.save_workforce("Synthetic team", [{"role": "Reviewer", "prompt": "Check source evidence"}], "Local fixture context")
+    team, = [item for item in server.tasks.store.workforce() if item["id"] == team_id]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        base = f"http://127.0.0.1:{server.server_port}/v1/swarms"
+        payload = {"tasks": team["tasks"], "request_limit": 2, "token_limit": 1000,
+                   "shared_context": team["shared_context"], "external_allowed": False,
+                   "workforce_id": team["id"], "workforce_revision": team["revision"]}
+        request = urllib.request.Request(base, data=json.dumps({**payload, "workforce_revision": "0" * 64}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            urllib.request.urlopen(request, timeout=2)
+        assert stale.value.code == 400
+        request = urllib.request.Request(base, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            task_id = json.loads(response.read())["task_id"]
+        parent_policy = json.loads(server.tasks.store.job(task_id)["policy_json"])
+        assert parent_policy["swarm_tasks"][0]["agent_id"] == team["tasks"][0]["agent_id"]
+        assert parent_policy["swarm_tasks"][0]["workforce_revision"] == team["revision"]
+        assert server.tasks.store.jobs()[0]["state"] == "queued"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_markdown_knowledge_import_api_is_authenticated_preview_bound_and_local(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

@@ -24,11 +24,13 @@ The desktop UI can request actions but cannot approve or execute tools directly.
    actions are not evidence of execution.
 5. Results, usage, provider/model identifiers, approvals and failures are
    recorded in SQLite without secrets.
-6. Task Learning stores bounded local feedback against a completed task and a
-   server-derived specialist role. Its text is never added to inference; human
-   approval authorises manual review only, not automatic instruction or
-   permission changes. Evaluation deletion removes the learning row while
-   preserving the original task history.
+6. Task Learning stores bounded local feedback against settled tasks and derives
+   specialist identity from the durable child-job policy. Per-agent attribution
+   is included only for a saved Workforce run whose exact current team revision
+   and contents were revalidated before enqueue. Feedback is never added to
+   inference; human approval authorises manual review only, not automatic
+   instruction or permission changes. Evaluation deletion removes the learning
+   row while preserving the original task history.
 6. Owned subprocesses are cancelled or terminated by identity and ownership;
    unrelated processes and shared infrastructure are not targeted.
 
@@ -39,6 +41,8 @@ The desktop UI can request actions but cannot approve or execute tools directly.
 - No credential values in frontend state, prompts, logs, fixtures or commits.
 - Workspace containment for filesystem tools.
 - Child tasks inherit, and cannot expand, parent policy.
+- Saved-agent experience is scoped to the local team identity and immutable
+  configuration revision, but not to a project/workspace ACL.
 - FREE mode rejects paid/unknown routes and uses a zero spending limit.
 - Skills are reviewed, explicitly enabled, dependency-checked and audited.
 - Browser, terminal, filesystem, MCP and external API access are separate

@@ -10,6 +10,7 @@ import re
 import sqlite3
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -197,8 +198,9 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         assignments = set()
+        agent_ids = set()
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id"}:
+            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id", "agent_id"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -218,6 +220,16 @@ class TaskService:
                     raise ValueError("external specialists require a target model and cannot receive local tools")
                 if len(item["prompt"]) > 8000:
                     raise ValueError("external specialist prompt exceeds 8000 characters")
+            agent_id = item.get("agent_id")
+            if agent_id is not None:
+                try:
+                    if str(uuid.UUID(agent_id)) != agent_id:
+                        raise ValueError
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise ValueError("invalid Workforce agent identity") from exc
+                if agent_id in agent_ids:
+                    raise ValueError("Workforce agent identities must be unique")
+                agent_ids.add(agent_id)
             # Identical assignments with the same execution target duplicate
             # inference and allowance use without adding an independent view.
             # Different target/model/role or prompt remains valid for explicit
@@ -282,9 +294,22 @@ class TaskService:
             raise ValueError("external specialist delegation is not authorised")
         return record
 
-    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False) -> str:
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         self._validate_specialists(tasks, shared_context)
+        team = None
+        if workforce_id is not None or workforce_revision is not None:
+            if not isinstance(workforce_id, str) or not isinstance(workforce_revision, str) or len(workforce_id) != 36 or len(workforce_revision) != 64:
+                raise ValueError("saved Workforce identity is invalid")
+            team = next((item for item in self.store.workforce() if item["id"] == workforce_id), None)
+            if not team or team["revision"] != workforce_revision:
+                raise ValueError("saved Workforce changed; reload the team before starting it")
+            def comparable(items):
+                return [{"role": item.get("role"), "prompt": item.get("prompt"), "model": item.get("model"),
+                         "connection_id": item.get("connection_id"), "allowed_tools": item.get("allowed_tools") or [],
+                         "agent_id": item.get("agent_id")} for item in items]
+            if team["shared_context"] != shared_context or comparable(team["tasks"]) != comparable(tasks):
+                raise ValueError("Workforce editor differs from the saved team; save or reload it before attributing experience")
         if type(external_allowed) is not bool:
             raise ValueError("external delegation opt-in must be a boolean")
         if any(item.get("connection_id") for item in tasks):
@@ -298,6 +323,9 @@ class TaskService:
                 self._external_specialist_connection(item["connection_id"])
             elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
+        if team:
+            tasks = [{**item, "workforce_id": workforce_id, "workforce_name": team["name"],
+                      "workforce_revision": workforce_revision} for item in tasks]
         if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
             raise ValueError("request limit must be between 1 and 100")
         if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 1 <= token_limit <= 10_000_000:
@@ -894,7 +922,7 @@ class TaskService:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError("one to three specialist tasks are required")
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"prompt", "role", "model", "allowed_tools", "connection_id"}:
+            if not isinstance(item, dict) or set(item) - {"prompt", "role", "model", "allowed_tools", "connection_id", "agent_id", "workforce_id", "workforce_name", "workforce_revision"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -904,7 +932,9 @@ class TaskService:
             raise RuntimeError("Task cancelled")
         def execute(item: dict[str, str]) -> dict:
             try:
-                policy = {"specialist_tools": item.get("allowed_tools", []), "specialist_model": item.get("model"), "specialist_connection_id": item.get("connection_id")}
+                policy = {"specialist_tools": item.get("allowed_tools", []), "specialist_model": item.get("model"), "specialist_connection_id": item.get("connection_id"),
+                          "agent_id": item.get("agent_id"), "workforce_id": item.get("workforce_id"),
+                          "workforce_name": item.get("workforce_name"), "workforce_revision": item.get("workforce_revision")}
                 return {"state": "completed", **json.loads(self._delegate_for_job(parent_job_id, cancel, item["prompt"], item.get("role", "specialist"), specialist_policy=policy))}
             except Exception:
                 # Details remain in the durable child job; do not expose arbitrary

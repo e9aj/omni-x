@@ -829,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"restored": True, "workforce": team})
             elif self.path == "/v1/swarms":
                 body = self._body()
-                task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""), body.get("external_allowed", False))
+                task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""), body.get("external_allowed", False), body.get("workforce_id"), body.get("workforce_revision"))
                 self._json(200, {"task_id": task_id})
             elif self.path == "/v1/tasks":
                 body = self._body()

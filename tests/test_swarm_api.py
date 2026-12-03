@@ -44,7 +44,9 @@ def test_workforce_persists_and_validates(tmp_path):
     try:
         ident = service.save_workforce('Review team', [{'role': 'reviewer', 'prompt': 'Review changes'}], 'Use local context')
         team = store.workforce()[0]
-        assert {key: team[key] for key in ('id', 'name', 'tasks', 'shared_context')} == {'id': ident, 'name': 'Review team', 'tasks': [{'role': 'reviewer', 'prompt': 'Review changes'}], 'shared_context': 'Use local context'}
+        assert {key: team[key] for key in ('id', 'name', 'shared_context')} == {'id': ident, 'name': 'Review team', 'shared_context': 'Use local context'}
+        assert len(team['tasks']) == 1 and {key: team['tasks'][0][key] for key in ('role', 'prompt')} == {'role': 'reviewer', 'prompt': 'Review changes'}
+        assert len(team['tasks'][0]['agent_id']) == 36
         assert len(team['revision']) == 64
         with pytest.raises(ValueError):
             service.save_workforce('Invalid', [{'role': 'reviewer', 'prompt': 'x', 'model': 'unverified'}])

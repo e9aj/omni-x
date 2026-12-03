@@ -126,12 +126,35 @@ class Store:
     @_locked
     def save_workforce(self, name: str, tasks: list[dict], shared_context: str) -> str:
         ident = str(uuid.uuid4())
+        tasks = self._with_workforce_agent_ids(tasks)
         definition = json.dumps({'tasks': tasks, 'shared_context': shared_context}, sort_keys=True)
         created = time.time()
         with self.db:
             self.db.execute('INSERT INTO workforce(id,name,definition_json,created) VALUES (?,?,?,?)', (ident, name, definition, created))
             self._insert_workforce_version(ident, name, definition, created)
         return ident
+
+    @staticmethod
+    def _with_workforce_agent_ids(tasks: list[dict], *, preserve_existing: bool = False) -> list[dict]:
+        """Give each saved specialist a persistent identity without storing task data elsewhere."""
+        result = []
+        seen = set()
+        for task in tasks:
+            value = dict(task)
+            agent_id = value.get("agent_id") if preserve_existing else None
+            if agent_id is None:
+                agent_id = str(uuid.uuid4())
+            try:
+                parsed = uuid.UUID(agent_id)
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise ValueError("Workforce specialist identity is invalid") from exc
+            canonical = str(parsed)
+            if canonical in seen:
+                raise ValueError("Workforce specialist identities must be unique")
+            seen.add(canonical)
+            value["agent_id"] = canonical
+            result.append(value)
+        return result
 
     @_locked
     def workforce(self) -> list[dict]:
@@ -143,7 +166,14 @@ class Store:
             token = definition.get('_omnix_revision_token')
             if isinstance(token, str) and len(token) == 32 and all(c in '0123456789abcdef' for c in token):
                 definition.pop('_omnix_revision_token')
-            result.append({'id': row['id'], 'name': row['name'], **definition,
+            tasks = definition.get("tasks", [])
+            if isinstance(tasks, list):
+                # Legacy teams get stable derived identities on read. They are
+                # persisted the next time the owner explicitly saves the team.
+                namespace = uuid.UUID(row["id"])
+                tasks = [{**item, "agent_id": item.get("agent_id") or str(uuid.uuid5(namespace, f"agent:{index}"))}
+                         for index, item in enumerate(tasks) if isinstance(item, dict)]
+            result.append({'id': row['id'], 'name': row['name'], **{**definition, "tasks": tasks},
                            'revision': self._workforce_revision(row['name'], row['definition_json'])})
         return result
 
@@ -206,7 +236,22 @@ class Store:
             # Every successful write gets a fresh durable token, so changing a
             # team away from and back to its original contents cannot revive an
             # old editor's revision. Unknown legacy fields are preserved.
-            definition.update({'tasks': tasks, 'shared_context': shared_context,
+            old_tasks = definition.get("tasks", [])
+            retained_ids = {item.get("agent_id") for item in old_tasks if isinstance(item, dict)}
+            for version_row in self.db.execute("SELECT definition_json FROM workforce_versions WHERE team_id=?", (ident,)).fetchall():
+                version_definition = json.loads(version_row["definition_json"])
+                retained_ids.update(item.get("agent_id") for item in version_definition.get("tasks", []) if isinstance(item, dict))
+            prepared_tasks = []
+            for index, task in enumerate(tasks):
+                item = dict(task)
+                requested_id = item.get("agent_id")
+                if requested_id is None and index < len(old_tasks) and isinstance(old_tasks[index], dict):
+                    requested_id = old_tasks[index].get("agent_id")
+                if requested_id is None or requested_id not in retained_ids:
+                    item.pop("agent_id", None)
+                prepared_tasks.append(item)
+            prepared_tasks = self._with_workforce_agent_ids(prepared_tasks, preserve_existing=True)
+            definition.update({'tasks': prepared_tasks, 'shared_context': shared_context,
                                '_omnix_revision_token': uuid.uuid4().hex})
             definition = json.dumps(definition)
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
@@ -611,7 +656,7 @@ class Store:
         """Bounded role-level execution indicators; roles are not agent identities."""
         safe_limit = max(1, min(int(limit), 500))
         rows = self.db.execute(
-            """SELECT j.state, j.attempts, j.started, j.finished,
+            """SELECT j.state, j.attempts, j.started, j.finished, j.policy_json,
                       COALESCE(d.role, 'specialist') AS role,
                       l.rating, l.state AS review_state, l.instruction_proposal,
                       COALESCE(u.total_tokens, 0) AS reported_tokens,
@@ -625,6 +670,7 @@ class Store:
                ORDER BY j.updated DESC LIMIT ?""", (safe_limit,)
         ).fetchall()
         groups: dict[str, dict] = {}
+        agent_groups: dict[tuple[str, str, str], dict] = {}
         for row in rows:
             role = str(row["role"])[:100]
             item = groups.setdefault(role, {"role": role, "sampled_tasks": 0, "completed": 0, "failed": 0,
@@ -652,6 +698,28 @@ class Store:
                 item["manual_use_approved"] += 1
             elif row["review_state"] == "rejected" and row["instruction_proposal"]:
                 item["proposal_rejected"] += 1
+            try:
+                policy = json.loads(row["policy_json"] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                policy = {}
+            agent_id = policy.get("agent_id")
+            team_id = policy.get("workforce_id")
+            revision = policy.get("workforce_revision")
+            if all(isinstance(value, str) and value for value in (agent_id, team_id, revision)):
+                key = (team_id, agent_id, revision)
+                agent = agent_groups.setdefault(key, {"team_id": team_id, "team_name": str(policy.get("workforce_name", "Saved team"))[:100],
+                    "agent_id": agent_id, "workforce_revision": revision, "role": role,
+                    "observed_tasks": 0, "completed": 0, "failed": 0, "cancelled": 0,
+                    "ratings_total": 0, "rating_count": 0, "provider_reported_tokens": 0,
+                    "provider_reported_token_samples": 0})
+                agent["observed_tasks"] += 1
+                if state in {"completed", "failed", "cancelled"}:
+                    agent[state] += 1
+                if row["rating"] is not None:
+                    agent["ratings_total"] += int(row["rating"])
+                    agent["rating_count"] += 1
+                agent["provider_reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
+                agent["provider_reported_token_samples"] += max(0, int(row["usage_samples"] or 0))
         result = []
         for item in groups.values():
             result.append({
@@ -667,8 +735,15 @@ class Store:
                 "average_user_rating": round(item["rating_total"] / item["rating_samples"], 2) if item["rating_samples"] else None,
                 "manual_use_approved": item["manual_use_approved"], "proposal_rejected": item["proposal_rejected"],
             })
+        agents = []
+        for item in agent_groups.values():
+            item["average_user_rating"] = round(item["ratings_total"] / item["rating_count"], 2) if item["rating_count"] else None
+            item.pop("ratings_total")
+            agents.append(item)
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
-                "metrics": result, "limitations": ["Role names are labels, not stable agent identities. This is a bounded recent-history summary, not a controlled quality comparison or evidence that an instruction change improved outcomes."]}
+                "metrics": result, "agents": agents,
+                "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
+                                "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams."]}
 
     @_locked
     def evaluate_task_learning(self, task_id: str, rating: int, feedback: str = "", instruction_proposal: str = "") -> dict:
@@ -690,6 +765,13 @@ class Store:
             agent_role = str(delegation["role"] if delegation else "primary")[:100]
             evidence = {"task_state": str(job["state"]), "attempts": int(job["attempts"]),
                         "duration_seconds": max(0, job["finished"] - job["started"]) if job["finished"] and job["started"] else None}
+            task_policy_row = self.db.execute("SELECT policy_json FROM jobs WHERE id=?", (task_id,)).fetchone()
+            try:
+                task_policy = json.loads(task_policy_row["policy_json"] or "{}") if task_policy_row else {}
+            except (TypeError, json.JSONDecodeError):
+                task_policy = {}
+            if all(isinstance(task_policy.get(key), str) and task_policy[key] for key in ("agent_id", "workforce_id", "workforce_revision")):
+                evidence["workforce"] = {key: task_policy[key] for key in ("agent_id", "workforce_id", "workforce_name", "workforce_revision") if task_policy.get(key)}
             ident, now = str(uuid.uuid4()), time.time()
             try:
                 self.db.execute(

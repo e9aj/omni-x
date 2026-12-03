@@ -142,7 +142,8 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     assert researcher["provider_reported_token_samples"] == 1
     assert researcher["average_provider_reported_tokens"] == 150
     assert not ({"prompt", "result", "feedback", "task_id"} & researcher.keys())
-    assert "not stable agent identities" in workforce_history["limitations"][0]
+    assert "Per-agent outcomes" in workforce_history["limitations"][0]
+    assert "not isolated by project or workspace" in workforce_history["limitations"][1]
     approved = store.decide_task_learning(review["id"], "approved")
     assert approved["state"] == "approved"
     assert next(item for item in store.workforce_learning_overview()["metrics"] if item["role"] == "Researcher")["manual_use_approved"] == 1
@@ -171,6 +172,46 @@ def test_failed_task_outcomes_can_be_learned_without_retaining_error_text(tmp_pa
     assert "private failure output" not in json.dumps(review)
     assert store.learning_overview()["eligible_tasks"] == []
     assert store.learning_overview()["reviews"][0]["evidence"]["task_state"] == "failed"
+    store.db.close()
+
+
+def test_saved_workforce_agent_identity_revision_attribution_and_experience_are_stable(tmp_path: Path):
+    store = Store(tmp_path / "agent-experience.sqlite3")
+    team_id = store.save_workforce("Synthetic team", [
+        {"role": "Researcher", "prompt": "Find primary sources"},
+        {"role": "Reviewer", "prompt": "Check conflicting evidence"},
+    ], "Synthetic shared context")
+    team, = [item for item in store.workforce() if item["id"] == team_id]
+    ids = [item["agent_id"] for item in team["tasks"]]
+    assert len(set(ids)) == 2 and all(len(item) == 36 for item in ids)
+    store.update_workforce(team_id, team["name"], [
+        {**team["tasks"][0], "prompt": "Find and attribute primary sources"}, team["tasks"][1]
+    ], team["shared_context"], team["revision"])
+    updated, = [item for item in store.workforce() if item["id"] == team_id]
+    assert [item["agent_id"] for item in updated["tasks"]] == ids
+
+    parent = store.create_job("Synthetic parent")
+    child = store.create_job("private specialist prompt", parent_job_id=parent, delegation_role="Researcher", policy={
+        "agent_id": ids[0], "workforce_id": team_id, "workforce_name": team["name"],
+        "workforce_revision": updated["revision"],
+    })
+    store.finish_job(child, "completed", result="private result")
+    store.record_usage(child, "fixture-provider", "fixture-model", 40, 20)
+    review = store.evaluate_task_learning(child, 5, "Good source attribution")
+    assert review["evidence"]["workforce"] == {
+        "agent_id": ids[0], "workforce_id": team_id, "workforce_name": team["name"],
+        "workforce_revision": updated["revision"],
+    }
+    history = store.workforce_learning_overview()
+    experience, = history["agents"]
+    assert (experience["agent_id"], experience["workforce_revision"], experience["observed_tasks"],
+            experience["completed"], experience["average_user_rating"], experience["provider_reported_tokens"]) == (
+        ids[0], updated["revision"], 1, 1, 5, 60)
+    assert not ({"prompt", "result", "task_id", "feedback"} & experience.keys())
+
+    copied_id = store.save_workforce("Copy", updated["tasks"], updated["shared_context"])
+    copied, = [item for item in store.workforce() if item["id"] == copied_id]
+    assert set(ids).isdisjoint({item["agent_id"] for item in copied["tasks"]})
     store.db.close()
 
 

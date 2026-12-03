@@ -23,10 +23,14 @@ local/CI environments only.
   limitations, and prove that neither approval/provider callbacks nor task,
   workflow, team or external execution occurs. Token/cost values must remain
   explicitly unknown when no provider request was sent.
-- Workforce learning aggregation must be authenticated and capped, include only
-  bounded role-level numeric/status indicators, omit task prompts/results,
-  ratings' text and identifiers, and explicitly distinguish role labels from
-  stable agent identities.
+- Workforce learning aggregation must be authenticated and capped, include
+  bounded role-level indicators and per-agent/per-exact-revision outcomes only
+  when the backend validated the current saved team, omit task prompts/results,
+  feedback and task IDs, and label comparisons observational rather than causal.
+  Test stale revisions, modified assignments, duplicate/foreign agent IDs,
+  stable update/restore, new IDs on team copies, API attribution and packaged
+  dashboard readback. Explicitly test that unsaved jobs receive no stable-agent
+  attribution and disclose that project/workspace ACL isolation is absent.
 
 ## Manual or controlled validation
 

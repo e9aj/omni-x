@@ -1694,9 +1694,11 @@ Invoke-DesktopButton 'Workforce'
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
 if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
+$syntheticAgentMetric = @($workforceLearningState.agents | Where-Object { $_.agent_id -ceq $env:OMNIX_LEARNING_AGENT_ID -and $_.workforce_revision -ceq $env:OMNIX_LEARNING_REVISION -and $_.observed_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
+if (-not $syntheticAgentMetric) { throw 'Workforce learning API did not show the exact saved-agent and revision outcome' }
 $workforceHistoryMarker = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
-  if (Test-DesktopTextIncludesAll @('Synthetic reviewer', '1 observed task') 1) { $workforceHistoryMarker = $true; break }
+  if (Test-DesktopTextIncludesAll @('Synthetic learning team', 'Synthetic reviewer', $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
   Start-Sleep -Milliseconds 100
 }
 if (-not $workforceHistoryMarker) { throw 'Workforce learning dashboard did not show the synthetic delegated execution history' }

@@ -44,6 +44,29 @@ def test_queued_specialist_policy_intersects_current_permissions_and_model(tmp_p
         service.store.db.close()
 
 
+def test_saved_workforce_swarm_is_exactly_bound_for_agent_experience(monkeypatch, tmp_path: Path):
+    settings = Settings(provider="omniroute", model="fixture-free", mode="FREE", free_models=["fixture-free"])
+    service = TaskService(settings, Store(tmp_path / "saved-workforce-run.sqlite3"), tmp_path)
+    try:
+        service.start = lambda: None
+        service.save_workforce("Review team", [{"role": "Reviewer", "prompt": "Review the selected evidence"}], "only the selected evidence")
+        team, = service.store.workforce()
+        job_id = service.start_swarm(team["tasks"], 3, 1000, team["shared_context"], False, team["id"], team["revision"])
+        policy = __import__("json").loads(service.store.job(job_id)["policy_json"])
+        specialist, = policy["swarm_tasks"]
+        assert specialist["agent_id"] == team["tasks"][0]["agent_id"]
+        assert specialist["workforce_id"] == team["id"]
+        assert specialist["workforce_revision"] == team["revision"]
+        with pytest.raises(ValueError, match="differs from the saved team"):
+            service.start_swarm([{**team["tasks"][0], "prompt": "changed instructions"}], 3, 1000,
+                                team["shared_context"], False, team["id"], team["revision"])
+        with pytest.raises(ValueError, match="changed; reload"):
+            service.start_swarm(team["tasks"], 3, 1000, team["shared_context"], False, team["id"], "0" * 64)
+    finally:
+        service.close()
+        service.store.db.close()
+
+
 def test_running_job_rechecks_revoked_tool_and_model_policy(monkeypatch, tmp_path: Path):
     from types import SimpleNamespace
     from omnix.routing import Route

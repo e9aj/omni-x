@@ -204,9 +204,36 @@ def test_legacy_skill_suffix_is_removed_only_from_omnix_system_context(monkeypat
         store.add_message(session, "system", custom_system)
         AgentRuntime(Settings(), store, tmp_path).run("Continue", session)
         assert seen[0][0]["content"] == base
-        assert seen[0][1]["content"] == user_text
-        assert seen[0][2]["content"] == custom_system
+        assert seen[0][1]["role"] == "system" and "Communication preference:" in seen[0][1]["content"]
+        assert seen[0][2]["content"] == user_text
+        assert seen[0][3]["content"] == custom_system
         assert store.messages(session)[0]["content"] == legacy
+    finally:
+        store.db.close()
+
+
+@pytest.mark.parametrize(("preference", "expected"), [
+    ("concise", "Keep responses concise"),
+    ("balanced", "Use a balanced level of detail"),
+    ("detailed", "Give a thorough, structured answer"),
+])
+def test_communication_preference_is_ephemeral_per_request(monkeypatch, tmp_path: Path, preference, expected):
+    observed = []
+
+    class FakeRouter:
+        def __init__(self, *_args): pass
+        def complete(self, messages, *_args, **_kwargs):
+            observed.append([dict(item) for item in messages])
+            return {"choices": [{"message": {"content": "Done."}}]}, type("Route", (), {"provider": "test", "model": "test"})()
+
+    monkeypatch.setattr("omnix.runtime.Router", FakeRouter)
+    store = Store(tmp_path / "db.sqlite3")
+    try:
+        session = store.new_session("fixture")
+        AgentRuntime(Settings(), store, tmp_path, communication_preference=preference).run("Answer", session)
+        style = next(message for message in observed[0] if message.get("role") == "system" and "Communication preference:" in message.get("content", ""))
+        assert expected in style["content"]
+        assert not any("Communication preference:" in message.get("content", "") for message in store.messages(session))
     finally:
         store.db.close()
 

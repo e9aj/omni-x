@@ -797,12 +797,16 @@ class Handler(BaseHTTPRequestHandler):
         prompt = body.get("prompt")
         session_id = body.get("session_id")
         stream_id = body.get("stream_id")
+        communication_preference = body.get("communication_preference")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000:
             raise ValueError("prompt must be a non-empty string under 100000 characters")
         if session_id is not None and (not isinstance(session_id, str) or len(session_id) > 200):
             raise ValueError("session_id is invalid")
         if stream_id is not None and (not isinstance(stream_id, str) or not 1 <= len(stream_id) <= 80 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in stream_id)):
             raise ValueError("stream_id is invalid")
+        if communication_preference is not None and (not isinstance(communication_preference, str)
+                                                      or communication_preference not in {"concise", "balanced", "detailed"}):
+            raise ValueError("communication_preference must be concise, balanced or detailed")
         settings = load_settings()
         if not config_path().exists() and settings.provider == "openai":
             settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
@@ -854,10 +858,16 @@ class Handler(BaseHTTPRequestHandler):
             # OMNI-X is the sole desktop execution authority. Legacy Hermes
             # settings are migrated to the native runtime by configuration
             # loading; no Hermes process is started from the desktop shell.
-            runtime = AgentRuntime(settings, store, Path.cwd(), approver=approver, cancel_event=cancel,
-                                   plan_usage_authorized=(settings.provider == "chatgpt"
-                                                          and body.get("plan_usage_confirmed") is True),
-                                   plan_account_id=plan_account_id)
+            runtime_options = {
+                "approver": approver,
+                "cancel_event": cancel,
+                "plan_usage_authorized": (settings.provider == "chatgpt"
+                                          and body.get("plan_usage_confirmed") is True),
+                "plan_account_id": plan_account_id,
+            }
+            if communication_preference is not None:
+                runtime_options["communication_preference"] = communication_preference
+            runtime = AgentRuntime(settings, store, Path.cwd(), **runtime_options)
             session_id = session_id or store.new_session(prompt[:80])
             session_ready = True
             with self.server.state.lock:

@@ -23,6 +23,11 @@ CONTENT_INSTRUCTIONS = {
     "creative": "Use an imaginative, expressive tone when useful while remaining accurate and safe.",
     "open": "Use the user's requested tone and format flexibly, while preserving accuracy, safety, permissions and provider rules.",
 }
+COMMUNICATION_INSTRUCTIONS = {
+    "concise": "Keep responses concise; lead with the answer and include only essential steps.",
+    "balanced": "Use a balanced level of detail, with clear structure when it helps.",
+    "detailed": "Give a thorough, structured answer with relevant assumptions, steps and evidence; do not reveal private chain-of-thought.",
+}
 
 
 _PSEUDO_TOOLS = {
@@ -37,8 +42,10 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced"):
         self.settings = settings
+        self.communication_preference = (communication_preference if isinstance(communication_preference, str)
+                                         and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
         self.store = store or Store()
         self.workspace = Path(workspace or Path.cwd()).resolve()
         try:
@@ -87,6 +94,11 @@ class AgentRuntime:
         self.store.add_message(session_id, "user", prompt)
         messages = self.store.messages(session_id)
         initial_message_count = len(messages)
+        # Keep this request preference ephemeral so switching profiles never
+        # rewrites history or persists a style instruction in the conversation.
+        style_message = {"role": "system", "content": "Communication preference: " + COMMUNICATION_INSTRUCTIONS[self.communication_preference]}
+        system_index = next((index for index, message in enumerate(messages) if message.get("role") == "system"), None)
+        messages.insert((system_index + 1) if system_index is not None else 0, style_message)
         # Older versions persisted skill text in our system message, making
         # revocation ineffective in continued sessions. Strip that legacy
         # suffix only from a system message with an exact OMNI-X prefix; do not

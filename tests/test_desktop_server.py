@@ -141,12 +141,12 @@ def test_desktop_request_closes_its_owned_store(monkeypatch, tmp_path):
 def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp_path):
     observed = []
     class FakeRuntime:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, *_args, communication_preference=None, **_kwargs):
+            self.communication_preference = communication_preference
 
         def run(self, prompt, session_id=None):
             assert prompt == "hello"
-            observed.append(session_id)
+            observed.append((session_id, self.communication_preference))
             return "real-runtime-result", session_id or "session-1"
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
@@ -160,14 +160,39 @@ def test_desktop_chat_uses_existing_runtime_and_returns_session(monkeypatch, tmp
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat", data=json.dumps({"prompt": "hello"}).encode(), headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat", data=json.dumps({"prompt": "hello", "communication_preference": "detailed"}).encode(), headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=10) as response:
             payload = json.loads(response.read())
         assert payload["answer"] == "real-runtime-result"
-        assert payload["session_id"] and payload["session_id"] == observed[0]
+        assert payload["session_id"] and payload["session_id"] == observed[0][0]
+        assert observed[0][1] == "detailed"
     finally:
         server.shutdown()
         thread.join(timeout=2)
+        server.server_close()
+
+
+def test_desktop_chat_rejects_unknown_communication_preference(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", lambda *_args, **_kwargs: pytest.fail("invalid style reached runtime"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/chat",
+            data=json.dumps({"prompt": "fixture", "communication_preference": ["detailed"]}).encode(),
+            headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(request, timeout=5)
+        assert invalid.value.code == 400
+        assert "communication_preference" in invalid.value.read().decode()
+    finally:
+        server.shutdown()
+        thread.join(2)
         server.server_close()
 
 

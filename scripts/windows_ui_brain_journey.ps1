@@ -791,6 +791,11 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
 
 function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  if ($element.Current.IsOffscreen) { throw "Packaged desktop edit remained offscreen after scrolling: $name" }
   [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
   for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
     Start-Sleep -Milliseconds 50
@@ -808,7 +813,10 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
     } catch { }
     Start-Sleep -Milliseconds 100
   }
-  throw "Packaged desktop keyboard edit did not read back exactly: $name"
+  $observed = ''
+  try { $observed = (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+  if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }
+  throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed='$observed')"
 }
 
 function Get-DesktopSelectedValue($element) {

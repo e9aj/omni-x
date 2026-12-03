@@ -5,7 +5,8 @@ param(
   [string]$WorkspaceRoot = '',
   [switch]$ChatGPTOnly,
   [switch]$SkipChatGPT,
-  [string]$LearningTaskId = ''
+  [string]$LearningTaskId = '',
+  [string]$FailedLearningTaskId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1474,6 +1475,19 @@ if ($LearningTaskId) {
   Invoke-DesktopButton 'Approve for manual use'
   [void](Find-DesktopTextContaining 'approved')
   Write-Host "Packaged Task Learning journey passed: evaluated and approved a proposal for manual review; task=$LearningTaskId"
+}
+if ($FailedLearningTaskId) {
+  $failedTaskPrompt = 'Packaged failed task learning synthetic fixture'
+  $failedTaskDetail = Invoke-RestMethod -Uri "$Base/v1/tasks/$FailedLearningTaskId" -Headers $Headers -TimeoutSec 3
+  if (-not $failedTaskDetail.task -or $failedTaskDetail.task.id -cne $FailedLearningTaskId -or $failedTaskDetail.task.state -cne 'failed' -or $failedTaskDetail.task.prompt -cne $failedTaskPrompt) { throw 'Task API did not return the exact synthetic failed task' }
+  [void](Find-DesktopTextContaining $failedTaskPrompt)
+  Invoke-DesktopButton 'Evaluate'
+  Set-DesktopValue 'What should be remembered?' 'Narrow the assignment before retrying.'
+  Invoke-DesktopButton 'Save review'
+  $failedLearningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 3
+  $failedTaskReview = @($failedLearningState.reviews | Where-Object { $_.task_id -ceq $FailedLearningTaskId -and $_.evidence.task_state -ceq 'failed' } | Select-Object -First 1)[0]
+  if (-not $failedTaskReview -or $failedTaskReview.feedback -cne 'Narrow the assignment before retrying.') { throw 'Failed task feedback was not saved with its actual outcome state' }
+  Write-Host "Packaged failed-task learning journey passed: feedback is linked to failed outcome without retaining provider error text; task=$FailedLearningTaskId"
 }
 Invoke-DesktopButton 'Chat'
 $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5

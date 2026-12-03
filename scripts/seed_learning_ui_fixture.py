@@ -1,6 +1,7 @@
-"""Seed one completed synthetic task in a fresh packaged-UI test database."""
+"""Seed completed and failed synthetic tasks in a fresh packaged-UI database."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -20,8 +21,11 @@ def main() -> int:
         raise SystemExit("Could not complete the synthetic learning fixture")
     store.db.execute("UPDATE delegations SET state='completed', result='Synthetic result; no provider was called' WHERE child_job_id=?", (child_id,))
     store.db.commit()
+    failed_id = store.create_job("Packaged failed task learning synthetic fixture")
+    if not store.finish_job(failed_id, "failed", error="Synthetic failure; no provider was called"):
+        raise SystemExit("Could not seed the synthetic failed learning task")
     store.db.close()
-    print(child_id)
+    print(json.dumps({"completed": child_id, "failed": failed_id}, separators=(",", ":")))
     return 0
 
 

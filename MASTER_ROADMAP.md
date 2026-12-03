@@ -3,6 +3,10 @@
 Updated: 2026-12-03
 Branch: `codex/critical-overhaul`
 
+### Adaptive learning increment — 2026-12-03
+
+Brain Task Learning now accepts explicit review for failed as well as completed jobs. The review records only settled state, attempts and duration; it never copies the task result/error into learning evidence. Failed tasks cannot be promoted to workflow drafts. No schema/dependency change. Local focused tests and desktop production build pass; hosted Windows acceptance is pending. This extends feedback collection only: stable per-agent identity, project isolation, recurring-pattern detection, comparative replay and measured improvement are still open. No autonomous instruction, tool, permission or spending changes.
+
 This roadmap is the execution index for the Master Development Directive V2.0. It records scope without presenting fixture tests or documentation as shipped capability.
 
 ## P0 — release-blocking foundation

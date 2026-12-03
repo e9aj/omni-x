@@ -587,20 +587,20 @@ class Store:
 
     @_locked
     def learning_overview(self, limit: int = 100) -> dict:
-        """Return bounded completed tasks and evaluations without storing task text in evidence."""
+        """Return bounded settled tasks and evaluations without storing task text in evidence."""
         safe_limit = max(1, min(int(limit), 100))
         pending = self.db.execute(
             """SELECT j.id, j.prompt, j.state, j.created, j.started, j.finished, j.attempts,
                       COALESCE(d.role, 'primary') AS agent_role
                FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
-               WHERE j.state='completed' AND NOT EXISTS (SELECT 1 FROM task_learning l WHERE l.task_id=j.id)
+               WHERE j.state IN ('completed','failed') AND NOT EXISTS (SELECT 1 FROM task_learning l WHERE l.task_id=j.id)
                ORDER BY COALESCE(j.finished,j.updated) DESC LIMIT ?""", (safe_limit,)
         ).fetchall()
         reviews = self.db.execute(
             "SELECT * FROM task_learning ORDER BY updated DESC LIMIT ?", (safe_limit,)
         ).fetchall()
         return {
-            "eligible_tasks": [{"id": row["id"], "preview": row["prompt"][:180], "agent_role": row["agent_role"],
+            "eligible_tasks": [{"id": row["id"], "preview": row["prompt"][:180], "agent_role": row["agent_role"], "state": row["state"],
                                 "created": row["created"], "duration_seconds": max(0, row["finished"] - row["started"]) if row["finished"] and row["started"] else None}
                                for row in pending],
             "reviews": [{**dict(row), "evidence": json.loads(row["evidence_json"])} for row in reviews],
@@ -684,11 +684,11 @@ class Store:
             raise ValueError("learning text appears to contain a credential; remove it before saving")
         with self._lock, self.db:
             job = self.db.execute("SELECT state, started, finished, attempts FROM jobs WHERE id=?", (task_id,)).fetchone()
-            if not job or job["state"] != "completed":
-                raise ValueError("only a completed task can be evaluated")
+            if not job or job["state"] not in {"completed", "failed"}:
+                raise ValueError("only a completed or failed task can be evaluated")
             delegation = self.db.execute("SELECT role FROM delegations WHERE child_job_id=?", (task_id,)).fetchone()
             agent_role = str(delegation["role"] if delegation else "primary")[:100]
-            evidence = {"task_state": "completed", "attempts": int(job["attempts"]),
+            evidence = {"task_state": str(job["state"]), "attempts": int(job["attempts"]),
                         "duration_seconds": max(0, job["finished"] - job["started"]) if job["finished"] and job["started"] else None}
             ident, now = str(uuid.uuid4()), time.time()
             try:

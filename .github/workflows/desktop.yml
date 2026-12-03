@@ -93,8 +93,10 @@ jobs:
           Write-Host "Synthetic desktop data root: $env:OMNIX_DATA_DIR"
           python scripts/seed_chatgpt_ui_fixture.py
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic ChatGPT account fixture could not be seeded' }
-          $learningFixtureTaskId = (python scripts/seed_learning_ui_fixture.py | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $learningFixtureTaskId -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic task learning fixture could not be seeded' }
+          $learningFixture = ((python scripts/seed_learning_ui_fixture.py | Out-String).Trim() | ConvertFrom-Json)
+          $learningFixtureTaskId = [string]$learningFixture.completed
+          $failedLearningFixtureTaskId = [string]$learningFixture.failed
+          if ($LASTEXITCODE -ne 0 -or $learningFixtureTaskId -notmatch '^[0-9a-f-]{36}$' -or $failedLearningFixtureTaskId -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic task learning fixtures could not be seeded' }
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
           Write-Host "Installer: $($installer.FullName)"
           if (-not $installer) { throw 'NSIS installer was not produced' }
@@ -1070,7 +1072,7 @@ jobs:
           if (-not $journeyBackendProcess -or -not $journeyBackendProcess.ExecutablePath) { throw 'Could not resolve the packaged backend executable directory for its isolated synthetic workspace' }
           $journeyWorkspaceRoot = Split-Path -Parent $journeyBackendProcess.ExecutablePath
           Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (from the owned packaged backend executable path)"
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId
+          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId
           if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           [void][OmnixWindowCapture]::PostMessage($journeyWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
           if (-not $journeyDesktop.WaitForExit(20000)) { $journeyDesktop.Kill(); throw 'Fresh packaged UI journey desktop did not shut down' }

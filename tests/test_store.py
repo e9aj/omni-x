@@ -118,7 +118,7 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     parent = store.create_job("team task")
     child = store.create_job("private specialist prompt", parent_job_id=parent, delegation_role="Researcher")
     store.finish_job(child, "completed", result="private result must not enter learning evidence")
-    with pytest.raises(ValueError, match="completed task"):
+    with pytest.raises(ValueError, match="completed or failed task"):
         store.evaluate_task_learning(parent, 5)
     store.finish_job(parent, "completed", result="parent result")
     store.record_usage(child, "fixture-provider", "fixture-model", 120, 30)
@@ -158,6 +158,20 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
         store.evaluate_task_learning(parent, 5, "x" * 1501)
     with pytest.raises(ValueError, match="credential"):
         store.evaluate_task_learning(parent, 5, "api_key = synthetic-never-real-secret")
+
+
+def test_failed_task_outcomes_can_be_learned_without_retaining_error_text(tmp_path: Path):
+    store = Store(tmp_path / "failed-learning.sqlite3")
+    failed = store.create_job("Synthetic failed task")
+    store.db.execute("UPDATE jobs SET attempts=2 WHERE id=?", (failed,))
+    store.db.commit()
+    store.finish_job(failed, "failed", error="private failure output must not enter learning evidence")
+    review = store.evaluate_task_learning(failed, 1, "The scope was too broad")
+    assert review["evidence"] == {"task_state": "failed", "attempts": 2, "duration_seconds": None}
+    assert "private failure output" not in json.dumps(review)
+    assert store.learning_overview()["eligible_tasks"] == []
+    assert store.learning_overview()["reviews"][0]["evidence"]["task_state"] == "failed"
+    store.db.close()
 
 
 def test_learning_schema_migration_keeps_verified_pre_migration_backup(tmp_path: Path):

@@ -1119,6 +1119,8 @@ def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, t
     server = DesktopServer(("127.0.0.1", 0), Handler)
     task_id = server.tasks.store.create_job("Synthetic completed work")
     server.tasks.store.finish_job(task_id, "completed", result="private model output")
+    failed_id = server.tasks.store.create_job("Synthetic failed work")
+    server.tasks.store.finish_job(failed_id, "failed", error="private provider failure")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -1130,13 +1132,20 @@ def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, t
         request = urllib.request.Request(base, headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
             overview = json.loads(response.read())
-        assert overview["eligible_tasks"][0]["id"] == task_id
+        assert {item["id"]: item["state"] for item in overview["eligible_tasks"]} == {task_id: "completed", failed_id: "failed"}
         assert "private model output" not in json.dumps(overview)
+        assert "private provider failure" not in json.dumps(overview)
         body = {"task_id": task_id, "rating": 5, "feedback": "Synthetic feedback", "instruction_proposal": "Prefer one concise synthesis"}
         request = urllib.request.Request(f"{base}/evaluate", data=json.dumps(body).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             review = json.loads(response.read())["review"]
         assert review["state"] == "pending"
+        failed_body = {"task_id": failed_id, "rating": 1, "feedback": "Synthetic failure feedback", "instruction_proposal": ""}
+        request = urllib.request.Request(f"{base}/evaluate", data=json.dumps(failed_body).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            failed_review = json.loads(response.read())["review"]
+        assert failed_review["evidence"]["task_state"] == "failed"
+        assert "private provider failure" not in json.dumps(failed_review)
         request = urllib.request.Request(f"{base}/{review['id']}", data=json.dumps({"state": "approved"}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             decided = json.loads(response.read())["review"]

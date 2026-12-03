@@ -175,7 +175,7 @@ type LearningReview = {
   created: number;
   updated: number;
 };
-type LearningOverview = { eligible_tasks: Array<{ id: string; preview: string; agent_role: string; created: number; duration_seconds: number | null }>; reviews: LearningReview[] };
+type LearningOverview = { eligible_tasks: Array<{ id: string; preview: string; agent_role: string; state: "completed" | "failed"; created: number; duration_seconds: number | null }>; reviews: LearningReview[] };
 type ScheduledTask = {
   id: string;
   prompt_preview: string;
@@ -3120,18 +3120,18 @@ export function App() {
             <p className="eyebrow">Local Markdown vault</p>
             <h2>Brain notes</h2>
             {searchMemoryDetail && <section className="candidate" aria-label="Saved memory search result"><h3>Saved memory · {searchMemoryDetail.key}</h3><p>{searchMemoryDetail.value}</p><small>Local memory updated {new Date(searchMemoryDetail.updated * 1000).toLocaleString()}</small><button type="button" onClick={() => setSearchMemoryDetail(undefined)}>Close memory preview</button></section>}
-            <section className="candidate learning-panel" aria-label="Learn from completed tasks">
+            <section className="candidate learning-panel" aria-label="Learn from task outcomes">
               <h3>Task learning</h3>
-              <p className="muted">Review completed work and record explicit feedback. Notes stay in this local database and are never added to prompts. Avoid credentials and confidential details. Instruction proposals remain inert until you approve them; approval records permission for manual use and does not change agent settings.</p>
-              {learning.eligible_tasks.length === 0 ? <p className="muted">No unevaluated completed tasks.</p> : <div className="learning-task-list">
+              <p className="muted">Review completed or failed work and record explicit feedback. Notes stay in this local database and are never added to prompts. Avoid credentials and confidential details. Instruction proposals remain inert until you approve them; approval records permission for manual use and does not change agent settings.</p>
+              {learning.eligible_tasks.length === 0 ? <p className="muted">No unevaluated completed or failed tasks.</p> : <div className="learning-task-list">
                 {learning.eligible_tasks.slice(0, 20).map((task) => <article className="candidate" key={task.id}>
                   <strong>{task.agent_role}</strong><small>{task.preview}</small>
-                  <span>{task.duration_seconds == null ? "Duration not recorded" : `${Math.round(task.duration_seconds)} seconds`} · completed task</span>
+                  <span>{task.duration_seconds == null ? "Duration not recorded" : `${Math.round(task.duration_seconds)} seconds`} · {task.state} task</span>
                   <button type="button" disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(task.id); setLearningRating(4); setLearningFeedback(""); setLearningProposal(""); }}>Evaluate</button>
                 </article>)}
                 {learning.eligible_tasks.length > 20 && <p className="muted">Showing the 20 most recent tasks.</p>}
               </div>}
-              {learningTaskId && <form className="council-form" onSubmit={evaluateLearning} aria-label="Evaluate completed task">
+              {learningTaskId && <form className="council-form" onSubmit={evaluateLearning} aria-label="Evaluate task outcome">
                 <label>Outcome rating<select value={learningRating} onChange={(event) => setLearningRating(Number(event.target.value))}><option value={5}>5 · excellent</option><option value={4}>4 · good</option><option value={3}>3 · mixed</option><option value={2}>2 · poor</option><option value={1}>1 · unsuccessful</option></select></label>
                 <label>What should be remembered?<textarea rows={3} maxLength={1500} value={learningFeedback} onChange={(event) => setLearningFeedback(event.target.value)} placeholder="Optional feedback about this task" /></label>
                 <label>Proposed instruction change<textarea rows={3} maxLength={1500} value={learningProposal} onChange={(event) => setLearningProposal(event.target.value)} placeholder="Optional exact wording for a human-reviewed proposal" /></label>
@@ -3144,7 +3144,7 @@ export function App() {
                 {review.feedback && <p>{review.feedback}</p>}
                 {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}{review.state === "approved" && <div><label>Saved Workforce role<select aria-label={`Workforce target for proposal ${review.id}`} value={learningProposalTargets[review.id] ?? ""} onChange={(event) => setLearningProposalTargets((items) => ({ ...items, [review.id]: event.target.value }))}><option value="">Choose {review.agent_role}</option>{workforce.flatMap((team) => team.tasks.flatMap((task, index) => task.role === review.agent_role ? [<option key={`${team.id}:${index}`} value={`${team.id}:${index}`}>{team.name} · {task.role} · agent {index + 1}</option>] : []))}</select></label><button type="button" disabled={!status.connected || !learningProposalTargets[review.id]} onClick={() => stageApprovedLearningProposal(review)}>Review proposal in Workforce draft</button><small>Nothing is saved automatically. The draft replaces only the selected instruction; inspect it and use the normal versioned Save control to apply. Permissions, tools and models do not change.</small></div>}<small>Approval records permission for manual use only; this proposal stays untrusted text until you choose a saved role and explicitly save the reviewed draft.</small></details>}
                 <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
-                {review.rating >= 4 && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
+                {review.rating >= 4 && review.evidence.task_state === "completed" && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
               </article>)}
             </section>
             <div className="memory-layout">

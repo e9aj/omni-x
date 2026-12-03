@@ -1369,18 +1369,21 @@ $migrationPayload = @(@{
   }
 }) | ConvertTo-Json -Depth 12 -Compress
 [System.IO.File]::WriteAllText($migrationSourcePath, $migrationPayload, [System.Text.UTF8Encoding]::new($false))
+if (-not (Test-Path -LiteralPath $migrationSourcePath -PathType Leaf)) { throw 'Synthetic conversation export was not created at the packaged workspace path' }
+Write-Host "Synthetic conversation fixture: workspace=$WorkspaceRoot; relative_path=$migrationSourceName; bytes=$((Get-Item -LiteralPath $migrationSourcePath).Length)"
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValueWithKeyboard 'ChatGPT export path' $migrationSourceName
 Invoke-DesktopButton 'Inspect export' -ForcePointer
 $migrationPreview = $null
+$migrationApiError = ''
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
   try {
     $migrationPreview = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($migrationSourceName))" -Headers $Headers -TimeoutSec 3
     if ($migrationPreview.conversations.Count -gt 0) { break }
-  } catch { }
+  } catch { $migrationApiError = $_.Exception.Message }
   Start-Sleep -Milliseconds 100
 }
-if (-not $migrationPreview -or $migrationPreview.conversations.Count -ne 1) { throw 'Packaged import inspection did not return the exact synthetic conversation through the authenticated API' }
+if (-not $migrationPreview -or $migrationPreview.conversations.Count -ne 1) { throw "Packaged import inspection did not return the exact synthetic conversation through the authenticated API (fixture_exists=$(Test-Path -LiteralPath $migrationSourcePath); response_count=$($migrationPreview.conversations.Count); last_error=$migrationApiError)" }
 $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox)
 $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
 if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }

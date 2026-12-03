@@ -586,7 +586,7 @@ function Test-DesktopSettingsPersistence {
     if (-not [string]::Equals($restoredReasoning, 'high', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore high reasoning effort: '$restoredReasoning'" }
     Select-DesktopTab 'Appearance'
     [void](Find-DesktopControl "Export workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button))
-    $importSummary = Find-DesktopControl 'Import a profile file' ([System.Windows.Automation.ControlType]::Button)
+    $importSummary = Find-DesktopControl 'Import from JSON' ([System.Windows.Automation.ControlType]::Button)
     $importSummary.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $portableName = 'Portable UI acceptance'
     $portableProfile = [ordered]@{

@@ -1635,22 +1635,38 @@ if ($FailedLearningTaskId) {
   if (-not $failedTaskReview -or $failedTaskReview.feedback -cne 'Narrow the assignment before retrying.') { throw 'Failed task feedback was not saved with its actual outcome state' }
   Write-Host "Packaged failed-task learning journey passed: feedback is linked to failed outcome without retaining provider error text; task=$FailedLearningTaskId"
 }
-Invoke-DesktopButton 'Chat'
-$historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
-Invoke-DesktopButton 'Temporary chat'
-# Refresh the WebView2 root after the React state transition; a cached UIA
-# subtree can still describe the prior Chat controls after InvokePattern.
-Refresh-DesktopWindow
-# WebView2 exposes this title as a heading rather than a Text/Document UIA
-# node. Assert the mode-specific end control, which proves the state changed.
-[void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
-[void](Find-DesktopTextContaining 'Transcript stays in memory')
-Invoke-DesktopButton 'End temporary chat'
-Confirm-DesktopDialog 'OK'
-$historyAfterTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
-if (@($historyAfterTemporary.sessions).Count -ne @($historyBeforeTemporary.sessions).Count) { throw 'Packaged temporary chat was written into persistent conversation history' }
-if (Test-DesktopTextIncludesAll @('Transcript stays in memory') 1) { throw 'Ending the packaged temporary chat left temporary mode active' }
-Write-Host 'Packaged temporary chat start/end passed; persistent conversation count stayed unchanged and no inference was sent'
+$temporaryChatFailure = $null
+try {
+  Invoke-DesktopButton 'Chat'
+  $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
+  # Force an actual click: this state-changing control has no navigation
+  # postcondition in Invoke-DesktopButton, and WebView2 may expose a no-op
+  # InvokePattern for its accessible button.
+  Invoke-DesktopButton 'Temporary chat' -ForcePointer
+  Refresh-DesktopWindow
+  [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
+  [void](Find-DesktopTextContaining 'Transcript stays in memory')
+  Invoke-DesktopButton 'End temporary chat' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  $historyAfterTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
+  if (@($historyAfterTemporary.sessions).Count -ne @($historyBeforeTemporary.sessions).Count) { throw 'Packaged temporary chat was written into persistent conversation history' }
+  if (Test-DesktopTextIncludesAll @('Transcript stays in memory') 1) { throw 'Ending the packaged temporary chat left temporary mode active' }
+  Write-Host 'Packaged temporary chat start/end passed; persistent conversation count stayed unchanged and no inference was sent'
+} catch {
+  $temporaryChatFailure = $_.Exception.Message
+  Write-Warning "Temporary chat UI assertions blocked; continuing independent journeys. $temporaryChatFailure"
+  # A failure after entering ephemeral mode must not leave the remainder of
+  # the fixture running in that mode. Attempt only the exact, visible end
+  # control; keep the original failure even if cleanup succeeds.
+  try {
+    Refresh-DesktopWindow
+    if (Test-DesktopControlPresent 'End temporary chat' ([System.Windows.Automation.ControlType]::Button)) {
+      Invoke-DesktopButton 'End temporary chat' -ForcePointer
+      Confirm-DesktopDialog 'OK'
+      Write-Warning 'Temporary-chat failure cleanup ended the ephemeral session; acceptance remains failed'
+    }
+  } catch { Write-Warning "Temporary-chat cleanup could not be confirmed: $($_.Exception.GetType().Name)" }
+}
 Invoke-DesktopButton 'Workforce'
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
@@ -2625,4 +2641,5 @@ $journeyBlockers = @()
 if ($brainProjectListFailure) { $journeyBlockers += $brainProjectListFailure }
 if ($migrationImportFailure) { $journeyBlockers += $migrationImportFailure }
 if ($markdownMigrationFailure) { $journeyBlockers += $markdownMigrationFailure }
+if ($temporaryChatFailure) { $journeyBlockers += "Temporary chat: $temporaryChatFailure" }
 if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }

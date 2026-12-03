@@ -1089,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
                              "sources": sources,
                              "citation_check": {"referenced": sorted(answer_references & available_references),
                                                 "unknown": sorted(answer_references - available_references)},
-                             "candidates": [{"provider": item.provider, "model": item.model, "latency_ms": item.latency_ms, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "error": item.error} for item in result.candidates],
+                             "candidates": [{"provider": item.provider, "model": item.model, "content": item.content[:20_000], "content_truncated": len(item.content) > 20_000, "latency_ms": item.latency_ms, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "error": item.error} for item in result.candidates],
                              "usage": [{"provider": item.provider, "model": item.model, "input_tokens": item.input_tokens, "output_tokens": item.output_tokens, "estimated_cost": 0.0} for item in result.candidates]})
         except Exception as exc:
             store.update_task(task_id, "failed", "temporary Council request failed" if ephemeral_session else str(exc))

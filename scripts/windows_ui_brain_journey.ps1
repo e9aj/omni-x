@@ -2063,6 +2063,17 @@ if ($SkipChatGPT) {
     Invoke-DesktopButton $navigationLabel
     if ($navigationLabel -eq 'Council') {
       [void](Find-DesktopControl 'Council prompt' ([System.Windows.Automation.ControlType]::Edit))
+      Set-DesktopValue 'Council prompt' 'Synthetic no-provider research control check'
+      Set-DesktopComboSelection 'Mode' 'Research · sourced model group'
+      $runButtonCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Run Council'),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+      Refresh-DesktopWindow
+      $researchRunButton = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $runButtonCondition)
+      if (-not $researchRunButton -or $researchRunButton.Current.IsEnabled) { throw 'Research mode allowed execution without an approved fetched source' }
+      Set-DesktopComboSelection 'Mode' 'Standard · 1 model'
+      Set-DesktopValue 'Council prompt' ''
+      Write-Host 'Packaged Council source gate passed without sending a provider request'
     } else {
       Assert-DesktopHeading $navigationLabel
     }

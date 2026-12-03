@@ -1186,6 +1186,8 @@ def test_desktop_council_persists_candidates_and_enforces_free_mode(monkeypatch,
             payload = json.loads(response.read())
         assert payload["answer"] == "council answer"
         assert payload["candidates"][0]["model"] == "free-a"
+        assert payload["candidates"][0]["content"] == "answer"
+        assert payload["candidates"][0]["content_truncated"] is False
         assert "score" not in payload["candidates"][0]
         row = Store().job(payload["task_id"])
         assert row is None  # Council uses the existing task ledger, not durable worker jobs.
@@ -1209,7 +1211,7 @@ def test_council_research_uses_only_selected_sources_and_reports_label_mapping(m
 
         def run(self, messages, config):
             calls.append((messages, config))
-            return CouncilResult("A sourced claim [S1]; unsupported label [S9]", [Candidate("omniroute", "free-research", "unused", 1, 2)], config.mode, 1, 2, 3.0, [])
+            return CouncilResult("A sourced claim [S1]; unsupported label [S9]", [Candidate("omniroute", "free-research", "x" * 20_001, 1, 2)], config.mode, 1, 2, 3.0, [])
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
@@ -1232,6 +1234,8 @@ def test_council_research_uses_only_selected_sources_and_reports_label_mapping(m
             payload = json.loads(response.read())
         assert payload["citation_check"] == {"referenced": ["S1"], "unknown": ["S9"]}
         assert payload["sources"][0]["url"] == "https://example.org/report"
+        assert len(payload["candidates"][0]["content"]) == 20_000
+        assert payload["candidates"][0]["content_truncated"] is True
         assert calls[0][1].free_only and calls[0][1].max_cost_usd == 0.0
         assert calls[0][0][0]["role"] == "system"
         assert "untrusted evidence" in calls[0][0][0]["content"]

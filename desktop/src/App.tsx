@@ -47,6 +47,8 @@ type CouncilResult = {
   candidates: Array<{
     provider: string;
     model: string;
+    content: string;
+    content_truncated: boolean;
     latency_ms: number;
     input_tokens: number;
     output_tokens: number;
@@ -2599,7 +2601,7 @@ export function App() {
             </form>
             {councilResult && (
               <div className="council-result">
-                <p className="muted">Responses follow your configured model order. OMNI-X does not assign a confidence or quality score.</p>
+                <p className="muted">Responses follow your configured model order. Compare model responses and sources yourself; OMNI-X does not verify agreement, source support or assign a confidence score.</p>
                 <h3>{councilResult.answer}</h3>
                 {councilResult.sources.length > 0 && <section className="council-result-sources" aria-label="Fetched sources and citation check">
                   <p className="muted">Citation-label check: {councilResult.citation_check.unknown.length ? `unknown labels ${councilResult.citation_check.unknown.join(", ")}` : councilResult.citation_check.referenced.length ? `references map to ${councilResult.citation_check.referenced.join(", ")}` : "no fetched-source labels were returned"}. Label matching does not verify claim support; compare the source excerpts below.</p>
@@ -2609,10 +2611,10 @@ export function App() {
                     <small>Fetched excerpt SHA-256: {source.sha256}</small>
                   </article>)}
                 </section>}
-                {councilResult.candidates.map((candidate) => (
+                {councilResult.candidates.map((candidate, index) => (
                   <article
                     className="candidate"
-                    key={`${candidate.provider}/${candidate.model}`}
+                    key={`${candidate.provider}/${candidate.model}/${index}`}
                   >
                     <strong>
                       {candidate.provider}/{candidate.model}
@@ -2622,6 +2624,7 @@ export function App() {
                       {candidate.input_tokens + candidate.output_tokens} tokens
                     </span>
                     {candidate.error && <small>{candidate.error}</small>}
+                    {candidate.content && <details><summary>Compare this model response</summary><pre>{candidate.content}{candidate.content_truncated ? "\n\n[Response preview truncated at 20,000 characters]" : ""}</pre></details>}
                   </article>
                 ))}
               </div>

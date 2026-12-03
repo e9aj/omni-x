@@ -89,3 +89,5 @@ def test_gpt_52_reasoning_effort_is_added_only_to_verified_direct_openai_route(m
     with pytest.raises(ProviderError, match="verified direct OpenAI GPT-5.2"):
         unsupported.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": "high"})
     assert len(captured) == 1
+    with pytest.raises(ProviderError, match="reasoning effort must be"):
+        client.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": ["high"]})

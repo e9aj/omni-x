@@ -74,7 +74,7 @@ def _safe_generation_parameters(parameters: dict[str, Any] | None, *, provider: 
         result["seed"] = parameters["seed"]
     reasoning_effort = parameters.get("reasoning_effort")
     if reasoning_effort is not None:
-        if reasoning_effort not in {"low", "medium", "high"}:
+        if not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}:
             raise ProviderError("reasoning effort must be low, medium or high")
         if not supports_reasoning_effort(provider, model):
             raise ProviderError("reasoning effort is supported only by the verified direct OpenAI GPT-5.2 route")

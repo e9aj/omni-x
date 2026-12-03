@@ -224,6 +224,30 @@ def test_desktop_chat_rejects_unsupported_reasoning_before_runtime(monkeypatch, 
         server.server_close()
 
 
+def test_desktop_chat_rejects_non_string_reasoning_as_bad_request(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("omnix.desktop_server.AgentRuntime", lambda *_args, **_kwargs: pytest.fail("malformed reasoning preference reached runtime"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/chat",
+            data=json.dumps({"prompt": "synthetic", "reasoning_effort": ["high"]}).encode(),
+            headers={"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(request, timeout=5)
+        assert invalid.value.code == 400
+        assert "reasoning_effort must be" in invalid.value.read().decode()
+    finally:
+        server.shutdown()
+        thread.join(2)
+        server.server_close()
+
+
 def test_server_close_cancels_and_waits_for_foreground_chat(monkeypatch, tmp_path):
     started, finished = threading.Event(), threading.Event()
     token = secrets.token_urlsafe(32)

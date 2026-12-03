@@ -54,7 +54,8 @@ class AgentExecutionBackend:
         self.record_tool_result = record_tool_result
         self.governor = governor or UsageGovernor()
         self.provider_parameters = dict(provider_parameters or {})
-        if set(self.provider_parameters) - {"reasoning_effort"} or self.provider_parameters.get("reasoning_effort") not in {None, "low", "medium", "high"}:
+        effort = self.provider_parameters.get("reasoning_effort")
+        if set(self.provider_parameters) - {"reasoning_effort"} or (effort is not None and (not isinstance(effort, str) or effort not in {"low", "medium", "high"})):
             raise ValueError("unsupported provider generation parameter")
 
     def execute(

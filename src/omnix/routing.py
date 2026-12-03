@@ -77,7 +77,8 @@ class Router:
         errors = []
         reasoning_effort = (parameters or {}).get("reasoning_effort")
         if reasoning_effort is not None:
-            if reasoning_effort not in {"low", "medium", "high"} or not supports_reasoning_effort(self.settings.provider, self.settings.model):
+            if (not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}
+                    or not supports_reasoning_effort(self.settings.provider, self.settings.model)):
                 raise ProviderError("This reasoning preference is unavailable for the selected provider/model; no request was sent")
             # An explicit model-specific parameter is not portable across
             # fallbacks. Never silently route or bill another provider.

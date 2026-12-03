@@ -49,7 +49,8 @@ class AgentRuntime:
                                          and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
         self.provider_parameters: dict[str, str] = {}
         if reasoning_effort is not None:
-            if reasoning_effort not in {"low", "medium", "high"} or not supports_reasoning_effort(settings.provider, settings.model):
+            if (not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}
+                    or not supports_reasoning_effort(settings.provider, settings.model)):
                 raise ValueError("reasoning effort is unavailable for the selected provider/model")
             self.provider_parameters["reasoning_effort"] = reasoning_effort
         self.store = store or Store()

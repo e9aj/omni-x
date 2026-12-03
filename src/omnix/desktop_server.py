@@ -808,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
         if communication_preference is not None and (not isinstance(communication_preference, str)
                                                       or communication_preference not in {"concise", "balanced", "detailed"}):
             raise ValueError("communication_preference must be concise, balanced or detailed")
-        if reasoning_effort is not None and reasoning_effort not in {"low", "medium", "high"}:
+        if reasoning_effort is not None and (not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}):
             raise ValueError("reasoning_effort must be low, medium or high")
         settings = load_settings()
         if not config_path().exists() and settings.provider == "openai":

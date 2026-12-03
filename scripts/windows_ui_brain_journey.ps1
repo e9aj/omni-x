@@ -818,6 +818,18 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
     Start-Sleep -Milliseconds 50
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not focus the packaged desktop edit: $name" }
+  $bounds = $element.Current.BoundingRectangle
+  if ($element.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
+    throw "Packaged desktop edit has no visible bounds after scrolling: $name"
+  }
+  if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + ($bounds.Width / 2)), [int]($bounds.Top + ($bounds.Height / 2)))) {
+    throw "Could not position pointer over packaged desktop edit: $name"
+  }
+  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 120
+  Refresh-DesktopWindow
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
   if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }

@@ -281,6 +281,11 @@ class Handler(BaseHTTPRequestHandler):
             from .document_intelligence import DocumentExtractor
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
             self._json(200, inspect_export(DocumentExtractor(Path.cwd()), relative))
+        elif urlsplit(self.path).path == "/v1/brain/import/markdown":
+            from .conversation_migration import inspect_markdown_source
+            from .document_intelligence import DocumentExtractor
+            relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            self._json(200, inspect_markdown_source(DocumentExtractor(Path.cwd()), relative))
         elif urlsplit(self.path).path == "/v1/brain/search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             self._json(200, {"results": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).search(query)})
@@ -522,6 +527,15 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation(DocumentExtractor(Path.cwd()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
+                self._json(201, result)
+            elif self.path == "/v1/brain/import/markdown":
+                from .conversation_migration import import_markdown_source
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "source_sha256", "destination"}:
+                    raise ValueError("Markdown import request is invalid")
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_markdown_source(DocumentExtractor(Path.cwd()), vault, body["path"], body["source_sha256"], body["destination"])
                 self._json(201, result)
             elif self.path == "/v1/voice/transcribe":
                 body = self._body()

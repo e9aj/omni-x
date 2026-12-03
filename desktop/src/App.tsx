@@ -67,6 +67,7 @@ type ModelInfo = {
 };
 type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number };
+type MarkdownMigrationPreview = { source_sha256: string; characters: number; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
@@ -705,6 +706,11 @@ export function App() {
   const [migrationImportedPath, setMigrationImportedPath] = useState("");
   const [migrationStatus, setMigrationStatus] = useState("");
   const [migrationBusy, setMigrationBusy] = useState(false);
+  const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
+  const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
+  const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
+  const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
+  const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
   const [voiceCapabilities, setVoiceCapabilities] =
     useState<VoiceCapabilities>();
   const [voicePath, setVoicePath] = useState("");
@@ -1807,6 +1813,40 @@ export function App() {
       setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
     } catch (error) { setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
+  }
+
+  async function inspectMarkdownMigration() {
+    const path = markdownMigrationPath.trim();
+    if (!path || markdownMigrationBusy) return;
+    setMarkdownMigrationBusy(true);
+    setMarkdownMigrationPreview(undefined);
+    setMarkdownMigrationStatus("");
+    try {
+      const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown", { path });
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Number.isInteger(result.characters) || result.characters < 1 || result.characters > 5_000_000 || typeof result.preview !== "string" || result.preview.length > 8_000 || typeof result.truncated !== "boolean") throw new Error("Markdown import preview was invalid.");
+      setMarkdownMigrationPreview(result);
+      setMarkdownMigrationStatus(`Preview ready · ${result.characters.toLocaleString()} characters · SHA-256 ${result.source_sha256}`);
+    } catch (error) { setMarkdownMigrationStatus(String(error)); }
+    finally { setMarkdownMigrationBusy(false); }
+  }
+
+  async function importMarkdownMigration() {
+    const preview = markdownMigrationPreview;
+    const path = markdownMigrationPath.trim();
+    const destination = markdownMigrationDestination.trim();
+    if (!preview || !path || !destination || markdownMigrationBusy) return;
+    setMarkdownMigrationBusy(true);
+    setMarkdownMigrationStatus("");
+    try {
+      const result = await invoke<{ path: string; source_sha256: string; source_path: string; size: number; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
+      if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.characters !== preview.characters || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_001_000) throw new Error("Markdown import confirmation was invalid.");
+      setMarkdownMigrationStatus(`Imported as ${result.path}. Source provenance is attached; content remains untrusted and was not sent to a provider.`);
+      const loaded = await invoke<{ notes: BrainNote[] }>("backend_brain_notes");
+      const nextNotes = requireList<BrainNote>(loaded?.notes, "Brain notes");
+      setNotes(nextNotes);
+      await openNote(result.path);
+    } catch (error) { setMarkdownMigrationStatus(String(error)); }
+    finally { setMarkdownMigrationBusy(false); }
   }
   async function transcribeVoice() {
     try { const result = await invoke<{ text: string }>("backend_voice_transcribe", { path: voicePath, model: voiceModel }); setVoiceText(result.text); }
@@ -3208,10 +3248,11 @@ export function App() {
             </label>
             <button disabled={!status.connected} onClick={() => void createNote()}>Create note</button>
             <label>Project folder{" "}
-              <select aria-label="Filter Brain notes by project" value={brainProjectFilter} onChange={(event) => setBrainProjectFilter(event.target.value)}>
-                <option value="All projects">All projects</option>
-                {brainProjectOptions.map((project) => <option key={project} value={project}>{project}</option>)}
-              </select>
+              <input aria-label="Filter Brain notes by project" list="brain-project-options" value={brainProjectFilter} onChange={(event) => setBrainProjectFilter(event.target.value)} placeholder="All projects or type a folder" />
+              <datalist id="brain-project-options">
+                <option value="All projects" />
+                {brainProjectOptions.map((project) => <option key={project} value={project} />)}
+              </datalist>
             </label>
             <p className="muted">Brain projects are ordinary vault folders. Use <code>projects/&lt;name&gt;/</code> in a note path to keep project knowledge together.</p>
             <div className="note-list">
@@ -3259,6 +3300,18 @@ export function App() {
               </>}
               {migrationStatus && <p className="muted" role="status">{migrationStatus}</p>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
+            </section>
+            <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
+              <h3>Import Markdown knowledge</h3>
+              <p className="muted">Preview one Markdown file from the local workspace, then copy it into a new Brain note. Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
+              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
+              <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
+              {markdownMigrationPreview && <>
+                <pre className="document-preview" aria-label="Markdown knowledge preview">{markdownMigrationPreview.preview}{markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}</pre>
+                <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
+                <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationDestination.trim()} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
+              </>}
+              {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
             </section>
             {selectedNote && (
               <>

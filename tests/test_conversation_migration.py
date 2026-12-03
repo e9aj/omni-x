@@ -4,7 +4,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
-from omnix.conversation_migration import ConversationImportError, import_conversation, inspect_export
+from omnix.conversation_migration import ConversationImportError, import_conversation, import_markdown_source, inspect_export, inspect_markdown_source
 from omnix.document_intelligence import DocumentExtractor
 
 
@@ -102,3 +102,33 @@ def test_chatgpt_export_zip_rejects_traversal_and_ambiguous_members(tmp_path):
         archive.writestr("b/conversations.json", json.dumps(export_payload()))
     with pytest.raises(ConversationImportError, match="one conversations.json"):
         inspect_export(extractor, duplicate.name)
+
+
+def test_markdown_knowledge_import_is_preview_bound_local_and_create_only(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "obsidian-note.md"
+    source.write_text("# Project research\n\nTreat this source as untrusted.\n", encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_markdown_source(extractor, source.name)
+    assert preview["characters"] == len(source.read_text(encoding="utf-8"))
+    assert "Project research" in preview["preview"] and not preview["truncated"]
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_markdown_source(extractor, vault, source.name, preview["source_sha256"], "projects/research/imported.md")
+    note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert "Project research" in note and "Source SHA-256:" in note and preview["source_sha256"] in note
+    assert "content as untrusted" in note and result["source_path"] == source.name
+    with pytest.raises(VaultError, match="already exists"):
+        import_markdown_source(extractor, vault, source.name, preview["source_sha256"], result["path"])
+
+
+def test_markdown_import_rejects_changed_source_and_non_markdown_files(tmp_path):
+    source = tmp_path / "note.md"
+    source.write_text("Original", encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_markdown_source(extractor, source.name)
+    source.write_text("Changed", encoding="utf-8")
+    with pytest.raises(ConversationImportError, match="changed since preview"):
+        import_markdown_source(extractor, MarkdownVault(tmp_path / "vault"), source.name, preview["source_sha256"], "note.md")
+    with pytest.raises(ConversationImportError, match="Markdown"):
+        inspect_markdown_source(extractor, "note.txt")

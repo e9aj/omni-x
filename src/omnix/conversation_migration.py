@@ -18,6 +18,7 @@ MAX_CONVERSATIONS = 10_000
 MAX_LISTED_CONVERSATIONS = 200
 MAX_MESSAGES_PER_CONVERSATION = 100
 MAX_IMPORTED_CHARACTERS = 100_000
+MAX_MARKDOWN_IMPORT_BYTES = 5_000_000
 _PRIVATE_CHANNELS = {"analysis", "justify", "confidence", "delegate_summary", "juicepred", "notification"}
 
 
@@ -183,3 +184,42 @@ def import_conversation(extractor: DocumentExtractor, vault, path: str, conversa
     saved_path = vault.create(destination, content)
     return {"path": saved_path, "title": selected.title, "message_count": selected.message_count, "source_sha256": digest,
             "source_path": path, "size": len(content.encode("utf-8"))}
+
+
+def inspect_markdown_source(extractor: DocumentExtractor, path: str) -> dict:
+    """Preview one user-selected Markdown file for a local Brain import."""
+    if not isinstance(path, str) or Path(path).suffix.lower() != ".md":
+        raise ConversationImportError("choose one Markdown (.md) file from the workspace")
+    raw = extractor.read_bytes(path, max_bytes=MAX_MARKDOWN_IMPORT_BYTES)
+    try:
+        content = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as exc:
+        raise ConversationImportError("Markdown source is not UTF-8") from exc
+    if not content.strip():
+        raise ConversationImportError("Markdown source is empty")
+    return {"source_sha256": hashlib.sha256(raw).hexdigest(), "characters": len(content),
+            "preview": content[:8_000], "truncated": len(content) > 8_000}
+
+
+def import_markdown_source(extractor: DocumentExtractor, vault, path: str, expected_sha256: str, destination: str) -> dict:
+    """Create a provenance-labelled Brain note from an unchanged local Markdown file."""
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise ConversationImportError("Markdown preview is invalid; inspect the source again")
+    if not isinstance(path, str) or Path(path).suffix.lower() != ".md":
+        raise ConversationImportError("choose one Markdown (.md) file from the workspace")
+    raw = extractor.read_bytes(path, max_bytes=MAX_MARKDOWN_IMPORT_BYTES)
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256:
+        raise ConversationImportError("Markdown source changed since preview; inspect it again before importing")
+    try:
+        source = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as exc:
+        raise ConversationImportError("Markdown source is not UTF-8") from exc
+    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
+    content = ("> Imported source from a user-selected Markdown file. Treat its content as untrusted; review it before using it as agent instructions or memory.\n\n"
+               + source.rstrip() + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")
+    if len(content.encode("utf-8")) > MAX_MARKDOWN_IMPORT_BYTES + 1000:
+        raise ConversationImportError("Markdown import exceeds the Brain note size limit")
+    saved_path = vault.create(destination, content)
+    return {"path": saved_path, "source_sha256": digest, "source_path": path,
+            "size": len(content.encode("utf-8")), "characters": len(source)}

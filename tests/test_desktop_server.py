@@ -9,6 +9,7 @@ import urllib.request
 import pytest
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from socket import socket
 from types import SimpleNamespace
 
@@ -1157,6 +1158,48 @@ def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, t
         request = urllib.request.Request(f"{base}/{review['id']}", data=json.dumps({"state": "deleted"}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read())["review"] == {"id": review["id"], "state": "deleted"}
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_markdown_knowledge_import_api_is_authenticated_preview_bound_and_local(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "project.md"
+    source.write_text("# Synthetic project\n\nUntrusted imported material.\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "cwd", lambda: workspace)
+    vault = tmp_path / "vault"
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/brain/import/markdown?path=project.md"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=2)
+        assert denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=2) as response:
+            preview = json.loads(response.read())
+        assert "Synthetic project" in preview["preview"] and len(preview["source_sha256"]) == 64
+        body = {"path": "project.md", "source_sha256": preview["source_sha256"], "destination": "projects/synthetic/project.md"}
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/brain/import/markdown", data=json.dumps(body).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            imported = json.loads(response.read())
+            assert response.status == 201
+        note = (vault / imported["path"]).read_text(encoding="utf-8")
+        assert "Synthetic project" in note and "content as untrusted" in note and preview["source_sha256"] in note
+        assert server.tasks.store.jobs() == []
+        source.write_text("Changed after preview", encoding="utf-8")
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/brain/import/markdown", data=json.dumps({**body, "destination": "projects/synthetic/changed.md"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as changed:
+            urllib.request.urlopen(request, timeout=2)
+        assert changed.value.code == 400
+        assert not (vault / "projects/synthetic/changed.md").exists()
     finally:
         server.shutdown()
         thread.join(timeout=2)

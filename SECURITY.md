@@ -27,6 +27,7 @@ in `docs/security/`.
   runtime restrictions and cannot broaden them.
 - The desktop UI cannot execute or approve tools directly; approvals are
   enforced by the authenticated Python backend.
+- Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries are inert; loading one into the composer is not permission, approval or consent to provider transfer. Current provider disclosures and Guardian checks run only on an explicit Send.
 
 ## Known limitations
 

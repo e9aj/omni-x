@@ -2154,6 +2154,44 @@ async fn backend_session_branch(session_id: String, app: AppHandle) -> Result<Va
     .map_err(|_| "Conversation branch worker stopped unexpectedly".to_string())?
 }
 
+#[tauri::command]
+async fn backend_session_queue(
+    session_id: String,
+    action: String,
+    item_id: Option<String>,
+    content: Option<String>,
+    position: Option<u64>,
+    app: AppHandle,
+) -> Result<Value, String> {
+    if session_id.is_empty() || session_id.len() > 64
+        || !session_id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-' || c == b'_') {
+        return Err("session id is invalid".into());
+    }
+    if !matches!(action.as_str(), "list" | "add" | "update" | "remove" | "move") {
+        return Err("queue action is invalid".into());
+    }
+    if content.as_ref().is_some_and(|value| value.chars().count() > 8000)
+        || item_id.as_ref().is_some_and(|value| value.len() > 64)
+        || position.is_some_and(|value| value >= 50) {
+        return Err("queue action parameters are invalid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        if action == "list" {
+            request(&state, "GET", &format!("/v1/sessions/{session_id}/queue"), None)
+        } else {
+            let mut body = serde_json::Map::new();
+            body.insert("action".into(), json!(action));
+            if let Some(id) = item_id { body.insert("id".into(), json!(id)); }
+            if let Some(text) = content { body.insert("content".into(), json!(text)); }
+            if let Some(index) = position { body.insert("position".into(), json!(index)); }
+            request(&state, "POST", &format!("/v1/sessions/{session_id}/queue"), Some(Value::Object(body)))
+        }
+    })
+    .await
+    .map_err(|_| "Conversation queue worker stopped unexpectedly".to_string())?
+}
+
 blocking_backend_command! {
     backend_set_content_preference(
         preference: String,
@@ -2464,6 +2502,7 @@ fn main() {
             backend_temporary_session_start,
             backend_temporary_session_clear,
             backend_session_branch,
+            backend_session_queue,
             backend_session,
             backend_set_content_preference
         ])

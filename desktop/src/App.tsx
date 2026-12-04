@@ -36,6 +36,7 @@ type ChatResult = {
   } | null;
 };
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
+type QueuedMessage = { id: string; content: string; position: number; created: number };
 type ChatSession = { id: string; title: string; updated: number };
 type SavedPrompt = { id: string; name: string; text: string };
 type Approval = { id: string; action: string; expires_at: number };
@@ -596,6 +597,8 @@ export function App() {
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const [queuedDraftId, setQueuedDraftId] = useState<string>();
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
   const chatReadyLogged = useRef(false);
@@ -982,6 +985,15 @@ export function App() {
       .finally(() => { if (current) setSessionLoading(false); });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession]);
+  useEffect(() => {
+    if (!sessionId || !status.connected || temporarySession) { setQueuedMessages([]); setQueuedDraftId(undefined); return; }
+    let current = true;
+    void invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "list", itemId: null, content: null, position: null })
+      .then((result) => { if (current && Array.isArray(result?.queue)) setQueuedMessages(result.queue); })
+      .catch(() => { if (current) setQueuedMessages([]); });
+    return () => { current = false; };
+  }, [sessionId, status.connected, temporarySession]);
+  useEffect(() => { setQueuedDraftId(undefined); }, [sessionId]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running) return;
     let current = true;
@@ -1406,10 +1418,39 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
 
+  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move", item?: QueuedMessage, content?: string, position?: number): Promise<boolean> {
+    if (!sessionId || temporarySession || !status.connected) return false;
+    try {
+      const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean }>("backend_session_queue", {
+        sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
+      });
+      if (action === "add" && result.item) setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
+      else if (result.queue) setQueuedMessages(result.queue);
+      return action !== "remove" || result.removed === true;
+    } catch (error) { setModelsError(String(error)); return false; }
+  }
+
+  async function editQueuedMessage(item: QueuedMessage) {
+    const content = window.prompt("Edit queued follow-up", item.content);
+    if (content === null || content === item.content) return;
+    await changeQueuedMessage("update", item, content);
+  }
+
+  async function loadQueuedMessage(item: QueuedMessage) {
+    setPrompt(item.content);
+    setQueuedDraftId(item.id);
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if (!text || running || sessionLoading || sessionLoadError) return;
+    if (!text || sessionLoading || sessionLoadError) return;
+    if (running) {
+      if (temporarySession) { setModelsError("Temporary chats do not retain a message queue."); return; }
+      if (await changeQueuedMessage("add", undefined, text)) { setPrompt(""); setQueuedDraftId(undefined); }
+      return;
+    }
     const selectedPlanAccount = provider === "chatgpt" ? chatGPTAccounts.find((account) => account.active) : undefined;
     if (provider === "chatgpt" && !selectedPlanAccount) {
       setMessages((items) => [...items, { role: "error", content: "Select a connected ChatGPT account before sending this request." }]);
@@ -1425,6 +1466,7 @@ export function App() {
       setMessages((items) => [...items, { role: "error", content: "Could not start the request. Please try again." }]);
       return;
     }
+    const sendingQueuedId = queuedDraftId;
     setPrompt("");
     setMessages((items) => [...items, { role: "user", content: text }]);
     runningRef.current = true;
@@ -1471,6 +1513,14 @@ export function App() {
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
       });
+      if (sendingQueuedId) {
+        try {
+          const removed = await invoke<{ removed: boolean; queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "remove", itemId: sendingQueuedId, content: null, position: null });
+          if (removed?.removed) setQueuedMessages(removed.queue);
+          else setModelsError("The message was sent, but its queue entry is still present. Remove it before continuing.");
+        } catch { setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the queue before continuing."); }
+        setQueuedDraftId(undefined);
+      }
       setSessionId(result.session_id);
       if (!temporarySession) setSessionRestoreUnavailable(!rememberSession(result.session_id));
       setModel(result.model ?? model);
@@ -2919,6 +2969,20 @@ export function App() {
                 </article>
               )}
             </div>
+            {!temporarySession && queuedMessages.length > 0 && <section className="queued-message-panel" aria-label="Queued follow-up messages">
+              <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
+              <p className="muted">Saved locally in FIFO order. Queue items are instructions, not approvals; each still uses current provider and Guardian checks. They are never auto-sent after a restart.</p>
+              <ol>{queuedMessages.map((item, index) => <li key={item.id}>
+                <p>{item.content}</p>
+                <div className="queue-actions">
+                  <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>
+                  <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>
+                  <button type="button" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => void changeQueuedMessage("move", item, undefined, index - 1)}>↑</button>
+                  <button type="button" aria-label={`Move queued message ${index + 1} down`} disabled={index === queuedMessages.length - 1} onClick={() => void changeQueuedMessage("move", item, undefined, index + 1)}>↓</button>
+                  <button type="button" onClick={() => { if (window.confirm("Remove this queued follow-up?")) void changeQueuedMessage("remove", item); }}>Remove</button>
+                </div>
+              </li>)}</ol>
+            </section>}
             <form className="composer" onSubmit={send}>
               <textarea
                 aria-label="Message OMNI-X"
@@ -2926,12 +2990,13 @@ export function App() {
                 onChange={(event) => setPrompt(event.target.value)}
                 onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 placeholder="Message OMNI-X…"
-                disabled={!status.connected || running}
+                disabled={!status.connected || sessionLoading || sessionLoadError || (running && temporarySession)}
                 rows={2}
               />
               <div className="composer-footer">
                 <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>
                 {writingStyleEnabled && learnedWritingStyle && <small className="composer-style-status" role="status">Reviewed writing style included with this request</small>}
+                {running && !temporarySession && <button type="submit" className="queue-submit" disabled={!prompt.trim() || queuedMessages.length >= 50} aria-label="Queue follow-up">Queue follow-up</button>}
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>

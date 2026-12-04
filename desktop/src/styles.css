@@ -412,6 +412,18 @@ button:disabled { cursor: not-allowed; }
 .message-meta time, .message-state { color: var(--text-muted); font-size: 11px; }
 .message-content > p { margin-top: 4px; font-size: var(--ui-font-size, 14px); line-height: 1.5; }
 .composer { display: grid; gap: 6px; margin-top: auto; padding: 8px 10px; background: #161616; border: 1px solid #4a4a4a; border-radius: 8px; }
+.queued-message-panel { max-height: 230px; overflow: auto; margin: 10px 0 0; padding: 10px 12px; color: var(--text-primary); background: #151515; border: 1px solid var(--border); border-radius: 8px; }
+.queued-message-panel h3 { display: flex; gap: 8px; margin: 0; font-size: 13px; }
+.queued-message-panel h3 span { color: var(--text-muted); }
+.queued-message-panel > p { margin: 5px 0 8px; font-size: 11px; }
+.queued-message-panel ol { display: grid; gap: 7px; margin: 0; padding-left: 22px; }
+.queued-message-panel li { padding: 7px; background: #1d1d1d; border: 1px solid #383838; border-radius: 6px; }
+.queued-message-panel li p { margin: 0 0 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.queue-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.queue-actions button, .queue-submit { min-height: 28px; padding: 4px 8px; color: var(--text-primary); background: #222; border: 1px solid #494949; border-radius: 5px; font-size: 11px; }
+.queue-actions button:hover:not(:disabled), .queue-submit:hover:not(:disabled) { background: #333; }
+.queue-actions button:disabled { opacity: .45; }
+.queue-submit { color: #ddd; background: #252525; }
 .composer textarea { width: 100%; min-height: 48px; max-height: 180px; resize: vertical; padding: 4px 8px; color: var(--text-primary); background: transparent; border: 0; outline: 0; font-size: 13px; line-height: 1.5; }
 .composer textarea:focus-visible { outline: 0; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -523,6 +535,9 @@ button:disabled { cursor: not-allowed; }
 .app-shell.theme-light .context-approval, .app-shell.theme-light .context-team-card { color: var(--text-primary); background: #fff; border-color: var(--hairline); }
 .app-shell.theme-light .context-tabs button, .app-shell.theme-light .context-link { color: var(--text-primary); }
 .app-shell.theme-light .composer { background: #fafafa; }
+.app-shell.theme-light .queued-message-panel { background: #fafafa; }
+.app-shell.theme-light .queued-message-panel li { background: #fff; border-color: #d0d0d0; }
+.app-shell.theme-light .queue-actions button, .app-shell.theme-light .queue-submit { color: #222; background: #fff; border-color: #c7c7c7; }
 .app-shell.theme-light .composer-shortcuts > button, .app-shell.theme-light .mode-control select { color: #222; background: #fff; border-color: #c7c7c7; }
 .app-shell.theme-light .saved-prompt-controls input, .app-shell.theme-light .saved-prompt-controls select, .app-shell.theme-light .saved-prompt-controls button { color: #222; background: #fff; border-color: #c7c7c7; }
 @media (max-width: 1100px) {

@@ -6,7 +6,11 @@ param(
   [switch]$ChatGPTOnly,
   [switch]$SkipChatGPT,
   [string]$LearningTaskId = '',
-  [string]$FailedLearningTaskId = ''
+  [string]$FailedLearningTaskId = '',
+  [string]$QueueSessionId = '',
+  [string]$QueueTitle = '',
+  [string]$QueueFirst = '',
+  [string]$QueueSecond = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1655,6 +1659,7 @@ try {
 }
 }
 $temporaryChatFailure = $null
+$workforceLearningFailure = $null
 try {
   Invoke-DesktopButton 'Chat'
   $historyBeforeTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
@@ -1690,6 +1695,7 @@ try {
     }
   } catch { Write-Warning "Temporary-chat cleanup could not be confirmed: $($_.Exception.GetType().Name)" }
 }
+try {
 Invoke-DesktopButton 'Workforce'
 Invoke-DesktopButton 'Refresh learning history' -ForcePointer
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
@@ -1709,6 +1715,10 @@ if (-not $workforceHistoryMarker) {
   $visibleLearningText = [string]::Join(' | ', $diagnosticNames)
   Write-Warning "Workforce UI text after an explicit refresh click (bounded): $($visibleLearningText.Substring(0, [Math]::Min(5000, $visibleLearningText.Length)))"
   throw 'Workforce learning dashboard did not show the synthetic delegated execution history'
+}
+} catch {
+  $workforceLearningFailure = $_.Exception.Message
+  Write-Warning "Workforce learning UI assertion blocked; continuing independent packaged journeys. $workforceLearningFailure"
 }
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $role = 'Synthetic reviewer'
@@ -2701,10 +2711,39 @@ if (-not $connection -or $connection.endpoint -cne $connectionEndpoint -or $conn
 Invoke-DesktopButton 'Load custom connections'
 [void](Find-DesktopTextContaining $connectionName)
 Write-Host 'Packaged Provider Hub UI journey passed: strict-free .invalid connection configured and read back without network or OAuth'
+
+if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -and $QueueSecond) {
+  $beforeQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  Invoke-DesktopButton 'Chat'
+  $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
+  try { $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  catch { throw 'Could not open the synthetic queued conversation from Recent history' }
+  [void](Find-DesktopTextContaining 'Queued follow-ups' 10)
+  [void](Find-DesktopTextContaining $QueueFirst 10)
+  $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
+  $initialQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($initialQueue.queue.Count -ne 2 -or $initialQueue.queue[0].content -cne $QueueFirst -or $initialQueue.queue[1].content -cne $QueueSecond) { throw 'Packaged chat queue did not show its durable FIFO fixture' }
+  Invoke-DesktopButton 'Move queued message 1 down' -ForcePointer
+  $movedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($movedQueue.queue[0].content -cne $QueueSecond -or $movedQueue.queue[1].content -cne $QueueFirst) { throw 'Packaged chat queue reorder did not persist through the API' }
+  Invoke-DesktopButton 'Move queued message 2 up' -ForcePointer
+  $restoredQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($restoredQueue.queue[0].content -cne $QueueFirst -or $restoredQueue.queue[1].content -cne $QueueSecond) { throw 'Packaged chat queue FIFO order did not restore' }
+  Invoke-DesktopButton 'Load into composer' -ForcePointer
+  $queueComposer = (Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($queueComposer -cne $QueueFirst) { throw 'Packaged chat queue did not stage the first follow-up in the composer' }
+  $stillQueued = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($stillQueued.queue.Count -ne 2 -or $stillQueued.queue[0].content -cne $QueueFirst) { throw 'Loading a queued item removed it before an explicit Send' }
+  $afterQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($afterQueueTasks -ne $beforeQueueTasks) { throw 'Reviewing or staging a queued follow-up unexpectedly started a task' }
+  Write-Host 'Packaged chat follow-up queue passed: FIFO readback, reorder, composer staging and no dispatch before explicit Send'
+}
+
 $journeyBlockers = @()
 if ($brainProjectListFailure) { $journeyBlockers += $brainProjectListFailure }
 if ($migrationImportFailure) { $journeyBlockers += $migrationImportFailure }
 if ($markdownMigrationFailure) { $journeyBlockers += $markdownMigrationFailure }
 if ($failedLearningFailure) { $journeyBlockers += "Failed-task learning: $failedLearningFailure" }
 if ($temporaryChatFailure) { $journeyBlockers += "Temporary chat: $temporaryChatFailure" }
+if ($workforceLearningFailure) { $journeyBlockers += "Workforce learning dashboard: $workforceLearningFailure" }
 if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }

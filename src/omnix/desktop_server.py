@@ -393,6 +393,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json(200, {"task": task, "delegations": self.server.tasks.store.delegations(task_id)})
         elif self.path.startswith("/v1/sessions/"):
+            session_path = urlsplit(self.path).path
+            parts = session_path.split("/")
+            if len(parts) == 5 and parts[4] == "queue":
+                session_id = parts[3]
+                if not session_id or len(session_id) > 64 or any(char not in "0123456789abcdefABCDEF-_" for char in session_id):
+                    self._json(400, {"error": "session_id is invalid"})
+                    return
+                try:
+                    self._json(200, {"session_id": session_id, "queue": self._store().queued_messages(session_id)})
+                except ValueError as exc:
+                    self._json(404, {"error": str(exc)})
+                return
             session_id = self.path.rsplit("/", 1)[-1]
             if not session_id or len(session_id) > 200 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id):
                 self._json(400, {"error": "session_id is invalid"})
@@ -427,6 +439,25 @@ class Handler(BaseHTTPRequestHandler):
                 store = self.server.tasks.store if getattr(self.server, "tasks", None) is not None else self._store()
                 branch_id = store.branch_session(session_id)
                 self._json(201, {"session_id": branch_id, "branched_from": session_id})
+            elif urlsplit(self.path).path.startswith("/v1/sessions/") and urlsplit(self.path).path.endswith("/queue"):
+                parts = urlsplit(self.path).path.split("/")
+                if len(parts) != 5 or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", parts[3]):
+                    raise ValueError("session_id is invalid")
+                session_id = parts[3]
+                body = self._body()
+                store = self._store()
+                action = body.get("action")
+                if action == "add" and set(body) == {"action", "content"}:
+                    result = {"item": store.add_queued_message(session_id, body["content"])}
+                elif action == "update" and set(body) == {"action", "id", "content"}:
+                    result = {"queue": store.update_queued_message(session_id, body["id"], body["content"])}
+                elif action == "remove" and set(body) == {"action", "id"}:
+                    result = store.remove_queued_message(session_id, body["id"])
+                elif action == "move" and set(body) == {"action", "id", "position"}:
+                    result = {"queue": store.move_queued_message(session_id, body["id"], body["position"])}
+                else:
+                    raise ValueError("queued message action is invalid")
+                self._json(200, result)
             elif self.path == "/v1/council":
                 self._council(self._body())
             elif self.path == "/v1/stop":

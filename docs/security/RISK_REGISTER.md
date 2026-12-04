@@ -44,3 +44,5 @@ No item is marked accepted merely because a mitigation exists.
 ### RISK-033 — bounded goal continuation
 
 Goal Mode uses the existing durable TaskService, atomically binds each queued milestone, caps retries and shares persisted request/token budgets. Paid inference is opt-in per goal and remains subject to current runtime policy. Completion requires owner evidence for every criterion; this is not independent verification. See root `SECURITY_RISK_REGISTER.md` for residual risks and acceptance evidence.
+
+| R-034 | Medium | Queued chat text could persist sensitive content or be mistaken for authorisation to execute later | Queue entries are bounded, session-scoped, screened for common credential patterns and stored as inert text. No approval/provider choice is saved. The user loads an item and explicitly sends it through current provider and Guardian checks; temporary chats do not use the persistent queue. | SQLite is local but not encrypted as a database; pattern screening is incomplete. Queue contents remain until sent or removed. Automatic dispatch, restart resumption, attachments and packaged acceptance are not implemented. |

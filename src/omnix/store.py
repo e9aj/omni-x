@@ -53,9 +53,10 @@ class Store:
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
             has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
+            has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority or not has_session_queue):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -97,6 +98,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
             """)
             goal_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")}
             if "paid_authorized" not in goal_columns:
@@ -1279,6 +1281,79 @@ class Store:
     def messages(self, session_id: str) -> list[dict[str, str]]:
         rows = self.db.execute("SELECT role, content FROM messages WHERE session_id=? ORDER BY id", (session_id,)).fetchall()
         return [{"role": row["role"], "content": row["content"]} for row in rows]
+
+    @staticmethod
+    def _validate_queued_text(content: str) -> str:
+        if not isinstance(content, str) or not content.strip() or len(content) > 8000:
+            raise ValueError("queued message must contain 1 to 8000 characters")
+        if _LEARNING_SECRET_MARKERS.search(content):
+            raise ValueError("queued message appears to contain a credential")
+        return content.strip()
+
+    @_locked
+    def queued_messages(self, session_id: str) -> list[dict]:
+        if not isinstance(session_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", session_id):
+            raise ValueError("session id is invalid")
+        if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
+            raise ValueError("session was not found")
+        return [dict(row) for row in self.db.execute(
+            "SELECT id,content,position,created FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
+            (session_id,),
+        ).fetchall()]
+
+    @_locked
+    def add_queued_message(self, session_id: str, content: str) -> dict:
+        content = self._validate_queued_text(content)
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
+                raise ValueError("session was not found")
+            count = int(self.db.execute("SELECT COUNT(*) FROM session_message_queue WHERE session_id=?", (session_id,)).fetchone()[0])
+            if count >= 50:
+                raise ValueError("conversation queue is full")
+            ident, created = str(uuid.uuid4()), time.time()
+            self.db.execute("INSERT INTO session_message_queue VALUES (?,?,?,?,?)", (ident, session_id, content, count, created))
+        return {"id": ident, "content": content, "position": count, "created": created}
+
+    @_locked
+    def update_queued_message(self, session_id: str, ident: str, content: str) -> list[dict]:
+        content = self._validate_queued_text(content)
+        with self._lock, self.db:
+            cursor = self.db.execute("UPDATE session_message_queue SET content=? WHERE session_id=? AND id=?", (content, session_id, ident))
+            if cursor.rowcount != 1:
+                raise ValueError("queued message was not found")
+        return self.queued_messages(session_id)
+
+    def _normalise_queue(self, session_id: str) -> None:
+        rows = self.db.execute("SELECT id FROM session_message_queue WHERE session_id=? ORDER BY position,created,id", (session_id,)).fetchall()
+        self.db.execute("UPDATE session_message_queue SET position=position+1000 WHERE session_id=?", (session_id,))
+        for position, row in enumerate(rows):
+            self.db.execute("UPDATE session_message_queue SET position=? WHERE id=?", (position, row["id"]))
+
+    @_locked
+    def remove_queued_message(self, session_id: str, ident: str) -> dict:
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            cursor = self.db.execute("DELETE FROM session_message_queue WHERE session_id=? AND id=?", (session_id, ident))
+            if cursor.rowcount:
+                self._normalise_queue(session_id)
+        return {"removed": cursor.rowcount == 1, "queue": self.queued_messages(session_id)}
+
+    @_locked
+    def move_queued_message(self, session_id: str, ident: str, position: int) -> list[dict]:
+        if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position < 50:
+            raise ValueError("queue position is invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            ids = [row["id"] for row in self.db.execute("SELECT id FROM session_message_queue WHERE session_id=? ORDER BY position,created,id", (session_id,)).fetchall()]
+            if ident not in ids:
+                raise ValueError("queued message was not found")
+            ids.remove(ident)
+            ids.insert(min(position, len(ids)), ident)
+            self.db.execute("UPDATE session_message_queue SET position=position+1000 WHERE session_id=?", (session_id,))
+            for new_position, item_id in enumerate(ids):
+                self.db.execute("UPDATE session_message_queue SET position=? WHERE session_id=? AND id=?", (new_position, session_id, item_id))
+        return self.queued_messages(session_id)
 
     @_locked
     def bind_hermes_session(self, omnix_session_id: str, hermes_session_id: str) -> None:

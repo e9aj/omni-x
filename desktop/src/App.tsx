@@ -2990,7 +2990,7 @@ export function App() {
                 onChange={(event) => setPrompt(event.target.value)}
                 onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 placeholder="Message OMNI-X…"
-                disabled={!status.connected || sessionLoading || sessionLoadError || (running && temporarySession)}
+                disabled={!status.connected || (running && temporarySession)}
                 rows={2}
               />
               <div className="composer-footer">

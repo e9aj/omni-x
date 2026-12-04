@@ -1632,9 +1632,24 @@ if ($LearningTaskId) {
   Set-DesktopValue 'What should be remembered?' 'Prefer a concise final synthesis.'
   Set-DesktopValue 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
   Invoke-DesktopButton 'Save review'
-  [void](Find-DesktopTextContaining 'Prefer a concise final synthesis.')
-  Invoke-DesktopButton 'Approve for manual use'
-  [void](Find-DesktopTextContaining 'approved')
+  $evaluatedReview = $null
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
+    $evaluatedReview = @($learningState.reviews | Where-Object { $_.task_id -ceq $LearningTaskId -and $_.instruction_proposal -ceq 'Keep the final synthesis concise and identify uncertainty.' } | Select-Object -First 1)[0]
+    if ($evaluatedReview) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $evaluatedReview -or $evaluatedReview.state -cne 'pending') { throw 'Packaged task evaluation did not persist a pending proposal for the exact synthetic task' }
+  $approveProposalButton = Find-DesktopControl "Approve proposal for task $LearningTaskId" ([System.Windows.Automation.ControlType]::Button)
+  $approveProposalButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $approvedReview = $null
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
+    $approvedReview = @($learningState.reviews | Where-Object { $_.id -ceq $evaluatedReview.id -and $_.task_id -ceq $LearningTaskId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
+    if ($approvedReview) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $approvedReview) { throw 'Packaged task approval did not persist for the exact synthetic task and proposal' }
   Write-Host "Packaged Task Learning journey passed: evaluated and approved a proposal for manual review; task=$LearningTaskId"
 }
 $failedLearningFailure = $null

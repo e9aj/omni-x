@@ -1,9 +1,40 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import os
+import subprocess
+import sys
 import pytest
 
 from omnix import secrets
+
+
+def test_desktop_help_startup_does_not_require_cryptography():
+    # The Windows DPAPI runtime must be importable without loading the AES-GCM
+    # fallback dependency; this also protects the packaged startup probe.
+    repository = Path(__file__).resolve().parents[1]
+    code = r"""
+import builtins, runpy, sys
+original_import = builtins.__import__
+def reject_cryptography(name, *args, **kwargs):
+    if name == 'cryptography' or name.startswith('cryptography.'):
+        raise ModuleNotFoundError(name)
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = reject_cryptography
+sys.argv = ['omnix-backend-entry', '--help']
+try:
+    runpy.run_path('src/omnix_backend_entry.py', run_name='__main__')
+except SystemExit as result:
+    if result.code != 0:
+        raise
+"""
+    environment = os.environ.copy()
+    source = str(repository / "src")
+    environment["PYTHONPATH"] = source + os.pathsep + environment.get("PYTHONPATH", "")
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=repository, env=environment,
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def test_fallback_secret_round_trip(tmp_path: Path, monkeypatch):

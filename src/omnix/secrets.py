@@ -12,9 +12,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from .config import data_dir
 from .worker_lock import WorkerLock
 
@@ -120,6 +117,10 @@ def _secret_aad(name: str) -> bytes:
 
 
 def _protect_fallback(name: str, payload: bytes) -> dict[str, str]:
+    # Keep the Windows DPAPI path free of the optional-at-startup crypto import.
+    # The AES-GCM fallback remains required when this function is actually used.
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     nonce = secure_random.token_bytes(12)
     encrypted = AESGCM(_fallback_key()).encrypt(nonce, payload, _secret_aad(name))
     return {"kind": "aesgcm-v1", "nonce": base64.b64encode(nonce).decode(), "value": base64.b64encode(encrypted).decode()}
@@ -171,6 +172,9 @@ def get_secret(name: str) -> str | None:
             nonce = base64.b64decode(record["nonce"], validate=True)
             ciphertext = base64.b64decode(record["value"], validate=True)
             try:
+                from cryptography.exceptions import InvalidTag
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
                 return AESGCM(_fallback_key()).decrypt(nonce, ciphertext, _secret_aad(name)).decode()
             except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
                 raise RuntimeError("Secret integrity check failed") from exc

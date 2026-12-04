@@ -1077,10 +1077,36 @@ jobs:
           if (-not $journeyBackendProcess -or -not $journeyBackendProcess.ExecutablePath) { throw 'Could not resolve the packaged backend executable directory for its isolated synthetic workspace' }
           $journeyWorkspaceRoot = Split-Path -Parent $journeyBackendProcess.ExecutablePath
           Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (from the owned packaged backend executable path)"
-          ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)
-          if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
-          [void][OmnixWindowCapture]::PostMessage($journeyWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-          if (-not $journeyDesktop.WaitForExit(20000)) { $journeyDesktop.Kill(); throw 'Fresh packaged UI journey desktop did not shut down' }
+          $journeyCloseRequiredForcedCleanup = $false
+          try {
+            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)
+            if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
+          } finally {
+            # A failing UI assertion must not strand the just-launched desktop
+            # and its sidecar until the GitHub runner's global orphan cleanup.
+            $journeyDesktop.Refresh()
+            if (-not $journeyDesktop.HasExited) {
+              $liveJourneyWindow = [OmnixWindowCapture]::FindVisibleProcessWindow($journeyDesktop.Id, 'OMNI-X')
+              if ($liveJourneyWindow -ne [IntPtr]::Zero) {
+                [void][OmnixWindowCapture]::PostMessage($liveJourneyWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+              }
+              if (-not $journeyDesktop.WaitForExit(20000)) {
+                $journeyCloseRequiredForcedCleanup = $true
+                Write-Host "UI journey cleanup: graceful close timed out for desktop pid=$($journeyDesktop.Id); force-terminating only its owned process tree"
+                & taskkill.exe /PID $journeyDesktop.Id /T /F | Write-Host
+                [void]$journeyDesktop.WaitForExit(5000)
+              }
+            }
+            $leftoverJourneyBackends = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe' and ParentProcessId = $($journeyDesktop.Id)" -ErrorAction SilentlyContinue)
+            if ($leftoverJourneyBackends.Count -gt 0) {
+              $journeyCloseRequiredForcedCleanup = $true
+              foreach ($leftover in $leftoverJourneyBackends) {
+                Write-Host "UI journey cleanup found owned backend pid=$($leftover.ProcessId) after desktop close; force-terminating its process tree"
+                & taskkill.exe /PID $leftover.ProcessId /T /F | Write-Host
+              }
+            }
+          }
+          if ($journeyCloseRequiredForcedCleanup) { throw 'Fresh packaged UI journey required forced process cleanup; graceful shutdown failed' }
           $journeyBackendStopped = $false
           for ($attempt = 0; $attempt -lt 40; $attempt++) {
             $journeyBackend = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe' and ParentProcessId = $($journeyDesktop.Id)")

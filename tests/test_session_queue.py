@@ -1,4 +1,4 @@
-"""Persistent chat follow-up queue: bounded local data, never an approval."""
+"""Persistent chat follow-up queue: bounded local data and at-most-once dispatch claims."""
 import json
 import sqlite3
 import threading
@@ -28,7 +28,7 @@ def test_queue_is_persistent_fifo_editable_reorderable_and_session_scoped(tmp_pa
 
     reopened = Store(path)
     try:
-        assert reopened.queued_messages(session) == [{**first, "content": "Revised first follow-up", "position": 0}]
+        assert reopened.queued_messages(session) == [{**first, "content": "Revised first follow-up", "position": 0, "dispatch_state": "pending"}]
     finally:
         reopened.db.close()
 
@@ -87,7 +87,79 @@ def test_queue_migration_backs_up_existing_data_and_api_requires_auth(monkeypatc
             assert item["position"] == 0
         with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=3) as response:
             assert json.load(response)["queue"][0]["id"] == item["id"]
+        req = urllib.request.Request(base, data=json.dumps({"action": "claim", "id": item["id"]}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=3) as response:
+            assert json.load(response)["claimed"] is True
+        req = urllib.request.Request(base, data=json.dumps({"action": "complete", "id": item["id"]}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=3) as response:
+            assert json.load(response)["removed"] is True
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_queue_claim_is_atomic_and_restart_requires_review_before_retry(tmp_path):
+    path = tmp_path / "queue-claim.sqlite3"
+    store = Store(path)
+    session = store.new_session("Queue claim")
+    item = store.add_queued_message(session, "Potentially billable request")
+    outcomes = []
+
+    def claim():
+        try:
+            outcomes.append(store.claim_queued_message(session, item["id"]))
+        except ValueError:
+            outcomes.append(None)
+
+    threads = [threading.Thread(target=claim) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=3)
+    assert sum(result is not None for result in outcomes) == 1
+    with pytest.raises(ValueError, match="outcome needs review"):
+        store.update_queued_message(session, item["id"], "different request")
+    with pytest.raises(ValueError, match="in progress"):
+        store.remove_queued_message(session, item["id"])
+    store.db.close()
+
+    reopened = Store(path)
+    try:
+        uncertain = reopened.queued_messages(session)[0]
+        assert uncertain["dispatch_state"] == "dispatching"
+        with pytest.raises(ValueError, match="before sending"):
+            reopened.claim_queued_message(session, item["id"])
+        marked = reopened.mark_queued_message_for_review(session, item["id"])
+        assert marked["updated"] is True and marked["queue"][0]["dispatch_state"] == "review"
+        retried = reopened.claim_queued_message(session, item["id"], reviewed_retry=True)
+        assert retried["claimed"] is True and retried["queue"][0]["dispatch_state"] == "dispatching"
+        assert reopened.complete_queued_message(session, item["id"])["removed"] is True
+        assert reopened.queued_messages(session) == []
+    finally:
+        reopened.db.close()
+
+
+def test_existing_text_queue_is_backed_up_and_migrated_as_pending(tmp_path):
+    path = tmp_path / "existing-queue.sqlite3"
+    store = Store(path)
+    session = store.new_session("Existing queue")
+    item = store.add_queued_message(session, "Preserved follow-up")
+    store.db.execute("ALTER TABLE session_message_queue DROP COLUMN dispatch_state")
+    store.db.commit()
+    store.db.close()
+
+    migrated = Store(path)
+    try:
+        restored = migrated.queued_messages(session)
+        assert restored[0]["id"] == item["id"]
+        assert restored[0]["content"] == item["content"]
+        assert restored[0]["dispatch_state"] == "pending"
+        backups = list(tmp_path.glob("existing-queue.sqlite3.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert backup.execute("SELECT content FROM session_message_queue").fetchone()[0] == "Preserved follow-up"
+            assert "dispatch_state" not in {row[1] for row in backup.execute("PRAGMA table_info(session_message_queue)")}
+    finally:
+        migrated.db.close()

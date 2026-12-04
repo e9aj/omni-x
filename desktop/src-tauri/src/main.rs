@@ -2175,7 +2175,7 @@ async fn backend_session_queue(
         || !session_id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-' || c == b'_') {
         return Err("session id is invalid".into());
     }
-    if !matches!(action.as_str(), "list" | "add" | "update" | "remove" | "move") {
+    if !matches!(action.as_str(), "list" | "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete") {
         return Err("queue action is invalid".into());
     }
     if content.as_ref().is_some_and(|value| value.chars().count() > 8000)

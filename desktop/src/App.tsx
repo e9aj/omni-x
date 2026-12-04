@@ -36,7 +36,7 @@ type ChatResult = {
   } | null;
 };
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
-type QueuedMessage = { id: string; content: string; position: number; created: number };
+type QueuedMessage = { id: string; content: string; position: number; created: number; dispatch_state: "pending" | "dispatching" | "review" };
 type ChatSession = { id: string; title: string; updated: number };
 type SavedPrompt = { id: string; name: string; text: string };
 type Approval = { id: string; action: string; expires_at: number };
@@ -1431,15 +1431,15 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
 
-  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move", item?: QueuedMessage, content?: string, position?: number): Promise<boolean> {
+  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete", item?: QueuedMessage, content?: string, position?: number): Promise<boolean> {
     if (!sessionId || temporarySession || !status.connected) return false;
     try {
-      const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean }>("backend_session_queue", {
+      const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean; claimed?: boolean; updated?: boolean }>("backend_session_queue", {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
       });
       if (action === "add" && result.item) setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
       else if (result.queue) setQueuedMessages(result.queue);
-      return action !== "remove" || result.removed === true;
+      return action !== "remove" && action !== "complete" || result.removed === true;
     } catch (error) { setModelsError(String(error)); return false; }
   }
 
@@ -1474,6 +1474,8 @@ export function App() {
 
   function startQueuedMessage(item: QueuedMessage) {
     if (runningRef.current || !sessionId || temporarySession || !status.connected) return;
+    if (item.dispatch_state === "dispatching") return;
+    if (item.dispatch_state === "review" && !window.confirm("The previous send may have reached the provider before OMNI-X closed or lost its response. Check this conversation first. Retrying may duplicate work or use additional provider allowance. Continue with a newly authorised send?")) return;
     autoQueueRemainingRef.current = autoContinueQueueRef.current ? Math.min(queuedMessages.length, 5) : 1;
     stageQueuedMessage(item);
   }
@@ -1505,8 +1507,36 @@ export function App() {
     }
     const sendingQueuedId = queuedDraftId;
     const sendingQueueSessionId = sessionId;
+    const sendingQueueItem = sendingQueuedId ? queuedMessages.find((item) => item.id === sendingQueuedId) : undefined;
     let sentQueuedEntry = false;
     let requestSucceeded = false;
+    let queuedClaimed = false;
+    if (sendingQueuedId) {
+      runningRef.current = true;
+      setRunning(true);
+      try {
+        const claim = await invoke<{ claimed?: boolean; queue?: QueuedMessage[] }>("backend_session_queue", {
+          sessionId: sendingQueueSessionId, action: sendingQueueItem?.dispatch_state === "review" ? "retry" : "claim",
+          itemId: sendingQueuedId, content: null, position: null,
+        });
+        if (!claim?.claimed) throw new Error("Queued message could not be claimed for sending.");
+        queuedClaimed = true;
+        if (claim.queue) setQueuedMessages(claim.queue);
+        if (sessionIdRef.current !== sendingQueueSessionId) {
+          await invoke("backend_session_queue", { sessionId: sendingQueueSessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
+          runningRef.current = false;
+          setRunning(false);
+          queueStartLockRef.current = false;
+          return;
+        }
+      } catch (error) {
+        setModelsError(String(error));
+        runningRef.current = false;
+        setRunning(false);
+        queueStartLockRef.current = false;
+        return;
+      }
+    }
     setPrompt("");
     setMessages((items) => [...items, { role: "user", content: text }]);
     runningRef.current = true;
@@ -1556,10 +1586,20 @@ export function App() {
       requestSucceeded = true;
       if (sendingQueuedId) {
         try {
-          const removed = await invoke<{ removed: boolean; queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "remove", itemId: sendingQueuedId, content: null, position: null });
+          const removed = await invoke<{ removed: boolean; queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "complete", itemId: sendingQueuedId, content: null, position: null });
           if (removed?.removed) { setQueuedMessages(removed.queue); sentQueuedEntry = true; }
-          else setModelsError("The message was sent, but its queue entry is still present. Remove it before continuing.");
-        } catch { setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the queue before continuing."); }
+          else {
+            const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
+            setQueuedMessages(reviewed.queue);
+            setModelsError("The message was sent, but its queue record could not be completed. Check the conversation before explicitly retrying or removing it.");
+          }
+        } catch {
+          try {
+            const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
+            setQueuedMessages(reviewed.queue);
+          } catch { /* Keep the persisted dispatching state; it is still blocked from automatic replay. */ }
+          setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the conversation before retrying.");
+        }
         setQueuedDraftId(undefined);
       }
       setSessionId(result.session_id);
@@ -1583,6 +1623,12 @@ export function App() {
         { role: "assistant", content: result.answer, activity: Array.isArray(result.activity) ? result.activity.filter((event): event is string => typeof event === "string").slice(-50) : [] },
       ]);
     } catch (error) {
+      if (sendingQueuedId && queuedClaimed) {
+        try {
+          const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId: sendingQueueSessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
+          setQueuedMessages(reviewed.queue);
+        } catch { /* Keep the persisted dispatching state; restart will require explicit review. */ }
+      }
       const partial = streamTextRef.current;
       let errorMessage = String(error);
       let failedActivity: string[] = [];
@@ -3048,14 +3094,17 @@ export function App() {
                 if (!enabled) autoQueueRemainingRef.current = 0;
               }} /> Continue through this queue after each successful response</label>
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
-                <p>{item.content}</p>
+                <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>
+                {item.dispatch_state === "dispatching" && !running && <button type="button" onClick={() => {
+                  if (window.confirm("This item was being sent when the app stopped. Check the conversation history first. Mark it for review without retrying?")) void changeQueuedMessage("review", item);
+                }}>Review interrupted send</button>}
                 <div className="queue-actions">
-                  <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>
-                  {index === 0 && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>Send next queued message</button>}
-                  <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>
-                  <button type="button" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => void changeQueuedMessage("move", item, undefined, index - 1)}>↑</button>
-                  <button type="button" aria-label={`Move queued message ${index + 1} down`} disabled={index === queuedMessages.length - 1} onClick={() => void changeQueuedMessage("move", item, undefined, index + 1)}>↓</button>
-                  <button type="button" onClick={() => { if (window.confirm("Remove this queued follow-up?")) void changeQueuedMessage("remove", item); }}>Remove</button>
+                  {item.dispatch_state === "pending" && <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>}
+                  {index === 0 && item.dispatch_state !== "dispatching" && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>{item.dispatch_state === "review" ? "Review and explicitly retry" : "Send next queued message"}</button>}
+                  {item.dispatch_state === "pending" && <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>}
+                  <button type="button" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0 || item.dispatch_state !== "pending" || queuedMessages.some((entry) => entry.dispatch_state === "dispatching")} onClick={() => void changeQueuedMessage("move", item, undefined, index - 1)}>↑</button>
+                  <button type="button" aria-label={`Move queued message ${index + 1} down`} disabled={index === queuedMessages.length - 1 || item.dispatch_state !== "pending" || queuedMessages.some((entry) => entry.dispatch_state === "dispatching")} onClick={() => void changeQueuedMessage("move", item, undefined, index + 1)}>↓</button>
+                  <button type="button" disabled={item.dispatch_state === "dispatching"} onClick={() => { if (window.confirm("Remove this queued follow-up?")) void changeQueuedMessage("remove", item); }}>Remove</button>
                 </div>
               </li>)}</ol>
             </section>}

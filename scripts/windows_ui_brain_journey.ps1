@@ -1632,7 +1632,10 @@ if ($LearningTaskId) {
   Set-DesktopValueWithKeyboard 'What should be remembered?' 'Prefer a concise final synthesis.'
   Set-DesktopValueWithKeyboard 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
   if ((Find-DesktopControl 'Proposed instruction change' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Keep the final synthesis concise and identify uncertainty.') { throw 'Task learning instruction proposal did not remain in the form before submission' }
-  Invoke-DesktopButton 'Save review'
+  # Submission mutates local SQLite state. UIA InvokePattern is known to be
+  # accepted by WebView2 without dispatching React's click handler, so use one
+  # real pointer click and retain the exact task/proposal API readback below.
+  Invoke-DesktopButton 'Save review' -ForcePointer
   $evaluatedReview = $null
   for ($attempt = 0; $attempt -lt 20; $attempt++) {
     $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5

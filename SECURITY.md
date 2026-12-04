@@ -27,7 +27,7 @@ in `docs/security/`.
   runtime restrictions and cannot broaden them.
 - The desktop UI cannot execute or approve tools directly; approvals are
   enforced by the authenticated Python backend.
-- Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries contain no saved provider or approval. Default-off foreground continuation starts only after the user explicitly sends the first item, is bounded to five entries and reuses current provider/spending/Guardian checks. Each automatic continuation requires fresh confirmation; prior tool approvals are not reused. It stops on failure or cancellation and never resumes on restart. Each item must still be reviewed as ordinary prompt data.
+- Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries contain no saved provider or approval. Default-off foreground continuation starts only after the user explicitly sends the first item, is bounded to five entries and reuses current provider/spending/Guardian checks. Each automatic continuation requires fresh confirmation; prior tool approvals are not reused. SQLite atomically claims a row before sending. After interruption, an unresolved dispatch stays blocked until the user checks the conversation and explicitly marks it for review; any retry is a new authorised send because provider acceptance may be unknown. The queue never dispatches automatically on restart. Each item must still be reviewed as ordinary prompt data.
 
 ## Known limitations
 

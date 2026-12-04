@@ -54,9 +54,10 @@ class Store:
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
             has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
+            has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority or not has_session_queue):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -100,6 +101,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
             """)
+            queue_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(session_message_queue)")}
+            if "dispatch_state" not in queue_columns:
+                self.db.execute("ALTER TABLE session_message_queue ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'pending' CHECK(dispatch_state IN ('pending','dispatching','review'))")
             goal_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")}
             if "paid_authorized" not in goal_columns:
                 self.db.execute("ALTER TABLE goals ADD COLUMN paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1))")
@@ -1297,7 +1301,7 @@ class Store:
         if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
             raise ValueError("session was not found")
         return [dict(row) for row in self.db.execute(
-            "SELECT id,content,position,created FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
+            "SELECT id,content,position,created,dispatch_state FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
             (session_id,),
         ).fetchall()]
 
@@ -1312,16 +1316,49 @@ class Store:
             if count >= 50:
                 raise ValueError("conversation queue is full")
             ident, created = str(uuid.uuid4()), time.time()
-            self.db.execute("INSERT INTO session_message_queue VALUES (?,?,?,?,?)", (ident, session_id, content, count, created))
-        return {"id": ident, "content": content, "position": count, "created": created}
+            self.db.execute("INSERT INTO session_message_queue (id,session_id,content,position,created,dispatch_state) VALUES (?,?,?,?,?,'pending')", (ident, session_id, content, count, created))
+        return {"id": ident, "content": content, "position": count, "created": created, "dispatch_state": "pending"}
+
+    @_locked
+    def claim_queued_message(self, session_id: str, ident: str, *, reviewed_retry: bool = False) -> dict:
+        """Atomically make one queued send at-most-once until the outcome is reviewed."""
+        expected = "review" if reviewed_retry else "pending"
+        with self.db:
+            cursor = self.db.execute(
+                "UPDATE session_message_queue SET dispatch_state='dispatching' WHERE session_id=? AND id=? AND dispatch_state=?",
+                (session_id, ident, expected),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("queued message is no longer eligible; review its status before sending")
+        return {"claimed": True, "queue": self.queued_messages(session_id)}
+
+    @_locked
+    def mark_queued_message_for_review(self, session_id: str, ident: str) -> dict:
+        with self.db:
+            cursor = self.db.execute(
+                "UPDATE session_message_queue SET dispatch_state='review' WHERE session_id=? AND id=? AND dispatch_state='dispatching'",
+                (session_id, ident),
+            )
+        return {"updated": cursor.rowcount == 1, "queue": self.queued_messages(session_id)}
+
+    @_locked
+    def complete_queued_message(self, session_id: str, ident: str) -> dict:
+        with self.db:
+            cursor = self.db.execute(
+                "DELETE FROM session_message_queue WHERE session_id=? AND id=? AND dispatch_state='dispatching'",
+                (session_id, ident),
+            )
+            if cursor.rowcount:
+                self._normalise_queue(session_id)
+        return {"removed": cursor.rowcount == 1, "queue": self.queued_messages(session_id)}
 
     @_locked
     def update_queued_message(self, session_id: str, ident: str, content: str) -> list[dict]:
         content = self._validate_queued_text(content)
         with self._lock, self.db:
-            cursor = self.db.execute("UPDATE session_message_queue SET content=? WHERE session_id=? AND id=?", (content, session_id, ident))
+            cursor = self.db.execute("UPDATE session_message_queue SET content=? WHERE session_id=? AND id=? AND dispatch_state='pending'", (content, session_id, ident))
             if cursor.rowcount != 1:
-                raise ValueError("queued message was not found")
+                raise ValueError("queued message was not found or its send outcome needs review")
         return self.queued_messages(session_id)
 
     def _normalise_queue(self, session_id: str) -> None:
@@ -1334,6 +1371,9 @@ class Store:
     def remove_queued_message(self, session_id: str, ident: str) -> dict:
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT dispatch_state FROM session_message_queue WHERE session_id=? AND id=?", (session_id, ident)).fetchone()
+            if row and row["dispatch_state"] == "dispatching":
+                raise ValueError("a message with a send in progress cannot be removed")
             cursor = self.db.execute("DELETE FROM session_message_queue WHERE session_id=? AND id=?", (session_id, ident))
             if cursor.rowcount:
                 self._normalise_queue(session_id)
@@ -1345,9 +1385,14 @@ class Store:
             raise ValueError("queue position is invalid")
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute("SELECT 1 FROM session_message_queue WHERE session_id=? AND dispatch_state='dispatching'", (session_id,)).fetchone():
+                raise ValueError("the queue cannot be reordered while a send is in progress")
             ids = [row["id"] for row in self.db.execute("SELECT id FROM session_message_queue WHERE session_id=? ORDER BY position,created,id", (session_id,)).fetchall()]
             if ident not in ids:
                 raise ValueError("queued message was not found")
+            row = self.db.execute("SELECT dispatch_state FROM session_message_queue WHERE session_id=? AND id=?", (session_id, ident)).fetchone()
+            if row["dispatch_state"] != "pending":
+                raise ValueError("a message with an unresolved send cannot be reordered")
             ids.remove(ident)
             ids.insert(min(position, len(ids)), ident)
             self.db.execute("UPDATE session_message_queue SET position=position+1000 WHERE session_id=?", (session_id,))

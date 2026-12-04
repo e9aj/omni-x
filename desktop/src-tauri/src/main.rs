@@ -218,7 +218,7 @@ static RESOURCE_BASELINE: OnceLock<Mutex<Option<ResourceBaseline>>> = OnceLock::
 fn local_resource_metrics() -> LocalResourceMetrics {
     #[cfg(windows)]
     {
-        return windows_process_tree_metrics();
+        windows_process_tree_metrics()
     }
     #[cfg(not(windows))]
     {
@@ -310,8 +310,10 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
             let times_ok = unsafe {
                 GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
             } != 0;
-            let mut counters = PROCESS_MEMORY_COUNTERS::default();
-            counters.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let mut counters = PROCESS_MEMORY_COUNTERS {
+                cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                ..Default::default()
+            };
             let memory_ok =
                 unsafe { GetProcessMemoryInfo(handle, &mut counters, counters.cb) } != 0;
             unsafe {
@@ -336,7 +338,7 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
     let cpu_percent = baseline
         .lock()
         .ok()
-        .map(|mut previous| {
+        .and_then(|mut previous| {
             let elapsed = previous
                 .as_ref()
                 .map(|sample| sample.sampled_at.elapsed().as_secs_f64());
@@ -361,8 +363,7 @@ fn windows_process_tree_metrics() -> LocalResourceMetrics {
                 processes: samples,
             });
             result
-        })
-        .flatten();
+        });
 
     LocalResourceMetrics {
         cpu_percent,
@@ -696,9 +697,10 @@ fn terminate_authenticated_orphan(pid: u32) -> Result<(), String> {
             .status()
             .map_err(|error| format!("failed to terminate owned backend {pid}: {error}"))?;
         if status.success() {
-            return Ok(());
+            Ok(())
+        } else {
+            Err(format!("taskkill failed for owned backend {pid}: {status}"))
         }
-        return Err(format!("taskkill failed for owned backend {pid}: {status}"));
     }
     #[cfg(not(windows))]
     {
@@ -1070,6 +1072,9 @@ fn valid_writing_style(style: &Value) -> bool {
 }
 
 #[tauri::command]
+// Tauri exposes this established desktop invoke as a flat object; keep its
+// fields explicit so the IPC contract stays schema-readable at the boundary.
+#[allow(clippy::too_many_arguments)]
 async fn backend_chat(
     prompt: String,
     session_id: Option<String>,
@@ -1140,6 +1145,9 @@ async fn backend_chat_stream(stream_id: String, app: AppHandle) -> Result<Value,
 macro_rules! blocking_backend_command {
     ($name:ident ($($arg:ident: $kind:ty),* $(,)?) $state:ident $body:expr) => {
         #[tauri::command]
+        // These commands retain explicit flat invoke fields as the desktop IPC
+        // contract; each body still validates untrusted inputs server-side.
+        #[allow(clippy::too_many_arguments)]
         async fn $name($($arg: $kind,)* app: AppHandle) -> Result<Value, String> {
             tauri::async_runtime::spawn_blocking(move || {
                 let $state = app.state::<BackendState>();
@@ -2552,7 +2560,6 @@ fn main() {
                                 Err(error) => {
                                     supervisor_log(&format!("could not enumerate close windows after first show: {error}"));
                                     handle.exit(1);
-                                    return;
                                 }
                             }
                         }

@@ -38,6 +38,11 @@ The desktop UI can request actions but cannot approve or execute tools directly.
 
 - Default deny for sensitive tools and integrations.
 - DPAPI-backed secret values; metadata is scoped and revocable.
+- New non-Windows fallback secret records use AES-GCM authenticated encryption
+  bound to the record name. Legacy custom-format records are accepted for
+  migration and rewritten under the shared store lock on read; the legacy
+  validation scheme is weaker and must not be treated as release-grade
+  credential storage. Rotate high-value secrets after migration.
 - No credential values in frontend state, prompts, logs, fixtures or commits.
 - Workspace containment for filesystem tools.
 - Child tasks inherit, and cannot expand, parent policy.

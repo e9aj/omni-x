@@ -16,6 +16,65 @@ def test_fallback_secret_round_trip(tmp_path: Path, monkeypatch):
     assert secrets.get_secret("TEST_KEY") == "secret-value"
 
 
+def test_fallback_uses_aes_gcm_and_authenticates_ciphertext_and_secret_name(tmp_path: Path, monkeypatch):
+    import base64
+    import json
+
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
+    monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
+    monkeypatch.setattr(secrets, "_dpapi_unprotect", lambda value: None)
+    secrets.set_secret("TEST_KEY", "secret-value")
+    path = tmp_path / "secrets.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    assert records["TEST_KEY"]["kind"] == "aesgcm-v1"
+    assert "secret-value" not in path.read_text(encoding="utf-8")
+
+    original = base64.b64decode(records["TEST_KEY"]["value"])
+    records["TEST_KEY"]["value"] = base64.b64encode(bytes([original[0] ^ 1]) + original[1:]).decode()
+    path.write_text(json.dumps(records), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="integrity"):
+        secrets.get_secret("TEST_KEY")
+
+    secrets.set_secret("TEST_KEY", "secret-value")
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records["OTHER_KEY"] = records.pop("TEST_KEY")
+    path.write_text(json.dumps(records), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="integrity"):
+        secrets.get_secret("OTHER_KEY")
+
+
+def test_legacy_fallback_record_is_upgraded_atomically_on_read(tmp_path: Path, monkeypatch):
+    import base64
+    import hashlib
+    import json
+
+    monkeypatch.setattr(secrets, "_is_windows", lambda: False)
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "test-only-master-key")
+    monkeypatch.setattr(secrets, "_dpapi_protect", lambda value: None)
+    monkeypatch.setattr(secrets, "_dpapi_unprotect", lambda value: None)
+    key = secrets._fallback_key()
+    nonce = bytes(range(16))
+    plaintext = b"legacy-synthetic-value"
+    ciphertext = secrets._legacy_xor_stream(plaintext, key, nonce)
+    record = {
+        "kind": "fallback",
+        "nonce": base64.b64encode(nonce).decode(),
+        "value": base64.b64encode(ciphertext).decode(),
+        "tag": base64.b64encode(hashlib.sha256(key + nonce + ciphertext).digest()).decode(),
+    }
+    path = tmp_path / "secrets.json"
+    path.write_text(json.dumps({"LEGACY": record, "OTHER": record}), encoding="utf-8")
+
+    assert secrets.get_secret("LEGACY") == plaintext.decode()
+    upgraded = json.loads(path.read_text(encoding="utf-8"))
+    assert upgraded["LEGACY"]["kind"] == "aesgcm-v1"
+    assert upgraded["OTHER"]["kind"] == "fallback"
+    assert secrets.get_secret("LEGACY") == plaintext.decode()
+
+
 def test_delete_secret_preserves_other_records(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(secrets, "_is_windows", lambda: False)
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

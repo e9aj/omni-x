@@ -9,7 +9,7 @@ in `docs/security/`.
 ## Current controls
 
 - The desktop generates its default loopback bearer token from operating-system randomness; an explicit `OMNIX_IPC_TOKEN` override remains available for controlled test environments and must be kept secret.
-- API keys are stored with Windows DPAPI. Non-Windows fallback encryption requires an `OMNIX_MASTER_KEY`, integrity-checks ciphertext, and restricts the secret file to the owner.
+- API keys are stored with Windows DPAPI. New non-Windows fallback records use AES-256-GCM with a key derived from `OMNIX_MASTER_KEY` and secret-name associated data. Legacy custom-format records are validated and atomically upgraded when read. The fallback remains development-only; protect the master key and local data directory, and rotate high-value credentials after upgrading a store that used legacy records.
 - OpenRouter desktop authorisation uses the provider's PKCE API-key exchange through the bounded DNS-pinned HTTPS transport. One-time codes and PKCE verifiers stay in backend memory; returned keys are written only to the encrypted credential store and never returned to the UI. Account replacement requires confirmation. Eligibility and billing are not verified; paid OpenRouter models remain blocked unless paid use is explicitly enabled, and Strict Free blocks paid models. Local sign-out does not revoke the remote API key or remove an environment key; the UI directs users to revoke the key in their OpenRouter account.
 - Secrets are never included in provider errors, task events, or source control.
 - Provider HTTP response bodies are not copied into returned errors or provider-health records, provider requests reject redirects, and provider URLs reject embedded user information, queries and fragments.

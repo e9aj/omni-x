@@ -12,6 +12,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from .config import data_dir
 from .worker_lock import WorkerLock
 
@@ -112,7 +115,18 @@ def _fallback_key() -> bytes:
     return hashlib.pbkdf2_hmac("sha256", master.encode(), b"omnix-secret-store", 200_000, 32)
 
 
-def _xor_stream(data: bytes, key: bytes, nonce: bytes) -> bytes:
+def _secret_aad(name: str) -> bytes:
+    return b"omnix-secret-store:aesgcm-v1:" + name.encode("utf-8")
+
+
+def _protect_fallback(name: str, payload: bytes) -> dict[str, str]:
+    nonce = secure_random.token_bytes(12)
+    encrypted = AESGCM(_fallback_key()).encrypt(nonce, payload, _secret_aad(name))
+    return {"kind": "aesgcm-v1", "nonce": base64.b64encode(nonce).decode(), "value": base64.b64encode(encrypted).decode()}
+
+
+def _legacy_xor_stream(data: bytes, key: bytes, nonce: bytes) -> bytes:
+    """Decode the pre-AES-GCM fallback format for in-place migration only."""
     out = bytearray()
     for index in range(0, len(data), 32):
         block = hashlib.sha256(key + nonce + index.to_bytes(8, "big")).digest()
@@ -129,11 +143,7 @@ def set_secret(name: str, value: str) -> None:
     if record is None:
         if _is_windows():
             raise RuntimeError("Windows DPAPI could not protect the secret")
-        nonce = secure_random.token_bytes(16)
-        key = _fallback_key()
-        ciphertext = _xor_stream(payload, key, nonce)
-        tag = hashlib.sha256(key + nonce + ciphertext).digest()
-        record = {"kind": "fallback", "nonce": base64.b64encode(nonce).decode(), "value": base64.b64encode(ciphertext).decode(), "tag": base64.b64encode(tag).decode()}
+        record = _protect_fallback(name, payload)
     path = _secret_path()
     with _secret_store_lock(path):
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -146,23 +156,45 @@ def get_secret(name: str) -> str | None:
     with _secret_store_lock(path):
         if not path.exists():
             return None
-        record = json.loads(path.read_text(encoding="utf-8")).get(name)
-    if not record:
-        return None
-    if record["kind"] == "dpapi":
-        raw = _dpapi_unprotect(base64.b64decode(record["value"]))
-        if raw is None:
-            raise RuntimeError("Windows DPAPI could not decrypt the secret")
-        return raw.decode()
-    if record["kind"] != "fallback":
-        raise RuntimeError("Unsupported secret record format")
-    nonce = base64.b64decode(record["nonce"])
-    ciphertext = base64.b64decode(record["value"])
-    key = _fallback_key()
-    expected = hashlib.sha256(key + nonce + ciphertext).digest()
-    if not hmac.compare_digest(expected, base64.b64decode(record["tag"])):
-        raise RuntimeError("Secret integrity check failed")
-    return _xor_stream(ciphertext, key, nonce).decode()
+        records = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(records, dict):
+            raise RuntimeError("Invalid secret store")
+        record = records.get(name)
+        if not record:
+            return None
+        if record["kind"] == "dpapi":
+            raw = _dpapi_unprotect(base64.b64decode(record["value"], validate=True))
+            if raw is None:
+                raise RuntimeError("Windows DPAPI could not decrypt the secret")
+            return raw.decode()
+        if record["kind"] == "aesgcm-v1":
+            nonce = base64.b64decode(record["nonce"], validate=True)
+            ciphertext = base64.b64decode(record["value"], validate=True)
+            try:
+                return AESGCM(_fallback_key()).decrypt(nonce, ciphertext, _secret_aad(name)).decode()
+            except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
+                raise RuntimeError("Secret integrity check failed") from exc
+        if record["kind"] != "fallback":
+            raise RuntimeError("Unsupported secret record format")
+
+        # Legacy records used a custom stream cipher and key-prefixed SHA-256
+        # tag. Validate and upgrade while the cross-process lock is held so a
+        # concurrent writer cannot be overwritten by a stale read migration.
+        try:
+            nonce = base64.b64decode(record["nonce"], validate=True)
+            ciphertext = base64.b64decode(record["value"], validate=True)
+            tag = base64.b64decode(record["tag"], validate=True)
+            key = _fallback_key()
+            expected = hashlib.sha256(key + nonce + ciphertext).digest()
+            if not hmac.compare_digest(expected, tag):
+                raise RuntimeError("Secret integrity check failed")
+            plaintext = _legacy_xor_stream(ciphertext, key, nonce)
+            value = plaintext.decode()
+            records[name] = _protect_fallback(name, plaintext)
+            _write_records(path, records)
+            return value
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise RuntimeError("Secret integrity check failed") from exc
 
 
 def has_secret(name: str) -> bool:

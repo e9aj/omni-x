@@ -17,6 +17,12 @@ remain the authoritative policy boundary for routing, credentials, permissions,
 SQLite state and audit history. Hermes and OpenClaw are not runtime
 dependencies.
 
+For the current user-facing guidance, see the [user guide](docs/USER_GUIDE.md),
+[provider connections](docs/PROVIDER_CONNECTIONS.md), [privacy and local data](docs/PRIVACY_AND_LOCAL_DATA.md),
+[installation](docs/INSTALLATION.md), [troubleshooting](docs/TROUBLESHOOTING.md), and
+[skill/extension development](docs/EXTENSION_DEVELOPMENT.md). The exact build's
+release state and unresolved checks are in [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
+
 ## Alpha status
 
 The hosted Windows workflow validates NSIS installation, application launch,

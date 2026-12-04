@@ -1,6 +1,6 @@
 # OMNI-X Master Roadmap
 
-Updated: 2026-12-03
+Updated: 2026-12-04
 Branch: `codex/critical-overhaul`
 
 ### Adaptive learning increment — 2026-12-03
@@ -154,3 +154,11 @@ Persistent goals now run bounded, criterion-derived milestones through the exist
 Goal progress visibility increment — lifecycle events for draft changes, queueing, task outcomes, retries, pause/resume/cancel and owner evidence acceptance now appear in each goal's bounded history. Events reuse the existing task ledger and omit the goal prompt, result and evidence text. Exact packaged acceptance is pending.
 
 Chat follow-up queue increment (2026-12-04): saved chats can keep up to 50 local text-only follow-ups in FIFO order, edit/reorder/remove them, or load one into the ordinary composer. A loaded queue entry remains until the user sends it; provider confirmations and Guardian policy are evaluated at send time. Queue entries are inert on restart, never carry prior approvals, and do not yet auto-dispatch or include files. Temporary chats remain intentionally unqueued. Next: test this journey in the packaged Windows UI, then design bounded foreground auto-continuation separately from restart/unattended execution. Add per-send usage/policy revalidation and cancellation semantics before any automatic dispatch. Goal Mode's current criterion evidence gate must remain distinct from mere chat-message queueing.
+
+### 2026-12-04 — release and security assessment
+
+The current complete-gap classification and exact evidence are maintained in `RELEASE_READINESS.md`. Key release blockers remain: enforceable Windows filesystem/network/credential isolation; cold accessible-input readiness below three seconds; root cause for the original freeze/crash; live-provider evidence where an authorised account is supplied; exact-head packaged acceptance; and signed/provenance-verified distribution. Do not treat documented controls, Job Objects, simulated journeys or older hosted results as substitutes for these criteria.
+
+Credential storage follow-up: new non-Windows fallback writes use AES-GCM from the already-pinned cryptography package and legacy records upgrade on read. This changes no runtime dependency or database schema. Rotate credentials after legacy migration. Exact-head hosted tests and package validation are still pending.
+
+Product gaps include automatic goal planning/replanning and independent completion verification, safe optional foreground message continuation, scoped offline capability reporting, complete encrypted backup/restore, verified updates, diagnostics, hierarchical instructions, complete first-run onboarding, full extension lifecycle, local speech recognition and Studio artefacts. These are classified individually in the release-readiness matrix; no broad capability is marked complete from an interface or primitive alone.

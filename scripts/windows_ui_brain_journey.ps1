@@ -1509,6 +1509,7 @@ catch {
   }
 }
 if ($migrationSelectionControl) {
+try {
   $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
   if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
   $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
@@ -1529,6 +1530,11 @@ if ($migrationSelectionControl) {
   if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
   Remove-Item -LiteralPath $migrationSourcePath -Force
   Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
+} catch {
+  $migrationImportFailure = "Selective conversation import journey: $($_.Exception.Message)"
+  Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue
+  Write-Warning "Selective conversation migration assertions failed; continuing independent desktop journeys. $migrationImportFailure"
+}
 } else {
   Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue
   Write-Warning "Selective conversation migration assertions blocked; continuing independent desktop journeys. $migrationImportFailure"

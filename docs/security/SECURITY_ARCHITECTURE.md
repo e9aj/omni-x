@@ -55,3 +55,7 @@ Hermes MIT source and notices are recorded in `THIRD_PARTY_NOTICES.md`.
 OmniRoute and providers remain independently governed by their licences, terms,
 retention, training, quota and residency policies. The integration register is
 authoritative for accept/defer/reject decisions.
+
+### Goal continuation
+
+Goal Mode is a policy client of the existing TaskService and Guardian, not an alternate execution authority. A goal stores bounded user criteria, checkpoints and a shared allowance in SQLite; every milestone is a normal durable job with a fresh snapshot of current runtime policy. Goal-level paid authorization can only further restrict or permit the existing paid setting; it cannot override FREE mode, provider restrictions, Guardian or per-action approvals. Continuation requires an owner review and evidence record and stops on failure, exhausted budget, explicit pause/cancel or task-service policy. Goal criteria/evidence are treated as user data and are secret-screened; they are not proof independent of the owner review.

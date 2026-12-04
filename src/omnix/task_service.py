@@ -133,6 +133,74 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
+    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False) -> dict:
+        """Create an owner-reviewable goal; each criterion becomes one finite milestone."""
+        return self.store.create_goal(objective, acceptance_criteria, priority, request_limit, token_limit, paid_authorized)
+
+    def _queue_goal_step(self, goal: dict) -> str:
+        index = int(goal["current_step"])
+        if goal["state"] != "active" or not 0 <= index < len(goal["steps"]):
+            raise ValueError("goal has no runnable milestone")
+        settings = self.settings_provider()
+        policy = {"mode": settings.mode, "allow_paid": settings.allow_paid is True and goal["paid_authorized"] is True,
+                  "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
+                  "request_budget_id": goal["id"]}
+        task_id = self.store.queue_goal_step(goal["id"], index, policy)
+        self.start(); self._wake.set()
+        return task_id
+
+    def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
+                    objective: str | None = None, acceptance_criteria: list[str] | None = None,
+                    priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,
+                    paid_authorized: bool = False) -> dict:
+        """Control goal milestones through the existing durable queue and current policy."""
+        if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
+            raise ValueError("goal identifier is invalid")
+        goal = self.store.get_goal(goal_id)
+        if not goal:
+            raise KeyError("goal not found")
+        if action == "modify":
+            updated = self.store.modify_goal_draft(goal_id, objective or "", acceptance_criteria or [], priority, request_limit, token_limit, paid_authorized)
+            return {"goal": updated, "task_id": None, "continued": False}
+        if action in {"start", "resume"}:
+            if goal["state"] not in {"draft", "paused", "active"}:
+                raise ValueError("goal cannot be started in its current state")
+            if goal["state"] != "active":
+                goal = self.store.set_goal_state(goal_id, "active")
+            current = goal["steps"][goal["current_step"]]
+            existing = self.store.job(current["job_id"]) if current.get("job_id") else None
+            if existing and existing["state"] in {"queued", "running"}:
+                self.start(); self._wake.set()
+                return {"goal": goal, "task_id": existing["id"], "continued": False}
+            if existing and existing["state"] == "completed":
+                return {"goal": goal, "task_id": existing["id"], "continued": False, "awaiting_review": True}
+            if existing and existing["state"] in {"failed", "cancelled"}:
+                goal = self.store.reset_goal_step(goal_id, goal["current_step"])
+            task_id = self._queue_goal_step(goal)
+            return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+        if action == "pause":
+            current = goal["steps"][goal["current_step"]]
+            job_id = current.get("job_id")
+            if job_id:
+                job = self.store.job(job_id)
+                if job and job["state"] in {"queued", "running"}:
+                    self.cancel(job_id)
+                    self.store.reset_goal_step(goal_id, goal["current_step"])
+            return {"goal": self.store.set_goal_state(goal_id, "paused")}
+        if action == "cancel":
+            current = goal["steps"][goal["current_step"]]
+            job_id = current.get("job_id")
+            if job_id:
+                self.cancel(job_id)
+            return {"goal": self.store.set_goal_state(goal_id, "cancelled")}
+        if action == "accept":
+            goal = self.store.accept_goal_step(goal_id, goal["current_step"], evidence, accepted_criteria or [])
+            if goal["state"] == "completed":
+                return {"goal": goal, "task_id": None, "continued": False}
+            task_id = self._queue_goal_step(goal)
+            return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+        raise ValueError("goal action must be start, resume, pause, cancel or accept")
+
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""
         rows = self.store.schedules()
@@ -689,22 +757,21 @@ class TaskService:
                 except Exception as exc:
                     self.store.event("schedule:" + row["id"], "schedule_error", str(exc))
                     self.store.advance_schedule(row["id"], None, now)
-            for row in self.store.jobs(100):
+            for row in self.store.queued_jobs(1000):
                 if self._stop.is_set():
                     break
-                if row["state"] == "queued":
+                with self._inflight_lock:
+                    if row["id"] in self._inflight:
+                        continue
+                    self._inflight.add(row["id"])
+                try:
+                    self._pool.submit(self._run, row["id"])
+                except RuntimeError:
                     with self._inflight_lock:
-                        if row["id"] in self._inflight:
-                            continue
-                        self._inflight.add(row["id"])
-                    try:
-                        self._pool.submit(self._run, row["id"])
-                    except RuntimeError:
-                        with self._inflight_lock:
-                            self._inflight.discard(row["id"])
-                        if self._stop.is_set():
-                            return
-                        raise
+                        self._inflight.discard(row["id"])
+                    if self._stop.is_set():
+                        return
+                    raise
             with self.store._lock:
                 next_schedule = self.store.db.execute("SELECT MIN(next_run_at) FROM schedules WHERE enabled=1").fetchone()[0]
             # The nearest due time drives idle sleep. A 30-second ceiling

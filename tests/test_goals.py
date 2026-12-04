@@ -1,0 +1,236 @@
+import json
+import threading
+import time
+
+import pytest
+import urllib.error
+import urllib.request
+from omnix.desktop_server import DesktopServer, Handler
+
+from omnix.config import Settings
+from omnix.store import Store
+from omnix.task_service import TaskService
+
+
+def wait_for(store, job_id, states=("completed", "failed", "cancelled")):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        row = store.job(job_id)
+        if row and row["state"] in states:
+            return row
+        time.sleep(0.01)
+    raise AssertionError("synthetic goal task did not settle")
+
+
+def test_goal_decomposes_criteria_and_requires_evidence_before_auto_continuation(tmp_path):
+    store = Store(tmp_path / "goals.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda prompt, _session: "Synthetic result with verifiable output")
+    try:
+        goal = service.create_goal("Prepare a short research summary", ["Collect three local sources", "Summarise findings"], "high", 20, 12000)
+        assert goal["state"] == "draft" and len(goal["steps"]) == 2
+        assert [step["criterion_ids"] for step in goal["steps"]] == [[goal["acceptance_criteria"][0]["id"]], [goal["acceptance_criteria"][1]["id"]]]
+        started = service.goal_action(goal["id"], "start")
+        first_id = started["task_id"]
+        policy = json.loads(store.job(first_id)["policy_json"])
+        assert policy["goal_id"] == goal["id"] and policy["request_budget_id"] == goal["id"]
+        assert policy["allow_paid"] is False and goal["paid_authorized"] is False
+        wait_for(store, first_id)
+        current = store.get_goal(goal["id"])
+        with pytest.raises(ValueError, match="acceptance evidence"):
+            store.accept_goal_step(goal["id"], 0, "", [current["acceptance_criteria"][0]["id"]])
+        advanced = service.goal_action(goal["id"], "accept", "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]])
+        second_id = advanced["task_id"]
+        assert advanced["continued"] is True and advanced["goal"]["current_step"] == 1
+        wait_for(store, second_id)
+        current = store.get_goal(goal["id"])
+        final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]])
+        assert final["goal"]["state"] == "completed" and final["task_id"] is None
+        assert all(step["state"] == "accepted" and step["evidence"] for step in final["goal"]["steps"])
+        assert store.request_budget(goal["id"])["limit_count"] == 20
+        assert store.token_budget(goal["id"])["limit_count"] == 12000
+        with pytest.raises(ValueError, match="unstarted draft"):
+            store.modify_goal_draft(goal["id"], "changed", ["criterion"], "normal", 4, 1000)
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queue(tmp_path):
+    store = Store(tmp_path / "goal-pause.sqlite")
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_executor(_prompt, _session):
+        entered.set()
+        release.wait(1)
+        return "synthetic result"
+
+    service = TaskService(Settings(), store=store, executor=blocked_executor)
+    try:
+        goal = service.create_goal("Synthetic pause journey", ["Finish the synthetic check"], request_limit=10, token_limit=5000)
+        started = service.goal_action(goal["id"], "start")
+        assert entered.wait(2)
+        paused = service.goal_action(goal["id"], "pause")["goal"]
+        assert paused["state"] == "paused"
+        release.set()
+        wait_for(store, started["task_id"])
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["continued"] and resumed["task_id"] != started["task_id"]
+        wait_for(store, resumed["task_id"])
+    finally:
+        release.set()
+        service.close()
+        store.db.close()
+
+
+def test_goal_queued_checkpoint_recovers_after_service_restart_without_duplicate_job(tmp_path):
+    path = tmp_path / "goal-restart.sqlite"
+    first_store = Store(path)
+    goal = first_store.create_goal("Restart recovery", ["Complete the retained step"], request_limit=8, token_limit=4000)
+    first_store.set_goal_state(goal["id"], "active")
+    queued_id = first_store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": goal["id"]})
+    first_store.db.close()
+
+    recovered_store = Store(path)
+    service = TaskService(Settings(), store=recovered_store, executor=lambda _prompt, _session: "Synthetic recovered result")
+    try:
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["task_id"] == queued_id and resumed["continued"] is False
+        wait_for(recovered_store, queued_id)
+        assert len([row for row in recovered_store.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 1
+    finally:
+        service.close()
+        recovered_store.db.close()
+
+
+def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(tmp_path):
+    store = Store(tmp_path / "goal-paid-policy.sqlite")
+    service = TaskService(Settings(mode="SMART", allow_paid=True, max_cost_usd=2.0), store=store,
+                          executor=lambda _prompt, _session: "synthetic")
+    try:
+        default_off = service.create_goal("Default off", ["Review this result"])
+        denied = service.goal_action(default_off["id"], "start")
+        denied_policy = json.loads(store.job(denied["task_id"])["policy_json"])
+        assert denied_policy["allow_paid"] is False
+        assert denied_policy["mode"] == "SMART"
+
+        explicit = service.create_goal("Explicitly authorised", ["Review this result"], paid_authorized=True)
+        allowed = service.goal_action(explicit["id"], "start")
+        allowed_policy = json.loads(store.job(allowed["task_id"])["policy_json"])
+        assert allowed_policy["allow_paid"] is True
+        assert allowed_policy["max_cost_usd"] == 2.0
+        assert store.get_goal(explicit["id"])["paid_authorized"] is True
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_goal_rejects_unbounded_or_sensitive_inputs_and_caps_retries(tmp_path):
+    store = Store(tmp_path / "goal-validation.sqlite")
+    with pytest.raises(ValueError, match="1 to 10"):
+        store.create_goal("objective", [str(i) for i in range(11)])
+    with pytest.raises(ValueError, match="credential"):
+        store.create_goal("objective", ["Use api_key=sk-12345678901234567890"])
+    with pytest.raises(ValueError, match="token budget"):
+        store.create_goal("objective", ["criterion"], token_limit=99)
+    with pytest.raises(ValueError, match="boolean"):
+        store.create_goal("objective", ["criterion"], paid_authorized=1)
+    high = store.create_goal("high priority", ["criterion"], "high", 2, 1000)
+    low = store.create_goal("low priority", ["criterion"], "low", 2, 1000)
+    store.set_goal_state(high["id"], "active")
+    store.set_goal_state(low["id"], "active")
+    store.queue_goal_step(low["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": low["id"]})
+    store.queue_goal_step(high["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": high["id"]})
+    assert [job["priority"] for job in store.queued_jobs()][:2] == [2, -1]
+    assert store.reserve_request_budget(high["id"]) and store.reserve_request_budget(high["id"])
+    assert not store.reserve_request_budget(high["id"])
+    assert store.reserve_token_budget(high["id"], 1000)
+    assert not store.reserve_token_budget(high["id"], 1)
+    draft = store.create_goal("before edit", ["old criterion"], request_limit=3, token_limit=900)
+    modified = store.modify_goal_draft(draft["id"], "updated objective", ["new criterion 1", "new criterion 2"], "normal", 4, 1200)
+    assert modified["objective"] == "updated objective"
+    assert modified["paid_authorized"] is False
+    assert [item["text"] for item in modified["acceptance_criteria"]] == ["new criterion 1", "new criterion 2"]
+    assert len(modified["steps"]) == 2 and modified["request_budget"]["limit_count"] == 4
+    store.db.close()
+
+
+def test_goal_and_job_priority_migration_backups_legacy_data(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-goal.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE legacy(value TEXT)")
+    db.execute("INSERT INTO legacy VALUES('preserve')")
+    db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, schedule_id TEXT, parent_job_id TEXT, session_id TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, deadline REAL, created REAL NOT NULL, started REAL, finished REAL, updated REAL NOT NULL)")
+    db.commit(); db.close()
+    store = Store(path)
+    try:
+        backups = list(tmp_path.glob("legacy-goal.sqlite.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert backup.execute("SELECT value FROM legacy").fetchone()[0] == "preserve"
+            assert "priority" not in {row[1] for row in backup.execute("PRAGMA table_info(jobs)")}
+        assert "priority" in {row[1] for row in store.db.execute("PRAGMA table_info(jobs)")}
+        assert store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
+    finally:
+        store.db.close()
+
+
+def test_goal_paid_authorisation_migration_preserves_legacy_goals_and_defaults_off(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-paid-goal.sqlite"
+    goal_id = "00000000-0000-0000-0000-000000000123"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL, state TEXT NOT NULL, current_step INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL)")
+    db.execute("INSERT INTO goals VALUES (?,?,?,?,?,?,?,?,?)", (goal_id, "Legacy goal", '[{"id":"criterion-1","text":"check"}]', '[{"id":"step-1","title":"check","prompt":"check","criterion_ids":["criterion-1"],"state":"pending","job_id":null,"attempts":0}]', "normal", "draft", 0, 1.0, 1.0))
+    db.commit(); db.close()
+
+    store = Store(path)
+    try:
+        migrated = store.get_goal(goal_id)
+        assert migrated is not None and migrated["objective"] == "Legacy goal"
+        assert migrated["paid_authorized"] is False
+        backups = list(tmp_path.glob("legacy-paid-goal.sqlite.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert "paid_authorized" not in {row[1] for row in backup.execute("PRAGMA table_info(goals)")}
+            assert backup.execute("SELECT objective FROM goals WHERE id=?", (goal_id,)).fetchone()[0] == "Legacy goal"
+    finally:
+        store.db.close()
+
+
+def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journey(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    server.tasks._executor = lambda _prompt, _session: "Synthetic accepted output"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/v1/goals"
+    headers = {"Authorization": "Bearer goal-fixture-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(base, timeout=2)
+        assert denied.value.code == 401
+        request = urllib.request.Request(base, data=json.dumps({"objective": "Synthetic API goal", "acceptance_criteria": ["Return a synthetic result"], "priority": "normal", "request_limit": 8, "token_limit": 4000, "paid_authorized": False}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            goal = json.loads(response.read())["goal"]
+            assert response.status == 200
+        assert goal["paid_authorized"] is False
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "start"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            started = json.loads(response.read())
+        wait_for(server.tasks.store, started["task_id"])
+        goal = server.tasks.store.get_goal(goal["id"])
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "accept", "evidence": "Verified the synthetic task result.", "accepted_criteria": goal["steps"][0]["criterion_ids"]}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            final = json.loads(response.read())
+        assert final["goal"]["state"] == "completed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

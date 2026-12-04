@@ -91,3 +91,8 @@ Paperclip preventative review targets, not claims of completed fixes in OMNI-X:
 - [GHSA-gqqj-85qm-8qhf](https://github.com/paperclipai/paperclip/security/advisories/GHSA-gqqj-85qm-8qhf): inherited access to a connected account. Filtering environment variables does not isolate inherited handles, local credential stores or authenticated applications.
 - [GHSA-3xx2-mqjm-hg9x](https://github.com/paperclipai/paperclip/security/advisories/GHSA-3xx2-mqjm-hg9x): cross-tenant agent key access. Enforce owner/scope checks server-side for all credential and agent operations.
 - [GHSA-p7mm-r948-4q3q](https://github.com/paperclipai/paperclip/security/advisories/GHSA-p7mm-r948-4q3q): client-controlled approval attribution. Derive approving identity from the authenticated session rather than request fields.
+
+### Goal execution component review
+
+- [LangGraph](https://github.com/langchain-ai/langgraph/blob/main/LICENSE): official repository is MIT-licensed. Its persistence guidance on durable checkpoints and explicit interrupt/resume informed the goal checkpoint/evidence gate. Not adopted as a runtime dependency: native SQLite/TaskService already owns job state, and LangGraph would add a second orchestration layer. Documentation reviewed: https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/functional-api.mdx.
+- [Temporal](https://github.com/temporalio/temporal): official repository and durable execution model reviewed. Its server/worker persistence architecture is a design comparison, but it is not adopted because OMNI-X already has one local SQLite TaskService and a separate Temporal server would add infrastructure and execution authority.

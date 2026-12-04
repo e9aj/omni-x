@@ -146,3 +146,7 @@ The Voice transcript editor locally surfaces only explicit `Action:` lines or bu
 ### Configurable temporary-chat retention
 
 The existing temporary-chat control now allows an explicit 5/15/30/60-minute inactivity window, defaulting to 30. The authenticated API and Rust IPC enforce the same exact allowlist; the in-memory store retains per-session expiry and refreshes only that session's timer. The disclosure renders the selected duration. Tests validate duration selection, bounds and no durable transcript storage. Hosted packaged acceptance pending. This is an inactivity timer, not secure erasure, and provider retention remains external.
+
+## Goal Mode increment — 2026-12-04
+
+Persistent goals now run bounded, criterion-derived milestones through the existing TaskService. Each milestone requires owner review and evidence before the next is queued; request and estimated-token allowances are shared for the goal, priorities are respected, and active queued work recovers without duplicate jobs after restart. Pause/resume/cancel and bounded retry are implemented. Paid inference remains separately default-off and requires both the goal choice and current runtime policy. This is not autonomous planning: AI decomposition, dependencies, specialist delegation, adaptive replanning, independent verification and unattended continuation remain open. Exact packaged UI, current-head hosted CI/security and Windows validation are pending.

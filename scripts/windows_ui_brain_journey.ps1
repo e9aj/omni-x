@@ -1691,6 +1691,7 @@ try {
   } catch { Write-Warning "Temporary-chat cleanup could not be confirmed: $($_.Exception.GetType().Name)" }
 }
 Invoke-DesktopButton 'Workforce'
+Invoke-DesktopButton 'Refresh learning history'
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
 if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
@@ -2131,6 +2132,36 @@ $cancelledName = "Workflow run $($activeWorkflowRun.id): cancelled"
 Invoke-DesktopButton 'Task Queue'
 [void](Find-DesktopNamedElement 'Recent task overview, up to 50 tasks')
 Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancelledRun.id); state=$($cancelledRun.state); task overview accessible"
+
+# Exercise Goal Mode configuration from the packaged desktop without starting
+# a provider request. The deterministic backend suite separately exercises a
+# complete synthetic execution and restart-recovery journey.
+$goalBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+$goalObjective = "Synthetic packaged goal $([guid]::NewGuid().ToString('N'))"
+$goalCriterion = 'Verify this draft survives a round trip'
+Invoke-DesktopButton 'Task Queue'
+Set-DesktopValueWithKeyboard 'Objective' $goalObjective
+Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
+Invoke-DesktopButton 'Create goal plan' -ForcePointer
+$goalFixture = $null
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  try {
+    $goalResponse = Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 2
+    $goalFixture = @($goalResponse.goals | Where-Object { $_.objective -ceq $goalObjective -and $_.state -ceq 'draft' } | Select-Object -First 1)[0]
+    if ($goalFixture) { break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or @($goalFixture.steps).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion draft' }
+[void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
+if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
+Invoke-DesktopButton 'Edit plan' -ForcePointer
+Set-DesktopValueWithKeyboard 'Objective' $goalObjective
+Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
+Invoke-DesktopButton 'Save goal plan' -ForcePointer
+$editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false) { throw 'Packaged Goal Mode edit did not preserve the objective and default-off spending choice' }
+Write-Host "Packaged Goal Mode draft/edit passed: goal=$($goalFixture.id); no task was queued; paid inference stayed off"
 
 # Exercise a durable recurring task from the desktop controls. The 24-hour
 # interval prevents this synthetic unattended task from firing during CI; the

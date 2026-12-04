@@ -52,7 +52,10 @@ class Store:
             has_workforce_proposal_column = bool(has_workforce_versions and any(row["name"] == "learning_proposal_id" for row in self.db.execute("PRAGMA table_info(workforce_versions)")))
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning):
+            has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
+            has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
+            has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -66,6 +69,7 @@ class Store:
             self.db.execute("CREATE TABLE IF NOT EXISTS request_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0 AND used <= limit_count), created REAL NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS token_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), reserved INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, unreported INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL)")
             self.db.commit()
+
             self.db.executescript("""
             CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT NOT NULL, created REAL NOT NULL);
@@ -77,7 +81,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS provider_failures (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, category TEXT NOT NULL, error TEXT NOT NULL, latency_ms REAL NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS model_health (model TEXT PRIMARY KEY, upstream TEXT, free INTEGER NOT NULL, context_length INTEGER NOT NULL DEFAULT 0, declared_tool_calling INTEGER NOT NULL DEFAULT 0, tested INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL DEFAULT 0, tool_verified INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0, timeouts INTEGER NOT NULL DEFAULT 0, auth_failures INTEGER NOT NULL DEFAULT 0, rate_limits INTEGER NOT NULL DEFAULT 0, provider_errors INTEGER NOT NULL DEFAULT 0, tool_successes INTEGER NOT NULL DEFAULT 0, tool_failures INTEGER NOT NULL DEFAULT 0, avg_latency_ms REAL NOT NULL DEFAULT 0, p50_latency_ms REAL NOT NULL DEFAULT 0, p95_latency_ms REAL NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, latency_samples TEXT NOT NULL DEFAULT '[]', last_error TEXT, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, schedule TEXT NOT NULL, kind TEXT NOT NULL, next_run_at REAL NOT NULL, last_run_at REAL, enabled INTEGER NOT NULL DEFAULT 1, missed_runs INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, schedule_id TEXT, parent_job_id TEXT, session_id TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, deadline REAL, created REAL NOT NULL, started REAL, finished REAL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, schedule_id TEXT, parent_job_id TEXT, session_id TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, deadline REAL, created REAL NOT NULL, started REAL, finished REAL, updated REAL NOT NULL, priority INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, parent_job_id TEXT NOT NULL, child_job_id TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS hermes_session_map (omnix_session_id TEXT PRIMARY KEY, hermes_session_id TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY, skill TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, task_id TEXT, created REAL NOT NULL);
@@ -92,10 +96,16 @@ class Store:
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             """)
+            goal_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")}
+            if "paid_authorized" not in goal_columns:
+                self.db.execute("ALTER TABLE goals ADD COLUMN paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1))")
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}
             if "policy_json" not in columns:
                 self.db.execute("ALTER TABLE jobs ADD COLUMN policy_json TEXT NOT NULL DEFAULT '{}'" )
+            if "priority" not in columns:
+                self.db.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
             schedule_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(schedules)")}
             if "workflow_id" not in schedule_columns:
                 self.db.execute("ALTER TABLE schedules ADD COLUMN workflow_id TEXT")
@@ -105,6 +115,209 @@ class Store:
             for row in self.db.execute("SELECT id,name,definition_json,created FROM workforce").fetchall():
                 self._insert_workforce_version(row["id"], row["name"], row["definition_json"], row["created"])
             self.db.commit()
+
+    @staticmethod
+    def _public_goal(row: sqlite3.Row | dict) -> dict:
+        value = dict(row)
+        value["paid_authorized"] = bool(value.get("paid_authorized", 0))
+        value["acceptance_criteria"] = json.loads(value.pop("acceptance_json"))
+        value["steps"] = json.loads(value.pop("steps_json"))
+        return value
+
+    @_locked
+    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False) -> dict:
+        """Persist a bounded objective with deterministic criterion-to-step decomposition."""
+        if not isinstance(objective, str) or not objective.strip() or len(objective) > 3000:
+            raise ValueError("goal objective must contain 1 to 3000 characters")
+        if _LEARNING_SECRET_MARKERS.search(objective):
+            raise ValueError("goal objective appears to contain a credential")
+        if not isinstance(acceptance_criteria, list) or not 1 <= len(acceptance_criteria) <= 10:
+            raise ValueError("a goal requires 1 to 10 acceptance criteria")
+        criteria = []
+        for text in acceptance_criteria:
+            if not isinstance(text, str) or not text.strip() or len(text) > 500 or _LEARNING_SECRET_MARKERS.search(text):
+                raise ValueError("each acceptance criterion must contain 1 to 500 characters and no credential")
+            criteria.append({"id": str(uuid.uuid4()), "text": text.strip()})
+        if not isinstance(priority, str) or priority not in {"low", "normal", "high"}:
+            raise ValueError("goal priority is invalid")
+        if not isinstance(paid_authorized, bool):
+            raise ValueError("goal paid inference authorisation must be a boolean")
+        if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
+            raise ValueError("goal request budget must be from 1 to 100")
+        if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 100 <= token_limit <= 10_000_000:
+            raise ValueError("goal estimated token budget must be from 100 to 10000000")
+        steps = []
+        for item in criteria:
+            title = item["text"][:100]
+            prompt = (f"Objective: {objective.strip()}\n\nWork only on this milestone: {item['text']}\n\n"
+                      "Use the existing OMNI-X permissions, provider and budget controls. Do not claim completion without describing verifiable evidence. "
+                      "Do not perform actions outside this milestone or weaken security policy.")
+            steps.append({"id": str(uuid.uuid4()), "title": title, "prompt": prompt,
+                          "criterion_ids": [item["id"]], "state": "pending", "job_id": None,
+                          "evidence": None, "accepted_at": None, "attempts": 0})
+        ident, now = str(uuid.uuid4()), time.time()
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)", (ident, request_limit, now))
+            self.db.execute("INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)", (ident, token_limit, now))
+            self.db.execute("INSERT INTO goals(id,objective,acceptance_json,steps_json,priority,paid_authorized,state,current_step,created,updated) VALUES (?,?,?,?,?,?,'draft',0,?,?)",
+                            (ident, objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, now))
+        return self.get_goal(ident)
+
+    @_locked
+    def modify_goal_draft(self, ident: str, objective: str, acceptance_criteria: list[str], priority: str, request_limit: int, token_limit: int, paid_authorized: bool = False) -> dict:
+        if not isinstance(objective, str) or not objective.strip() or len(objective) > 3000 or _LEARNING_SECRET_MARKERS.search(objective):
+            raise ValueError("goal objective is invalid or appears to contain a credential")
+        if not isinstance(acceptance_criteria, list) or not 1 <= len(acceptance_criteria) <= 10:
+            raise ValueError("a goal requires 1 to 10 acceptance criteria")
+        if not isinstance(priority, str) or priority not in {"low", "normal", "high"}:
+            raise ValueError("goal priority is invalid")
+        if not isinstance(paid_authorized, bool):
+            raise ValueError("goal paid inference authorisation must be a boolean")
+        if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 100:
+            raise ValueError("goal request budget must be from 1 to 100")
+        if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 100 <= token_limit <= 10_000_000:
+            raise ValueError("goal estimated token budget must be from 100 to 10000000")
+        criteria, steps = [], []
+        for text in acceptance_criteria:
+            if not isinstance(text, str) or not text.strip() or len(text) > 500 or _LEARNING_SECRET_MARKERS.search(text):
+                raise ValueError("each acceptance criterion must contain 1 to 500 characters and no credential")
+            item = {"id": str(uuid.uuid4()), "text": text.strip()}
+            criteria.append(item)
+            steps.append({"id": str(uuid.uuid4()), "title": item["text"][:100],
+                          "prompt": f"Objective: {objective.strip()}\n\nWork only on this milestone: {item['text']}\n\nUse existing OMNI-X permissions and budget controls. Report verifiable evidence and do not weaken security policy.",
+                          "criterion_ids": [item["id"]], "state": "pending", "job_id": None,
+                          "evidence": None, "accepted_at": None, "attempts": 0})
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row:
+                raise KeyError("goal not found")
+            if row["state"] != "draft":
+                raise ValueError("only an unstarted draft goal can be modified")
+            budget = self.db.execute("SELECT used FROM request_budgets WHERE id=?", (ident,)).fetchone()
+            token_budget = self.db.execute("SELECT reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
+            if not budget or budget["used"] or not token_budget or token_budget["reserved"]:
+                raise ValueError("goal budgets have already been used")
+            now = time.time()
+            self.db.execute("UPDATE goals SET objective=?,acceptance_json=?,steps_json=?,priority=?,paid_authorized=?,updated=? WHERE id=?",
+                            (objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, ident))
+            self.db.execute("UPDATE request_budgets SET limit_count=? WHERE id=?", (request_limit, ident))
+            self.db.execute("UPDATE token_budgets SET limit_count=? WHERE id=?", (token_limit, ident))
+        return self.get_goal(ident)
+
+    @_locked
+    def get_goal(self, ident: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row:
+            return None
+        value = self._public_goal(row)
+        value["request_budget"] = self.request_budget(ident)
+        value["token_budget"] = self.token_budget(ident)
+        for step in value["steps"]:
+            job = self.db.execute("SELECT state,result,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
+            step["task_state"] = job["state"] if job else None
+            step["result_preview"] = job["result"][:4000] if job and isinstance(job["result"], str) else None
+            step["task_error"] = job["error"][:300] if job and isinstance(job["error"], str) else None
+        return value
+
+    @_locked
+    def goals(self, limit: int = 100) -> list[dict]:
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self.db.execute(f"SELECT id FROM goals ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, updated DESC LIMIT {safe_limit}").fetchall()  # nosec B608
+        return [self.get_goal(row["id"]) for row in rows]
+
+    @_locked
+    def set_goal_state(self, ident: str, state: str) -> dict:
+        if state not in {"active", "paused", "cancelled"}:
+            raise ValueError("goal state transition is invalid")
+        with self.db:
+            row = self.db.execute("SELECT state FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row:
+                raise KeyError("goal not found")
+            if row["state"] in {"completed", "cancelled"}:
+                raise ValueError("finished goals cannot be resumed or changed")
+            self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, time.time(), ident))
+        return self.get_goal(ident)
+
+    @_locked
+    def queue_goal_step(self, ident: str, step_index: int, policy: dict) -> str:
+        """Atomically create the ordinary durable job and bind it to one goal step."""
+        job_id, now = str(uuid.uuid4()), time.time()
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != step_index:
+                raise ValueError("goal is not ready to queue this milestone")
+            steps = json.loads(row["steps_json"])
+            step = steps[step_index]
+            if step["state"] != "pending" or step["job_id"]:
+                raise ValueError("goal milestone was already queued")
+            if int(step.get("attempts", 0)) >= 3:
+                raise ValueError("milestone retry limit reached; revise or cancel the goal")
+            queued_policy = dict(policy)
+            queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
+            goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
+            self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
+                            (job_id, step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
+            step["state"], step["job_id"] = "running", job_id
+            step["attempts"] = int(step.get("attempts", 0)) + 1
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+        return job_id
+
+    @_locked
+    def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str]) -> dict:
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000 or _LEARNING_SECRET_MARKERS.search(evidence):
+            raise ValueError("acceptance evidence must contain 1 to 2000 characters and no credential")
+        if not isinstance(accepted_criteria, list) or len(accepted_criteria) > 10 or any(not isinstance(item, str) for item in accepted_criteria):
+            raise ValueError("accepted criteria are invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != step_index:
+                raise ValueError("goal is not awaiting evidence for this milestone")
+            criteria = json.loads(row["acceptance_json"])
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps):
+                raise ValueError("goal milestone index is invalid")
+            step = steps[step_index]
+            job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
+            if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
+                raise ValueError("milestone must have a completed task result before evidence review")
+            allowed = set(step["criterion_ids"])
+            accepted = set(accepted_criteria)
+            if not accepted or not accepted.issubset(allowed):
+                raise ValueError("select at least one acceptance criterion assigned to this milestone")
+            already = {cid for other in steps[:step_index] for cid in other.get("accepted_criteria", [])}
+            if accepted & already:
+                raise ValueError("an acceptance criterion was already accepted")
+            step.update({"state": "accepted", "evidence": evidence.strip(), "accepted_criteria": sorted(accepted), "accepted_at": time.time()})
+            next_index = step_index + 1
+            finished = next_index >= len(steps)
+            if finished:
+                covered = already | accepted
+                finished = all(item["id"] in covered for item in criteria)
+            state = "completed" if finished else "active"
+            self.db.execute("UPDATE goals SET steps_json=?,current_step=?,state=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), min(next_index, len(steps) - 1), state, time.time(), ident))
+        return self.get_goal(ident)
+
+    @_locked
+    def reset_goal_step(self, ident: str, step_index: int) -> dict:
+        """Reset a cancelled/failed milestone for explicit owner-approved requeue."""
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["current_step"] != step_index:
+                raise ValueError("goal milestone is no longer current")
+            steps = json.loads(row["steps_json"])
+            step = steps[step_index]
+            old = self.db.execute("SELECT state FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
+            if old and old["state"] in {"queued", "running"}:
+                raise ValueError("active milestone must be cancelled before retry")
+            step.update({"state": "pending", "job_id": None})
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), time.time(), ident))
+        return self.get_goal(ident)
 
     @_locked
     def save_connection(self, name: str, metadata: dict) -> str:
@@ -629,6 +842,11 @@ class Store:
         # safe_limit is an internal bounded integer, never caller-supplied SQL.
         # Parameterised LIMIT has triggered sqlite API misuse on worker restart.
         return [dict(r) for r in self.db.execute(f"SELECT * FROM jobs ORDER BY created DESC LIMIT {safe_limit}").fetchall()]  # nosec B608
+
+    @_locked
+    def queued_jobs(self, limit: int = 1000) -> list[dict]:
+        safe_limit = max(1, min(int(limit), 1000))
+        return [dict(row) for row in self.db.execute(f"SELECT * FROM jobs WHERE state='queued' ORDER BY priority DESC,created ASC LIMIT {safe_limit}").fetchall()]  # nosec B608
 
     @_locked
     def learning_overview(self, limit: int = 100) -> dict:

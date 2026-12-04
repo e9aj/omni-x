@@ -334,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce/learning":
             self._json(200, self.server.tasks.store.workforce_learning_overview())
+        elif self.path == "/v1/goals":
+            self._json(200, {"goals": self.server.tasks.store.goals()})
         elif self.path.startswith("/v1/workforce/") and self.path.endswith("/history"):
             parts = self.path.split("/")
             if len(parts) != 5 or not parts[3] or len(parts[3]) > 64 or any(char not in "0123456789abcdef-" for char in parts[3]):
@@ -814,6 +816,30 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 ident = self.server.tasks.save_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", ""))
                 self._json(200, {"id": ident})
+            elif self.path == "/v1/goals":
+                body = self._body()
+                if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized"}:
+                    raise ValueError("goal fields are invalid")
+                self._json(200, {"goal": self.server.tasks.create_goal(body["objective"], body["acceptance_criteria"], body["priority"], body["request_limit"], body["token_limit"], body["paid_authorized"])})
+            elif self.path.startswith("/v1/goals/"):
+                ident = self.path.rsplit("/", 1)[-1]
+                body = self._body()
+                if len(ident) != 36 or any(char not in "0123456789abcdef-" for char in ident):
+                    raise ValueError("goal identifier is invalid")
+                action = body.get("action")
+                if action == "modify":
+                    if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized"}:
+                        raise ValueError("goal modification fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"])
+                elif action == "accept":
+                    if set(body) != {"action", "evidence", "accepted_criteria"}:
+                        raise ValueError("goal evidence fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"])
+                elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
+                    result = self.server.tasks.goal_action(ident, action)
+                else:
+                    raise ValueError("goal action is invalid")
+                self._json(200, result)
             elif self.path.startswith("/v1/workforce/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

@@ -91,3 +91,5 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   old system/error messages, source-history immutability, reinsertion of the
   current runtime system policy before inference, and that branch creation makes
   no provider call. Verify the complete packaged UI path on exact head.
+
+- Goal Mode regression: verify create/edit bounds, default-off paid authorization, paid policy conjunction with runtime mode, shared request/token limits, priority ordering, atomic goal/job binding, authenticated API access, evidence required only after a completed non-empty task result, exact assigned criteria, pause/cancel/retry bounds, migration backup integrity and single-job restart recovery. Verify no approval or policy is inherited across queued milestones and confirm exact packaged UI journey. Do not treat manually entered evidence as independent verification.

@@ -164,6 +164,8 @@ type TaskItem = {
   created: number;
   updated: number;
 };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number };
+type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; priority: "low" | "normal" | "high"; paid_authorized: boolean; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -632,6 +634,17 @@ export function App() {
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [goals, setGoals] = useState<GoalItem[]>([]);
+  const [goalObjective, setGoalObjective] = useState("");
+  const [goalCriteriaText, setGoalCriteriaText] = useState("");
+  const [goalPriority, setGoalPriority] = useState<GoalItem["priority"]>("normal");
+  const [goalRequestLimit, setGoalRequestLimit] = useState(20);
+  const [goalTokenLimit, setGoalTokenLimit] = useState(100000);
+  const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
+  const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
+  const [goalSelectedCriteria, setGoalSelectedCriteria] = useState<Record<string, string[]>>({});
+  const [goalEditingId, setGoalEditingId] = useState<string>();
+  const [goalBusy, setGoalBusy] = useState(false);
   const taskRevision = useRef(0);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -1207,6 +1220,19 @@ export function App() {
       .finally(() => { if (current) setSchedulesLoading(false); });
     return () => { current = false; };
   }, [section, status.connected]);
+  useEffect(() => {
+    if (section !== "Tasks" || !status.connected) return;
+    let current = true;
+    const refresh = async () => {
+      try {
+        const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
+        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
+        if (current) setGoals(result.goals);
+      } catch (error) { if (current) setModelsError(String(error)); }
+    };
+    void refresh();
+    return () => { current = false; };
+  }, [section, status.connected, tasks]);
   useEffect(() => {
     if (section !== "Tools & Skills" || !status.connected) return;
     let current = true;
@@ -2114,6 +2140,43 @@ export function App() {
     } catch (error) {
       setModelsError(String(error));
     }
+  }
+  async function createGoal(event: FormEvent) {
+    event.preventDefault();
+    const objective = goalObjective.trim();
+    const criteria = goalCriteriaText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+    if (goalBusy || !objective || criteria.length < 1 || criteria.length > 10) return;
+    setGoalBusy(true);
+    try {
+      if (goalEditingId) {
+        await invoke("backend_goal_action", { id: goalEditingId, action: "modify", evidence: null, acceptedCriteria: null, objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized });
+        setGoalEditingId(undefined);
+      } else {
+        await invoke("backend_goal_create", { objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized });
+      }
+      setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false);
+      const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
+      setGoals(result.goals);
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel" | "accept") {
+    if (goalBusy) return;
+    if (action === "cancel" && !window.confirm(`Cancel goal “${goal.objective.slice(0, 100)}”? Its history and completed milestones will remain.`)) return;
+    const current = goal.steps[goal.current_step];
+    const evidence = goalEvidence[goal.id] ?? "";
+    const selected = goalSelectedCriteria[goal.id] ?? current?.criterion_ids ?? [];
+    if (action === "accept" && !evidence.trim()) { setModelsError("Add evidence from the completed milestone before continuing."); return; }
+    setGoalBusy(true);
+    try {
+      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null });
+      const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
+      if (action === "accept") setGoalEvidence((items) => ({ ...items, [goal.id]: "" }));
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
   }
   async function startSwarm(event: FormEvent) {
     event.preventDefault();
@@ -3451,6 +3514,50 @@ export function App() {
                 ? navigationSelection === "Mission Control" ? "Live task status and delegated execution from the native runtime." : navigationSelection === "Workforce" ? "Configure saved specialist teams, models and local tool permissions." : "Run bounded specialist agents with a shared task context and allowance."
                 : "Queue and cancel background work."}
             </p>
+            {section === "Tasks" && <section className="schedule-manager" aria-label="Goal Mode">
+              <h3>Goal Mode</h3>
+              <p className="muted">Define an objective and acceptance criteria. OMNI-X turns each criterion into a bounded sequential task using the existing TaskService. Review the result and record evidence before the next milestone continues. No goal marks itself complete from an agent claim alone. Starting explicitly authorises this finite plan; normal security, provider and approval rules still apply.</p>
+              <form className="council-form" onSubmit={createGoal}>
+                <label>Objective<textarea rows={2} maxLength={3000} value={goalObjective} onChange={(event) => setGoalObjective(event.target.value)} placeholder="What outcome do you want?" /></label>
+                <label>Acceptance criteria · one per line<textarea rows={4} maxLength={5000} value={goalCriteriaText} onChange={(event) => setGoalCriteriaText(event.target.value)} placeholder="Each line becomes a reviewable milestone and acceptance criterion" /></label>
+                <label>Priority<select value={goalPriority} onChange={(event) => setGoalPriority(event.target.value as GoalItem["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
+                <label>Provider attempts across the goal<input type="number" min={1} max={100} value={goalRequestLimit} onChange={(event) => setGoalRequestLimit(Number(event.target.value))} /></label>
+                <label>Estimated shared token allowance<input type="number" min={100} max={10000000} value={goalTokenLimit} onChange={(event) => setGoalTokenLimit(Number(event.target.value))} /></label>
+                <label><input type="checkbox" checked={goalPaidAuthorized} onChange={(event) => setGoalPaidAuthorized(event.target.checked)} /> Allow paid inference for this goal</label>
+                <small>Off by default. If enabled, paid inference still requires the existing provider policy to allow it. The token allowance is an estimate, not a billing cap; OMNI-X will not silently change this choice.</small>
+                <button type="submit" disabled={!status.connected || goalBusy || !goalObjective.trim() || !goalCriteriaText.trim() || goalCriteriaText.split(/\r?\n/).filter((item) => item.trim()).length > 10}>{goalBusy ? "Saving goal" : goalEditingId ? "Save goal plan" : "Create goal plan"}</button>
+                {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); }}>Cancel plan edit</button>}
+              </form>
+              {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
+                const step = goal.steps[goal.current_step];
+                const waitingForEvidence = goal.state === "active" && step?.task_state === "completed";
+                const selectedCriteria = goalSelectedCriteria[goal.id] ?? step?.criterion_ids ?? [];
+                return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
+                  <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · milestone {Math.min(goal.current_step + 1, goal.steps.length)} of {goal.steps.length}</span>
+                  <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
+                  <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
+                  {goal.steps.map((item, index) => <details key={item.id} open={index === goal.current_step}>
+                    <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}</summary>
+                    <p>{item.prompt}</p>
+                    {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
+                    {item.task_error && <p role="alert">{item.task_error}</p>}
+                    {item.evidence && <p>Owner evidence: {item.evidence}</p>}
+                    {waitingForEvidence && index === goal.current_step && <div>
+                      <strong>Review the result against the assigned acceptance criterion</strong>
+                      {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [goal.id]: event.target.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
+                      <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[goal.id] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [goal.id]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
+                      <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[goal.id]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept")}>Accept evidence and continue</button>
+                    </div>}
+                  </details>)}
+                  {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
+                  {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); }}>Edit plan</button>}
+                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || (step?.task_state === "failed" && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" ? "start" : "pause")}>{step?.task_state === "failed" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
+                  {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}
+                  {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}
+                </article>;
+              })}
+            </section>}
             {status.connected && tasksLoaded && !tasksLoading && !tasksError && (
               <div className="queue-summary" aria-label={section === "Agents" ? "Delegated jobs within 50 recent tasks" : "Recent task overview, up to 50 tasks"}>
                 <div><span>{section === "Agents" ? "Delegated in view" : "Recent tasks · up to 50"}</span><strong>{visibleTasks.length}</strong></div>
@@ -3503,6 +3610,7 @@ export function App() {
                 <h4>Agent experience by saved revision</h4>
                 {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>
                   <strong>{agent.team_name} · {agent.role} · agent {agent.agent_id.slice(0, 8)}</strong>
+                  <p>Saved agent learning record: {agent.team_name} · {agent.role} · {agent.agent_id.slice(0, 8)} · {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed task{agent.observed_tasks === 1 ? "" : "s"}</p>
                   <span>Team revision {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed · {agent.completed} completed · {agent.failed} failed · {agent.cancelled} cancelled</span>
                   <span>{agent.average_user_rating == null ? "No user rating" : `${agent.average_user_rating}/5 across ${agent.rating_count} reviewed task${agent.rating_count === 1 ? "" : "s"}`} · {agent.provider_reported_token_samples ? `${agent.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${agent.provider_reported_token_samples} records` : "No provider-reported token usage"}</span>
                 </article>)}

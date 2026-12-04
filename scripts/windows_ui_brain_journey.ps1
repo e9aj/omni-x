@@ -1238,7 +1238,7 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
       # WebView2 exposes some preformatted technical details as Document rather
       # than Text controls. Keep the text assertion while accepting either
       # semantic text-bearing control type.
-      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and
+      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document', 'ControlType.StatusBar') -and
           $text.Current.Name.Contains($fragment)) { return $text }
     }
     Start-Sleep -Milliseconds 100

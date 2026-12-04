@@ -766,6 +766,7 @@ export function App() {
   const [migrationImportedPath, setMigrationImportedPath] = useState("");
   const [migrationStatus, setMigrationStatus] = useState("");
   const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationConfirming, setMigrationConfirming] = useState(false);
   const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
   const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
@@ -2061,15 +2062,21 @@ export function App() {
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
       setMigrationSelection(result.conversations[0]?.id ?? "");
+      setMigrationConfirming(false);
       setMigrationStatus(result.conversations.length ? `${result.conversations.length} conversations available${result.truncated ? " · showing first 200" : ""}. Select one to import.` : "No supported user/assistant text conversations were found.");
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationStatus(String(error)); }
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
-  async function importSelectedConversation() {
+  async function importSelectedConversation(confirmed = false) {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     const destination = migrationDestination.trim();
     if (!selected || !migrationSourceHash || !destination || migrationBusy) return;
-    if (!window.confirm(`Import “${selected.title}” (${selected.message_count} messages) into a new local Brain note at ${destination}? This reads no other conversations, makes no provider request and does not add the material to agent memory.`)) return;
+    if (!confirmed) {
+      setMigrationConfirming(true);
+      setMigrationStatus(`Review import: “${selected.title}” (${selected.message_count} messages) to ${destination}. Only this conversation will be copied to a new local Brain note; private analysis is excluded. No provider request or agent-memory update will occur.`);
+      return;
+    }
+    setMigrationConfirming(false);
     setMigrationBusy(true);
     setMigrationStatus("");
     try {
@@ -3662,10 +3669,11 @@ export function App() {
               <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => setMigrationPath(event.target.value)} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationItems.length > 0 && <>
-                <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => setMigrationSelection(event.target.value)}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
+                <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
-                <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => setMigrationDestination(event.target.value)} placeholder="imports/conversation.md" /></label>
-                <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Import selected conversation"}</button>
+                <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
+                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
+                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {migrationStatus && <p className="muted" role="status" aria-label={migrationStatus}>{migrationStatus}</p>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}

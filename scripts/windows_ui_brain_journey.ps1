@@ -1517,8 +1517,14 @@ try {
   if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
-  Invoke-DesktopButton 'Import selected conversation' -ForcePointer
-  Confirm-DesktopDialog 'OK'
+  Invoke-DesktopButton 'Review local import' -ForcePointer
+  [void](Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 10)
+  [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
+  $unconfirmedImportAbsent = $false
+  try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null }
+  catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
+  if (-not $unconfirmedImportAbsent) { throw 'Reviewing the packaged import unexpectedly created a Brain note before explicit confirmation' }
+  Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
   [void](Find-DesktopTextContaining 'Imported 2 messages')
   Invoke-DesktopButton 'Open imported Brain note' -ForcePointer
   $importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)

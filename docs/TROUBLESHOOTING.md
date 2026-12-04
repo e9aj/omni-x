@@ -33,9 +33,11 @@ unknown-cost routes. Do not paste a key into an issue or diagnostic export.
 ## Brain import or file access fails
 
 Use a regular local file inside the configured workspace, within the screen's
-document-size limit. Re-preview the file if it changed. A rejected path,
-reparse point or changed hash is a security check; do not work around it by
-copying private files into the application directory.
+document-size limit. On Windows the default workspace is
+`%LOCALAPPDATA%\OMNI-X\workspace`; packaged builds do not read user documents
+from the installation directory. Re-preview the file if it changed. A rejected
+path, reparse point or changed hash is a security check; do not work around it
+by copying private files into the application directory.
 
 ## Skill does not enable
 

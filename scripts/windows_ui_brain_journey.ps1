@@ -1628,7 +1628,7 @@ if ($LearningTaskId) {
   if (-not (Find-DesktopTextContaining $taskSearchQuery)) { throw 'Opening the task search result did not show the exact task prompt in the desktop detail preview' }
   Invoke-DesktopButton 'Brain'
   [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
-  Invoke-DesktopButton 'Evaluate'
+  Invoke-DesktopButton "Evaluate task $LearningTaskId" -ForcePointer
   Set-DesktopValueWithKeyboard 'What should be remembered?' 'Prefer a concise final synthesis.'
   Set-DesktopValueWithKeyboard 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
   if ((Find-DesktopControl 'Proposed instruction change' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Keep the final synthesis concise and identify uncertainty.') { throw 'Task learning instruction proposal did not remain in the form before submission' }
@@ -1663,7 +1663,7 @@ try {
   $failedTaskDetail = Invoke-RestMethod -Uri "$Base/v1/tasks/$FailedLearningTaskId" -Headers $Headers -TimeoutSec 3
   if (-not $failedTaskDetail.task -or $failedTaskDetail.task.id -cne $FailedLearningTaskId -or $failedTaskDetail.task.state -cne 'failed' -or $failedTaskDetail.task.prompt -cne $failedTaskPrompt) { throw 'Task API did not return the exact synthetic failed task' }
   [void](Find-DesktopTextContaining $failedTaskPrompt)
-  Invoke-DesktopButton 'Evaluate'
+  Invoke-DesktopButton "Evaluate task $FailedLearningTaskId" -ForcePointer
   Set-DesktopValue 'What should be remembered?' 'Narrow the assignment before retrying.'
   # This is a write action without an InvokePattern postcondition. Force the
   # actual desktop click before asserting the durable feedback readback.
@@ -2761,9 +2761,33 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   if ($queueComposer -cne $QueueFirst) { throw 'Packaged chat queue did not stage the first follow-up in the composer' }
   $stillQueued = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($stillQueued.queue.Count -ne 2 -or $stillQueued.queue[0].content -cne $QueueFirst) { throw 'Loading a queued item removed it before an explicit Send' }
+  $claimBody = @{ action = 'claim'; id = $stillQueued.queue[0].id } | ConvertTo-Json -Compress
+  $claim = Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $claimBody -TimeoutSec 3
+  if (-not $claim.claimed -or $claim.queue[0].dispatch_state -cne 'dispatching') { throw 'Packaged queue did not atomically persist the synthetic dispatch claim' }
+  $duplicateClaimDenied = $false
+  try {
+    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $claimBody -TimeoutSec 3 | Out-Null
+  } catch {
+    $duplicateClaimDenied = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 400
+  }
+  if (-not $duplicateClaimDenied) { throw 'Packaged queue accepted a second dispatch claim for the same item' }
+  $reviewBody = @{ action = 'review'; id = $stillQueued.queue[0].id } | ConvertTo-Json -Compress
+  $review = Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $reviewBody -TimeoutSec 3
+  if (-not $review.updated -or $review.queue[0].dispatch_state -cne 'review') { throw 'Interrupted queue dispatch could not be moved into explicit review' }
+  Invoke-DesktopButton 'New task'
+  $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
+  $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  [void](Find-DesktopTextContaining 'Send outcome needs review' 10)
+  [void](Find-DesktopControl 'Review and explicitly retry' ([System.Windows.Automation.ControlType]::Button))
+  $reviewedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($reviewedQueue.queue[0].dispatch_state -cne 'review') { throw 'Reopened packaged chat changed an uncertain dispatch without explicit user review' }
+  Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = $reviewedQueue.queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
+  $remainingQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+  if ($remainingQueue.queue.Count -ne 1 -or $remainingQueue.queue[0].dispatch_state -cne 'pending') { throw 'Reviewed queue fixture did not preserve the next pending item' }
+  Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = $remainingQueue.queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
   $afterQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($afterQueueTasks -ne $beforeQueueTasks) { throw 'Reviewing or staging a queued follow-up unexpectedly started a task' }
-  Write-Host 'Packaged chat follow-up queue passed: FIFO readback, reorder, composer staging and no dispatch before explicit Send'
+  Write-Host 'Packaged chat queue passed: FIFO readback, reorder, explicit dispatch claim, duplicate-claim rejection, interrupted-send review on reopen, and no provider request'
 }
 
 $journeyBlockers = @()

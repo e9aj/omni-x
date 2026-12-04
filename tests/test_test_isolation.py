@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from omnix.config import data_dir
+from omnix.config import data_dir, workspace_dir
 from omnix.store import Store
 
 
@@ -21,6 +21,8 @@ def test_default_state_and_workspace_are_test_local(tmp_path: Path) -> None:
     store = Store()
     try:
         assert store.path.parent == data_dir()
+        assert workspace_dir() == (data_dir() / "workspace").resolve()
+        assert workspace_dir() != Path.cwd().resolve()
     finally:
         store.db.close()
 

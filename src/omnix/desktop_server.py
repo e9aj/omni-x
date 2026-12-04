@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import Settings, config_path, load_settings, save_settings
+from .config import Settings, config_path, load_settings, save_settings, workspace_dir
 from .runtime import AgentRuntime, writing_style_instruction
 from .council import CouncilConfig, CouncilService, ModelRef
 from .discovery import discover_omniroute
@@ -275,17 +275,26 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlsplit(self.path).query)
             relative = query.get("path", [""])[0]
             allow_ocr = query.get("ocr", ["0"])[0] == "1"
-            self._json(200, DocumentExtractor(Path.cwd(), allow_ocr=allow_ocr).extract(relative))
+            try:
+                self._json(200, DocumentExtractor(workspace_dir(), allow_ocr=allow_ocr).extract(relative))
+            except (ValueError, OSError) as exc:
+                self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/import/conversations":
             from .conversation_migration import inspect_export
             from .document_intelligence import DocumentExtractor
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
-            self._json(200, inspect_export(DocumentExtractor(Path.cwd()), relative))
+            try:
+                self._json(200, inspect_export(DocumentExtractor(workspace_dir()), relative))
+            except (ValueError, OSError) as exc:
+                self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/import/markdown":
             from .conversation_migration import inspect_markdown_source
             from .document_intelligence import DocumentExtractor
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
-            self._json(200, inspect_markdown_source(DocumentExtractor(Path.cwd()), relative))
+            try:
+                self._json(200, inspect_markdown_source(DocumentExtractor(workspace_dir()), relative))
+            except (ValueError, OSError) as exc:
+                self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             self._json(200, {"results": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).search(query)})
@@ -571,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .document_intelligence import DocumentExtractor
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
-                result = import_conversation(DocumentExtractor(Path.cwd()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
+                result = import_conversation(DocumentExtractor(workspace_dir()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
                 self._json(201, result)
             elif self.path == "/v1/brain/import/markdown":
                 from .conversation_migration import import_markdown_source
@@ -580,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body) != {"path", "source_sha256", "destination"}:
                     raise ValueError("Markdown import request is invalid")
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
-                result = import_markdown_source(DocumentExtractor(Path.cwd()), vault, body["path"], body["source_sha256"], body["destination"])
+                result = import_markdown_source(DocumentExtractor(workspace_dir()), vault, body["path"], body["source_sha256"], body["destination"])
                 self._json(201, result)
             elif self.path == "/v1/voice/transcribe":
                 body = self._body()

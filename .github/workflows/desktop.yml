@@ -89,7 +89,8 @@ jobs:
           $fixtureId = [guid]::NewGuid().ToString('N')
           $env:OMNIX_DATA_DIR = Join-Path $env:RUNNER_TEMP "omnix-smoke-data-$fixtureId"
           $env:OMNIX_VAULT_DIR = Join-Path $env:RUNNER_TEMP "omnix-smoke-vault-$fixtureId"
-          New-Item -ItemType Directory -Force $env:OMNIX_DATA_DIR,$env:OMNIX_VAULT_DIR | Out-Null
+          $journeyWorkspaceRoot = Join-Path $env:OMNIX_DATA_DIR 'workspace'
+          New-Item -ItemType Directory -Force $env:OMNIX_DATA_DIR,$env:OMNIX_VAULT_DIR,$journeyWorkspaceRoot | Out-Null
           Write-Host "Synthetic desktop data root: $env:OMNIX_DATA_DIR"
           python scripts/seed_chatgpt_ui_fixture.py
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic ChatGPT account fixture could not be seeded' }
@@ -1073,10 +1074,9 @@ jobs:
             Start-Sleep -Milliseconds 250
           }
           if (-not $journeyReady) { throw 'Fresh packaged UI journey backend did not reach authenticated readiness' }
-          $journeyBackendProcess = Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe' and ParentProcessId = $($journeyDesktop.Id)" | Select-Object -First 1
-          if (-not $journeyBackendProcess -or -not $journeyBackendProcess.ExecutablePath) { throw 'Could not resolve the packaged backend executable directory for its isolated synthetic workspace' }
-          $journeyWorkspaceRoot = Split-Path -Parent $journeyBackendProcess.ExecutablePath
-          Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (from the owned packaged backend executable path)"
+          $journeyWorkspaceRoot = Join-Path $env:OMNIX_DATA_DIR 'workspace'
+          if (-not (Test-Path -LiteralPath $journeyWorkspaceRoot -PathType Container)) { throw 'The packaged synthetic app-data workspace was not created' }
+          Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (dedicated app-data workspace; no install-directory writes)"
           $journeyCloseRequiredForcedCleanup = $false
           try {
             ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)

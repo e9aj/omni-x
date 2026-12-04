@@ -45,3 +45,10 @@ live database may not remove migration backups, OS snapshots or provider-side
 copies. Back up the application data directory before uninstall if local work
 must be retained; a supported portable encrypted application backup/restore
 journey is not yet available.
+
+Document extraction and selective Brain imports are confined to a dedicated
+OMNI-X workspace. On Windows the default is
+`%LOCALAPPDATA%\OMNI-X\workspace`; on other platforms it is inside the OMNI-X
+data directory. Packaged builds do not use the application installation
+directory as a writable workspace. Changing this default does not move or
+delete files previously placed elsewhere.

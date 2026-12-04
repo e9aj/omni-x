@@ -1118,17 +1118,18 @@ def test_instruction_workflow_draft_endpoint_is_authenticated_and_inert(monkeypa
 def test_selective_chatgpt_export_import_is_authenticated_and_local(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
+    workspace = tmp_path / "data" / "workspace"
+    workspace.mkdir(parents=True)
     vault = tmp_path / "vault"
     monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
-    monkeypatch.chdir(workspace)
     export = [{"id": "fixture", "title": "Local export selection", "mapping": {
         "u": {"message": {"author": {"role": "user"}, "content": {"parts": ["A synthetic user question"]}, "create_time": 1, "metadata": {}}},
         "analysis": {"message": {"author": {"role": "assistant"}, "content": {"parts": ["private reasoning"]}, "create_time": 2, "metadata": {"channel": "analysis"}}},
         "a": {"message": {"author": {"role": "assistant"}, "content": {"parts": ["A synthetic answer"]}, "create_time": 3, "metadata": {"channel": "final"}}},
     }}]
     (workspace / "conversations.json").write_text(json.dumps(export), encoding="utf-8")
+    outside = tmp_path / "data" / "outside.json"
+    outside.write_text(json.dumps(export), encoding="utf-8")
     server = DesktopServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1138,6 +1139,9 @@ def test_selective_chatgpt_export_import_is_authenticated_and_local(monkeypatch,
         with pytest.raises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(f"{base}/v1/brain/import/conversations?path=conversations.json", timeout=2)
         assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as outside_denied:
+            urllib.request.urlopen(urllib.request.Request(f"{base}/v1/brain/import/conversations?path=../outside.json", headers=headers), timeout=2)
+        assert outside_denied.value.code == 400
         with urllib.request.urlopen(urllib.request.Request(f"{base}/v1/brain/import/conversations?path=conversations.json", headers=headers), timeout=2) as response:
             preview = json.loads(response.read())
         assert len(preview["conversations"]) == 1
@@ -1242,11 +1246,10 @@ def test_saved_workforce_swarm_attribution_api_requires_exact_revision(monkeypat
 def test_markdown_knowledge_import_api_is_authenticated_preview_bound_and_local(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
+    workspace = tmp_path / "data" / "workspace"
+    workspace.mkdir(parents=True)
     source = workspace / "project.md"
     source.write_text("# Synthetic project\n\nUntrusted imported material.\n", encoding="utf-8")
-    monkeypatch.setattr(Path, "cwd", lambda: workspace)
     vault = tmp_path / "vault"
     monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
     server = DesktopServer(("127.0.0.1", 0), Handler)

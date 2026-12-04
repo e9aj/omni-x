@@ -18,6 +18,20 @@ def data_dir() -> Path:
     return path
 
 
+def workspace_dir() -> Path:
+    """Return the dedicated app-data workspace, never the install directory/CWD."""
+    override = os.environ.get("OMNIX_DATA_DIR")
+    if os.name == "nt" and not override:
+        base = Path(os.environ.get("LOCALAPPDATA", os.environ.get("APPDATA", Path.home()))) / "OMNI-X"
+    else:
+        base = data_dir()
+    path = base / "workspace"
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        path.chmod(0o700)
+    return path.resolve()
+
+
 @dataclass
 class Settings:
     # The native OMNI-X runtime is the only execution authority. ``runtime``

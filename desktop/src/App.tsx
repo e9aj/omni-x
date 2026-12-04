@@ -3528,7 +3528,7 @@ export function App() {
                 {learning.eligible_tasks.slice(0, 20).map((task) => <article className="candidate" key={task.id}>
                   <strong>{task.agent_role}</strong><small>{task.preview}</small>
                   <span>{task.duration_seconds == null ? "Duration not recorded" : `${Math.round(task.duration_seconds)} seconds`} · {task.state} task</span>
-                  <button type="button" disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(task.id); setLearningRating(4); setLearningFeedback(""); setLearningProposal(""); }}>Evaluate</button>
+                  <button type="button" aria-label={`Evaluate task ${task.id}`} disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(task.id); setLearningRating(4); setLearningFeedback(""); setLearningProposal(""); }}>Evaluate</button>
                 </article>)}
                 {learning.eligible_tasks.length > 20 && <p className="muted">Showing the 20 most recent tasks.</p>}
               </div>}

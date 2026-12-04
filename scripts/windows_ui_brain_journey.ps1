@@ -1511,8 +1511,9 @@ catch {
 if ($migrationSelectionControl) {
   $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
   if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
-  [void](Find-DesktopNamedElement 'Selected conversation preview' 30)
-  if (-not (Test-DesktopTextIncludesAll @('Synthetic migration question', 'Synthetic migration answer') 10)) { throw 'Packaged import preview did not expose both expected user/assistant messages in the visible UI Automation tree' }
+  $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
+  $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
+  if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Import selected conversation' -ForcePointer

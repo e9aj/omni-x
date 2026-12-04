@@ -191,7 +191,7 @@ button:disabled { cursor: not-allowed; }
 .mission-feed-list > .candidate { align-content: start; margin: 0; padding: 12px; border-radius: 7px; }
 .mission-feed-list > .candidate > strong { color: #fff; }
 .mission-feed-list .candidate > div { flex-basis: 100%; }
-.document-preview { max-height: 240px; overflow: auto; padding: 12px; background: #1a1a1a; border-radius: 8px; white-space: pre-wrap; }
+.document-preview { width: 100%; box-sizing: border-box; min-height: 120px; max-height: 240px; overflow: auto; resize: vertical; padding: 12px; background: #1a1a1a; color: inherit; border: 1px solid #3a3a3a; border-radius: 8px; white-space: pre-wrap; font: inherit; }
 .note-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 8px; }
 .note-editor-toolbar span { color: var(--text-muted); font-size: 12px; }
 .markdown-note-preview { min-height: 260px; max-height: 560px; overflow: auto; margin: 8px 0 12px; padding: 20px; color: var(--text-primary); background: #141414; border: 1px solid #3a3a3a; border-radius: 10px; line-height: 1.65; overflow-wrap: anywhere; }

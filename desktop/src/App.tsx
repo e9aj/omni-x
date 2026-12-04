@@ -3663,7 +3663,7 @@ export function App() {
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationItems.length > 0 && <>
                 <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => setMigrationSelection(event.target.value)}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
-                {migrationItems.find((item) => item.id === migrationSelection) && <pre className="document-preview" aria-label="Selected conversation preview">{migrationItems.find((item) => item.id === migrationSelection)?.preview}</pre>}
+                {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => setMigrationDestination(event.target.value)} placeholder="imports/conversation.md" /></label>
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Import selected conversation"}</button>
               </>}

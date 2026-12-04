@@ -3667,7 +3667,7 @@ export function App() {
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => setMigrationDestination(event.target.value)} placeholder="imports/conversation.md" /></label>
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Import selected conversation"}</button>
               </>}
-              {migrationStatus && <p className="muted" role="status">{migrationStatus}</p>}
+              {migrationStatus && <p className="muted" role="status" aria-label={migrationStatus}>{migrationStatus}</p>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">

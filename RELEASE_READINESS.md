@@ -346,3 +346,13 @@ No owner-testing installer checksum is available for the follow-up source. The l
 - Independent professional penetration testing, legal/privacy review and Windows code-signing/provenance review remain external release activities.
 
 No public release or deployment is authorised.
+
+### Post-audit exact-head evidence update — 2026-12-04
+
+Commit `53bb24371adb3c82cb008e1941447aa65ad218f5` is pushed to `codex/critical-overhaul`. Local validation after the credential encryption change: isolated Python `625 passed, 50 skipped`; Rust `18/18`; Clippy with warnings denied passed; frontend typecheck/build passed; production npm audit reported zero high-severity findings; `git diff --check` passed. GitHub's commit-specific `push` run query returned no run for this SHA at the time checked, so no exact-head hosted status is claimed.
+
+Latest available hosted evidence is still predecessor `5e6c8fbdda54c763d934445706866c224e8e332b`: CI `47239899742` and Security `47239899735` passed, Windows Desktop `47239899860` failed. Its unsigned installer SHA-256 was `4668552D6E19ED87B94E5D20C00ACC7D45EF86ED28544E86D109A94FD3D9DD44` (`NotSigned`); installer ZIP SHA-256 `a61e5ef3c3116a684bdf1c4df4e534bcb8a77c43d2b8c27311f6da719900f595`, capture ZIP SHA-256 `146ae2c8a5bd4566210dbdae4abfab73905943668250bf232148322d9d047ffd`. Ten subsequent packaged launch checks passed (`2568, 2253, 2558, 1729, 2309, 2562, 1713, 2593, 2579, 1712 ms`). Initial cold accessible input was `18089 ms`; supervisor markers: setup 5 ms, hidden window build 9,891 ms, backend health 1,934 ms, first animation frame 10,873 ms, composer-ready 12,118 ms. Idle process tree sampled 10 processes, 0 CPU seconds over at least 2 seconds, 155,926,528 private bytes. These measurements are for `5e6c8fb`, not the current build.
+
+The packaged UI run's blocking assertion was `Token usage: not estimated; no provider request was sent`; Brain conversation and Markdown imports were also blocked and Workforce learning readback was not accepted. GitHub runner cleanup logged forced termination of leftover `omnix-desktop` PID 5544 and `omnix-backend` PIDs 9864 and 6120 (as well as `conhost` PID 6088) after the journey. Despite the test's shutdown checks and ten relaunches, this is evidence of a process-tree cleanup gap requiring investigation before release. The run did not produce a current-head owner-testing installer. Artifact screenshots are uploaded but have not been visually reviewed in this audit.
+
+The independent Codex Security Standard scan on `5e6c8fb` remains running at threat-model phase with no validated results. Daybreak is not granted. It is not a completed independent review. No release clearance is claimed.

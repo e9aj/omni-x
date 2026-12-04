@@ -13,7 +13,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/status":
             self.send_error(404)
             return
-        payload = json.dumps({"accepted": self.server.accepted.is_set()}).encode()
+        payload = json.dumps({"fixture": "omnix-local-provider-v1", "accepted": self.server.accepted.is_set()}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))

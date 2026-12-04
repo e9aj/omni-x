@@ -1511,9 +1511,8 @@ catch {
 if ($migrationSelectionControl) {
   $migrationSelectionValue = Get-DesktopSelectedValue $migrationSelectionControl
   if (-not [string]::Equals($migrationSelectionValue, 'Synthetic ChatGPT migration fixture · 2 messages', [System.StringComparison]::Ordinal)) { throw "Packaged import selector did not show the exact synthetic conversation (observed '$migrationSelectionValue')" }
-  $migrationPreviewControl = Find-DesktopNamedElement 'Selected conversation preview' 30
-  $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
-  if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
+  [void](Find-DesktopNamedElement 'Selected conversation preview' 30)
+  if (-not (Test-DesktopTextIncludesAll @('Synthetic migration question', 'Synthetic migration answer') 10)) { throw 'Packaged import preview did not expose both expected user/assistant messages in the visible UI Automation tree' }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Import selected conversation' -ForcePointer
@@ -2202,7 +2201,70 @@ Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterio
 Invoke-DesktopButton 'Save goal plan' -ForcePointer
 $editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
 if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false -or $editedGoal.workforce_id -cne $goalTeam.id -or $editedGoal.workforce_revision -cne $goalTeam.revision) { throw 'Packaged Goal Mode edit did not preserve the objective, Workforce revision and default-off spending choice' }
-Write-Host "Packaged Goal Mode draft/edit passed: goal=$($goalFixture.id); team=$($goalTeam.name); revision=$($goalTeam.revision); no task was queued; paid inference stayed off"
+$goalProviderFixture = $null
+$goalProviderConfigPath = Join-Path $env:OMNIX_DATA_DIR 'config.json'
+$goalOriginalConfigBytes = [System.IO.File]::ReadAllBytes($goalProviderConfigPath)
+$goalProviderFixturePort = 20128
+try {
+  $goalProviderConfig = [System.IO.File]::ReadAllText($goalProviderConfigPath) | ConvertFrom-Json
+  if ($goalProviderConfig.base_url -and $goalProviderConfig.base_url -cne "http://127.0.0.1:$goalProviderFixturePort/v1") { throw 'Goal Mode local provider fixture does not match the isolated profile loopback endpoint' }
+  if ($goalProviderConfig.provider -and $goalProviderConfig.provider -cne 'omniroute') { throw 'Goal Mode local provider journey requires the isolated OmniRoute-compatible test profile' }
+  $goalProviderFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$goalProviderFixturePort" -WindowStyle Hidden -PassThru
+  $goalFixtureReady = $false
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    if ($goalProviderFixture.HasExited) { break }
+    try {
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$goalProviderFixturePort/status" -TimeoutSec 1
+      $goalFixtureReady = $fixtureStatus.fixture -ceq 'omnix-local-provider-v1'
+      if (-not $goalFixtureReady) { throw 'Goal Mode provider endpoint was not the synthetic local fixture' }
+      break
+    } catch { Start-Sleep -Milliseconds 100 }
+  }
+  if (-not $goalFixtureReady) { throw 'Local Goal Mode provider fixture did not become ready' }
+  $goalProviderConfig.provider = 'omniroute'
+  $goalProviderConfig.mode = 'FREE'
+  $goalProviderConfig.allow_paid = $false
+  $goalProviderConfig.max_cost_usd = 0
+  $goalProviderConfig.free_models = @('fixture-free')
+  $goalProviderConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $goalProviderConfigPath -Encoding utf8
+  Invoke-DesktopButton 'Start goal' -ForcePointer
+  $runningGoal = $null
+  for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    $runningGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+    if ($runningGoal -and $runningGoal.steps[0].job_id) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $runningGoal -or -not $runningGoal.steps[0].job_id -or $runningGoal.state -cne 'active') { throw 'Packaged Goal Mode Start did not durably queue its selected Workforce milestone' }
+  $goalSwarmState = $null
+  for ($attempt = 0; $attempt -lt 240; $attempt++) {
+    $goalSwarmState = Invoke-RestMethod -Uri "$Base/v1/swarms/$($runningGoal.steps[0].job_id)" -Headers $Headers -TimeoutSec 3
+    if ($goalSwarmState.job.state -in @('completed', 'failed', 'cancelled')) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  $completedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+  if ($goalSwarmState.job.state -cne 'completed' -or $goalSwarmState.children.Count -ne 2 -or @($goalSwarmState.children | Where-Object { $_.state -cne 'completed' }).Count -ne 0 -or $goalSwarmState.budget.used -lt 2 -or $goalSwarmState.token_budget.reserved -le 0 -or $goalSwarmState.token_budget.reserved -gt $goalSwarmState.token_budget.limit_count -or $completedGoal.steps[0].task_state -cne 'completed' -or $completedGoal.steps[0].result_preview -notmatch 'fixture response') { throw 'Packaged Goal Mode did not complete both pinned Workforce specialists under the shared allowance against the local zero-cost provider fixture' }
+  if ($completedGoal.state -cne 'active' -or $completedGoal.steps[0].state -cne 'running') { throw 'Completed Goal Mode work advanced without an owner review of the result and criterion' }
+  $goalCriterionControl = Find-DesktopControl $goalCriterion ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($goalCriterionControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged Goal Mode did not select the exact criterion assigned to the completed milestone' }
+  $goalEvidence = 'Verified the completed local fixture response in both saved specialist results.'
+  Set-DesktopValueWithKeyboard 'Evidence observed' $goalEvidence
+  Invoke-DesktopButton 'Accept evidence and continue' -ForcePointer
+  $acceptedGoal = $null
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    $acceptedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+    if ($acceptedGoal.state -ceq 'completed') { break }
+    Start-Sleep -Milliseconds 100
+  }
+  $goalSettings = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+  if (-not $acceptedGoal -or $acceptedGoal.state -cne 'completed' -or $acceptedGoal.steps[0].evidence -cne $goalEvidence -or $acceptedGoal.workforce_id -cne $goalTeam.id -or $acceptedGoal.workforce_revision -cne $goalTeam.revision -or $acceptedGoal.paid_authorized -ne $false -or $goalSettings.mode -cne 'FREE' -or $goalSettings.allow_paid -ne $false) { throw 'Packaged Goal Mode did not complete after owner-recorded evidence under pinned Workforce and strict-free policy' }
+  Write-Host "Packaged Goal Mode end-to-end passed: two native specialists completed through the local fixture, results awaited owner evidence, then the exact pinned goal was completed; paid use stayed off"
+} finally {
+  if ($goalProviderFixture -and -not $goalProviderFixture.HasExited) {
+    Stop-Process -Id $goalProviderFixture.Id -Force
+    Wait-Process -Id $goalProviderFixture.Id -Timeout 10 -ErrorAction SilentlyContinue
+  }
+  [System.IO.File]::WriteAllBytes($goalProviderConfigPath, $goalOriginalConfigBytes)
+}
 
 # Exercise a durable recurring task from the desktop controls. The 24-hour
 # interval prevents this synthetic unattended task from firing during CI; the

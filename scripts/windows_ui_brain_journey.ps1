@@ -1691,7 +1691,7 @@ try {
   } catch { Write-Warning "Temporary-chat cleanup could not be confirmed: $($_.Exception.GetType().Name)" }
 }
 Invoke-DesktopButton 'Workforce'
-Invoke-DesktopButton 'Refresh learning history'
+Invoke-DesktopButton 'Refresh learning history' -ForcePointer
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
 if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
@@ -1702,7 +1702,14 @@ for ($attempt = 0; $attempt -lt 100; $attempt++) {
   if (Test-DesktopTextIncludesAll @('Synthetic learning team', 'Synthetic reviewer', $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
   Start-Sleep -Milliseconds 100
 }
-if (-not $workforceHistoryMarker) { throw 'Workforce learning dashboard did not show the synthetic delegated execution history' }
+if (-not $workforceHistoryMarker) {
+  Refresh-DesktopWindow
+  $diagnosticNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  $diagnosticNames = @($diagnosticNodes | Where-Object { $_.Current.Name } | ForEach-Object { $_.Current.Name } | Select-Object -First 80)
+  $visibleLearningText = [string]::Join(' | ', $diagnosticNames)
+  Write-Warning "Workforce UI text after an explicit refresh click (bounded): $($visibleLearningText.Substring(0, [Math]::Min(5000, $visibleLearningText.Length)))"
+  throw 'Workforce learning dashboard did not show the synthetic delegated execution history'
+}
 $teamName = 'UI fixture ' + [guid]::NewGuid().ToString('N')
 $role = 'Synthetic reviewer'
 $assignment = 'Inspect the synthetic acceptance fixture without using external services.'
@@ -2152,8 +2159,9 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or @($goalFixture.steps).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion draft' }
+if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or @($goalFixture.steps).Count -ne 1 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
+if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created') 10)) { throw 'Packaged Goal Mode did not display its lifecycle history in the desktop UI' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective

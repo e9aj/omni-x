@@ -162,6 +162,7 @@ class Store:
             self.db.execute("INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)", (ident, token_limit, now))
             self.db.execute("INSERT INTO goals(id,objective,acceptance_json,steps_json,priority,paid_authorized,state,current_step,created,updated) VALUES (?,?,?,?,?,?,'draft',0,?,?)",
                             (ident, objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, now))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_created','Draft created',?)", (ident, now))
         return self.get_goal(ident)
 
     @_locked
@@ -202,6 +203,7 @@ class Store:
             now = time.time()
             self.db.execute("UPDATE goals SET objective=?,acceptance_json=?,steps_json=?,priority=?,paid_authorized=?,updated=? WHERE id=?",
                             (objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_plan_modified','Draft plan updated',?)", (ident, now))
             self.db.execute("UPDATE request_budgets SET limit_count=? WHERE id=?", (request_limit, ident))
             self.db.execute("UPDATE token_budgets SET limit_count=? WHERE id=?", (token_limit, ident))
         return self.get_goal(ident)
@@ -214,6 +216,7 @@ class Store:
         value = self._public_goal(row)
         value["request_budget"] = self.request_budget(ident)
         value["token_budget"] = self.token_budget(ident)
+        value["history"] = self.goal_history(ident)
         for step in value["steps"]:
             job = self.db.execute("SELECT state,result,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
             step["task_state"] = job["state"] if job else None
@@ -237,7 +240,10 @@ class Store:
                 raise KeyError("goal not found")
             if row["state"] in {"completed", "cancelled"}:
                 raise ValueError("finished goals cannot be resumed or changed")
-            self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, time.time(), ident))
+            now = time.time()
+            previous = row["state"]
+            self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_state_changed',?,?)", (ident, f"{previous} → {state}", now))
         return self.get_goal(ident)
 
     @_locked
@@ -263,6 +269,7 @@ class Store:
             step["state"], step["job_id"] = "running", job_id
             step["attempts"] = int(step.get("attempts", 0)) + 1
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_queued',?,?)", (ident, f"Milestone {step_index + 1} queued as task {job_id}", now))
         return job_id
 
     @_locked
@@ -300,6 +307,7 @@ class Store:
             state = "completed" if finished else "active"
             self.db.execute("UPDATE goals SET steps_json=?,current_step=?,state=?,updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), min(next_index, len(steps) - 1), state, time.time(), ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
         return self.get_goal(ident)
 
     @_locked
@@ -316,8 +324,19 @@ class Store:
             if old and old["state"] in {"queued", "running"}:
                 raise ValueError("active milestone must be cancelled before retry")
             step.update({"state": "pending", "job_id": None})
-            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), time.time(), ident))
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {step_index + 1} ready for explicit retry", now))
         return self.get_goal(ident)
+
+    @_locked
+    def goal_history(self, ident: str, limit: int = 100) -> list[dict]:
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self.db.execute(
+            "SELECT id,kind,detail,created FROM events WHERE task_id=? AND kind LIKE 'goal_%' ORDER BY id DESC LIMIT ?",
+            (ident, safe_limit),
+        ).fetchall()
+        return [dict(row) for row in reversed(rows)]
 
     @_locked
     def save_connection(self, name: str, metadata: dict) -> str:
@@ -1029,7 +1048,18 @@ class Store:
     @_locked
     def finish_job(self, job_id: str, state: str, result: str | None = None, error: str | None = None) -> bool:
         with self._lock:
-            now = time.time(); changed = self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=? AND state != 'cancelled'", (state, result, error, now, now, job_id)).rowcount; self.db.commit(); return bool(changed)
+            now = time.time()
+            policy = self.db.execute("SELECT policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+            changed = self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=? AND state != 'cancelled'", (state, result, error, now, now, job_id)).rowcount
+            if changed and policy:
+                try:
+                    goal_id = json.loads(policy["policy_json"]).get("goal_id")
+                except (TypeError, ValueError, AttributeError):
+                    goal_id = None
+                if isinstance(goal_id, str):
+                    self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)", (goal_id, "goal_task_" + state, f"Milestone task {state}", now))
+            self.db.commit()
+            return bool(changed)
 
     @_locked
     def cancel_job(self, job_id: str) -> list[str]:
@@ -1042,8 +1072,15 @@ class Store:
                     return []
                 descendants = [row[0] for row in self.db.execute("WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')", (job_id,)).fetchall()]
                 for ident in descendants:
+                    policy_row = self.db.execute("SELECT policy_json FROM jobs WHERE id=?", (ident,)).fetchone()
                     self.db.execute("UPDATE jobs SET state='cancelled', error='cancelled by user', finished=?, updated=? WHERE id=? AND state IN ('queued','running')", (now, now, ident))
                     self.db.execute("UPDATE delegations SET state='cancelled', result=NULL, error='cancelled by user', updated=? WHERE child_job_id=?", (now, ident))
+                    try:
+                        goal_id = json.loads(policy_row["policy_json"]).get("goal_id") if policy_row else None
+                    except (TypeError, ValueError, AttributeError):
+                        goal_id = None
+                    if isinstance(goal_id, str):
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled',?)", (goal_id, now))
             return descendants
 
     @_locked
@@ -1052,7 +1089,15 @@ class Store:
         with self._lock:
             now = time.time()
             with self.db:
+                policy = self.db.execute("SELECT policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
                 changed = self.db.execute("UPDATE jobs SET state=?, result=?, error=?, finished=?, updated=? WHERE id=? AND state='running'", (state, result, error, now, now, job_id)).rowcount
+                if changed and policy:
+                    try:
+                        goal_id = json.loads(policy["policy_json"]).get("goal_id")
+                    except (TypeError, ValueError, AttributeError):
+                        goal_id = None
+                    if isinstance(goal_id, str):
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)", (goal_id, "goal_task_" + state, f"Milestone task {state}", now))
                 if changed:
                     self.db.execute("UPDATE delegations SET state=?, result=?, error=?, updated=? WHERE child_job_id=?", (state, result, error, now, job_id))
             return bool(changed)

@@ -93,3 +93,5 @@ Sanitise logs and never record credentials or personal data unnecessarily.
   no provider call. Verify the complete packaged UI path on exact head.
 
 - Goal Mode regression: verify create/edit bounds, default-off paid authorization, paid policy conjunction with runtime mode, shared request/token limits, priority ordering, atomic goal/job binding, authenticated API access, evidence required only after a completed non-empty task result, exact assigned criteria, pause/cancel/retry bounds, migration backup integrity and single-job restart recovery. Verify no approval or policy is inherited across queued milestones and confirm exact packaged UI journey. Do not treat manually entered evidence as independent verification.
+
+- Goal history must expose no more than 100 ordered goal lifecycle events and must not copy objective text, provider output, task error or owner evidence into event detail. Test created, queued, settled, paused, resumed, cancelled, retried and evidence-accepted transitions.

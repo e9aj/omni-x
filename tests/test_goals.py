@@ -46,6 +46,10 @@ def test_goal_decomposes_criteria_and_requires_evidence_before_auto_continuation
         final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]])
         assert final["goal"]["state"] == "completed" and final["task_id"] is None
         assert all(step["state"] == "accepted" and step["evidence"] for step in final["goal"]["steps"])
+        history = store.goal_history(goal["id"])
+        assert {item["kind"] for item in history} >= {"goal_created", "goal_milestone_queued", "goal_task_completed", "goal_evidence_accepted"}
+        assert not any("Checked the three source links" in item["detail"] for item in history)
+        assert len(store.goal_history(goal["id"], 1000)) <= 100
         assert store.request_budget(goal["id"])["limit_count"] == 20
         assert store.token_budget(goal["id"])["limit_count"] == 12000
         with pytest.raises(ValueError, match="unstarted draft"):
@@ -77,6 +81,8 @@ def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queu
         resumed = service.goal_action(goal["id"], "resume")
         assert resumed["continued"] and resumed["task_id"] != started["task_id"]
         wait_for(store, resumed["task_id"])
+        history_kinds = {item["kind"] for item in store.goal_history(goal["id"])}
+        assert {"goal_state_changed", "goal_task_cancelled", "goal_retry_ready"}.issubset(history_kinds)
     finally:
         release.set()
         service.close()

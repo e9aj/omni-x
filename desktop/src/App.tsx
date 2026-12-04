@@ -165,7 +165,7 @@ type TaskItem = {
   updated: number;
 };
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number };
-type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; priority: "low" | "normal" | "high"; paid_authorized: boolean; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -1226,7 +1226,7 @@ export function App() {
     const refresh = async () => {
       try {
         const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
-        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
+        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && Array.isArray(item.history) && item.history.length <= 100 && item.history.every((event) => event && Number.isSafeInteger(event.id) && typeof event.detail === "string" && event.detail.length <= 300 && Number.isFinite(event.created)) && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
         if (current) setGoals(result.goals);
       } catch (error) { if (current) setModelsError(String(error)); }
     };
@@ -3536,6 +3536,7 @@ export function App() {
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · milestone {Math.min(goal.current_step + 1, goal.steps.length)} of {goal.steps.length}</span>
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
+                  <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
                   {goal.steps.map((item, index) => <details key={item.id} open={index === goal.current_step}>
                     <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}</summary>
                     <p>{item.prompt}</p>

@@ -59,3 +59,5 @@ authoritative for accept/defer/reject decisions.
 ### Goal continuation
 
 Goal Mode is a policy client of the existing TaskService and Guardian, not an alternate execution authority. A goal stores bounded user criteria, checkpoints and a shared allowance in SQLite; every milestone is a normal durable job with a fresh snapshot of current runtime policy. Goal-level paid authorization can only further restrict or permit the existing paid setting; it cannot override FREE mode, provider restrictions, Guardian or per-action approvals. Continuation requires an owner review and evidence record and stops on failure, exhausted budget, explicit pause/cancel or task-service policy. Goal criteria/evidence are treated as user data and are secret-screened; they are not proof independent of the owner review.
+
+Goal lifecycle history reuses the local `events` ledger under a goal-specific event prefix. Event details are fixed lifecycle labels plus opaque task/step identifiers; goal prompt, model result, error string and owner-entered evidence are never copied into the history projection. The API bounds each goal history to the latest 100 entries.

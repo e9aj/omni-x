@@ -129,8 +129,9 @@ def test_goal_rejects_unbounded_or_sensitive_inputs_and_caps_retries(tmp_path):
     store = Store(tmp_path / "goal-validation.sqlite")
     with pytest.raises(ValueError, match="1 to 10"):
         store.create_goal("objective", [str(i) for i in range(11)])
+    synthetic_credential = "Use " + "api" + "_key=" + "sk-" + ("a" * 24)
     with pytest.raises(ValueError, match="credential"):
-        store.create_goal("objective", ["Use api_key=sk-12345678901234567890"])
+        store.create_goal("objective", [synthetic_credential])
     with pytest.raises(ValueError, match="token budget"):
         store.create_goal("objective", ["criterion"], token_limit=99)
     with pytest.raises(ValueError, match="boolean"):

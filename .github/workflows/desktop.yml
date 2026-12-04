@@ -61,11 +61,10 @@ jobs:
           Write-Host "Frozen OAuth crypto dependency size estimate: full_onedir_bytes=$fullBytes; no_crypto_onedir_bytes=$noCryptoBytes; difference_bytes=$($fullBytes - $noCryptoBytes) (diagnostic exclusion build; not shipped)"
           $candidates = @(
             @{ name = 'single-file'; path = (Resolve-Path 'dist/omnix-backend.exe').Path },
-            @{ name = 'directory'; path = (Join-Path $fullDir 'omnix-probe.exe') },
-            @{ name = 'directory-without-oauth-crypto'; path = (Join-Path $noCryptoDir 'omnix-probe-no-crypto.exe') }
+            @{ name = 'directory'; path = (Join-Path $fullDir 'omnix-probe.exe') }
           )
           foreach ($round in 1..3) {
-            $ordered = if ($round % 2 -eq 0) { @($candidates[2], $candidates[1], $candidates[0]) } else { $candidates }
+            $ordered = if ($round % 2 -eq 0) { @($candidates[1], $candidates[0]) } else { $candidates }
             foreach ($candidate in $ordered) {
               $timer = [System.Diagnostics.Stopwatch]::StartNew()
               $proc = Start-Process -FilePath $candidate.path -ArgumentList '--help' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $probeRoot 'help.txt') -RedirectStandardError (Join-Path $probeRoot 'errors.txt')

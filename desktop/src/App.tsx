@@ -599,6 +599,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
+  const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage }>();
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
@@ -611,6 +612,7 @@ export function App() {
     autoContinueQueueRef.current = false;
     autoQueueRemainingRef.current = 0;
     setAutoContinueQueue(false);
+    setPendingQueueContinuation(undefined);
   }, [sessionId]);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
@@ -1490,6 +1492,43 @@ export function App() {
     stageQueuedMessage(item);
   }
 
+  async function continueQueuedMessage() {
+    const pending = pendingQueueContinuation;
+    if (!pending || pending.sessionId !== sessionIdRef.current || !autoContinueQueueRef.current || !status.connected || runningRef.current) return;
+    try {
+      const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
+        sessionId: pending.sessionId, action: "list", itemId: null, content: null, position: null,
+      });
+      const next = current.queue?.[0];
+      if (!next || next.id !== pending.item.id || next.dispatch_state !== "pending") {
+        autoQueueRemainingRef.current = 0;
+        setPendingQueueContinuation(undefined);
+        setQueuedMessages(current.queue ?? []);
+        setModelsError("The next queued item changed before confirmation. Nothing was sent; review the current queue before continuing.");
+        return;
+      }
+      if (next.content !== pending.item.content) {
+        setQueuedMessages(current.queue);
+        setPendingQueueContinuation({ sessionId: pending.sessionId, item: next });
+        setModelsError("The queued text changed after it was shown. Review the updated text and authorise it separately before sending.");
+        return;
+      }
+      setQueuedMessages(current.queue);
+      setPendingQueueContinuation(undefined);
+      setModelsError(undefined);
+      stageQueuedMessage(next);
+    } catch {
+      autoQueueRemainingRef.current = 0;
+      setPendingQueueContinuation(undefined);
+      setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+    }
+  }
+
+  function stopQueueContinuation() {
+    autoQueueRemainingRef.current = 0;
+    setPendingQueueContinuation(undefined);
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
@@ -1527,7 +1566,7 @@ export function App() {
       try {
         const claim = await invoke<{ claimed?: boolean; queue?: QueuedMessage[] }>("backend_session_queue", {
           sessionId: sendingQueueSessionId, action: sendingQueueItem?.dispatch_state === "review" ? "retry" : "claim",
-          itemId: sendingQueuedId, content: null, position: null,
+          itemId: sendingQueuedId, content: sendingQueueItem?.content ?? null, position: null,
         });
         if (!claim?.claimed) throw new Error("Queued message could not be claimed for sending.");
         queuedClaimed = true;
@@ -1681,11 +1720,9 @@ export function App() {
                 });
                 if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
                 const next = current.queue?.[0];
-                if (!next) { autoQueueRemainingRef.current = 0; return; }
-                const approved = window.confirm(`Send the next queued follow-up using the current provider and spending settings? Any API-billed request is subject to those settings. No previous tool approvals carry forward; Guardian checks run again. Declining leaves this item saved.\n\n${next.content.slice(0, 800)}`);
-                if (!approved) { autoQueueRemainingRef.current = 0; return; }
+                if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
                 setQueuedMessages(current.queue);
-                stageQueuedMessage(next);
+                setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next });
             } catch {
                 autoQueueRemainingRef.current = 0;
                 setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
@@ -3109,8 +3146,8 @@ export function App() {
                 const enabled = event.currentTarget.checked;
                 autoContinueQueueRef.current = enabled;
                 setAutoContinueQueue(enabled);
-                if (!enabled) autoQueueRemainingRef.current = 0;
-              }} /> Continue through this queue after each successful response</label>
+                if (!enabled) stopQueueContinuation();
+              }} /> Continue through this queue after each successful response (ask before each next send)</label>
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>
                 {item.dispatch_state === "dispatching" && !running && <button type="button" onClick={() => {
@@ -3125,6 +3162,13 @@ export function App() {
                   <button type="button" disabled={item.dispatch_state === "dispatching"} onClick={() => { if (window.confirm("Remove this queued follow-up?")) void changeQueuedMessage("remove", item); }}>Remove</button>
                 </div>
               </li>)}</ol>
+              {pendingQueueContinuation?.sessionId === sessionId && <section className="candidate queue-continuation" role="group" aria-label="Authorise next queued message">
+                <h4>Continue with the next queued message?</h4>
+                <p>Review this exact message before OMNI-X sends it. Current provider, spending policy and Guardian permissions will be checked again; previous tool approvals do not carry forward. Any API-billed request is subject to your current provider settings.</p>
+                <pre aria-label="Next queued follow-up">{pendingQueueContinuation.item.content}</pre>
+                <button type="button" disabled={!status.connected || running} onClick={() => void continueQueuedMessage()}>Continue queued message</button>
+                <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>
+              </section>}
             </section>}
             <form className="composer" onSubmit={send}>
               <textarea
@@ -3673,7 +3717,7 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
                 {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p aria-label={`Import confirmation details: ${migrationStatus}`}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p role="status">{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {migrationStatus && !migrationConfirming && <p className="muted" role="status" aria-label={migrationStatus}>{migrationStatus}</p>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
@@ -3684,7 +3728,7 @@ export function App() {
               <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
               <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>
-                <pre className="document-preview" aria-label="Markdown knowledge preview">{markdownMigrationPreview.preview}{markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}</pre>
+                <pre className="document-preview" role="document" aria-label="Markdown knowledge preview">{markdownMigrationPreview.preview}{markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}</pre>
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
                 <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationDestination.trim()} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
               </>}

@@ -464,10 +464,10 @@ class Handler(BaseHTTPRequestHandler):
                     result = store.remove_queued_message(session_id, body["id"])
                 elif action == "move" and set(body) == {"action", "id", "position"}:
                     result = {"queue": store.move_queued_message(session_id, body["id"], body["position"])}
-                elif action == "claim" and set(body) == {"action", "id"}:
-                    result = store.claim_queued_message(session_id, body["id"])
-                elif action == "retry" and set(body) == {"action", "id"}:
-                    result = store.claim_queued_message(session_id, body["id"], reviewed_retry=True)
+                elif action == "claim" and set(body) == {"action", "id", "content"}:
+                    result = store.claim_queued_message(session_id, body["id"], body["content"])
+                elif action == "retry" and set(body) == {"action", "id", "content"}:
+                    result = store.claim_queued_message(session_id, body["id"], body["content"], reviewed_retry=True)
                 elif action == "review" and set(body) == {"action", "id"}:
                     result = store.mark_queued_message_for_review(session_id, body["id"])
                 elif action == "complete" and set(body) == {"action", "id"}:

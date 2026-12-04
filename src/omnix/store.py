@@ -1360,16 +1360,17 @@ class Store:
         return {"id": ident, "content": content, "position": count, "created": created, "dispatch_state": "pending"}
 
     @_locked
-    def claim_queued_message(self, session_id: str, ident: str, *, reviewed_retry: bool = False) -> dict:
-        """Atomically make one queued send at-most-once until the outcome is reviewed."""
+    def claim_queued_message(self, session_id: str, ident: str, expected_content: str, *, reviewed_retry: bool = False) -> dict:
+        """Atomically claim the exact disclosed queue text at-most-once."""
+        expected_content = self._validate_queued_text(expected_content)
         expected = "review" if reviewed_retry else "pending"
         with self.db:
             cursor = self.db.execute(
-                "UPDATE session_message_queue SET dispatch_state='dispatching' WHERE session_id=? AND id=? AND dispatch_state=?",
-                (session_id, ident, expected),
+                "UPDATE session_message_queue SET dispatch_state='dispatching' WHERE session_id=? AND id=? AND dispatch_state=? AND content=?",
+                (session_id, ident, expected, expected_content),
             )
             if cursor.rowcount != 1:
-                raise ValueError("queued message is no longer eligible; review its status before sending")
+                raise ValueError("queued message content or status changed; review it before sending")
         return {"claimed": True, "queue": self.queued_messages(session_id)}
 
     @_locked

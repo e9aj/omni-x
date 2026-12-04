@@ -88,6 +88,10 @@ def test_queue_migration_backs_up_existing_data_and_api_requires_auth(monkeypatc
         with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=3) as response:
             assert json.load(response)["queue"][0]["id"] == item["id"]
         req = urllib.request.Request(base, data=json.dumps({"action": "claim", "id": item["id"]}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as missing_content:
+            urllib.request.urlopen(req, timeout=3)
+        assert missing_content.value.code == 400
+        req = urllib.request.Request(base, data=json.dumps({"action": "claim", "id": item["id"], "content": item["content"]}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=3) as response:
             assert json.load(response)["claimed"] is True
         req = urllib.request.Request(base, data=json.dumps({"action": "complete", "id": item["id"]}).encode(), headers=headers, method="POST")
@@ -104,11 +108,14 @@ def test_queue_claim_is_atomic_and_restart_requires_review_before_retry(tmp_path
     store = Store(path)
     session = store.new_session("Queue claim")
     item = store.add_queued_message(session, "Potentially billable request")
+    with pytest.raises(ValueError, match="content or status changed"):
+        store.claim_queued_message(session, item["id"], "Different text than the reviewed message")
+    assert store.queued_messages(session)[0]["dispatch_state"] == "pending"
     outcomes = []
 
     def claim():
         try:
-            outcomes.append(store.claim_queued_message(session, item["id"]))
+            outcomes.append(store.claim_queued_message(session, item["id"], item["content"]))
         except ValueError:
             outcomes.append(None)
 
@@ -128,11 +135,13 @@ def test_queue_claim_is_atomic_and_restart_requires_review_before_retry(tmp_path
     try:
         uncertain = reopened.queued_messages(session)[0]
         assert uncertain["dispatch_state"] == "dispatching"
-        with pytest.raises(ValueError, match="before sending"):
-            reopened.claim_queued_message(session, item["id"])
+        with pytest.raises(ValueError, match="content or status changed"):
+            reopened.claim_queued_message(session, item["id"], item["content"])
         marked = reopened.mark_queued_message_for_review(session, item["id"])
         assert marked["updated"] is True and marked["queue"][0]["dispatch_state"] == "review"
-        retried = reopened.claim_queued_message(session, item["id"], reviewed_retry=True)
+        with pytest.raises(ValueError, match="content or status changed"):
+            reopened.claim_queued_message(session, item["id"], "Changed after review", reviewed_retry=True)
+        retried = reopened.claim_queued_message(session, item["id"], item["content"], reviewed_retry=True)
         assert retried["claimed"] is True and retried["queue"][0]["dispatch_state"] == "dispatching"
         assert reopened.complete_queued_message(session, item["id"])["removed"] is True
         assert reopened.queued_messages(session) == []

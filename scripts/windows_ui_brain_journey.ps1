@@ -1570,7 +1570,9 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 }
 if (-not $markdownPreview -or $markdownPreview.source_sha256 -cne $markdownHash -or $markdownPreview.characters -ne $markdownFixture.Length) { throw 'Packaged Markdown preview did not match the exact synthetic source and hash' }
 $markdownPreviewControl = Find-DesktopNamedElement 'Markdown knowledge preview' 30
-if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obsidian import') { throw 'Markdown import preview did not expose the expected local note' }
+if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obsidian import') {
+  throw "Markdown import preview did not expose the exact synthetic fixture through its accessible document text (control=$($markdownPreviewControl.Current.ControlType.ProgrammaticName), name='$($markdownPreviewControl.Current.Name)')"
+}
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
@@ -1703,8 +1705,14 @@ try {
   # InvokePattern for its accessible button.
   Invoke-DesktopButton 'Temporary chat' -ForcePointer
   Refresh-DesktopWindow
+  try { [void](Find-DesktopTextContaining 'Transcript stays in memory' 10) }
+  catch {
+    Refresh-DesktopWindow
+    $temporaryNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $temporaryNames = @($temporaryNodes | Where-Object { $_.Current.Name } | ForEach-Object { $_.Current.Name } | Select-Object -First 60)
+    throw "Starting temporary chat did not expose its in-memory-session notice; UIA names: $([string]::Join(' | ', $temporaryNames))"
+  }
   [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
-  [void](Find-DesktopTextContaining 'Transcript stays in memory')
   [void](Find-DesktopTextContaining '15 minutes of inactivity')
   Invoke-DesktopButton 'End temporary chat' -ForcePointer
   Confirm-DesktopDialog 'OK'
@@ -1835,7 +1843,7 @@ try {
   $compareVersionButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   [void](Find-DesktopTextContaining $initialContext)
   [void](Find-DesktopTextContaining $updatedContext)
-  Invoke-DesktopButton 'Restore selected Workforce version'
+  Invoke-DesktopButton 'Restore selected Workforce version' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $restoredTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
   if (-not $restoredTeam -or $restoredTeam.shared_context -cne $initialContext -or $restoredTeam.tasks[0].prompt -cne $assignment -or $restoredTeam.revision -ceq $updatedTeam.revision) {
@@ -1851,6 +1859,9 @@ if ($LearningTaskId) {
   $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
   $approvedReview = @($learningState.reviews | Where-Object { $_.task_id -ceq $LearningTaskId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
   if (-not $approvedReview -or -not $approvedReview.instruction_proposal) { throw 'Approved synthetic proposal was unavailable for Workforce review' }
+  # Approved proposal controls intentionally remain inside a collapsed disclosure.
+  # Open the user-facing review section before selecting its saved Workforce target.
+  Expand-DesktopDetails 'Instruction proposal · approved'
   $proposalTargetName = "Workforce target for proposal $($approvedReview.id)"
   $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
   $targetValue = "$($savedTeam.id):0"
@@ -2846,7 +2857,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   if ($queueComposer -cne $QueueFirst) { throw 'Packaged chat queue did not stage the first follow-up in the composer' }
   $stillQueued = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($stillQueued.queue.Count -ne 2 -or $stillQueued.queue[0].content -cne $QueueFirst) { throw 'Loading a queued item removed it before an explicit Send' }
-  $claimBody = @{ action = 'claim'; id = $stillQueued.queue[0].id } | ConvertTo-Json -Compress
+  $claimBody = @{ action = 'claim'; id = $stillQueued.queue[0].id; content = $stillQueued.queue[0].content } | ConvertTo-Json -Compress
   $claim = Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $claimBody -TimeoutSec 3
   if (-not $claim.claimed -or $claim.queue[0].dispatch_state -cne 'dispatching') { throw 'Packaged queue did not atomically persist the synthetic dispatch claim' }
   $duplicateClaimDenied = $false
@@ -2872,7 +2883,96 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = $remainingQueue.queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
   $afterQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($afterQueueTasks -ne $beforeQueueTasks) { throw 'Reviewing or staging a queued follow-up unexpectedly started a task' }
-  Write-Host 'Packaged chat queue passed: FIFO readback, reorder, explicit dispatch claim, duplicate-claim rejection, interrupted-send review on reopen, and no provider request'
+  Write-Host 'Packaged chat queue recovery passed: FIFO readback, reorder, explicit dispatch claim, duplicate-claim rejection, interrupted-send review on reopen, and no premature provider request'
+
+  # Exercise the user-authorised FIFO continuation through the actual packaged
+  # composer against the same marker-verified loopback provider used by Goal
+  # Mode. No live provider, credential, or paid route is involved.
+  $queueAutoFirst = 'Synthetic queued follow-up one ' + [guid]::NewGuid().ToString('N')
+  $queueAutoSecond = 'Synthetic queued follow-up two ' + [guid]::NewGuid().ToString('N')
+  $queueAutoSecondEdited = $queueAutoSecond + ' (revised before approval)'
+  $queueAutoThird = 'Synthetic queued follow-up three ' + [guid]::NewGuid().ToString('N')
+  foreach ($content in @($queueAutoFirst, $queueAutoSecond, $queueAutoThird)) {
+    $body = @{ action = 'add'; content = $content } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+  }
+  $queueAutoBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+  $queueConfigPath = Join-Path $env:OMNIX_DATA_DIR 'config.json'
+  $queueOriginalConfigBytes = [System.IO.File]::ReadAllBytes($queueConfigPath)
+  $queueProviderFixture = $null
+  $queueProviderPort = 20128
+  try {
+    $queueProviderFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$queueProviderPort" -WindowStyle Hidden -PassThru
+    $queueFixtureReady = $false
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+      if ($queueProviderFixture.HasExited) { break }
+      try {
+        $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 1
+        $queueFixtureReady = $fixtureStatus.fixture -ceq 'omnix-local-provider-v1'
+        if (-not $queueFixtureReady) { throw 'Queued-message endpoint was not the expected synthetic local provider' }
+        break
+      } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $queueFixtureReady) { throw 'Local queue provider fixture did not become ready' }
+    $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
+    $queueConfig.provider = 'omniroute'; $queueConfig.model = 'fixture-free'; $queueConfig.base_url = "http://127.0.0.1:$queueProviderPort/v1"; $queueConfig.mode = 'FREE'; $queueConfig.allow_paid = $false; $queueConfig.max_cost_usd = 0; $queueConfig.free_models = @('fixture-free')
+    $queueConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $queueConfigPath -Encoding utf8
+    $queueMode = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+    if ($queueMode.mode -cne 'FREE' -or $queueMode.allow_paid -ne $false) { throw 'Synthetic queue journey did not retain strict-free mode' }
+    Invoke-DesktopButton 'New task'
+    Invoke-DesktopButton 'Chat'
+    $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
+    $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Find-DesktopTextContaining $queueAutoFirst 10)
+    $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
+    if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'FIFO continuation was enabled before the user explicitly opted in' }
+    $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'FIFO continuation opt-in did not persist for the active conversation' }
+    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    [void](Find-DesktopTextContaining 'Continue with the next queued message?' 160)
+    [void](Find-DesktopTextContaining $queueAutoSecond 10)
+    [void](Find-DesktopTextContaining 'Current provider, spending policy and Guardian permissions will be checked again' 10)
+    $waitingForFreshApproval = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $tasksBeforeSecondApproval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond) })
+    if ($waitingForFreshApproval.queue.Count -ne 2 -or $waitingForFreshApproval.queue[0].content -cne $queueAutoSecond -or $waitingForFreshApproval.queue[0].dispatch_state -cne 'pending' -or $tasksBeforeSecondApproval.Count -ne 1) { throw 'The second FIFO message was dispatched before its separate in-app approval' }
+    $secondQueueId = $waitingForFreshApproval.queue[0].id
+    $changedBody = @{ action = 'update'; id = $secondQueueId; content = $queueAutoSecondEdited } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $changedBody -TimeoutSec 3 | Out-Null
+    Invoke-DesktopButton 'Continue queued message' -ForcePointer
+    [void](Find-DesktopTextContaining $queueAutoSecondEdited 10)
+    $revisedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $tasksAfterStaleApproval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) })
+    if ($revisedQueue.queue.Count -ne 2 -or $revisedQueue.queue[0].id -cne $secondQueueId -or $revisedQueue.queue[0].content -cne $queueAutoSecondEdited -or $revisedQueue.queue[0].dispatch_state -cne 'pending' -or $tasksAfterStaleApproval.Count -ne 1) { throw 'Changing queued text after the approval screen did not invalidate the stale authorisation' }
+    Invoke-DesktopButton 'Continue queued message' -ForcePointer
+    $queueAutoResult = $null
+    for ($attempt = 0; $attempt -lt 160; $attempt++) {
+      $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $queueAutoTasks = @($currentTasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecondEdited) } | Sort-Object { [double]$_.started })
+      if ($currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoThird -and $currentQueue.queue[0].dispatch_state -ceq 'pending' -and $queueAutoTasks.Count -eq 2 -and @($queueAutoTasks | Where-Object { $_.state -ne 'completed' }).Count -eq 0) {
+        Refresh-DesktopWindow
+        if (Test-DesktopControlPresent 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button)) {
+          $queueAutoResult = $queueAutoTasks
+          break
+        }
+      }
+      Start-Sleep -Milliseconds 250
+    }
+    if (-not $queueAutoResult -or $queueAutoResult.Count -ne 2 -or $queueAutoResult[0].prompt -cne $queueAutoFirst -or $queueAutoResult[1].prompt -cne $queueAutoSecondEdited -or @($queueAutoResult | Where-Object { $_.result -notmatch 'fixture response' }).Count -ne 0) { throw 'Packaged FIFO continuation did not complete the exact two authorised queued messages in order with fixture results' }
+    [void](Find-DesktopTextContaining $queueAutoThird 10)
+    Invoke-DesktopButton 'Stop automatic continuation' -ForcePointer
+    $queueAfterStop = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $tasksAfterStop = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) })
+    if ($queueAfterStop.queue.Count -ne 1 -or $queueAfterStop.queue[0].content -cne $queueAutoThird -or $queueAfterStop.queue[0].dispatch_state -cne 'pending' -or $tasksAfterStop.Count -ne 2) { throw 'Stopping automatic continuation did not leave the third item pending without dispatch' }
+    if ((Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Queued local fixture journey changed the runtime paid-inference setting' }
+    Write-Host 'Packaged FIFO queue execution passed: explicit opt-in, first send, stale approval invalidated after an edit, fresh in-app authorisation of the exact revised second item, stop before the third item, Strict Free policy, ordered completed task readback, and preserved pending queue row'
+  } finally {
+    if ($queueProviderFixture -and -not $queueProviderFixture.HasExited) {
+      Stop-Process -Id $queueProviderFixture.Id -Force
+      Wait-Process -Id $queueProviderFixture.Id -Timeout 10 -ErrorAction SilentlyContinue
+    }
+    [System.IO.File]::WriteAllBytes($queueConfigPath, $queueOriginalConfigBytes)
+  }
 }
 
 $journeyBlockers = @()

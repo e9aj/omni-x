@@ -133,9 +133,21 @@ class TaskService:
         ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
         self.start(); self._wake.set(); return ident
 
-    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False) -> dict:
+    def _validated_goal_workforce(self, workforce_id: str | None, workforce_revision: str | None) -> dict | None:
+        if workforce_id is None and workforce_revision is None:
+            return None
+        version = self.store.goal_workforce_version(workforce_id, workforce_revision)
+        if not version or not isinstance(version.get("tasks"), list):
+            raise ValueError("selected Workforce revision is unavailable")
+        if any(item.get("connection_id") for item in version["tasks"] if isinstance(item, dict)):
+            raise ValueError("Goal Mode supports native Workforce agents only; external delegation requires a separate explicit swarm action")
+        self._validate_workforce(version.get("name"), version["tasks"], version.get("shared_context", ""))
+        return version
+
+    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> dict:
         """Create an owner-reviewable goal; each criterion becomes one finite milestone."""
-        return self.store.create_goal(objective, acceptance_criteria, priority, request_limit, token_limit, paid_authorized)
+        self._validated_goal_workforce(workforce_id, workforce_revision)
+        return self.store.create_goal(objective, acceptance_criteria, priority, request_limit, token_limit, paid_authorized, workforce_id, workforce_revision)
 
     def _queue_goal_step(self, goal: dict) -> str:
         index = int(goal["current_step"])
@@ -145,6 +157,26 @@ class TaskService:
         policy = {"mode": settings.mode, "allow_paid": settings.allow_paid is True and goal["paid_authorized"] is True,
                   "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
                   "request_budget_id": goal["id"]}
+        if goal.get("workforce_id") or goal.get("workforce_revision"):
+            team = self._validated_goal_workforce(goal.get("workforce_id"), goal.get("workforce_revision"))
+            if not team:
+                raise ValueError("Goal Mode Workforce binding is incomplete")
+            step_prompt = goal["steps"][index]["prompt"]
+            context = str(team.get("shared_context", "")).strip()
+            specialists = []
+            for member in team["tasks"]:
+                assignment = f"Goal milestone:\n{step_prompt}"
+                if context:
+                    assignment += f"\n\nSaved Workforce context (owner-authored):\n{context}"
+                assignment += f"\n\nSpecialist role: {member['role']}\nSaved specialist instructions:\n{member['prompt']}"
+                if len(assignment) > 10000:
+                    raise ValueError("Goal milestone and Workforce instructions exceed the specialist prompt limit")
+                specialists.append({"role": member["role"], "prompt": assignment,
+                                    "model": member.get("model"), "allowed_tools": member.get("allowed_tools") or [],
+                                    "agent_id": member.get("agent_id"), "workforce_id": goal["workforce_id"],
+                                    "workforce_name": team["name"], "workforce_revision": goal["workforce_revision"]})
+            self._validate_specialists(specialists, "")
+            policy["swarm_tasks"] = specialists
         task_id = self.store.queue_goal_step(goal["id"], index, policy)
         self.start(); self._wake.set()
         return task_id
@@ -152,7 +184,8 @@ class TaskService:
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
                     priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,
-                    paid_authorized: bool = False) -> dict:
+                    paid_authorized: bool = False, workforce_id: str | None = None,
+                    workforce_revision: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -160,7 +193,8 @@ class TaskService:
         if not goal:
             raise KeyError("goal not found")
         if action == "modify":
-            updated = self.store.modify_goal_draft(goal_id, objective or "", acceptance_criteria or [], priority, request_limit, token_limit, paid_authorized)
+            self._validated_goal_workforce(workforce_id, workforce_revision)
+            updated = self.store.modify_goal_draft(goal_id, objective or "", acceptance_criteria or [], priority, request_limit, token_limit, paid_authorized, workforce_id, workforce_revision)
             return {"goal": updated, "task_id": None, "continued": False}
         if action in {"start", "resume"}:
             if goal["state"] not in {"draft", "paused", "active"}:
@@ -268,7 +302,7 @@ class TaskService:
         assignments = set()
         agent_ids = set()
         for item in tasks:
-            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id", "agent_id"}:
+            if not isinstance(item, dict) or set(item) - {"role", "prompt", "model", "allowed_tools", "connection_id", "agent_id", "workforce_id", "workforce_name", "workforce_revision"}:
                 raise ValueError("invalid specialist task")
             if not isinstance(item.get("prompt"), str) or not item["prompt"].strip() or len(item["prompt"]) > 10000:
                 raise ValueError("specialist prompt must contain 1 to 10000 characters")
@@ -298,6 +332,21 @@ class TaskService:
                 if agent_id in agent_ids:
                     raise ValueError("Workforce agent identities must be unique")
                 agent_ids.add(agent_id)
+            workforce_id, workforce_name, workforce_revision = (item.get(key) for key in ("workforce_id", "workforce_name", "workforce_revision"))
+            workforce_values = (workforce_id, workforce_name, workforce_revision)
+            if any(value is not None for value in workforce_values) and (
+                not isinstance(workforce_id, str) or not isinstance(workforce_name, str)
+                or not isinstance(workforce_revision, str) or len(workforce_id) != 36
+                or len(workforce_name) > 100 or len(workforce_revision) != 64
+                or any(char not in "0123456789abcdef" for char in workforce_revision)
+            ):
+                raise ValueError("invalid pinned Workforce attribution")
+            if workforce_id is not None:
+                try:
+                    if str(uuid.UUID(workforce_id)) != workforce_id:
+                        raise ValueError
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise ValueError("invalid pinned Workforce attribution") from exc
             # Identical assignments with the same execution target duplicate
             # inference and allowance use without adding an independent view.
             # Different target/model/role or prompt remains valid for explicit

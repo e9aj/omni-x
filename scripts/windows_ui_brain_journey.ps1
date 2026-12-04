@@ -1444,14 +1444,15 @@ Write-Host 'Packaged Brain Markdown preview passed: headings/lists render and sc
 if (-not $WorkspaceRoot) { throw 'Packaged selective import journey requires the explicit synthetic workspace path' }
 $migrationSourceName = 'omnix-ui-conversation-' + [guid]::NewGuid().ToString('N') + '.json'
 $migrationSourcePath = Join-Path $WorkspaceRoot $migrationSourceName
-$migrationPayload = @(@{
+$migrationConversation = @{
   id = 'synthetic-migration-conversation'; title = 'Synthetic ChatGPT migration fixture'
   mapping = @{
     user = @{ message = @{ author = @{ role = 'user' }; content = @{ parts = @('Synthetic migration question') }; create_time = 1; metadata = @{} } }
     analysis = @{ message = @{ author = @{ role = 'assistant' }; content = @{ parts = @('Private analysis must not be imported') }; create_time = 2; metadata = @{ channel = 'analysis' } } }
     final = @{ message = @{ author = @{ role = 'assistant' }; content = @{ parts = @('Synthetic migration answer') }; create_time = 3; metadata = @{ channel = 'final' } } }
   }
-}) | ConvertTo-Json -Depth 12 -Compress
+}
+$migrationPayload = ConvertTo-Json -InputObject @($migrationConversation) -Depth 12 -Compress
 [System.IO.File]::WriteAllText($migrationSourcePath, $migrationPayload, [System.Text.UTF8Encoding]::new($false))
 if (-not (Test-Path -LiteralPath $migrationSourcePath -PathType Leaf)) { throw 'Synthetic conversation export was not created at the packaged workspace path' }
 Write-Host "Synthetic conversation fixture: workspace=$WorkspaceRoot; relative_path=$migrationSourceName; bytes=$((Get-Item -LiteralPath $migrationSourcePath).Length)"
@@ -1724,7 +1725,7 @@ $syntheticAgentMetric = @($workforceLearningState.agents | Where-Object { $_.age
 if (-not $syntheticAgentMetric) { throw 'Workforce learning API did not show the exact saved-agent and revision outcome' }
 $workforceHistoryMarker = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
-  if (Test-DesktopTextIncludesAll @('Synthetic learning team', 'Synthetic reviewer', $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
+  if (Test-DesktopTextIncludesAll @($syntheticAgentMetric.team_name, $syntheticAgentMetric.role, $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
   Start-Sleep -Milliseconds 100
 }
 if (-not $workforceHistoryMarker) {
@@ -2175,9 +2176,12 @@ Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancel
 $goalBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 $goalObjective = "Synthetic packaged goal $([guid]::NewGuid().ToString('N'))"
 $goalCriterion = 'Verify this draft survives a round trip'
+$goalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 3).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+if (-not $goalTeam) { throw 'Saved Workforce for Goal Mode was unavailable' }
 Invoke-DesktopButton 'Task Queue'
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective
 Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
+Set-DesktopComboSelection 'Goal Mode Workforce' "$($goalTeam.name) · current saved revision"
 Invoke-DesktopButton 'Create goal plan' -ForcePointer
 $goalFixture = $null
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
@@ -2188,17 +2192,17 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or @($goalFixture.steps).Count -ne 1 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion draft and its privacy-limited history' }
+if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 1 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion, Workforce-bound draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
-if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created') 10)) { throw 'Packaged Goal Mode did not display its lifecycle history in the desktop UI' }
+if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created', "pinned revision $($goalTeam.revision.Substring(0, 12))") 10)) { throw 'Packaged Goal Mode did not display its lifecycle history or pinned Workforce revision in the desktop UI' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective
 Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
 Invoke-DesktopButton 'Save goal plan' -ForcePointer
 $editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
-if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false) { throw 'Packaged Goal Mode edit did not preserve the objective and default-off spending choice' }
-Write-Host "Packaged Goal Mode draft/edit passed: goal=$($goalFixture.id); no task was queued; paid inference stayed off"
+if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false -or $editedGoal.workforce_id -cne $goalTeam.id -or $editedGoal.workforce_revision -cne $goalTeam.revision) { throw 'Packaged Goal Mode edit did not preserve the objective, Workforce revision and default-off spending choice' }
+Write-Host "Packaged Goal Mode draft/edit passed: goal=$($goalFixture.id); team=$($goalTeam.name); revision=$($goalTeam.revision); no task was queued; paid inference stayed off"
 
 # Exercise a durable recurring task from the desktop controls. The 24-hour
 # interval prevents this synthetic unattended task from firing during CI; the

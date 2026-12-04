@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+import uuid
 
 import pytest
 import urllib.error
@@ -131,6 +132,55 @@ def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(
         store.db.close()
 
 
+def test_goal_delegates_to_pinned_local_workforce_with_agent_permissions_and_shared_budget(tmp_path):
+    store = Store(tmp_path / "goal-workforce.sqlite")
+    service = TaskService(Settings(provider="omniroute", mode="FREE", free_models=["free-model"]), store=store)
+    captured = []
+    service.delegate_parallel = lambda parent, cancel, tasks: (captured.extend(tasks) or {"state": "completed", "children": [], "synthesis": "synthetic team result"})
+    try:
+        team_id = service.save_workforce("Goal research team", [
+            {"role": "Researcher", "prompt": "Collect source evidence", "allowed_tools": ["search_text"], "model": "free-model"},
+            {"role": "Analyst", "prompt": "Compare the evidence", "allowed_tools": [], "model": "free-model"},
+        ], "Only use the provided synthetic project context.")
+        pinned = next(team for team in store.workforce() if team["id"] == team_id)
+        goal = service.create_goal("Complete a bounded research task", ["Provide two checked observations"],
+                                   request_limit=8, token_limit=5000, workforce_id=team_id,
+                                   workforce_revision=pinned["revision"])
+        assert goal["workforce_name"] == "Goal research team"
+        assert goal["workforce_revision"] == pinned["revision"]
+
+        # A later team edit cannot silently change a saved goal's roles,
+        # instructions, model, or permissions.
+        changed = [dict(item, prompt="Changed after goal creation") for item in pinned["tasks"]]
+        service.update_workforce(team_id, "Renamed team", changed, pinned["shared_context"], pinned["revision"])
+        assert store.goal_workforce_version(team_id, pinned["revision"]) is not None
+        with pytest.raises(ValueError, match="pinned by a saved Goal Mode plan"):
+            store.delete_workforce(team_id)
+
+        started = service.goal_action(goal["id"], "start")
+        job = wait_for(store, started["task_id"])
+        policy = json.loads(job["policy_json"])
+        assert policy["request_budget_id"] == goal["id"]
+        assert len(captured) == 2
+        assert [item["role"] for item in captured] == ["Researcher", "Analyst"]
+        assert captured[0]["allowed_tools"] == ["search_text"] and captured[1]["allowed_tools"] == []
+        assert all(item["model"] == "free-model" for item in captured)
+        assert all(item["agent_id"] for item in captured)
+        assert all(item["workforce_id"] == team_id and item["workforce_revision"] == pinned["revision"] for item in captured)
+        assert all(item["workforce_name"] == "Goal research team" for item in captured)
+        assert all("Changed after goal creation" not in item["prompt"] for item in captured)
+        assert all("Only use the provided synthetic project context." in item["prompt"] for item in captured)
+        assert all("Goal milestone:" in item["prompt"] for item in captured)
+        external_id = store.save_workforce("External team", [{"role": "Remote", "prompt": "Remote instruction", "connection_id": str(uuid.uuid4()), "model": "remote-model", "allowed_tools": []}], "")
+        external_team = next(team for team in store.workforce() if team["id"] == external_id)
+        with pytest.raises(ValueError, match="native Workforce agents only"):
+            service.create_goal("Must not delegate remotely", ["Do the work"], workforce_id=external_id,
+                                workforce_revision=external_team["revision"])
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_goal_rejects_unbounded_or_sensitive_inputs_and_caps_retries(tmp_path):
     store = Store(tmp_path / "goal-validation.sqlite")
     with pytest.raises(ValueError, match="1 to 10"):
@@ -142,6 +192,8 @@ def test_goal_rejects_unbounded_or_sensitive_inputs_and_caps_retries(tmp_path):
         store.create_goal("objective", ["criterion"], token_limit=99)
     with pytest.raises(ValueError, match="boolean"):
         store.create_goal("objective", ["criterion"], paid_authorized=1)
+    with pytest.raises(ValueError, match="valid saved Workforce ID and revision"):
+        store.create_goal("objective", ["criterion"], workforce_id=str(uuid.uuid4()))
     high = store.create_goal("high priority", ["criterion"], "high", 2, 1000)
     low = store.create_goal("low priority", ["criterion"], "low", 2, 1000)
     store.set_goal_state(high["id"], "active")
@@ -180,6 +232,7 @@ def test_goal_and_job_priority_migration_backups_legacy_data(tmp_path):
             assert backup.execute("SELECT value FROM legacy").fetchone()[0] == "preserve"
             assert "priority" not in {row[1] for row in backup.execute("PRAGMA table_info(jobs)")}
         assert "priority" in {row[1] for row in store.db.execute("PRAGMA table_info(jobs)")}
+        assert {"workforce_id", "workforce_revision"}.issubset({row[1] for row in store.db.execute("PRAGMA table_info(goals)")})
         assert store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
     finally:
         store.db.close()
@@ -205,6 +258,8 @@ def test_goal_paid_authorisation_migration_preserves_legacy_goals_and_defaults_o
         with sqlite3.connect(backups[0]) as backup:
             assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert "paid_authorized" not in {row[1] for row in backup.execute("PRAGMA table_info(goals)")}
+            assert "workforce_id" not in {row[1] for row in backup.execute("PRAGMA table_info(goals)")}
+            assert "workforce_revision" not in {row[1] for row in backup.execute("PRAGMA table_info(goals)")}
             assert backup.execute("SELECT objective FROM goals WHERE id=?", (goal_id,)).fetchone()[0] == "Legacy goal"
     finally:
         store.db.close()
@@ -223,7 +278,7 @@ def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journ
         with pytest.raises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(base, timeout=2)
         assert denied.value.code == 401
-        request = urllib.request.Request(base, data=json.dumps({"objective": "Synthetic API goal", "acceptance_criteria": ["Return a synthetic result"], "priority": "normal", "request_limit": 8, "token_limit": 4000, "paid_authorized": False}).encode(), headers=headers, method="POST")
+        request = urllib.request.Request(base, data=json.dumps({"objective": "Synthetic API goal", "acceptance_criteria": ["Return a synthetic result"], "priority": "normal", "request_limit": 8, "token_limit": 4000, "paid_authorized": False, "workforce_id": None, "workforce_revision": None}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             goal = json.loads(response.read())["goal"]
             assert response.status == 200

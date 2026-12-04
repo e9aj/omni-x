@@ -866,9 +866,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"id": ident})
             elif self.path == "/v1/goals":
                 body = self._body()
-                if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized"}:
+                if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                     raise ValueError("goal fields are invalid")
-                self._json(200, {"goal": self.server.tasks.create_goal(body["objective"], body["acceptance_criteria"], body["priority"], body["request_limit"], body["token_limit"], body["paid_authorized"])})
+                self._json(200, {"goal": self.server.tasks.create_goal(body["objective"], body["acceptance_criteria"], body["priority"], body["request_limit"], body["token_limit"], body["paid_authorized"], body["workforce_id"], body["workforce_revision"])})
             elif self.path.startswith("/v1/goals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
@@ -876,9 +876,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("goal identifier is invalid")
                 action = body.get("action")
                 if action == "modify":
-                    if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized"}:
+                    if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                         raise ValueError("goal modification fields are invalid")
-                    result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"])
+                    result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"], workforce_id=body["workforce_id"], workforce_revision=body["workforce_revision"])
                 elif action == "accept":
                     if set(body) != {"action", "evidence", "accepted_criteria"}:
                         raise ValueError("goal evidence fields are invalid")

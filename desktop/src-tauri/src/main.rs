@@ -1640,14 +1640,14 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool) state {
+    backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("goal input is invalid".into()); }
-        request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized})))
+        request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})))
     }
 }
 
 blocking_backend_command! {
-    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>) state {
+    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
         if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "modify") { return Err("invalid goal action".into()); }
         let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default()}) }
@@ -1659,7 +1659,7 @@ blocking_backend_command! {
             let token_limit = token_limit.ok_or("modified token budget is required")?;
             let paid_authorized = paid_authorized.ok_or("modified paid inference authorisation is required")?;
             if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("modified goal is invalid".into()); }
-            json!({"action": action, "objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized})
+            json!({"action": action, "objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})
         } else { json!({"action": action}) };
         request(&state, "POST", &format!("/v1/goals/{id}"), Some(body))
     }

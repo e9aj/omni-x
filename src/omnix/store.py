@@ -53,11 +53,12 @@ class Store:
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
             has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
+            has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
             has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -98,7 +99,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), workforce_id TEXT, workforce_revision TEXT, state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
             """)
             queue_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(session_message_queue)")}
@@ -107,6 +108,10 @@ class Store:
             goal_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")}
             if "paid_authorized" not in goal_columns:
                 self.db.execute("ALTER TABLE goals ADD COLUMN paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1))")
+            if "workforce_id" not in goal_columns:
+                self.db.execute("ALTER TABLE goals ADD COLUMN workforce_id TEXT")
+            if "workforce_revision" not in goal_columns:
+                self.db.execute("ALTER TABLE goals ADD COLUMN workforce_revision TEXT")
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}
             if "policy_json" not in columns:
                 self.db.execute("ALTER TABLE jobs ADD COLUMN policy_json TEXT NOT NULL DEFAULT '{}'" )
@@ -122,16 +127,20 @@ class Store:
                 self._insert_workforce_version(row["id"], row["name"], row["definition_json"], row["created"])
             self.db.commit()
 
-    @staticmethod
-    def _public_goal(row: sqlite3.Row | dict) -> dict:
+    def _public_goal(self, row: sqlite3.Row | dict) -> dict:
         value = dict(row)
         value["paid_authorized"] = bool(value.get("paid_authorized", 0))
+        value["workforce_id"] = value.get("workforce_id")
+        value["workforce_revision"] = value.get("workforce_revision")
+        if value["workforce_id"]:
+            version = self.goal_workforce_version(value["workforce_id"], value["workforce_revision"])
+            value["workforce_name"] = version.get("name") if version else None
         value["acceptance_criteria"] = json.loads(value.pop("acceptance_json"))
         value["steps"] = json.loads(value.pop("steps_json"))
         return value
 
     @_locked
-    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False) -> dict:
+    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> dict:
         """Persist a bounded objective with deterministic criterion-to-step decomposition."""
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 3000:
             raise ValueError("goal objective must contain 1 to 3000 characters")
@@ -152,6 +161,7 @@ class Store:
             raise ValueError("goal request budget must be from 1 to 100")
         if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 100 <= token_limit <= 10_000_000:
             raise ValueError("goal estimated token budget must be from 100 to 10000000")
+        self._validate_goal_workforce_binding(workforce_id, workforce_revision)
         steps = []
         for item in criteria:
             title = item["text"][:100]
@@ -166,13 +176,13 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)", (ident, request_limit, now))
             self.db.execute("INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)", (ident, token_limit, now))
-            self.db.execute("INSERT INTO goals(id,objective,acceptance_json,steps_json,priority,paid_authorized,state,current_step,created,updated) VALUES (?,?,?,?,?,?,'draft',0,?,?)",
-                            (ident, objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, now))
+            self.db.execute("INSERT INTO goals(id,objective,acceptance_json,steps_json,priority,paid_authorized,workforce_id,workforce_revision,state,current_step,created,updated) VALUES (?,?,?,?,?,?,?,?,'draft',0,?,?)",
+                            (ident, objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), workforce_id, workforce_revision, now, now))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_created','Draft created',?)", (ident, now))
         return self.get_goal(ident)
 
     @_locked
-    def modify_goal_draft(self, ident: str, objective: str, acceptance_criteria: list[str], priority: str, request_limit: int, token_limit: int, paid_authorized: bool = False) -> dict:
+    def modify_goal_draft(self, ident: str, objective: str, acceptance_criteria: list[str], priority: str, request_limit: int, token_limit: int, paid_authorized: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> dict:
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 3000 or _LEARNING_SECRET_MARKERS.search(objective):
             raise ValueError("goal objective is invalid or appears to contain a credential")
         if not isinstance(acceptance_criteria, list) or not 1 <= len(acceptance_criteria) <= 10:
@@ -185,6 +195,7 @@ class Store:
             raise ValueError("goal request budget must be from 1 to 100")
         if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 100 <= token_limit <= 10_000_000:
             raise ValueError("goal estimated token budget must be from 100 to 10000000")
+        self._validate_goal_workforce_binding(workforce_id, workforce_revision)
         criteria, steps = [], []
         for text in acceptance_criteria:
             if not isinstance(text, str) or not text.strip() or len(text) > 500 or _LEARNING_SECRET_MARKERS.search(text):
@@ -207,8 +218,8 @@ class Store:
             if not budget or budget["used"] or not token_budget or token_budget["reserved"]:
                 raise ValueError("goal budgets have already been used")
             now = time.time()
-            self.db.execute("UPDATE goals SET objective=?,acceptance_json=?,steps_json=?,priority=?,paid_authorized=?,updated=? WHERE id=?",
-                            (objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), now, ident))
+            self.db.execute("UPDATE goals SET objective=?,acceptance_json=?,steps_json=?,priority=?,paid_authorized=?,workforce_id=?,workforce_revision=?,updated=? WHERE id=?",
+                            (objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), workforce_id, workforce_revision, now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_plan_modified','Draft plan updated',?)", (ident, now))
             self.db.execute("UPDATE request_budgets SET limit_count=? WHERE id=?", (request_limit, ident))
             self.db.execute("UPDATE token_budgets SET limit_count=? WHERE id=?", (token_limit, ident))
@@ -447,6 +458,33 @@ class Store:
         return {"team_id": ident, "current_revision": current_revision, "versions": versions, "limit": 50}
 
     @_locked
+    def goal_workforce_version(self, ident: str, revision: str) -> dict | None:
+        row = self.db.execute("SELECT name,definition_json FROM workforce_versions WHERE team_id=? AND revision=?", (ident, revision)).fetchone()
+        if not row:
+            return None
+        if self._workforce_revision(row["name"], row["definition_json"]) != revision:
+            raise ValueError("pinned Goal Mode Workforce revision failed its integrity check")
+        definition = json.loads(row["definition_json"])
+        if not isinstance(definition, dict):
+            raise ValueError("pinned Goal Mode Workforce definition is invalid")
+        definition.pop("_omnix_revision_token", None)
+        return {"name": row["name"], **definition, "revision": revision}
+
+    def _validate_goal_workforce_binding(self, ident: str | None, revision: str | None) -> None:
+        if ident is None and revision is None:
+            return
+        if (not isinstance(ident, str) or len(ident) != 36 or not isinstance(revision, str)
+                or len(revision) != 64 or any(char not in "0123456789abcdef" for char in revision)):
+            raise ValueError("Goal Mode requires a valid saved Workforce ID and revision")
+        try:
+            if str(uuid.UUID(ident)) != ident:
+                raise ValueError
+        except (ValueError, AttributeError) as exc:
+            raise ValueError("Goal Mode Workforce ID is invalid") from exc
+        if not self.goal_workforce_version(ident, revision):
+            raise ValueError("selected Workforce revision is unavailable")
+
+    @_locked
     def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str,
                          learning_proposal_id: str | None = None) -> None:
         """Atomically reject stale edits, even across separate SQLite connections."""
@@ -494,11 +532,13 @@ class Store:
             definition = json.dumps(definition)
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
             self._insert_workforce_version(ident, name, definition, learning_proposal_id=learning_proposal_id)
-            self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50)", (ident, ident))
+            self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50) AND revision NOT IN (SELECT workforce_revision FROM goals WHERE workforce_id=? AND workforce_revision IS NOT NULL)", (ident, ident, ident))
 
     @_locked
     def delete_workforce(self, ident: str) -> bool:
         with self.db:
+            if self.db.execute("SELECT 1 FROM goals WHERE workforce_id=? LIMIT 1", (ident,)).fetchone():
+                raise ValueError("this Workforce is pinned by a saved Goal Mode plan; remove the goal before deleting the team")
             return self.db.execute('DELETE FROM workforce WHERE id=?', (ident,)).rowcount == 1
 
     @_locked

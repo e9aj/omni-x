@@ -166,7 +166,7 @@ type TaskItem = {
   updated: number;
 };
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number };
-type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -657,6 +657,7 @@ export function App() {
   const [goalRequestLimit, setGoalRequestLimit] = useState(20);
   const [goalTokenLimit, setGoalTokenLimit] = useState(100000);
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
+  const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
   const [goalSelectedCriteria, setGoalSelectedCriteria] = useState<Record<string, string[]>>({});
   const [goalEditingId, setGoalEditingId] = useState<string>();
@@ -1248,10 +1249,18 @@ export function App() {
   useEffect(() => {
     if (section !== "Tasks" || !status.connected) return;
     let current = true;
+    void invoke<{ workforce: Workforce[] }>("backend_workforce")
+      .then((result) => { if (current) setWorkforce(requireList<Workforce>(result?.workforce, "saved Workforce")); })
+      .catch((error) => { if (current) setModelsError(String(error)); });
+    return () => { current = false; };
+  }, [section, status.connected]);
+  useEffect(() => {
+    if (section !== "Tasks" || !status.connected) return;
+    let current = true;
     const refresh = async () => {
       try {
         const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
-        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && Array.isArray(item.history) && item.history.length <= 100 && item.history.every((event) => event && Number.isSafeInteger(event.id) && typeof event.detail === "string" && event.detail.length <= 300 && Number.isFinite(event.created)) && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
+        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && Array.isArray(item.history) && item.history.length <= 100 && item.history.every((event) => event && Number.isSafeInteger(event.id) && typeof event.detail === "string" && event.detail.length <= 300 && Number.isFinite(event.created)) && (item.workforce_id == null || typeof item.workforce_id === "string") && (item.workforce_revision == null || typeof item.workforce_revision === "string") && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
         if (current) setGoals(result.goals);
       } catch (error) { if (current) setModelsError(String(error)); }
     };
@@ -2311,15 +2320,17 @@ export function App() {
     const objective = goalObjective.trim();
     const criteria = goalCriteriaText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
     if (goalBusy || !objective || criteria.length < 1 || criteria.length > 10) return;
+    const [workforceId, workforceRevision] = goalWorkforceBinding ? goalWorkforceBinding.split(":") : [null, null];
+    if (goalWorkforceBinding && (!workforceId || !workforceRevision || !/^[0-9a-f-]{36}$/.test(workforceId) || !/^[0-9a-f]{64}$/.test(workforceRevision))) { setModelsError("Select a valid saved Workforce revision."); return; }
     setGoalBusy(true);
     try {
       if (goalEditingId) {
-        await invoke("backend_goal_action", { id: goalEditingId, action: "modify", evidence: null, acceptedCriteria: null, objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized });
+        await invoke("backend_goal_action", { id: goalEditingId, action: "modify", evidence: null, acceptedCriteria: null, objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
         setGoalEditingId(undefined);
       } else {
-        await invoke("backend_goal_create", { objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized });
+        await invoke("backend_goal_create", { objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
       }
-      setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false);
+      setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding("");
       const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
       setGoals(result.goals);
       setModelsError(undefined);
@@ -2335,7 +2346,7 @@ export function App() {
     if (action === "accept" && !evidence.trim()) { setModelsError("Add evidence from the completed milestone before continuing."); return; }
     setGoalBusy(true);
     try {
-      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null });
+      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
       if (action === "accept") setGoalEvidence((items) => ({ ...items, [goal.id]: "" }));
@@ -3713,10 +3724,12 @@ export function App() {
                 <label>Priority<select value={goalPriority} onChange={(event) => setGoalPriority(event.target.value as GoalItem["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
                 <label>Provider attempts across the goal<input type="number" min={1} max={100} value={goalRequestLimit} onChange={(event) => setGoalRequestLimit(Number(event.target.value))} /></label>
                 <label>Estimated shared token allowance<input type="number" min={100} max={10000000} value={goalTokenLimit} onChange={(event) => setGoalTokenLimit(Number(event.target.value))} /></label>
+                <label>Specialist Workforce<select aria-label="Goal Mode Workforce" value={goalWorkforceBinding} onChange={(event) => setGoalWorkforceBinding(event.target.value)}><option value="">Single native agent</option>{workforce.map((team) => <option key={`${team.id}:${team.revision}`} value={`${team.id}:${team.revision}`}>{team.name} · current saved revision</option>)}{goalEditingId && (() => { const editingGoal = goals.find((item) => item.id === goalEditingId); const key = editingGoal?.workforce_id && editingGoal.workforce_revision ? `${editingGoal.workforce_id}:${editingGoal.workforce_revision}` : ""; return key && !workforce.some((team) => `${team.id}:${team.revision}` === key) ? <option value={key}>{editingGoal?.workforce_name ?? "Saved Workforce"} · pinned revision {editingGoal?.workforce_revision?.slice(0, 12)} (existing goal)</option> : null; })()}</select></label>
+                <small>A selected team is pinned to its saved revision and runs local native agents under the goal’s shared request and token allowances. External agents are not delegated from Goal Mode.</small>
                 <label><input type="checkbox" checked={goalPaidAuthorized} onChange={(event) => setGoalPaidAuthorized(event.target.checked)} /> Allow paid inference for this goal</label>
                 <small>Off by default. If enabled, paid inference still requires the existing provider policy to allow it. The token allowance is an estimate, not a billing cap; OMNI-X will not silently change this choice.</small>
                 <button type="submit" disabled={!status.connected || goalBusy || !goalObjective.trim() || !goalCriteriaText.trim() || goalCriteriaText.split(/\r?\n/).filter((item) => item.trim()).length > 10}>{goalBusy ? "Saving goal" : goalEditingId ? "Save goal plan" : "Create goal plan"}</button>
-                {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); }}>Cancel plan edit</button>}
+                {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding(""); }}>Cancel plan edit</button>}
               </form>
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 const step = goal.steps[goal.current_step];
@@ -3724,6 +3737,7 @@ export function App() {
                 const selectedCriteria = goalSelectedCriteria[goal.id] ?? step?.criterion_ids ?? [];
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · milestone {Math.min(goal.current_step + 1, goal.steps.length)} of {goal.steps.length}</span>
+                  {goal.workforce_id && <span>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
@@ -3741,7 +3755,7 @@ export function App() {
                     </div>}
                   </details>)}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
-                  {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); }}>Edit plan</button>}
+                  {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
                   {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
                   {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || (step?.task_state === "failed" && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" ? "start" : "pause")}>{step?.task_state === "failed" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
                   {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}

@@ -157,6 +157,8 @@ Chat follow-up queue update (2026-12-04): saved chats support up to 50 local tex
 
 Brain document imports now use a dedicated app-managed workspace instead of the packaged install directory/current working directory, and invalid paths return an authenticated JSON error rather than dropping the loopback connection. Local import/hash/provenance tests and path-escape rejection pass. Exact packaged Windows import rerun is pending; this does not automatically migrate or delete files previously saved elsewhere.
 
+Goal Mode now supports binding a plan to an immutable saved Workforce revision and executing each criterion through native specialists under the existing shared allowance and Guardian path. External Workforces remain excluded. The implementation and migration coverage are locally tested; package journey and hosted validation are pending. This is an extension of Goal Mode/Workforce entries, not a separate module or a claim that automatic planning, independent evidence checking or unattended operation is complete.
+
 ### 2026-12-04 — release and security assessment
 
 The current complete-gap classification and exact evidence are maintained in `RELEASE_READINESS.md`. Key release blockers remain: enforceable Windows filesystem/network/credential isolation; cold accessible-input readiness below three seconds; root cause for the original freeze/crash; live-provider evidence where an authorised account is supplied; exact-head packaged acceptance; and signed/provenance-verified distribution. Do not treat documented controls, Job Objects, simulated journeys or older hosted results as substitutes for these criteria.

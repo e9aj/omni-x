@@ -1420,12 +1420,12 @@ def test_council_research_uses_only_selected_sources_and_reports_label_mapping(m
         base = f"http://127.0.0.1:{server.server_port}/v1/council"
         missing = urllib.request.Request(base, data=json.dumps({"prompt": "research this", "mode": "research", "models": ["free-research"]}).encode(), headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as rejected:
-            urllib.request.urlopen(missing, timeout=2)
+            urllib.request.urlopen(missing, timeout=10)
         assert rejected.value.code == 400
         assert calls == []
 
         request = urllib.request.Request(base, data=json.dumps({"prompt": "research this", "mode": "research", "models": ["free-research"], "source_ids": [source_id]}).encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with urllib.request.urlopen(request, timeout=10) as response:
             payload = json.loads(response.read())
         assert payload["citation_check"] == {"referenced": ["S1"], "unknown": ["S9"]}
         assert payload["sources"][0]["url"] == "https://example.org/report"

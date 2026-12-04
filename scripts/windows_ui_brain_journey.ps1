@@ -1629,8 +1629,9 @@ if ($LearningTaskId) {
   Invoke-DesktopButton 'Brain'
   [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
   Invoke-DesktopButton 'Evaluate'
-  Set-DesktopValue 'What should be remembered?' 'Prefer a concise final synthesis.'
-  Set-DesktopValue 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
+  Set-DesktopValueWithKeyboard 'What should be remembered?' 'Prefer a concise final synthesis.'
+  Set-DesktopValueWithKeyboard 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'
+  if ((Find-DesktopControl 'Proposed instruction change' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Keep the final synthesis concise and identify uncertainty.') { throw 'Task learning instruction proposal did not remain in the form before submission' }
   Invoke-DesktopButton 'Save review'
   $evaluatedReview = $null
   for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -2738,6 +2739,14 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
   $initialQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($initialQueue.queue.Count -ne 2 -or $initialQueue.queue[0].content -cne $QueueFirst -or $initialQueue.queue[1].content -cne $QueueSecond) { throw 'Packaged chat queue did not show its durable FIFO fixture' }
+  $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
+  $autoQueueToggle = $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if ($autoQueueToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Queued automatic continuation was enabled without an explicit choice' }
+  $autoQueueToggle.Toggle()
+  if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged queue automatic-continuation control did not enable' }
+  $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Packaged queue automatic-continuation control did not disable' }
+  [void](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button))
   Invoke-DesktopButton 'Move queued message 1 down' -ForcePointer
   $movedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($movedQueue.queue[0].content -cne $QueueSecond -or $movedQueue.queue[1].content -cne $QueueFirst) { throw 'Packaged chat queue reorder did not persist through the API' }

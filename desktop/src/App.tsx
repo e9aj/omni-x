@@ -599,6 +599,19 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
+  const [autoContinueQueue, setAutoContinueQueue] = useState(false);
+  const autoContinueQueueRef = useRef(false);
+  const autoQueueRemainingRef = useRef(0);
+  const queueStartLockRef = useRef(false);
+  const queuedDraftIdRef = useRef(queuedDraftId);
+  queuedDraftIdRef.current = queuedDraftId;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  useEffect(() => {
+    autoContinueQueueRef.current = false;
+    autoQueueRemainingRef.current = 0;
+    setAutoContinueQueue(false);
+  }, [sessionId]);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
   const chatReadyLogged = useRef(false);
@@ -1442,10 +1455,34 @@ export function App() {
     document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
   }
 
+  function stageQueuedMessage(item: QueuedMessage) {
+    if (queueStartLockRef.current || !sessionId) return;
+    queueStartLockRef.current = true;
+    const expectedSession = sessionId;
+    setPrompt(item.content);
+    setQueuedDraftId(item.id);
+    window.setTimeout(() => {
+      if (sessionIdRef.current !== expectedSession || queuedDraftIdRef.current !== item.id) {
+        queueStartLockRef.current = false;
+        return;
+      }
+      const form = document.querySelector<HTMLFormElement>("form.composer");
+      if (form) form.requestSubmit();
+      else queueStartLockRef.current = false;
+    }, 0);
+  }
+
+  function startQueuedMessage(item: QueuedMessage) {
+    if (runningRef.current || !sessionId || temporarySession || !status.connected) return;
+    autoQueueRemainingRef.current = autoContinueQueueRef.current ? Math.min(queuedMessages.length, 5) : 1;
+    stageQueuedMessage(item);
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if (!text || sessionLoading || sessionLoadError) return;
+    if (!text || sessionLoading || sessionLoadError) { if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false; return; }
+    if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false;
     if (running) {
       if (temporarySession) { setModelsError("Temporary chats do not retain a message queue."); return; }
       if (await changeQueuedMessage("add", undefined, text)) { setPrompt(""); setQueuedDraftId(undefined); }
@@ -1467,6 +1504,9 @@ export function App() {
       return;
     }
     const sendingQueuedId = queuedDraftId;
+    const sendingQueueSessionId = sessionId;
+    let sentQueuedEntry = false;
+    let requestSucceeded = false;
     setPrompt("");
     setMessages((items) => [...items, { role: "user", content: text }]);
     runningRef.current = true;
@@ -1513,10 +1553,11 @@ export function App() {
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
       });
+      requestSucceeded = true;
       if (sendingQueuedId) {
         try {
           const removed = await invoke<{ removed: boolean; queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "remove", itemId: sendingQueuedId, content: null, position: null });
-          if (removed?.removed) setQueuedMessages(removed.queue);
+          if (removed?.removed) { setQueuedMessages(removed.queue); sentQueuedEntry = true; }
           else setModelsError("The message was sent, but its queue entry is still present. Remove it before continuing.");
         } catch { setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the queue before continuing."); }
         setQueuedDraftId(undefined);
@@ -1571,6 +1612,34 @@ export function App() {
       runningRef.current = false;
       setRunning(false);
       void refreshStatus();
+      if (requestSucceeded && sentQueuedEntry && sendingQueueSessionId &&
+          sessionIdRef.current === sendingQueueSessionId && !temporarySession &&
+          autoContinueQueueRef.current && autoQueueRemainingRef.current > 0) {
+        autoQueueRemainingRef.current -= 1;
+        if (autoQueueRemainingRef.current > 0) {
+          window.setTimeout(() => {
+            void (async () => {
+              try {
+                const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
+                  sessionId: sendingQueueSessionId, action: "list", itemId: null, content: null, position: null,
+                });
+                if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
+                const next = current.queue?.[0];
+                if (!next) { autoQueueRemainingRef.current = 0; return; }
+                const approved = window.confirm(`Send the next queued follow-up using the current provider and spending settings? Any API-billed request is subject to those settings. No previous tool approvals carry forward; Guardian checks run again. Declining leaves this item saved.\n\n${next.content.slice(0, 800)}`);
+                if (!approved) { autoQueueRemainingRef.current = 0; return; }
+                setQueuedMessages(current.queue);
+                stageQueuedMessage(next);
+            } catch {
+                autoQueueRemainingRef.current = 0;
+                setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+              }
+            })();
+          }, 0);
+        }
+      } else if (!requestSucceeded || !sentQueuedEntry || !autoContinueQueueRef.current) {
+        autoQueueRemainingRef.current = 0;
+      }
     }
   }
   async function stop() {
@@ -2971,11 +3040,18 @@ export function App() {
             </div>
             {!temporarySession && queuedMessages.length > 0 && <section className="queued-message-panel" aria-label="Queued follow-up messages">
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
-              <p className="muted">Saved locally in FIFO order. Queue items are instructions, not approvals; each still uses current provider and Guardian checks. They are never auto-sent after a restart.</p>
+              <p className="muted">Saved locally in FIFO order. Queue items are instructions, not approvals. Each send rechecks the current provider, spending policy and Guardian permissions. A start processes at most five messages; continuation is foreground-only and never resumes after restart.</p>
+              <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue} onChange={(event) => {
+                const enabled = event.currentTarget.checked;
+                autoContinueQueueRef.current = enabled;
+                setAutoContinueQueue(enabled);
+                if (!enabled) autoQueueRemainingRef.current = 0;
+              }} /> Continue through this queue after each successful response</label>
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p>{item.content}</p>
                 <div className="queue-actions">
                   <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>
+                  {index === 0 && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>Send next queued message</button>}
                   <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>
                   <button type="button" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => void changeQueuedMessage("move", item, undefined, index - 1)}>↑</button>
                   <button type="button" aria-label={`Move queued message ${index + 1} down`} disabled={index === queuedMessages.length - 1} onClick={() => void changeQueuedMessage("move", item, undefined, index + 1)}>↓</button>

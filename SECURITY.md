@@ -27,7 +27,7 @@ in `docs/security/`.
   runtime restrictions and cannot broaden them.
 - The desktop UI cannot execute or approve tools directly; approvals are
   enforced by the authenticated Python backend.
-- Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries are inert; loading one into the composer is not permission, approval or consent to provider transfer. Current provider disclosures and Guardian checks run only on an explicit Send.
+- Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries contain no saved provider or approval. Default-off foreground continuation starts only after the user explicitly sends the first item, is bounded to five entries and reuses current provider/spending/Guardian checks. Each automatic continuation requires fresh confirmation; prior tool approvals are not reused. It stops on failure or cancellation and never resumes on restart. Each item must still be reviewed as ordinary prompt data.
 
 ## Known limitations
 

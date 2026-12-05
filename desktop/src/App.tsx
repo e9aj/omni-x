@@ -580,6 +580,7 @@ export function App() {
   );
   const [temporarySession, setTemporarySession] = useState(false);
   const [temporaryDurationSeconds, setTemporaryDurationSeconds] = useState(1800);
+  const [temporaryChatStatus, setTemporaryChatStatus] = useState("");
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
@@ -691,6 +692,7 @@ export function App() {
   const [workforceSaving, setWorkforceSaving] = useState(false);
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [workforceLearning, setWorkforceLearning] = useState<WorkforceLearning>();
+  const [workforceLearningStatus, setWorkforceLearningStatus] = useState("");
   const [workforceHistory, setWorkforceHistory] = useState<WorkforceHistory>();
   const [workforceVersionSelected, setWorkforceVersionSelected] = useState<string>();
   const [workforceRestoring, setWorkforceRestoring] = useState(false);
@@ -1400,6 +1402,7 @@ export function App() {
 
   async function startTemporaryChat() {
     if (runningRef.current || !status.connected) return;
+    setTemporaryChatStatus("Starting temporary chat…");
     try {
       if (temporarySession && sessionId) await invoke("backend_temporary_session_clear", { sessionId });
       const result = await invoke<{ session_id: string; expires_after_seconds: number }>("backend_temporary_session_start", { expiresAfterSeconds: temporaryDurationSeconds });
@@ -1413,7 +1416,12 @@ export function App() {
       setSessionRestoreUnavailable(false);
       setUsage(undefined);
       navigateTo("Chat", "Chat");
-    } catch (error) { setModelsError(error instanceof Error ? error.message : String(error)); }
+      setTemporaryChatStatus(`Temporary chat started. Its transcript is kept in memory for ${temporaryDurationSeconds / 60} minutes of inactivity.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setTemporaryChatStatus(`Temporary chat could not start: ${message}`);
+      setModelsError(message);
+    }
   }
 
   async function endTemporaryChat() {
@@ -1426,6 +1434,7 @@ export function App() {
       setPrompt("");
       setUsage(undefined);
       setSessionRestoreUnavailable(!forgetSession());
+      setTemporaryChatStatus("Temporary chat ended and its in-memory transcript was cleared.");
     } catch (error) { setModelsError(error instanceof Error ? error.message : String(error)); }
   }
 
@@ -2455,9 +2464,16 @@ export function App() {
     finally { setWorkforceRestoring(false); }
   }
   async function refreshWorkforceLearning() {
-    const result = await invoke<WorkforceLearning>("backend_workforce_learning");
-    if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
-    setWorkforceLearning(result);
+    setWorkforceLearningStatus("Refreshing learning history…");
+    try {
+      const result = await invoke<WorkforceLearning>("backend_workforce_learning");
+      if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+      setWorkforceLearning(result);
+      setWorkforceLearningStatus(`Learning history refreshed: ${result.sampled_tasks} task observations and ${result.agents.length} saved-agent revision records.`);
+    } catch (error) {
+      setWorkforceLearningStatus("Learning history refresh failed.");
+      throw error;
+    }
   }
   async function saveWorkforce(update = false) {
     if (workforceSaving) return;
@@ -3076,7 +3092,7 @@ export function App() {
           </div>
           {section === "Chat" && temporarySession && <button type="button" disabled={running} onClick={() => void endTemporaryChat()}>End temporary chat</button>}
           {section === "Chat" && !temporarySession && <label className="temporary-chat-duration">Temporary duration<select aria-label="Temporary chat duration" value={temporaryDurationSeconds} onChange={(event) => setTemporaryDurationSeconds(Number(event.target.value))}><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={1800}>30 minutes</option><option value={3600}>60 minutes</option></select></label>}
-          {section === "Chat" && !temporarySession && <button type="button" disabled={!status.connected || running} onClick={() => void startTemporaryChat()}>Temporary chat</button>}
+          {section === "Chat" && !temporarySession && <button type="button" disabled={!status.connected || running || temporaryChatStatus === "Starting temporary chat…"} onClick={() => void startTemporaryChat()}>{temporaryChatStatus === "Starting temporary chat…" ? "Starting temporary chat…" : "Temporary chat"}</button>}
           {section === "Chat" && sessionId && !temporarySession && <button type="button" aria-label="Branch conversation" title="Create a new chat with this conversation's messages" disabled={!status.connected || running || sessionLoading} onClick={() => void branchConversation()}>Branch chat</button>}
           {section === "Integrations" && (
             <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
@@ -3089,6 +3105,7 @@ export function App() {
           </p>
         )}
         {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to {temporaryDurationSeconds / 60} minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
+        {section === "Chat" && temporaryChatStatus && <p className="muted" role="status" aria-label="Temporary chat status">{temporaryChatStatus}</p>}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.
@@ -3717,9 +3734,9 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
                 {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p role="status">{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><textarea className="document-preview" aria-label="Conversation import disclosure" readOnly value={migrationStatus} /><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
-              {migrationStatus && !migrationConfirming && <p className="muted" role="status" aria-label={migrationStatus}>{migrationStatus}</p>}
+              {migrationStatus && !migrationConfirming && <textarea className="document-preview" aria-label="Conversation import status" readOnly value={migrationStatus} />}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
@@ -3728,7 +3745,7 @@ export function App() {
               <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
               <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>
-                <pre className="document-preview" role="document" aria-label="Markdown knowledge preview">{markdownMigrationPreview.preview}{markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}</pre>
+                <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={`${markdownMigrationPreview.preview}${markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}`} />
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
                 <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationDestination.trim()} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
               </>}
@@ -3855,7 +3872,8 @@ export function App() {
             {section === "Agents" && navigationSelection === "Workforce" && <section className="candidate learning-panel" aria-label="Workforce learning dashboard">
               <h3>Workforce learning dashboard</h3>
               <p className="muted">Actual outcomes from the latest {workforceLearning?.sampled_task_limit ?? 500} stored delegated tasks. Stable identities and revision attribution are recorded only when an unchanged saved team is run. Ratings and usage are observational, not controlled quality comparisons.</p>
-              <button type="button" disabled={!status.connected} onClick={() => void refreshWorkforceLearning().catch((error) => setModelsError(String(error)))}>Refresh learning history</button>
+              <button type="button" disabled={!status.connected || workforceLearningStatus === "Refreshing learning history…"} onClick={() => void refreshWorkforceLearning().catch((error) => setModelsError(String(error)))}>{workforceLearningStatus === "Refreshing learning history…" ? "Refreshing…" : "Refresh learning history"}</button>
+              {workforceLearningStatus && <p className="muted" role="status">{workforceLearningStatus}</p>}
               {!workforceLearning?.metrics.length ? <p className="muted">{workforceLearning ? "No delegated execution history is available yet." : "Loading delegated execution history…"}</p> : workforceLearning.metrics.map((metric) => <article className="candidate" key={metric.role}>
                 <strong>{metric.role} · {metric.sampled_tasks} observed task{metric.sampled_tasks === 1 ? "" : "s"}</strong>
                 <span>{metric.completed} completed · {metric.failed} failed · {metric.cancelled} cancelled · {metric.running_or_queued} active or queued</span>

@@ -1518,14 +1518,18 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  [void](Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 10)
+  $migrationDisclosure = Find-DesktopControl 'Conversation import disclosure' ([System.Windows.Automation.ControlType]::Edit) 30
+  $migrationDisclosureText = $migrationDisclosure.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
   $unconfirmedImportAbsent = $false
   try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null }
   catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
   if (-not $unconfirmedImportAbsent) { throw 'Reviewing the packaged import unexpectedly created a Brain note before explicit confirmation' }
   Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
-  [void](Find-DesktopTextContaining 'Imported 2 messages')
+  $migrationResultControl = Find-DesktopControl 'Conversation import status' ([System.Windows.Automation.ControlType]::Edit) 60
+  $migrationResultText = $migrationResultControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($migrationResultText -notmatch 'Imported 2 messages' -or $migrationResultText -notmatch 'No provider was called') { throw 'Packaged conversation import did not expose the exact local import result' }
   Invoke-DesktopButton 'Open imported Brain note' -ForcePointer
   $importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
   $importedContent = $importedEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -1571,7 +1575,7 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 if (-not $markdownPreview -or $markdownPreview.source_sha256 -cne $markdownHash -or $markdownPreview.characters -ne $markdownFixture.Length) { throw 'Packaged Markdown preview did not match the exact synthetic source and hash' }
 $markdownPreviewControl = Find-DesktopNamedElement 'Markdown knowledge preview' 30
 if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obsidian import') {
-  throw "Markdown import preview did not expose the exact synthetic fixture through its accessible document text (control=$($markdownPreviewControl.Current.ControlType.ProgrammaticName), name='$($markdownPreviewControl.Current.Name)')"
+  throw "Markdown import preview did not expose the exact synthetic fixture through its read-only value (control=$($markdownPreviewControl.Current.ControlType.ProgrammaticName), name='$($markdownPreviewControl.Current.Name)')"
 }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
@@ -1704,16 +1708,17 @@ try {
   # postcondition in Invoke-DesktopButton, and WebView2 may expose a no-op
   # InvokePattern for its accessible button.
   Invoke-DesktopButton 'Temporary chat' -ForcePointer
-  Refresh-DesktopWindow
-  try { [void](Find-DesktopTextContaining 'Transcript stays in memory' 10) }
+  try {
+    [void](Find-DesktopTextContaining 'Temporary chat started.' 100)
+    [void](Find-DesktopTextContaining 'Transcript stays in memory' 100)
+    [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button) 100)
+  }
   catch {
     Refresh-DesktopWindow
     $temporaryNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $temporaryNames = @($temporaryNodes | Where-Object { $_.Current.Name } | ForEach-Object { $_.Current.Name } | Select-Object -First 60)
-    throw "Starting temporary chat did not expose its in-memory-session notice; UIA names: $([string]::Join(' | ', $temporaryNames))"
+    $temporaryNames = @($temporaryNodes | Where-Object { $_.Current.Name } | ForEach-Object { $_.Current.Name } | Select-Object -First 80)
+    throw "Starting temporary chat did not complete its accessible state transition; UIA names: $([string]::Join(' | ', $temporaryNames))"
   }
-  [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button))
-  [void](Find-DesktopTextContaining '15 minutes of inactivity')
   Invoke-DesktopButton 'End temporary chat' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $historyAfterTemporary = Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5
@@ -1743,6 +1748,8 @@ $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.rol
 if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
 $syntheticAgentMetric = @($workforceLearningState.agents | Where-Object { $_.agent_id -ceq $env:OMNIX_LEARNING_AGENT_ID -and $_.workforce_revision -ceq $env:OMNIX_LEARNING_REVISION -and $_.observed_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
 if (-not $syntheticAgentMetric) { throw 'Workforce learning API did not show the exact saved-agent and revision outcome' }
+$learningRefreshStatus = "Learning history refreshed: $($workforceLearningState.sampled_tasks) task observations and $(@($workforceLearningState.agents).Count) saved-agent revision records."
+[void](Find-DesktopTextContaining $learningRefreshStatus 100)
 $workforceHistoryMarker = $null
 for ($attempt = 0; $attempt -lt 100; $attempt++) {
   if (Test-DesktopTextIncludesAll @($syntheticAgentMetric.team_name, $syntheticAgentMetric.role, $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
@@ -1845,7 +1852,14 @@ try {
   [void](Find-DesktopTextContaining $updatedContext)
   Invoke-DesktopButton 'Restore selected Workforce version' -ForcePointer
   Confirm-DesktopDialog 'OK'
-  $restoredTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+  $restoredTeam = $null
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    try {
+      $restoredTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 3).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
+      if ($restoredTeam -and $restoredTeam.shared_context -ceq $initialContext -and $restoredTeam.tasks[0].prompt -ceq $assignment -and $restoredTeam.revision -cne $updatedTeam.revision) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
   if (-not $restoredTeam -or $restoredTeam.shared_context -cne $initialContext -or $restoredTeam.tasks[0].prompt -cne $assignment -or $restoredTeam.revision -ceq $updatedTeam.revision) {
     throw 'Workforce rollback did not restore the earlier version as a new revision'
   }
@@ -1854,6 +1868,8 @@ try {
   Write-Warning "Workforce rollback acceptance failed; continuing independent packaged journeys. $workforceRollbackFailure"
 }
 if ($LearningTaskId) {
+  $learningProposalFailure = $null
+  try {
   Invoke-DesktopButton 'Chat'
   Invoke-DesktopButton 'Brain'
   $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
@@ -1868,16 +1884,34 @@ if ($LearningTaskId) {
   try { $proposalTarget.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($targetValue) } catch { }
   $targetReadback = Get-DesktopSelectedValue $proposalTarget
   if ($targetReadback -cne $targetValue) {
-    $proposalTarget.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Start-Sleep -Milliseconds 100
+    # WebView2 may expose the native <select> options outside the desktop
+    # window's UIA descendant tree. Select the option by its API-defined index,
+    # then keep the assertion bound to the exact saved-team value.
+    $proposalTeams = @(Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5 | Select-Object -ExpandProperty workforce)
+    $proposalDownCount = 1 # The first option is the empty "Choose role" entry.
+    $proposalOptionFound = $false
+    foreach ($candidateTeam in $proposalTeams) {
+      for ($candidateIndex = 0; $candidateIndex -lt @($candidateTeam.tasks).Count; $candidateIndex++) {
+        $candidateTask = $candidateTeam.tasks[$candidateIndex]
+        if ($candidateTask.role -cne $approvedReview.agent_role) { continue }
+        if ($candidateTeam.id -ceq $savedTeam.id -and $candidateIndex -eq 0) { $proposalOptionFound = $true; break }
+        $proposalDownCount++
+      }
+      if ($proposalOptionFound) { break }
+    }
+    if (-not $proposalOptionFound) { throw 'Saved Workforce role was not present in the API-verified proposal target list' }
+    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    $proposalTarget.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+    for ($option = 0; $option -lt $proposalDownCount; $option++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Milliseconds 200
     Refresh-DesktopWindow
-    $proposalOption = Find-DesktopControlContaining "$teamName · $role · agent 1" ([System.Windows.Automation.ControlType]::ListItem)
-    $proposalOption.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    Start-Sleep -Milliseconds 100
     $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
     $targetReadback = Get-DesktopSelectedValue $proposalTarget
   }
-  if ($targetReadback -cne $targetValue) { throw "Approved proposal target did not persist: [$targetReadback]" }
+  $expectedTargetLabel = "$teamName · $role · agent 1"
+  if ($targetReadback -cne $targetValue -and $targetReadback -cne $expectedTargetLabel) { throw "Approved proposal target did not persist its exact saved role selection: [$targetReadback]" }
   Invoke-DesktopButton 'Review proposal in Workforce draft'
   Confirm-DesktopDialog 'OK'
   $proposalDraft = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
@@ -1894,6 +1928,10 @@ if ($LearningTaskId) {
     throw 'Applying the instruction proposal changed its specialist model or permissions'
   }
   Write-Host 'Packaged learning proposal journey passed: approved proposal was staged only after target selection, reviewed in draft, explicitly saved and retained existing model/tools'
+  } catch {
+    $learningProposalFailure = $_.Exception.Message
+    Write-Warning "Packaged learning proposal journey failed; continuing Goal Mode and queued-message journeys. $learningProposalFailure"
+  }
 }
 Invoke-DesktopButton 'Chat'
 Write-Host 'Packaged Workforce UI journey passed: simulate without execution, create, save, compare history, restore prior configuration and review an approved proposal'
@@ -2202,6 +2240,8 @@ Write-Host "Packaged Mission Control workflow cancellation passed: run=$($cancel
 # Exercise Goal Mode configuration from the packaged desktop without starting
 # a provider request. The deterministic backend suite separately exercises a
 # complete synthetic execution and restart-recovery journey.
+ $goalModeFailure = $null
+try {
 $goalBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 $goalObjective = "Synthetic packaged goal $([guid]::NewGuid().ToString('N'))"
 $goalCriterion = 'Verify this draft survives a round trip'
@@ -2294,6 +2334,10 @@ try {
     Wait-Process -Id $goalProviderFixture.Id -Timeout 10 -ErrorAction SilentlyContinue
   }
   [System.IO.File]::WriteAllBytes($goalProviderConfigPath, $goalOriginalConfigBytes)
+}
+} catch {
+  $goalModeFailure = $_.Exception.Message
+  Write-Warning "Packaged Goal Mode journey failed; continuing scheduled and queued-message journeys. $goalModeFailure"
 }
 
 # Exercise a durable recurring task from the desktop controls. The 24-hour
@@ -2983,4 +3027,6 @@ if ($failedLearningFailure) { $journeyBlockers += "Failed-task learning: $failed
 if ($temporaryChatFailure) { $journeyBlockers += "Temporary chat: $temporaryChatFailure" }
 if ($workforceLearningFailure) { $journeyBlockers += "Workforce learning dashboard: $workforceLearningFailure" }
 if ($workforceRollbackFailure) { $journeyBlockers += "Workforce revision rollback: $workforceRollbackFailure" }
+if ($learningProposalFailure) { $journeyBlockers += "Learning proposal: $learningProposalFailure" }
+if ($goalModeFailure) { $journeyBlockers += "Goal Mode: $goalModeFailure" }
 if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }

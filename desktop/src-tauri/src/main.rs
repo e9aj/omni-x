@@ -585,10 +585,18 @@ fn request_on_stream(
     let status = response.lines().next().unwrap_or("");
     let json_body = response.split("\r\n\r\n").nth(1).unwrap_or("");
     let value: Value = serde_json::from_str(json_body).map_err(|e| e.to_string())?;
-    if !status.contains(" 200 ") {
+    if !is_success_status(status) {
         return Err(backend_error(path, &value));
     }
     Ok(value)
+}
+
+fn is_success_status(status_line: &str) -> bool {
+    status_line
+        .split_ascii_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok())
+        .is_some_and(|status| (200..300).contains(&status))
 }
 
 fn request(
@@ -2586,7 +2594,7 @@ mod tests {
     use super::{pid_is_in_ancestry, random_token, should_restart, terminate_authenticated_orphan};
     use std::{
         io::{Read, Write},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         sync::{atomic::AtomicBool, Mutex},
         time::{Duration, Instant},
     };
@@ -2714,6 +2722,15 @@ mod tests {
     }
 
     #[test]
+    fn backend_request_accepts_created_resource_statuses_and_rejects_errors() {
+        assert!(super::is_success_status("HTTP/1.1 200 OK"));
+        assert!(super::is_success_status("HTTP/1.1 201 Created"));
+        assert!(!super::is_success_status("HTTP/1.1 401 Unauthorized"));
+        assert!(!super::is_success_status("HTTP/1.1 500 Internal Server Error"));
+        assert!(!super::is_success_status("malformed response"));
+    }
+
+    #[test]
     fn backend_response_read_is_bounded_and_validates_utf8() {
         assert_eq!(
             super::read_bounded_response(&b"hello"[..], 5).unwrap(),
@@ -2734,6 +2751,32 @@ mod tests {
         let server = serve_probe(listener, "200 OK", r#"{"status":"ok","pid":12}"#);
         let result = super::startup_health_probe_at(&backend_state(), address).unwrap();
         assert_eq!(result.unwrap()["pid"], 12);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn loopback_request_accepts_authenticated_created_response() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = serve_probe(
+            listener,
+            "201 Created",
+            r#"{"session_id":"00000000-0000-4000-8000-000000000001","expires_after_seconds":900}"#,
+        );
+        let stream = TcpStream::connect(address).unwrap();
+        let state = backend_state();
+        let result = super::request_on_stream(
+            stream,
+            &state,
+            "POST",
+            "/v1/chat/temporary/start",
+            Some(serde_json::json!({"expires_after_seconds":900})),
+            Duration::from_secs(2),
+            false,
+        )
+        .unwrap();
+        assert_eq!(result["expires_after_seconds"], 900);
+        assert_eq!(result["session_id"], "00000000-0000-4000-8000-000000000001");
         server.join().unwrap();
     }
 

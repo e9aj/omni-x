@@ -3885,7 +3885,7 @@ export function App() {
                 <h4>Agent experience by saved revision</h4>
                 {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>
                   <strong>{agent.team_name} · {agent.role} · agent {agent.agent_id.slice(0, 8)}</strong>
-                  <p>Saved agent learning record: {agent.team_name} · {agent.role} · {agent.agent_id.slice(0, 8)} · {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed task{agent.observed_tasks === 1 ? "" : "s"}</p>
+                  <textarea className="document-preview" aria-label={`Saved agent experience ${agent.agent_id.slice(0, 8)}`} readOnly value={`${agent.team_name} · ${agent.role} · agent ${agent.agent_id.slice(0, 8)} · revision ${agent.workforce_revision.slice(0, 12)} · ${agent.observed_tasks} observed task${agent.observed_tasks === 1 ? "" : "s"}`} />
                   <span>Team revision {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed · {agent.completed} completed · {agent.failed} failed · {agent.cancelled} cancelled</span>
                   <span>{agent.average_user_rating == null ? "No user rating" : `${agent.average_user_rating}/5 across ${agent.rating_count} reviewed task${agent.rating_count === 1 ? "" : "s"}`} · {agent.provider_reported_token_samples ? `${agent.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${agent.provider_reported_token_samples} records` : "No provider-reported token usage"}</span>
                 </article>)}

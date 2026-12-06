@@ -1235,11 +1235,10 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
     $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($text in $texts) {
-      # WebView2 exposes some preformatted technical details as Document rather
-      # than Text controls. Keep the text assertion while accepting either
-      # semantic text-bearing control type.
-      if ($text.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document', 'ControlType.StatusBar') -and
-          $text.Current.Name.Contains($fragment)) { return $text }
+      # WebView2 may expose labelled status content as Group or Custom while
+      # preserving the accessible name. Keep the exact required fragment and
+      # search names independent of the wrapper's native UIA role.
+      if ($text.Current.Name -and $text.Current.Name.Contains($fragment)) { return $text }
     }
     Start-Sleep -Milliseconds 100
   }
@@ -1518,8 +1517,8 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  $migrationDisclosure = Find-DesktopControl 'Conversation import disclosure' ([System.Windows.Automation.ControlType]::Edit) 30
-  $migrationDisclosureText = $migrationDisclosure.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  $migrationDisclosure = Find-DesktopNamedElement 'Conversation import disclosure' 30
+  $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
   $unconfirmedImportAbsent = $false
@@ -1527,8 +1526,8 @@ try {
   catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
   if (-not $unconfirmedImportAbsent) { throw 'Reviewing the packaged import unexpectedly created a Brain note before explicit confirmation' }
   Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
-  $migrationResultControl = Find-DesktopControl 'Conversation import status' ([System.Windows.Automation.ControlType]::Edit) 60
-  $migrationResultText = $migrationResultControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  $migrationResultControl = Find-DesktopNamedElement 'Conversation import status' 60
+  $migrationResultText = Get-DesktopAccessibleText $migrationResultControl
   if ($migrationResultText -notmatch 'Imported 2 messages' -or $migrationResultText -notmatch 'No provider was called') { throw 'Packaged conversation import did not expose the exact local import result' }
   Invoke-DesktopButton 'Open imported Brain note' -ForcePointer
   $importedEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
@@ -1750,18 +1749,12 @@ $syntheticAgentMetric = @($workforceLearningState.agents | Where-Object { $_.age
 if (-not $syntheticAgentMetric) { throw 'Workforce learning API did not show the exact saved-agent and revision outcome' }
 $learningRefreshStatus = "Learning history refreshed: $($workforceLearningState.sampled_tasks) task observations and $(@($workforceLearningState.agents).Count) saved-agent revision records."
 [void](Find-DesktopTextContaining $learningRefreshStatus 100)
-$workforceHistoryMarker = $null
-for ($attempt = 0; $attempt -lt 100; $attempt++) {
-  if (Test-DesktopTextIncludesAll @($syntheticAgentMetric.team_name, $syntheticAgentMetric.role, $env:OMNIX_LEARNING_AGENT_ID.Substring(0, 8), $env:OMNIX_LEARNING_REVISION.Substring(0, 12), '1 observed task') 1) { $workforceHistoryMarker = $true; break }
-  Start-Sleep -Milliseconds 100
-}
-if (-not $workforceHistoryMarker) {
-  Refresh-DesktopWindow
-  $diagnosticNodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-  $diagnosticNames = @($diagnosticNodes | Where-Object { $_.Current.Name } | ForEach-Object { $_.Current.Name } | Select-Object -First 80)
-  $visibleLearningText = [string]::Join(' | ', $diagnosticNames)
-  Write-Warning "Workforce UI text after an explicit refresh click (bounded): $($visibleLearningText.Substring(0, [Math]::Min(5000, $visibleLearningText.Length)))"
-  throw 'Workforce learning dashboard did not show the synthetic delegated execution history'
+$agentExperience = Find-DesktopNamedElement "Saved agent experience $($syntheticAgentMetric.agent_id.Substring(0, 8))" 100
+$agentExperienceText = Get-DesktopAccessibleText $agentExperience
+foreach ($requiredValue in @($syntheticAgentMetric.team_name, $syntheticAgentMetric.role, $syntheticAgentMetric.agent_id.Substring(0, 8), $syntheticAgentMetric.workforce_revision.Substring(0, 12), '1 observed task')) {
+  if ($agentExperienceText.IndexOf($requiredValue, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "Workforce saved-agent UI record omitted exact revision evidence '$requiredValue'"
+  }
 }
 } catch {
   $workforceLearningFailure = $_.Exception.Message

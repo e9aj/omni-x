@@ -1709,7 +1709,7 @@ try {
   Invoke-DesktopButton 'Temporary chat' -ForcePointer
   try {
     [void](Find-DesktopTextContaining 'Temporary chat started.' 100)
-    [void](Find-DesktopTextContaining 'Transcript stays in memory' 100)
+    [void](Find-DesktopTextContaining 'transcript stays in memory' 100)
     [void](Find-DesktopControlAfterRefresh 'End temporary chat' ([System.Windows.Automation.ControlType]::Button) 100)
   }
   catch {

@@ -2238,11 +2238,13 @@ try {
 $goalBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 $goalObjective = "Synthetic packaged goal $([guid]::NewGuid().ToString('N'))"
 $goalCriterion = 'Verify this draft survives a round trip'
+$goalSecondCriterion = 'Verify a later milestone executes automatically'
+$goalCriteria = "$goalCriterion`n$goalSecondCriterion"
 $goalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 3).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
 if (-not $goalTeam) { throw 'Saved Workforce for Goal Mode was unavailable' }
 Invoke-DesktopButton 'Task Queue'
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective
-Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
+Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriteria
 Set-DesktopComboSelection 'Goal Mode Workforce' "$($goalTeam.name) · current saved revision"
 Invoke-DesktopButton 'Create goal plan' -ForcePointer
 $goalFixture = $null
@@ -2254,13 +2256,13 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
   } catch { }
   Start-Sleep -Milliseconds 100
 }
-if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 1 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist one default-off, single-criterion, Workforce-bound draft and its privacy-limited history' }
+if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 2 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist a default-off, two-milestone Workforce-bound draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
 if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created', "pinned revision $($goalTeam.revision.Substring(0, 12))") 10)) { throw 'Packaged Goal Mode did not display its lifecycle history or pinned Workforce revision in the desktop UI' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective
-Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriterion
+Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriteria
 Invoke-DesktopButton 'Save goal plan' -ForcePointer
 $editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
 if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false -or $editedGoal.workforce_id -cne $goalTeam.id -or $editedGoal.workforce_revision -cne $goalTeam.revision) { throw 'Packaged Goal Mode edit did not preserve the objective, Workforce revision and default-off spending choice' }
@@ -2304,14 +2306,31 @@ try {
     if ($goalSwarmState.job.state -in @('completed', 'failed', 'cancelled')) { break }
     Start-Sleep -Milliseconds 250
   }
+  $continuedGoal = $null
+  for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    $continuedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+    if ($continuedGoal -and $continuedGoal.steps[1].job_id) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $continuedGoal -or -not $continuedGoal.steps[1].job_id -or $continuedGoal.current_step -ne 1) { throw 'Goal Mode did not automatically queue the next milestone after the first completed' }
+  $secondGoalSwarm = $null
+  for ($attempt = 0; $attempt -lt 240; $attempt++) {
+    $secondGoalSwarm = Invoke-RestMethod -Uri "$Base/v1/swarms/$($continuedGoal.steps[1].job_id)" -Headers $Headers -TimeoutSec 3
+    if ($secondGoalSwarm.job.state -in @('completed', 'failed', 'cancelled')) { break }
+    Start-Sleep -Milliseconds 250
+  }
   $completedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
-  if ($goalSwarmState.job.state -cne 'completed' -or $goalSwarmState.children.Count -ne 2 -or @($goalSwarmState.children | Where-Object { $_.state -cne 'completed' }).Count -ne 0 -or $goalSwarmState.budget.used -lt 2 -or $goalSwarmState.token_budget.reserved -le 0 -or $goalSwarmState.token_budget.reserved -gt $goalSwarmState.token_budget.limit_count -or $completedGoal.steps[0].task_state -cne 'completed' -or $completedGoal.steps[0].result_preview -notmatch 'fixture response') { throw 'Packaged Goal Mode did not complete both pinned Workforce specialists under the shared allowance against the local zero-cost provider fixture' }
-  if ($completedGoal.state -cne 'active' -or $completedGoal.steps[0].state -cne 'running') { throw 'Completed Goal Mode work advanced without an owner review of the result and criterion' }
+  if ($goalSwarmState.job.state -cne 'completed' -or $goalSwarmState.children.Count -ne 2 -or @($goalSwarmState.children | Where-Object { $_.state -cne 'completed' }).Count -ne 0 -or $secondGoalSwarm.job.state -cne 'completed' -or $secondGoalSwarm.children.Count -ne 2 -or @($secondGoalSwarm.children | Where-Object { $_.state -cne 'completed' }).Count -ne 0 -or $secondGoalSwarm.budget.used -lt 4 -or $secondGoalSwarm.token_budget.reserved -le 0 -or $secondGoalSwarm.token_budget.reserved -gt $secondGoalSwarm.token_budget.limit_count -or $completedGoal.steps[0].task_state -cne 'completed' -or $completedGoal.steps[1].task_state -cne 'completed' -or $completedGoal.steps[0].result_preview -notmatch 'fixture response' -or $completedGoal.steps[1].result_preview -notmatch 'fixture response') { throw 'Packaged Goal Mode did not automatically complete both pinned Workforce milestones under the shared allowance against the local zero-cost provider fixture' }
+  if ($completedGoal.state -cne 'active' -or $completedGoal.steps[0].state -cne 'completed' -or $completedGoal.steps[1].state -cne 'completed') { throw 'Goal Mode did not retain both completed milestones for owner evidence review' }
   $goalCriterionControl = Find-DesktopControl $goalCriterion ([System.Windows.Automation.ControlType]::CheckBox)
   if ($goalCriterionControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged Goal Mode did not select the exact criterion assigned to the completed milestone' }
   $goalEvidence = 'Verified the completed local fixture response in both saved specialist results.'
   Set-DesktopValueWithKeyboard 'Evidence observed' $goalEvidence
-  Invoke-DesktopButton 'Accept evidence and continue' -ForcePointer
+  Invoke-DesktopButton 'Record owner evidence' -ForcePointer
+  $firstEvidenceGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
+  if ($firstEvidenceGoal.state -cne 'active' -or $firstEvidenceGoal.steps[0].state -cne 'accepted' -or $firstEvidenceGoal.steps[1].state -cne 'completed') { throw 'Owner evidence for the first milestone did not persist independently of the second review' }
+  Set-DesktopValueWithKeyboard 'Evidence observed' 'Verified the second milestone result against its assigned criterion.'
+  Invoke-DesktopButton 'Record owner evidence' -ForcePointer
   $acceptedGoal = $null
   for ($attempt = 0; $attempt -lt 50; $attempt++) {
     $acceptedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
@@ -2319,8 +2338,8 @@ try {
     Start-Sleep -Milliseconds 100
   }
   $goalSettings = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
-  if (-not $acceptedGoal -or $acceptedGoal.state -cne 'completed' -or $acceptedGoal.steps[0].evidence -cne $goalEvidence -or $acceptedGoal.workforce_id -cne $goalTeam.id -or $acceptedGoal.workforce_revision -cne $goalTeam.revision -or $acceptedGoal.paid_authorized -ne $false -or $goalSettings.mode -cne 'FREE' -or $goalSettings.allow_paid -ne $false) { throw 'Packaged Goal Mode did not complete after owner-recorded evidence under pinned Workforce and strict-free policy' }
-  Write-Host "Packaged Goal Mode end-to-end passed: two native specialists completed through the local fixture, results awaited owner evidence, then the exact pinned goal was completed; paid use stayed off"
+  if (-not $acceptedGoal -or $acceptedGoal.state -cne 'completed' -or $acceptedGoal.steps[0].evidence -cne $goalEvidence -or $acceptedGoal.steps[1].evidence -cne 'Verified the second milestone result against its assigned criterion.' -or $acceptedGoal.workforce_id -cne $goalTeam.id -or $acceptedGoal.workforce_revision -cne $goalTeam.revision -or $acceptedGoal.paid_authorized -ne $false -or $goalSettings.mode -cne 'FREE' -or $goalSettings.allow_paid -ne $false) { throw 'Packaged Goal Mode did not complete after owner-recorded evidence for both automatically executed milestones under pinned Workforce and strict-free policy' }
+  Write-Host "Packaged Goal Mode end-to-end passed: two sequential native specialist milestones auto-executed, remained incomplete pending owner evidence, then completed after both evidence reviews; paid use stayed off"
 } finally {
   if ($goalProviderFixture -and -not $goalProviderFixture.HasExited) {
     Stop-Process -Id $goalProviderFixture.Id -Force

@@ -181,11 +181,42 @@ class TaskService:
         self.start(); self._wake.set()
         return task_id
 
+    def _queue_goal_cursor_if_ready(self, goal: dict | None) -> str | None:
+        if not goal or goal.get("state") != "active":
+            return None
+        index = int(goal.get("current_step", -1))
+        steps = goal.get("steps") or []
+        if not 0 <= index < len(steps):
+            return None
+        step = steps[index]
+        if step.get("state") != "pending" or step.get("job_id") or step.get("task_state"):
+            return None
+        return self._queue_goal_step(goal)
+
+    def _recover_goal_execution(self) -> None:
+        """Resume only goals already explicitly started; never retry uncertain failed calls."""
+        for goal in self.store.goals(100):
+            if goal.get("state") != "active":
+                continue
+            index = int(goal.get("current_step", -1))
+            steps = goal.get("steps") or []
+            if not 0 <= index < len(steps):
+                continue
+            current = steps[index]
+            if current.get("task_state") == "completed" and current.get("job_id"):
+                goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
+            try:
+                self._queue_goal_cursor_if_ready(goal)
+            except Exception:
+                # Preserve the durable checkpoint on policy or storage errors;
+                # the owner can explicitly resume after resolving the cause.
+                continue
+
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
                     priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,
                     paid_authorized: bool = False, workforce_id: str | None = None,
-                    workforce_revision: str | None = None) -> dict:
+                    workforce_revision: str | None = None, step_index: int | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -207,7 +238,12 @@ class TaskService:
                 self.start(); self._wake.set()
                 return {"goal": goal, "task_id": existing["id"], "continued": False}
             if existing and existing["state"] == "completed":
-                return {"goal": goal, "task_id": existing["id"], "continued": False, "awaiting_review": True}
+                goal = self.store.advance_goal_after_completed_job(existing["id"]) or goal
+                current = goal["steps"][goal["current_step"]]
+                if current.get("state") == "pending" and not current.get("job_id"):
+                    task_id = self._queue_goal_step(goal)
+                    return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+                return {"goal": self.store.get_goal(goal_id), "task_id": existing["id"], "continued": False, "awaiting_review": True}
             if existing and existing["state"] in {"failed", "cancelled"}:
                 goal = self.store.reset_goal_step(goal_id, goal["current_step"])
             task_id = self._queue_goal_step(goal)
@@ -228,11 +264,10 @@ class TaskService:
                 self.cancel(job_id)
             return {"goal": self.store.set_goal_state(goal_id, "cancelled")}
         if action == "accept":
-            goal = self.store.accept_goal_step(goal_id, goal["current_step"], evidence, accepted_criteria or [])
-            if goal["state"] == "completed":
-                return {"goal": goal, "task_id": None, "continued": False}
-            task_id = self._queue_goal_step(goal)
-            return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+            if isinstance(step_index, bool) or not isinstance(step_index, int):
+                raise ValueError("milestone index is required for evidence review")
+            goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
+            return {"goal": goal, "task_id": None, "continued": False}
         raise ValueError("goal action must be start, resume, pause, cancel or accept")
 
     def schedules(self) -> list[dict]:
@@ -780,6 +815,7 @@ class TaskService:
         if not self._recovered:
             self.store.recover_orphaned_jobs()
             self._recovered = True
+            self._recover_goal_execution()
         while not self._stop.is_set():
             # Clear before inspecting SQLite: changes arriving after this point
             # set the event and cannot be lost between the scan and wait.
@@ -868,7 +904,15 @@ class TaskService:
                     result = self._executor(row["prompt"], session_id)
                 else:
                     result, session_id = self._run_omnix_job(row, cancel, job_id)
-                db.finish_running_job(job_id, "completed", result=result)
+                completed = db.finish_running_job(job_id, "completed", result=result)
+                if completed:
+                    goal = db.advance_goal_after_completed_job(job_id)
+                    try:
+                        self._queue_goal_cursor_if_ready(goal)
+                    except Exception:
+                        # Keep the durable checkpoint; startup reconciliation or
+                        # the owner's explicit Resume action can safely retry.
+                        pass
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 db.finish_running_job(job_id, state, error=str(exc))

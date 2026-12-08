@@ -23,7 +23,7 @@ def wait_for(store, job_id, states=("completed", "failed", "cancelled")):
     raise AssertionError("synthetic goal task did not settle")
 
 
-def test_goal_decomposes_criteria_and_requires_evidence_before_auto_continuation(tmp_path):
+def test_goal_automatically_executes_bounded_milestones_but_requires_owner_evidence_for_completion(tmp_path):
     store = Store(tmp_path / "goals.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda prompt, _session: "Synthetic result with verifiable output")
     try:
@@ -37,14 +37,23 @@ def test_goal_decomposes_criteria_and_requires_evidence_before_auto_continuation
         assert policy["allow_paid"] is False and goal["paid_authorized"] is False
         wait_for(store, first_id)
         current = store.get_goal(goal["id"])
-        with pytest.raises(ValueError, match="acceptance evidence"):
-            store.accept_goal_step(goal["id"], 0, "", [current["acceptance_criteria"][0]["id"]])
-        advanced = service.goal_action(goal["id"], "accept", "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]])
-        second_id = advanced["task_id"]
-        assert advanced["continued"] is True and advanced["goal"]["current_step"] == 1
+        assert current["current_step"] == 1
+        queue_deadline = time.monotonic() + 3
+        while time.monotonic() < queue_deadline and not current["steps"][1]["job_id"]:
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+        second_id = current["steps"][1]["job_id"]
+        assert second_id and second_id != first_id
         wait_for(store, second_id)
         current = store.get_goal(goal["id"])
-        final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]])
+        assert current["state"] == "active" and all(step["task_state"] == "completed" for step in current["steps"])
+        with pytest.raises(ValueError, match="acceptance evidence"):
+            store.accept_goal_step(goal["id"], 0, "", [current["acceptance_criteria"][0]["id"]])
+        with pytest.raises(ValueError, match="every criterion"):
+            store.accept_goal_step(goal["id"], 0, "Incomplete evidence", [])
+        first_review = service.goal_action(goal["id"], "accept", "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]], step_index=0)
+        assert first_review["continued"] is False and first_review["goal"]["state"] == "active"
+        final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]], step_index=1)
         assert final["goal"]["state"] == "completed" and final["task_id"] is None
         assert all(step["state"] == "accepted" and step["evidence"] for step in final["goal"]["steps"])
         history = store.goal_history(goal["id"])
@@ -108,6 +117,34 @@ def test_goal_queued_checkpoint_recovers_after_service_restart_without_duplicate
     finally:
         service.close()
         recovered_store.db.close()
+
+
+def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_path):
+    path = tmp_path / "goal-transition-gap.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Recover automatic continuation", ["First bounded step", "Second bounded step"], request_limit=8, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    first_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": goal["id"]})
+    assert store.finish_job(first_id, "completed", result="Synthetic completed result")
+    store.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered, executor=lambda _prompt, _session: "Synthetic recovered result")
+    try:
+        service.start()
+        deadline = time.monotonic() + 3
+        current = recovered.get_goal(goal["id"])
+        while time.monotonic() < deadline and (current["current_step"] != 1 or not current["steps"][1]["job_id"]):
+            time.sleep(0.01)
+            current = recovered.get_goal(goal["id"])
+        assert current["steps"][0]["state"] == "completed"
+        second_id = current["steps"][1]["job_id"]
+        assert second_id and second_id != first_id
+        wait_for(recovered, second_id)
+        assert len([row for row in recovered.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 2
+    finally:
+        service.close()
+        recovered.db.close()
 
 
 def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(tmp_path):
@@ -288,7 +325,7 @@ def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journ
             started = json.loads(response.read())
         wait_for(server.tasks.store, started["task_id"])
         goal = server.tasks.store.get_goal(goal["id"])
-        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "accept", "evidence": "Verified the synthetic task result.", "accepted_criteria": goal["steps"][0]["criterion_ids"]}).encode(), headers=headers, method="POST")
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "accept", "step_index": 0, "evidence": "Verified the synthetic task result.", "accepted_criteria": goal["steps"][0]["criterion_ids"]}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             final = json.loads(response.read())
         assert final["goal"]["state"] == "completed"

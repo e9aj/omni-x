@@ -880,9 +880,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("goal modification fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"], workforce_id=body["workforce_id"], workforce_revision=body["workforce_revision"])
                 elif action == "accept":
-                    if set(body) != {"action", "evidence", "accepted_criteria"}:
+                    if set(body) != {"action", "evidence", "accepted_criteria", "step_index"}:
                         raise ValueError("goal evidence fields are invalid")
-                    result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"])
+                    result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"], step_index=body["step_index"])
                 elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
                     result = self.server.tasks.goal_action(ident, action)
                 else:

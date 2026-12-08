@@ -601,7 +601,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
-  const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage }>();
+  const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
@@ -1546,6 +1546,15 @@ export function App() {
     const pending = pendingQueueContinuation;
     if (!pending || pending.sessionId !== sessionIdRef.current || !autoContinueQueueRef.current || !status.connected || runningRef.current) return;
     try {
+      const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
+      if (!policy || typeof policy.provider !== "string" || typeof policy.model !== "string" || typeof policy.mode !== "string") throw new Error("Current runtime policy is unavailable; the queued message was not sent.");
+      setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
+      providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
+      if (policy.provider !== pending.provider || policy.model !== pending.model || policy.mode !== pending.mode) {
+        setPendingQueueContinuation({ ...pending, provider: policy.provider, model: policy.model, mode: policy.mode });
+        setModelsError("The provider or routing policy changed. Review the updated disclosure and confirm again.");
+        return;
+      }
       const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
         sessionId: pending.sessionId, action: "list", itemId: null, content: null, position: null,
       });
@@ -1559,7 +1568,7 @@ export function App() {
       }
       if (next.content !== pending.item.content) {
         setQueuedMessages(current.queue);
-        setPendingQueueContinuation({ sessionId: pending.sessionId, item: next });
+        setPendingQueueContinuation({ ...pending, item: next });
         setModelsError("The queued text changed after it was shown. Review the updated text and authorise it separately before sending.");
         return;
       }
@@ -1821,6 +1830,10 @@ export function App() {
         window.setTimeout(() => {
           void (async () => {
             try {
+              const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
+              if (!policy || typeof policy.provider !== "string" || typeof policy.model !== "string" || typeof policy.mode !== "string") throw new Error("Current runtime policy is unavailable.");
+              setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
+              providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
               const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
                 sessionId: sendingQueueSessionId, action: "list", itemId: null, content: null, position: null,
               });
@@ -1828,7 +1841,7 @@ export function App() {
               const next = current.queue?.[0];
               if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
               setQueuedMessages(current.queue);
-              setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next });
+              setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next, provider: policy.provider, model: policy.model, mode: policy.mode });
             } catch {
               autoQueueRemainingRef.current = 0;
               setModelsError("Queue continuation stopped; the next item remains saved. Check the connection before trying again.");
@@ -2476,7 +2489,7 @@ export function App() {
     setGoalBusy(true);
     try {
       if (goalEditingId) {
-        await invoke("backend_goal_action", { id: goalEditingId, action: "modify", evidence: null, acceptedCriteria: null, objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
+        await invoke("backend_goal_action", { id: goalEditingId, action: "modify", evidence: null, acceptedCriteria: null, stepIndex: null, objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
         setGoalEditingId(undefined);
       } else {
         await invoke("backend_goal_create", { objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
@@ -2488,19 +2501,20 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
-  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel" | "accept") {
+  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel" | "accept", stepIndex?: number) {
     if (goalBusy) return;
     if (action === "cancel" && !window.confirm(`Cancel goal “${goal.objective.slice(0, 100)}”? Its history and completed milestones will remain.`)) return;
     const current = goal.steps[goal.current_step];
-    const evidence = goalEvidence[goal.id] ?? "";
-    const selected = goalSelectedCriteria[goal.id] ?? current?.criterion_ids ?? [];
-    if (action === "accept" && !evidence.trim()) { setModelsError("Add evidence from the completed milestone before continuing."); return; }
+    const reviewKey = `${goal.id}:${stepIndex ?? goal.current_step}`;
+    const evidence = goalEvidence[reviewKey] ?? "";
+    const selected = goalSelectedCriteria[reviewKey] ?? goal.steps[stepIndex ?? goal.current_step]?.criterion_ids ?? [];
+    if (action === "accept" && !evidence.trim()) { setModelsError("Add evidence from the completed milestone before recording acceptance."); return; }
     setGoalBusy(true);
     try {
-      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
+      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, stepIndex: action === "accept" ? (stepIndex ?? goal.current_step) : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
-      if (action === "accept") setGoalEvidence((items) => ({ ...items, [goal.id]: "" }));
+      if (action === "accept") setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
@@ -3281,7 +3295,7 @@ export function App() {
               </li>)}</ol>
               {pendingQueueContinuation?.sessionId === sessionId && <section className="candidate queue-continuation" role="group" aria-label="Authorise next queued message">
                 <h4>Continue with the next queued message?</h4>
-                <p>Review this exact message before OMNI-X sends it. Current provider, spending policy and Guardian permissions will be checked again; previous tool approvals do not carry forward. Any API-billed request is subject to your current provider settings.</p>
+                <p>Review this exact message for {pendingQueueContinuation.provider} · {pendingQueueContinuation.model} · {pendingQueueContinuation.mode}. OMNI-X checks current provider policy and Guardian permissions again; previous tool approvals do not carry forward. Any API-billed request is subject to your current provider settings.</p>
                 <pre aria-label="Next queued follow-up">{pendingQueueContinuation.item.content}</pre>
                 <button type="button" disabled={!status.connected || running} onClick={() => void continueQueuedMessage()}>Continue queued message</button>
                 <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>
@@ -3901,28 +3915,33 @@ export function App() {
                 {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding(""); }}>Cancel plan edit</button>}
               </form>
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
-                const step = goal.steps[goal.current_step];
-                const waitingForEvidence = goal.state === "active" && step?.task_state === "completed";
-                const selectedCriteria = goalSelectedCriteria[goal.id] ?? step?.criterion_ids ?? [];
+                const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
+                const completedMilestones = goal.steps.filter((item) => item.task_state === "completed").length;
+                const awaitingEvidence = goal.steps.filter((item) => item.state === "completed" && item.task_state === "completed").length;
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
-                  <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · milestone {Math.min(goal.current_step + 1, goal.steps.length)} of {goal.steps.length}</span>
+                  <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · {completedMilestones} of {goal.steps.length} milestones executed · {awaitingEvidence} awaiting owner evidence</span>
                   {goal.workforce_id && <span>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
-                  {goal.steps.map((item, index) => <details key={item.id} open={index === goal.current_step}>
-                    <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}</summary>
-                    <p>{item.prompt}</p>
-                    {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
-                    {item.task_error && <p role="alert">{item.task_error}</p>}
-                    {item.evidence && <p>Owner evidence: {item.evidence}</p>}
-                    {waitingForEvidence && index === goal.current_step && <div>
-                      <strong>Review the result against the assigned acceptance criterion</strong>
-                      {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [goal.id]: event.target.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
-                      <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[goal.id] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [goal.id]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
-                      <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[goal.id]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept")}>Accept evidence and continue</button>
-                    </div>}
-                  </details>)}
+                  {goal.steps.map((item, index) => {
+                    const reviewKey = `${goal.id}:${index}`;
+                    const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;
+                    const waitingForEvidence = item.state === "completed" && item.task_state === "completed";
+                    return <details key={item.id} open={index === goal.current_step || waitingForEvidence}>
+                      <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}</summary>
+                      <p>{item.prompt}</p>
+                      {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
+                      {item.task_error && <p role="alert">{item.task_error}</p>}
+                      {item.evidence && <p>Owner evidence: {item.evidence}</p>}
+                      {waitingForEvidence && <div>
+                        <strong>Review the result against the assigned acceptance criterion</strong>
+                        {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [reviewKey]: event.currentTarget.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
+                        <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
+                        <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept", index)}>Record owner evidence</button>
+                      </div>}
+                    </details>;
+                  })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
                   {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}

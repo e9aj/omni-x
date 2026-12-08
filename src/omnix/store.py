@@ -290,6 +290,40 @@ class Store:
         return job_id
 
     @_locked
+    def advance_goal_after_completed_job(self, job_id: str) -> dict | None:
+        """Advance a started goal's execution cursor after its exact job settles successfully."""
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            job = self.db.execute("SELECT state,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not job or job["state"] != "completed":
+                return None
+            try:
+                policy = json.loads(job["policy_json"] or "{}")
+            except (TypeError, ValueError):
+                return None
+            goal_id, step_id = policy.get("goal_id"), policy.get("goal_step_id")
+            if not isinstance(goal_id, str) or not isinstance(step_id, str):
+                return None
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (goal_id,)).fetchone()
+            if not row or row["state"] != "active":
+                return None
+            steps = json.loads(row["steps_json"])
+            index = next((i for i, item in enumerate(steps) if item.get("id") == step_id), None)
+            if index is None:
+                return None
+            step = steps[index]
+            if step.get("job_id") != job_id:
+                return None
+            if step.get("state") == "running":
+                step["state"] = "completed"
+                cursor = min(index + 1, len(steps) - 1)
+                self.db.execute("UPDATE goals SET steps_json=?,current_step=?,updated=? WHERE id=? AND state='active'",
+                                (json.dumps(steps, ensure_ascii=False), cursor, time.time(), goal_id))
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_settled',?,?)",
+                                (goal_id, f"Milestone {index + 1} task completed; owner evidence review remains required", time.time()))
+            return self.get_goal(goal_id)
+
+    @_locked
     def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str]) -> dict:
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000 or _LEARNING_SECRET_MARKERS.search(evidence):
             raise ValueError("acceptance evidence must contain 1 to 2000 characters and no credential")
@@ -298,32 +332,33 @@ class Store:
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
-            if not row or row["state"] != "active" or row["current_step"] != step_index:
+            if not row or row["state"] not in {"active", "paused"}:
                 raise ValueError("goal is not awaiting evidence for this milestone")
             criteria = json.loads(row["acceptance_json"])
             steps = json.loads(row["steps_json"])
             if not 0 <= step_index < len(steps):
                 raise ValueError("goal milestone index is invalid")
             step = steps[step_index]
+            if step.get("state") != "completed":
+                raise ValueError("milestone must be completed and not already reviewed")
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before evidence review")
             allowed = set(step["criterion_ids"])
             accepted = set(accepted_criteria)
-            if not accepted or not accepted.issubset(allowed):
-                raise ValueError("select at least one acceptance criterion assigned to this milestone")
-            already = {cid for other in steps[:step_index] for cid in other.get("accepted_criteria", [])}
+            if not accepted or accepted != allowed:
+                raise ValueError("acceptance evidence must cover every criterion assigned to this milestone")
+            already = {cid for other in steps for cid in other.get("accepted_criteria", [])}
             if accepted & already:
                 raise ValueError("an acceptance criterion was already accepted")
             step.update({"state": "accepted", "evidence": evidence.strip(), "accepted_criteria": sorted(accepted), "accepted_at": time.time()})
-            next_index = step_index + 1
-            finished = next_index >= len(steps)
-            if finished:
-                covered = already | accepted
-                finished = all(item["id"] in covered for item in criteria)
+            covered = already | accepted
+            finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)
+            all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)
+            finished = finished and all_runs_completed
             state = "completed" if finished else "active"
-            self.db.execute("UPDATE goals SET steps_json=?,current_step=?,state=?,updated=? WHERE id=?",
-                            (json.dumps(steps, ensure_ascii=False), min(next_index, len(steps) - 1), state, time.time(), ident))
+            self.db.execute("UPDATE goals SET steps_json=?,state=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), state, time.time(), ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
         return self.get_goal(ident)
 

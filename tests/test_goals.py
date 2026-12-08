@@ -37,6 +37,10 @@ def test_goal_automatically_executes_bounded_milestones_but_requires_owner_evide
         assert policy["allow_paid"] is False and goal["paid_authorized"] is False
         wait_for(store, first_id)
         current = store.get_goal(goal["id"])
+        cursor_deadline = time.monotonic() + 3
+        while time.monotonic() < cursor_deadline and current["current_step"] != 1:
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
         assert current["current_step"] == 1
         queue_deadline = time.monotonic() + 3
         while time.monotonic() < queue_deadline and not current["steps"][1]["job_id"]:
@@ -145,6 +149,44 @@ def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_pa
     finally:
         service.close()
         recovered.db.close()
+
+
+def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_path):
+    store = Store(tmp_path / "goal-policy-change.sqlite")
+    calls = {"count": 0}
+
+    def current_settings():
+        calls["count"] += 1
+        if calls["count"] > 1:
+            raise RuntimeError("synthetic policy reload failure must not be persisted")
+        return Settings()
+
+    service = TaskService(Settings(), store=store, settings_provider=current_settings,
+                          executor=lambda _prompt, _session: "Synthetic milestone completed")
+    try:
+        goal = service.create_goal("Policy retry", ["First bounded step", "Second bounded step"])
+        started = service.goal_action(goal["id"], "start")
+        wait_for(store, started["task_id"])
+        deadline = time.monotonic() + 3
+        current = store.get_goal(goal["id"])
+        history = store.goal_history(goal["id"])
+        while time.monotonic() < deadline and not any(item["kind"] == "goal_continuation_blocked" for item in history):
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+            history = store.goal_history(goal["id"])
+        assert current["current_step"] == 1
+        assert current["steps"][1]["state"] == "pending" and current["steps"][1]["job_id"] is None
+        assert any(item["kind"] == "goal_continuation_blocked" for item in history)
+        assert all("synthetic policy reload failure" not in item["detail"] for item in history)
+
+        service.settings_provider = lambda: Settings()
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["continued"] and resumed["task_id"] != started["task_id"]
+        wait_for(store, resumed["task_id"])
+        assert store.get_goal(goal["id"])["steps"][1]["task_state"] == "completed"
+    finally:
+        service.close()
+        store.db.close()
 
 
 def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(tmp_path):

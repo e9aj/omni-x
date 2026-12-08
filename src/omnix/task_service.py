@@ -210,6 +210,8 @@ class TaskService:
             except Exception:
                 # Preserve the durable checkpoint on policy or storage errors;
                 # the owner can explicitly resume after resolving the cause.
+                self.store.event(goal["id"], "goal_continuation_blocked",
+                                 "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
                 continue
 
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
@@ -912,7 +914,9 @@ class TaskService:
                     except Exception:
                         # Keep the durable checkpoint; startup reconciliation or
                         # the owner's explicit Resume action can safely retry.
-                        pass
+                        if goal:
+                            self.store.event(goal["id"], "goal_continuation_blocked",
+                                             "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 db.finish_running_job(job_id, state, error=str(exc))

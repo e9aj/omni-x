@@ -142,27 +142,121 @@ def test_authenticated_workforce_history_compare_and_restore_is_cas_protected(mo
         store.db.close()
 
 
-def test_proposal_application_is_approved_role_scoped_and_versioned(tmp_path: Path):
+def test_proposal_application_is_bound_to_source_team_revision_and_agent(tmp_path: Path):
     store = Store(tmp_path / "proposal-history.sqlite3")
     service = TaskService(Settings(), store=store)
-    team_id = service.save_workforce("Synthetic team", [{"role": "Reader", "prompt": "Original instruction", "allowed_tools": ["read_file"]}], "synthetic context")
+    team_id = service.save_workforce("Synthetic team", [
+        {"role": "Reader", "prompt": "Original instruction", "allowed_tools": ["read_file"]},
+        {"role": "Reader", "prompt": "Second reader instruction", "allowed_tools": []},
+    ], "synthetic context")
     current = next(team for team in store.workforce() if team["id"] == team_id)
+    source_agent = current["tasks"][0]
     parent = store.create_job("synthetic parent")
-    child = store.create_job("synthetic child prompt", parent_job_id=parent, delegation_role="Reader")
+    child = store.create_job("synthetic child prompt", parent_job_id=parent,
+        policy={"agent_id": source_agent["agent_id"], "workforce_id": team_id,
+                "workforce_name": current["name"], "workforce_revision": current["revision"]},
+        delegation_role="Reader")
     assert store.finish_job(child, "completed", result="synthetic result")
     review = store.evaluate_task_learning(child, 5, "synthetic feedback", "Use a concise answer and state uncertainty.")
-    proposed = [{**current["tasks"][0], "prompt": review["instruction_proposal"]}]
+    assert review["evidence"]["workforce"] == {"agent_id": source_agent["agent_id"], "workforce_id": team_id,
+        "workforce_name": current["name"], "workforce_revision": current["revision"]}
+    proposed = [dict(item, prompt=review["instruction_proposal"]) if index == 0 else dict(item)
+                for index, item in enumerate(current["tasks"])]
     with pytest.raises(ValueError, match="approved"):
         service.update_workforce(team_id, current["name"], proposed, current["shared_context"], current["revision"], review["id"])
     store.decide_task_learning(review["id"], "approved")
-    with pytest.raises(ValueError, match="must contain the approved proposal"):
+
+    other_team_id = service.save_workforce("Other team", [{"role": "Reader", "prompt": "Other instruction"}], "")
+    other_team = next(team for team in store.workforce() if team["id"] == other_team_id)
+    wrong_team = [dict(other_team["tasks"][0], prompt=review["instruction_proposal"])]
+    with pytest.raises(ValueError, match="different or stale"):
+        service.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
+    with pytest.raises(ValueError, match="different or stale"):
+        store.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
+
+    wrong_agent = [dict(item) for item in current["tasks"]]
+    wrong_agent[1]["prompt"] = review["instruction_proposal"]
+    with pytest.raises(ValueError, match="exact saved agent"):
+        service.update_workforce(team_id, current["name"], wrong_agent, current["shared_context"], current["revision"], review["id"])
+    with pytest.raises(ValueError, match="exact saved agent"):
         service.update_workforce(team_id, current["name"], current["tasks"], current["shared_context"], current["revision"], review["id"])
+
     service.update_workforce(team_id, current["name"], proposed, current["shared_context"], current["revision"], review["id"])
     history = store.workforce_history(team_id)
     applied = next(item for item in history["versions"] if item["current"])
     assert applied["learning_proposal_id"] == review["id"]
     assert applied["tasks"][0]["prompt"] == review["instruction_proposal"]
+    assert applied["tasks"][0]["agent_id"] == source_agent["agent_id"]
     assert applied["tasks"][0]["allowed_tools"] == ["read_file"]
     assert history["versions"][1]["learning_proposal_id"] is None
+    with pytest.raises(ValueError, match="different or stale"):
+        service.update_workforce(team_id, applied["name"], applied["tasks"], applied["shared_context"], applied["revision"], review["id"])
+    service.close()
+    store.db.close()
+
+
+def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_revision_outcomes(tmp_path: Path):
+    import json
+
+    store = Store(tmp_path / "outcome-patterns.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Observed team", [{"role": "Reader", "prompt": "Synthetic source instruction"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    member = team["tasks"][0]
+    parent = store.create_job("synthetic parent")
+
+    def record(state: str, label: str) -> str:
+        child = store.create_job(f"synthetic task {label}", parent_job_id=parent,
+            policy={"agent_id": member["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role=member["role"])
+        assert store.finish_job(child, state, result=f"synthetic result {label}")
+        return child
+
+    reviewed_failure = record("failed", "reviewed")
+    available_failure = record("failed", "available")
+    record("completed", "success")
+    store.evaluate_task_learning(reviewed_failure, 2, "synthetic owner feedback", "")
+
+    small_team_id = service.save_workforce("Small sample team", [{"role": "Reader", "prompt": "Other instruction"}], "")
+    small_team = next(item for item in store.workforce() if item["id"] == small_team_id)
+    for label in ("one", "two"):
+        child = store.create_job(f"synthetic small sample {label}", parent_job_id=parent,
+            policy={"agent_id": small_team["tasks"][0]["agent_id"], "workforce_id": small_team_id,
+                    "workforce_name": small_team["name"], "workforce_revision": small_team["revision"]},
+            delegation_role="Reader")
+        assert store.finish_job(child, "failed", result="private synthetic failure")
+    cancelled = store.create_job("synthetic cancelled", parent_job_id=parent,
+        policy={"agent_id": member["agent_id"], "workforce_id": team_id,
+                "workforce_name": team["name"], "workforce_revision": team["revision"]},
+        delegation_role="Reader")
+    assert store.finish_job(cancelled, "cancelled", error="cancelled")
+
+    overview = store.workforce_learning_overview()
+    candidate = next(item for item in overview["improvement_opportunities"] if item["team_id"] == team_id)
+    assert candidate["signal"] == "repeated_failures"
+    assert candidate["settled_tasks"] == 3 and candidate["failed_tasks"] == 2
+    assert available_failure in candidate["reviewable_task_ids"]
+    assert reviewed_failure not in candidate["reviewable_task_ids"]
+    assert all("prompt" not in item and "result" not in item and "feedback" not in item for item in overview["improvement_opportunities"])
+    assert "synthetic task" not in json.dumps(overview["improvement_opportunities"])
+    assert not any(item["team_id"] == small_team_id for item in overview["improvement_opportunities"])
+    service.close()
+    store.db.close()
+
+
+def test_unbound_learning_proposal_cannot_be_applied_to_workforce(tmp_path: Path):
+    store = Store(tmp_path / "unbound-proposal.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Synthetic team", [{"role": "Reader", "prompt": "Original instruction"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    child = store.create_job("legacy child", parent_job_id=parent, delegation_role="Reader")
+    store.finish_job(child, "completed", result="synthetic result")
+    review = store.evaluate_task_learning(child, 4, "feedback", "unbound proposal")
+    store.decide_task_learning(review["id"], "approved")
+    tasks = [dict(team["tasks"][0], prompt=review["instruction_proposal"])]
+    with pytest.raises(ValueError, match="no saved Workforce source binding"):
+        service.update_workforce(team_id, team["name"], tasks, team["shared_context"], team["revision"], review["id"])
     service.close()
     store.db.close()

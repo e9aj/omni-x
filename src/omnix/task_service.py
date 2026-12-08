@@ -388,8 +388,15 @@ class TaskService:
             review = self.store.task_learning(learning_proposal_id)
             if not review or review.get("state") != "approved" or not review.get("instruction_proposal"):
                 raise ValueError("only an approved instruction proposal can be linked to a Workforce revision")
-            if not any(item.get("role") == review.get("agent_role") and item.get("prompt") == review.get("instruction_proposal") for item in tasks):
-                raise ValueError("the Workforce revision must contain the approved proposal for its reviewed role")
+            provenance = review.get("evidence", {}).get("workforce") if isinstance(review.get("evidence"), dict) else None
+            if not isinstance(provenance, dict) or not all(isinstance(provenance.get(key), str) and provenance[key]
+                    for key in ("agent_id", "workforce_id", "workforce_revision")):
+                raise ValueError("learning proposal has no saved Workforce source binding; review a task from the target agent")
+            if provenance["workforce_id"] != ident or provenance["workforce_revision"] != expected_revision:
+                raise ValueError("learning proposal belongs to a different or stale Workforce revision")
+            if not any(item.get("agent_id") == provenance["agent_id"] and item.get("role") == review.get("agent_role")
+                       and item.get("prompt") == review.get("instruction_proposal") for item in tasks):
+                raise ValueError("approved proposal must be applied to its exact saved agent")
         self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision, learning_proposal_id)
 
     def restore_workforce(self, ident: str, version_revision: str, expected_revision: str) -> dict:

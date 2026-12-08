@@ -496,12 +496,22 @@ class Store:
             if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
                 raise ValueError('Team changed since it was loaded; reload before updating')
             if learning_proposal_id is not None:
-                review = self.db.execute("SELECT agent_role,instruction_proposal,state FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
-                if not review or review["state"] != "approved" or not review["instruction_proposal"] or not any(
-                    isinstance(item, dict) and item.get("role") == review["agent_role"] and item.get("prompt") == review["instruction_proposal"]
-                    for item in tasks
-                ):
+                review = self.db.execute("SELECT agent_role,instruction_proposal,state,evidence_json FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
+                if not review or review["state"] != "approved" or not review["instruction_proposal"]:
                     raise ValueError("approved learning proposal is no longer valid for this Workforce revision")
+                try:
+                    provenance = json.loads(review["evidence_json"]).get("workforce")
+                except (TypeError, json.JSONDecodeError, AttributeError):
+                    provenance = None
+                if not isinstance(provenance, dict) or not all(isinstance(provenance.get(key), str) and provenance[key]
+                        for key in ("agent_id", "workforce_id", "workforce_revision")):
+                    raise ValueError("learning proposal has no saved Workforce source binding; review a task from the target agent")
+                if provenance["workforce_id"] != ident or provenance["workforce_revision"] != expected_revision:
+                    raise ValueError("learning proposal belongs to a different or stale Workforce revision")
+                if not any(isinstance(item, dict) and item.get("agent_id") == provenance["agent_id"]
+                        and item.get("role") == review["agent_role"] and item.get("prompt") == review["instruction_proposal"]
+                        for item in tasks):
+                    raise ValueError("approved proposal must be applied to its exact saved agent")
             self._insert_workforce_version(ident, row['name'], row['definition_json'])
             definition = json.loads(row['definition_json'])
             if not isinstance(definition, dict):
@@ -939,7 +949,7 @@ class Store:
         """Bounded role-level execution indicators; roles are not agent identities."""
         safe_limit = max(1, min(int(limit), 500))
         rows = self.db.execute(
-            """SELECT j.state, j.attempts, j.started, j.finished, j.policy_json,
+            """SELECT j.id, j.state, j.attempts, j.started, j.finished, j.policy_json,
                       COALESCE(d.role, 'specialist') AS role,
                       l.rating, l.state AS review_state, l.instruction_proposal,
                       COALESCE(u.total_tokens, 0) AS reported_tokens,
@@ -992,12 +1002,17 @@ class Store:
                 key = (team_id, agent_id, revision)
                 agent = agent_groups.setdefault(key, {"team_id": team_id, "team_name": str(policy.get("workforce_name", "Saved team"))[:100],
                     "agent_id": agent_id, "workforce_revision": revision, "role": role,
-                    "observed_tasks": 0, "completed": 0, "failed": 0, "cancelled": 0,
+                    "observed_tasks": 0, "settled_tasks": 0, "completed": 0, "failed": 0, "cancelled": 0,
+                    "unreviewed_failed_task_ids": [],
                     "ratings_total": 0, "rating_count": 0, "provider_reported_tokens": 0,
                     "provider_reported_token_samples": 0})
                 agent["observed_tasks"] += 1
                 if state in {"completed", "failed", "cancelled"}:
                     agent[state] += 1
+                if state in {"completed", "failed"}:
+                    agent["settled_tasks"] += 1
+                if state == "failed" and row["rating"] is None and len(agent["unreviewed_failed_task_ids"]) < 3:
+                    agent["unreviewed_failed_task_ids"].append(str(row["id"]))
                 if row["rating"] is not None:
                     agent["ratings_total"] += int(row["rating"])
                     agent["rating_count"] += 1
@@ -1019,12 +1034,19 @@ class Store:
                 "manual_use_approved": item["manual_use_approved"], "proposal_rejected": item["proposal_rejected"],
             })
         agents = []
+        opportunities = []
         for item in agent_groups.values():
             item["average_user_rating"] = round(item["ratings_total"] / item["rating_count"], 2) if item["rating_count"] else None
+            if item["settled_tasks"] >= 3 and item["failed"] >= 2 and item["unreviewed_failed_task_ids"]:
+                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
+                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
+                    "role": item["role"], "signal": "repeated_failures", "settled_tasks": item["settled_tasks"],
+                    "failed_tasks": item["failed"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
+            item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
             agents.append(item)
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
-                "metrics": result, "agents": agents,
+                "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
                 "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
                                 "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams."]}
 
@@ -1364,7 +1386,14 @@ class Store:
         """Atomically claim the exact disclosed queue text at-most-once."""
         expected_content = self._validate_queued_text(expected_content)
         expected = "review" if reviewed_retry else "pending"
-        with self.db:
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            head = self.db.execute(
+                "SELECT id,content,dispatch_state FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if not head or head["id"] != ident or head["content"] != expected_content or head["dispatch_state"] != expected:
+                raise ValueError("queued message content or status changed, or it is no longer the FIFO head; review it before sending")
             cursor = self.db.execute(
                 "UPDATE session_message_queue SET dispatch_state='dispatching' WHERE session_id=? AND id=? AND dispatch_state=? AND content=?",
                 (session_id, ident, expected, expected_content),

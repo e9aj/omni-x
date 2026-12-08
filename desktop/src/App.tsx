@@ -175,7 +175,7 @@ type LearningReview = {
   feedback: string;
   instruction_proposal: string;
   state: "pending" | "approved" | "rejected";
-  evidence: { task_state: string; attempts: number; duration_seconds: number | null; workforce?: { team_id: string; agent_id: string; workforce_revision: string; workforce_name?: string } };
+  evidence: { task_state: string; attempts: number; duration_seconds: number | null; workforce?: { workforce_id: string; agent_id: string; workforce_revision: string; workforce_name?: string } };
   created: number;
   updated: number;
 };
@@ -200,6 +200,7 @@ type WorkforceLearning = {
   sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
   agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; provider_reported_tokens: number; provider_reported_token_samples: number }>;
+  improvement_opportunities: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; signal: "repeated_failures"; settled_tasks: number; failed_tasks: number; reviewable_task_ids: string[] }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -604,6 +605,7 @@ export function App() {
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
+  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; items: Array<{ id: string; content: string }> } | null>(null);
   const queueStartLockRef = useRef(false);
   const queuedDraftIdRef = useRef(queuedDraftId);
   queuedDraftIdRef.current = queuedDraftId;
@@ -612,6 +614,7 @@ export function App() {
   useEffect(() => {
     autoContinueQueueRef.current = false;
     autoQueueRemainingRef.current = 0;
+    autoQueueBatchRef.current = null;
     setAutoContinueQueue(false);
     setPendingQueueContinuation(undefined);
   }, [sessionId]);
@@ -632,6 +635,9 @@ export function App() {
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
   const [routingMode, setRoutingMode] = useState("");
+  const providerRef = useRef(provider); providerRef.current = provider;
+  const modelRef = useRef(model); modelRef.current = model;
+  const routingModeRef = useRef(routingMode); routingModeRef.current = routingMode;
   const [councilMode, setCouncilMode] = useState("standard");
   const [councilModels, setCouncilModels] = useState("");
   const [councilPrompt, setCouncilPrompt] = useState("");
@@ -1476,14 +1482,15 @@ export function App() {
     document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
   }
 
-  function stageQueuedMessage(item: QueuedMessage) {
+  function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false) {
     if (queueStartLockRef.current || !sessionId) return;
     queueStartLockRef.current = true;
     const expectedSession = sessionId;
     setPrompt(item.content);
     setQueuedDraftId(item.id);
     window.setTimeout(() => {
-      if (sessionIdRef.current !== expectedSession || queuedDraftIdRef.current !== item.id) {
+      if (sessionIdRef.current !== expectedSession || queuedDraftIdRef.current !== item.id ||
+          (automaticContinuation && (!autoContinueQueueRef.current || autoQueueRemainingRef.current <= 0))) {
         queueStartLockRef.current = false;
         return;
       }
@@ -1493,12 +1500,46 @@ export function App() {
     }, 0);
   }
 
-  function startQueuedMessage(item: QueuedMessage) {
+  async function startQueuedMessage(item: QueuedMessage) {
     if (runningRef.current || !sessionId || temporarySession || !status.connected) return;
     if (item.dispatch_state === "dispatching") return;
     if (item.dispatch_state === "review" && !window.confirm("The previous send may have reached the provider before OMNI-X closed or lost its response. Check this conversation first. Retrying may duplicate work or use additional provider allowance. Continue with a newly authorised send?")) return;
-    autoQueueRemainingRef.current = autoContinueQueueRef.current ? Math.min(queuedMessages.length, 5) : 1;
-    stageQueuedMessage(item);
+    try {
+      const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
+      if (!policy || typeof policy.provider !== "string" || typeof policy.model !== "string" || typeof policy.mode !== "string") throw new Error("Current runtime policy is unavailable; nothing was sent.");
+      setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
+      providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
+      const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "list", itemId: null, content: null, position: null });
+      if (sessionIdRef.current !== sessionId) return;
+      const head = current.queue?.[0];
+      setQueuedMessages(current.queue ?? []);
+      if (!head || head.id !== item.id || head.content !== item.content || head.dispatch_state !== item.dispatch_state) {
+        autoQueueRemainingRef.current = 0;
+        autoQueueBatchRef.current = null;
+        setModelsError("The queue changed before dispatch. Nothing was sent; review the current FIFO head and start it again.");
+        return;
+      }
+      const useStrictFreeBatch = autoContinueQueueRef.current && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
+      if (useStrictFreeBatch) {
+        const authorised: Array<{ id: string; content: string }> = [];
+        for (const queued of current.queue) {
+          if (authorised.length >= 5 || queued.dispatch_state !== "pending") break;
+          authorised.push({ id: queued.id, content: queued.content });
+        }
+        if (!authorised.length || authorised[0].id !== head.id || authorised[0].content !== head.content) throw new Error("The queued batch could not be authorised against the current FIFO order.");
+        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, items: authorised };
+        autoQueueRemainingRef.current = authorised.length;
+      } else {
+        autoQueueBatchRef.current = null;
+        autoQueueRemainingRef.current = autoContinueQueueRef.current ? Math.min(current.queue.length, 5) : 1;
+      }
+      setModelsError(undefined);
+      stageQueuedMessage(head);
+    } catch (error) {
+      autoQueueRemainingRef.current = 0;
+      autoQueueBatchRef.current = null;
+      setModelsError(String(error));
+    }
   }
 
   async function continueQueuedMessage() {
@@ -1534,7 +1575,10 @@ export function App() {
   }
 
   function stopQueueContinuation() {
+    autoContinueQueueRef.current = false;
     autoQueueRemainingRef.current = 0;
+    autoQueueBatchRef.current = null;
+    setAutoContinueQueue(false);
     setPendingQueueContinuation(undefined);
   }
 
@@ -1716,35 +1760,89 @@ export function App() {
       runningRef.current = false;
       setRunning(false);
       void refreshStatus();
+      const batch = autoQueueBatchRef.current;
       if (requestSucceeded && sentQueuedEntry && sendingQueueSessionId &&
           sessionIdRef.current === sendingQueueSessionId && !temporarySession &&
-          autoContinueQueueRef.current && autoQueueRemainingRef.current > 0) {
-        autoQueueRemainingRef.current -= 1;
-        if (autoQueueRemainingRef.current > 0) {
+          autoContinueQueueRef.current && batch?.sessionId === sendingQueueSessionId) {
+        const completed = batch.items.shift();
+        if (!completed || completed.id !== sendingQueuedId) {
+          stopQueueContinuation();
+          setModelsError("Automatic queue continuation stopped because the completed message no longer matches its authorised batch.");
+        } else if (batch.items.length === 0) {
+          autoQueueRemainingRef.current = 0;
+          autoQueueBatchRef.current = null;
+        } else {
+          autoQueueRemainingRef.current = batch.items.length;
           window.setTimeout(() => {
             void (async () => {
               try {
+                if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) {
+                  stopQueueContinuation();
+                  return;
+                }
+                const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
+                if (!policy || policy.provider !== batch.provider || policy.model !== batch.model || policy.mode !== "FREE") {
+                  stopQueueContinuation();
+                  setModelsError("Automatic queue continuation stopped because current provider or routing policy changed.");
+                  return;
+                }
+                setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
+                providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
                 const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
                   sessionId: sendingQueueSessionId, action: "list", itemId: null, content: null, position: null,
                 });
                 if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
                 const next = current.queue?.[0];
-                if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
-                setQueuedMessages(current.queue);
-                setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next });
-            } catch {
-                autoQueueRemainingRef.current = 0;
+                const authorised = batch.items[0];
+                setQueuedMessages(current.queue ?? []);
+                if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending") {
+                  autoQueueRemainingRef.current = 0;
+                  autoQueueBatchRef.current = null;
+                  setModelsError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
+                  return;
+                }
+                setModelsError(undefined);
+                setPendingQueueContinuation(undefined);
+                stageQueuedMessage(next, true);
+              } catch {
+                stopQueueContinuation();
                 setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
               }
             })();
           }, 0);
         }
-      } else if (!requestSucceeded || !sentQueuedEntry || !autoContinueQueueRef.current) {
+      } else if (requestSucceeded && sentQueuedEntry && sendingQueueSessionId &&
+                 sessionIdRef.current === sendingQueueSessionId && !temporarySession &&
+                 autoContinueQueueRef.current && autoQueueRemainingRef.current > 1) {
+        // Non-Strict-Free routes stay individually reviewed. Batch dispatch is
+        // intentionally limited to Strict Free; this manual path retains the
+        // existing per-message disclosure and current-policy checks.
+        autoQueueRemainingRef.current -= 1;
+        window.setTimeout(() => {
+          void (async () => {
+            try {
+              const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
+                sessionId: sendingQueueSessionId, action: "list", itemId: null, content: null, position: null,
+              });
+              if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
+              const next = current.queue?.[0];
+              if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
+              setQueuedMessages(current.queue);
+              setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next });
+            } catch {
+              autoQueueRemainingRef.current = 0;
+              setModelsError("Queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+            }
+          })();
+        }, 0);
+      } else {
         autoQueueRemainingRef.current = 0;
+        autoQueueBatchRef.current = null;
       }
     }
   }
   async function stop() {
+    stopQueueContinuation();
     setStopping(true);
     try {
       await invoke("backend_stop");
@@ -2467,7 +2565,7 @@ export function App() {
     setWorkforceLearningStatus("Refreshing learning history…");
     try {
       const result = await invoke<WorkforceLearning>("backend_workforce_learning");
-      if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+      if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.improvement_opportunities) || result.improvement_opportunities.length > 50 || !result.improvement_opportunities.every((item) => item && typeof item.team_id === "string" && typeof item.team_name === "string" && typeof item.agent_id === "string" && /^[a-f0-9-]{36}$/.test(item.agent_id) && /^[a-f0-9]{64}$/.test(item.workforce_revision) && item.signal === "repeated_failures" && Number.isSafeInteger(item.settled_tasks) && Number.isSafeInteger(item.failed_tasks) && Array.isArray(item.reviewable_task_ids) && item.reviewable_task_ids.length > 0 && item.reviewable_task_ids.length <= 3 && item.reviewable_task_ids.every((id) => typeof id === "string")) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
       setWorkforceLearning(result);
       setWorkforceLearningStatus(`Learning history refreshed: ${result.sampled_tasks} task observations and ${result.agents.length} saved-agent revision records.`);
     } catch (error) {
@@ -2848,8 +2946,9 @@ export function App() {
     const index = Number(indexText);
     const team = workforce.find((item) => item.id === teamId);
     const specialist = team?.tasks[index];
-    if (!team || !specialist || specialist.role !== review.agent_role) {
-      setModelsError("Choose a saved team role with the same label as the reviewed proposal, then refresh saved teams if needed.");
+    const source = review.evidence.workforce;
+    if (!source || !team || !specialist || team.id !== source.workforce_id || team.revision !== source.workforce_revision || specialist.agent_id !== source.agent_id || specialist.role !== review.agent_role) {
+      setModelsError("This proposal is bound to its original saved team revision and agent. Refresh the team; if that revision changed, review a new task outcome.");
       return;
     }
     if (!window.confirm(`Stage this reviewed proposal for ${specialist.role} in “${team.name}”? It replaces only the instruction in an unsaved Workforce draft. The saved team, model, tools and permissions remain unchanged until you review and save. Saving creates a restorable history version.`)) return;
@@ -3158,13 +3257,14 @@ export function App() {
             </div>
             {!temporarySession && queuedMessages.length > 0 && <section className="queued-message-panel" aria-label="Queued follow-up messages">
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
-              <p className="muted">Saved locally in FIFO order. Queue items are instructions, not approvals. Each send rechecks the current provider, spending policy and Guardian permissions. A start processes at most five messages; continuation is foreground-only and never resumes after restart.</p>
+              <p className="muted">Saved locally in FIFO order. Items remain unsent until you start them. In Strict Free mode only, enabling continuation and starting the FIFO head authorises a foreground batch of up to five unchanged items shown below; every send rechecks current runtime policy and permissions. Edits, reordering, errors, cancellation, provider changes or restart stop the batch. Other modes keep per-message review.</p>
               <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue} onChange={(event) => {
                 const enabled = event.currentTarget.checked;
                 autoContinueQueueRef.current = enabled;
                 setAutoContinueQueue(enabled);
                 if (!enabled) stopQueueContinuation();
-              }} /> Continue through this queue after each successful response (ask before each next send)</label>
+              }} /> After I start the FIFO head, continue through the exact queued messages shown below (up to five, Strict Free only)</label>
+              {autoContinueQueue && <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>}
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>
                 {item.dispatch_state === "dispatching" && !running && <button type="button" onClick={() => {
@@ -3622,7 +3722,7 @@ export function App() {
               {learning.reviews.length === 0 ? <p className="muted">No task evaluations yet.</p> : learning.reviews.slice(0, 20).map((review) => <article className="candidate" key={review.id}>
                 <strong>{review.agent_role} · {review.rating}/5</strong><span>Task {review.task_id.slice(0, 8)} · {review.evidence.duration_seconds == null ? "duration unavailable" : `${Math.round(review.evidence.duration_seconds)} seconds`} · {review.evidence.attempts} attempt{review.evidence.attempts === 1 ? "" : "s"}</span>
                 {review.feedback && <p>{review.feedback}</p>}
-                {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" aria-label={`Approve proposal for task ${review.task_id}`} disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}{review.state === "approved" && <div><label>Saved Workforce role<select aria-label={`Workforce target for proposal ${review.id}`} value={learningProposalTargets[review.id] ?? ""} onChange={(event) => setLearningProposalTargets((items) => ({ ...items, [review.id]: event.target.value }))}><option value="">Choose {review.agent_role}</option>{workforce.flatMap((team) => team.tasks.flatMap((task, index) => task.role === review.agent_role ? [<option key={`${team.id}:${index}`} value={`${team.id}:${index}`}>{team.name} · {task.role} · agent {index + 1}</option>] : []))}</select></label><button type="button" disabled={!status.connected || !learningProposalTargets[review.id]} onClick={() => stageApprovedLearningProposal(review)}>Review proposal in Workforce draft</button><small>Nothing is saved automatically. The draft replaces only the selected instruction; inspect it and use the normal versioned Save control to apply. Permissions, tools and models do not change.</small></div>}<small>Approval records permission for manual use only; this proposal stays untrusted text until you choose a saved role and explicitly save the reviewed draft.</small></details>}
+                {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" aria-label={`Approve proposal for task ${review.task_id}`} disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}{review.state === "approved" && <div><label>Saved Workforce role<select aria-label={`Workforce target for proposal ${review.id}`} value={learningProposalTargets[review.id] ?? ""} onChange={(event) => setLearningProposalTargets((items) => ({ ...items, [review.id]: event.target.value }))}><option value="">Choose {review.agent_role}</option>{review.evidence.workforce ? workforce.flatMap((team) => team.id === review.evidence.workforce?.workforce_id && team.revision === review.evidence.workforce?.workforce_revision ? team.tasks.flatMap((task, index) => task.agent_id === review.evidence.workforce?.agent_id && task.role === review.agent_role ? [<option key={`${team.id}:${index}`} value={`${team.id}:${index}`}>{team.name} · {task.role} · source agent</option>] : []) : []) : []}</select></label><button type="button" disabled={!status.connected || !learningProposalTargets[review.id]} onClick={() => stageApprovedLearningProposal(review)}>Review proposal in Workforce draft</button><small>Nothing is saved automatically. The draft replaces only the selected instruction; inspect it and use the normal versioned Save control to apply. Permissions, tools and models do not change.</small></div>}<small>Approval records permission for manual use only; this proposal stays untrusted text until you choose a saved role and explicitly save the reviewed draft.</small></details>}
                 <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
                 {review.rating >= 4 && review.evidence.task_state === "completed" && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
               </article>)}
@@ -3881,6 +3981,15 @@ export function App() {
                 <span>{metric.average_provider_reported_tokens == null ? "No provider-reported token usage" : `${metric.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${metric.provider_reported_token_samples} usage records · ${metric.average_provider_reported_tokens.toLocaleString()} average per record`}</span>
                 <span>{metric.average_user_rating == null ? "No user ratings yet" : `${metric.average_user_rating}/5 from ${metric.user_rating_count} user rating${metric.user_rating_count === 1 ? "" : "s"}`} · {metric.manual_use_approved} proposal approvals for manual use · {metric.proposal_rejected} rejected</span>
               </article>)}
+              {workforceLearning?.improvement_opportunities.length ? <section aria-label="Outcome patterns to review">
+                <h4>Outcome patterns to review</h4>
+                <p className="muted">These deterministic signals show repeated failures among settled tasks for the exact saved agent revision. They are observational, do not explain cause, and never change an agent. Review a failed task and author any proposal yourself.</p>
+                {workforceLearning.improvement_opportunities.map((item) => <article className="candidate" key={`${item.team_id}:${item.agent_id}:${item.workforce_revision}`}>
+                  <strong>{item.team_name} · {item.role}</strong>
+                  <span>{item.failed_tasks} failed of {item.settled_tasks} settled task observations · revision {item.workforce_revision.slice(0, 12)}</span>
+                  {item.reviewable_task_ids.map((taskId, index) => <button type="button" key={taskId} disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(taskId); setLearningRating(2); setLearningFeedback(""); setLearningProposal(""); setSection("Memory"); setNavigationSelection("Brain"); }}>{index === 0 ? "Review a failed task" : `Review failed task ${index + 1}`}</button>)}
+                </article>)}
+              </section> : null}
               {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">
                 <h4>Agent experience by saved revision</h4>
                 {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>

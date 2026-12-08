@@ -2050,8 +2050,8 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe s
 Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDraft a concise status update"
 Invoke-DesktopButton 'Create workflow draft'
 Confirm-DesktopDialog 'OK'
-$instructionOne = Find-DesktopControl 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)
-$instructionTwo = Find-DesktopControl 'Agent instruction for step-2' ([System.Windows.Automation.ControlType]::Edit)
+$instructionOne = Find-DesktopControlAfterRefresh 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)
+$instructionTwo = Find-DesktopControlAfterRefresh 'Agent instruction for step-2' ([System.Windows.Automation.ControlType]::Edit)
 if ($instructionOne.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Review the synthetic project brief' -or
     $instructionTwo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Draft a concise status update') {
   throw 'Natural-language workflow draft did not preserve the two authored instructions'
@@ -2965,42 +2965,68 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'FIFO continuation was enabled before the user explicitly opted in' }
     $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'FIFO continuation opt-in did not persist for the active conversation' }
+    [void](Find-DesktopTextContaining 'Strict Free mode only' 10)
+    $batchBefore = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    if ($batchBefore.queue.Count -ne 3 -or $batchBefore.queue[0].content -cne $queueAutoFirst -or $batchBefore.queue[1].content -cne $queueAutoSecond -or $batchBefore.queue[2].content -cne $queueAutoThird) { throw 'Strict Free batch did not start from the displayed FIFO order' }
+    $secondQueueId = $batchBefore.queue[1].id
     Invoke-DesktopButton 'Send next queued message' -ForcePointer
-    [void](Find-DesktopTextContaining 'Continue with the next queued message?' 160)
-    [void](Find-DesktopTextContaining $queueAutoSecond 10)
-    [void](Find-DesktopTextContaining 'Current provider, spending policy and Guardian permissions will be checked again' 10)
-    $waitingForFreshApproval = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-    $tasksBeforeSecondApproval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond) })
-    if ($waitingForFreshApproval.queue.Count -ne 2 -or $waitingForFreshApproval.queue[0].content -cne $queueAutoSecond -or $waitingForFreshApproval.queue[0].dispatch_state -cne 'pending' -or $tasksBeforeSecondApproval.Count -ne 1) { throw 'The second FIFO message was dispatched before its separate in-app approval' }
-    $secondQueueId = $waitingForFreshApproval.queue[0].id
+    # Change a later queued item while the first synthetic response is still
+    # streaming. The batch must stop when its fresh FIFO snapshot no longer
+    # matches the exact content the owner saw before authorising continuation.
     $changedBody = @{ action = 'update'; id = $secondQueueId; content = $queueAutoSecondEdited } | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $changedBody -TimeoutSec 3 | Out-Null
-    Invoke-DesktopButton 'Continue queued message' -ForcePointer
-    [void](Find-DesktopTextContaining $queueAutoSecondEdited 10)
-    $revisedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-    $tasksAfterStaleApproval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) })
-    if ($revisedQueue.queue.Count -ne 2 -or $revisedQueue.queue[0].id -cne $secondQueueId -or $revisedQueue.queue[0].content -cne $queueAutoSecondEdited -or $revisedQueue.queue[0].dispatch_state -cne 'pending' -or $tasksAfterStaleApproval.Count -ne 1) { throw 'Changing queued text after the approval screen did not invalidate the stale authorisation' }
-    Invoke-DesktopButton 'Continue queued message' -ForcePointer
-    $queueAutoResult = $null
+    $invalidated = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
       $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $queueAutoTasks = @($currentTasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecondEdited) } | Sort-Object { [double]$_.started })
-      if ($currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoThird -and $currentQueue.queue[0].dispatch_state -ceq 'pending' -and $queueAutoTasks.Count -eq 2 -and @($queueAutoTasks | Where-Object { $_.state -ne 'completed' }).Count -eq 0) {
-        Refresh-DesktopWindow
-        if (Test-DesktopControlPresent 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button)) {
-          $queueAutoResult = $queueAutoTasks
-          break
-        }
-      }
+      $firstTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFirst } | Select-Object -First 1)[0]
+      if ($firstTask -and $firstTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 2 -and
+          $currentQueue.queue[0].id -ceq $secondQueueId -and $currentQueue.queue[0].content -ceq $queueAutoSecondEdited -and
+          $currentQueue.queue[0].dispatch_state -ceq 'pending' -and $currentTasks.Count -eq 1) { $invalidated = $true; break }
       Start-Sleep -Milliseconds 250
     }
-    if (-not $queueAutoResult -or $queueAutoResult.Count -ne 2 -or $queueAutoResult[0].prompt -cne $queueAutoFirst -or $queueAutoResult[1].prompt -cne $queueAutoSecondEdited -or @($queueAutoResult | Where-Object { $_.result -notmatch 'fixture response' }).Count -ne 0) { throw 'Packaged FIFO continuation did not complete the exact two authorised queued messages in order with fixture results' }
-    [void](Find-DesktopTextContaining $queueAutoThird 10)
+    if (-not $invalidated) { throw 'The changed second message was not left pending after invalidating the original batch authorisation' }
+    [void](Find-DesktopTextContaining 'The queue changed after batch authorisation' 10)
+    $tasksAfterInvalidation = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+    if (@($tasksAfterInvalidation | Where-Object { $_.prompt -in @($queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) }).Count -ne 0) { throw 'An edited or later queue item was dispatched using stale batch authorisation' }
+
+    # A fresh foreground start authorises the revised FIFO head and the next
+    # unchanged pending item. Both run in order without another confirmation.
+    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    $autoBatchResult = $null
+    for ($attempt = 0; $attempt -lt 240; $attempt++) {
+      $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $batchTasks = @($currentTasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird) } | Sort-Object { [double]$_.started })
+      if ($currentQueue.queue.Count -eq 0 -and $batchTasks.Count -eq 3 -and @($batchTasks | Where-Object { $_.state -ne 'completed' }).Count -eq 0) { $autoBatchResult = $batchTasks; break }
+      Start-Sleep -Milliseconds 250
+    }
+    if (-not $autoBatchResult -or $autoBatchResult.Count -ne 3 -or
+        $autoBatchResult[0].prompt -cne $queueAutoFirst -or $autoBatchResult[1].prompt -cne $queueAutoSecondEdited -or $autoBatchResult[2].prompt -cne $queueAutoThird -or
+        @($autoBatchResult | Where-Object { $_.result -notmatch 'fixture response' }).Count -ne 0) { throw 'Strict Free FIFO batch did not dispatch the revised, unchanged messages in order with fixture results' }
+
+    # Stopping while a fourth item is active prevents the fifth from inheriting
+    # the earlier grant. The grant is foreground-only and never resumes.
+    $queueAutoFourth = 'Synthetic queued follow-up four ' + [guid]::NewGuid().ToString('N')
+    $queueAutoFifth = 'Synthetic queued follow-up five ' + [guid]::NewGuid().ToString('N')
+    foreach ($content in @($queueAutoFourth, $queueAutoFifth)) {
+      $body = @{ action = 'add'; content = $content } | ConvertTo-Json -Compress
+      Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+    }
+    Invoke-DesktopButton 'Send next queued message' -ForcePointer
     Invoke-DesktopButton 'Stop automatic continuation' -ForcePointer
-    $queueAfterStop = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-    $tasksAfterStop = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) })
-    if ($queueAfterStop.queue.Count -ne 1 -or $queueAfterStop.queue[0].content -cne $queueAutoThird -or $queueAfterStop.queue[0].dispatch_state -cne 'pending' -or $tasksAfterStop.Count -ne 2) { throw 'Stopping automatic continuation did not leave the third item pending without dispatch' }
+    $stoppedBatch = $false
+    for ($attempt = 0; $attempt -lt 160; $attempt++) {
+      $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $fourthTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFourth } | Select-Object -First 1)[0]
+      if ($fourthTask -and $fourthTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoFifth -and $currentQueue.queue[0].dispatch_state -ceq 'pending' -and @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFifth }).Count -eq 0) { $stoppedBatch = $true; break }
+      Start-Sleep -Milliseconds 250
+    }
+    if (-not $stoppedBatch) { throw 'Stopping automatic continuation did not leave the fifth message pending' }
+    $queueAutoControlAfterStop = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
+    if ($queueAutoControlAfterStop.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stop automatic continuation did not revoke the batch opt-in' }
+    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = (Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3).queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
     if ((Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Queued local fixture journey changed the runtime paid-inference setting' }
     Write-Host 'Packaged FIFO queue execution passed: explicit opt-in, first send, stale approval invalidated after an edit, fresh in-app authorisation of the exact revised second item, stop before the third item, Strict Free policy, ordered completed task readback, and preserved pending queue row'
   } finally {

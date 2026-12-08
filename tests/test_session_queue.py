@@ -103,6 +103,24 @@ def test_queue_migration_backs_up_existing_data_and_api_requires_auth(monkeypatc
         thread.join(timeout=3)
 
 
+def test_queue_claim_rejects_non_fifo_head_and_reordering_changes_authorised_head(tmp_path):
+    store = Store(tmp_path / "queue-head.sqlite3")
+    session = store.new_session("FIFO head")
+    first = store.add_queued_message(session, "First queued item")
+    second = store.add_queued_message(session, "Second queued item")
+
+    with pytest.raises(ValueError, match="FIFO head"):
+        store.claim_queued_message(session, second["id"], second["content"])
+    assert [item["dispatch_state"] for item in store.queued_messages(session)] == ["pending", "pending"]
+
+    reordered = store.move_queued_message(session, second["id"], 0)
+    assert [item["id"] for item in reordered] == [second["id"], first["id"]]
+    assert store.claim_queued_message(session, second["id"], second["content"])["claimed"] is True
+    with pytest.raises(ValueError, match="FIFO head"):
+        store.claim_queued_message(session, first["id"], first["content"])
+    store.db.close()
+
+
 def test_queue_claim_is_atomic_and_restart_requires_review_before_retry(tmp_path):
     path = tmp_path / "queue-claim.sqlite3"
     store = Store(path)

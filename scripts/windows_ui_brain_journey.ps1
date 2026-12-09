@@ -1746,7 +1746,7 @@ $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
 if (-not $syntheticRoleMetric) { throw 'Workforce learning API did not show the exact completed synthetic delegated task' }
 $syntheticAgentMetric = @($workforceLearningState.agents | Where-Object { $_.agent_id -ceq $env:OMNIX_LEARNING_AGENT_ID -and $_.workforce_revision -ceq $env:OMNIX_LEARNING_REVISION -and $_.observed_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
-if (-not $syntheticAgentMetric) { throw 'Workforce learning API did not show the exact saved-agent and revision outcome' }
+if (-not $syntheticAgentMetric -or $syntheticAgentMetric.average_attempts -ne 1 -or $syntheticAgentMetric.duration_samples -ne 1 -or $null -eq $syntheticAgentMetric.average_duration_seconds -or $syntheticAgentMetric.provider_reported_tokens -ne 150 -or $syntheticAgentMetric.provider_reported_token_samples -ne 1 -or $syntheticAgentMetric.average_provider_reported_tokens -ne 150) { throw 'Workforce learning API did not show bounded exact-revision attempts, duration and synthetic provider-reported usage' }
 $learningRefreshStatus = "Learning history refreshed: $($workforceLearningState.sampled_tasks) task observations and $(@($workforceLearningState.agents).Count) saved-agent revision records."
 [void](Find-DesktopTextContaining $learningRefreshStatus 100)
 $agentExperience = Find-DesktopNamedElement "Saved agent experience $($syntheticAgentMetric.agent_id.Substring(0, 8))" 100
@@ -1756,6 +1756,7 @@ foreach ($requiredValue in @($syntheticAgentMetric.team_name, $syntheticAgentMet
     throw "Workforce saved-agent UI record omitted exact revision evidence '$requiredValue'"
   }
 }
+if (-not (Find-DesktopTextContaining 'average provider attempts per observed task' 100) -or -not (Find-DesktopTextContaining 'provider-reported tokens across 1 records' 100)) { throw 'Workforce agent revision metrics were not visible in the desktop dashboard' }
 } catch {
   $workforceLearningFailure = $_.Exception.Message
   Write-Warning "Workforce learning UI assertion blocked; continuing independent packaged journeys. $workforceLearningFailure"

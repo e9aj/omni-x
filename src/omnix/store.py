@@ -1092,10 +1092,15 @@ class Store:
                 agent = agent_groups.setdefault(key, {"team_id": team_id, "team_name": str(policy.get("workforce_name", "Saved team"))[:100],
                     "agent_id": agent_id, "workforce_revision": revision, "role": role,
                     "observed_tasks": 0, "settled_tasks": 0, "completed": 0, "failed": 0, "cancelled": 0,
+                    "attempts_total": 0, "duration_total": 0.0, "duration_samples": 0,
                     "unreviewed_failed_task_ids": [],
                     "ratings_total": 0, "rating_count": 0, "provider_reported_tokens": 0,
                     "provider_reported_token_samples": 0})
                 agent["observed_tasks"] += 1
+                agent["attempts_total"] += max(0, int(row["attempts"] or 0))
+                if row["started"] is not None and row["finished"] is not None:
+                    agent["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
+                    agent["duration_samples"] += 1
                 if state in {"completed", "failed", "cancelled"}:
                     agent[state] += 1
                 if state in {"completed", "failed"}:
@@ -1126,6 +1131,9 @@ class Store:
         opportunities = []
         for item in agent_groups.values():
             item["average_user_rating"] = round(item["ratings_total"] / item["rating_count"], 2) if item["rating_count"] else None
+            item["average_attempts"] = round(item["attempts_total"] / item["observed_tasks"], 2) if item["observed_tasks"] else None
+            item["average_duration_seconds"] = round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None
+            item["average_provider_reported_tokens"] = round(item["provider_reported_tokens"] / item["provider_reported_token_samples"]) if item["provider_reported_token_samples"] else None
             if item["settled_tasks"] >= 3 and item["failed"] >= 2 and item["unreviewed_failed_task_ids"]:
                 opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
                     "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
@@ -1133,6 +1141,8 @@ class Store:
                     "failed_tasks": item["failed"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
             item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
+            item.pop("attempts_total")
+            item.pop("duration_total")
             agents.append(item)
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],

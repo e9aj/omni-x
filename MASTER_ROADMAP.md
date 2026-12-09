@@ -170,3 +170,7 @@ Product gaps include automatic goal planning/replanning and independent completi
 ### Goal Mode continuation — 2026-12-08 (local, pending validation)
 
 A user-started finite Goal Mode plan now executes successful criterion-derived milestones in sequence without repeated start prompts, using the existing TaskService, pinned native Workforce, shared budgets and current request controls. Each completed result stays open for individual owner evidence review; overall completion requires all jobs to succeed and evidence to cover every criterion. Startup reconciles durable gaps without replaying failed or uncertain provider work. Adaptive planning/replanning and independent evidence verification remain outstanding. Exact-head hosted and packaged acceptance are pending.
+
+### Workforce learning metrics — 2026-12-08 (local, pending package validation)
+
+The existing saved-agent learning dashboard now exposes exact-revision average attempts, observed execution duration, user ratings and provider-reported token averages. Missing usage and missing task timing remain explicitly absent from the corresponding averages. The desktop acceptance fixture seeds one controlled synthetic usage record and checks API values plus visible metric labels without sending inference. Results remain observational across different task/provider mixes; no causal improvement, token saving or model-quality claim is made. Backend, UI and fixture changes have focused regression coverage; current-head package validation is pending.

@@ -210,12 +210,14 @@ def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_r
             policy={"agent_id": member["agent_id"], "workforce_id": team_id,
                     "workforce_name": team["name"], "workforce_revision": team["revision"]},
             delegation_role=member["role"])
+        assert store.claim_job(child)
         assert store.finish_job(child, state, result=f"synthetic result {label}")
         return child
 
     reviewed_failure = record("failed", "reviewed")
     available_failure = record("failed", "available")
     record("completed", "success")
+    store.record_usage(available_failure, "synthetic-provider", "synthetic-model", 123, 45)
     store.evaluate_task_learning(reviewed_failure, 2, "synthetic owner feedback", "")
 
     small_team_id = service.save_workforce("Small sample team", [{"role": "Reader", "prompt": "Other instruction"}], "")
@@ -239,6 +241,11 @@ def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_r
     assert available_failure in candidate["reviewable_task_ids"]
     assert reviewed_failure not in candidate["reviewable_task_ids"]
     assert all("prompt" not in item and "result" not in item and "feedback" not in item for item in overview["improvement_opportunities"])
+    exact_revision = next(item for item in overview["agents"] if item["team_id"] == team_id and item["workforce_revision"] == team["revision"])
+    assert exact_revision["duration_samples"] == 3 and exact_revision["average_duration_seconds"] is not None
+    assert exact_revision["average_attempts"] == 0.75
+    assert exact_revision["provider_reported_tokens"] == 168 and exact_revision["provider_reported_token_samples"] == 1
+    assert exact_revision["average_provider_reported_tokens"] == 168
     assert "synthetic task" not in json.dumps(overview["improvement_opportunities"])
     assert not any(item["team_id"] == small_team_id for item in overview["improvement_opportunities"])
     service.close()

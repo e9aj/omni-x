@@ -23,8 +23,11 @@ def main() -> int:
         raise SystemExit("Could not complete the synthetic learning parent")
     policy = {"agent_id": agent["agent_id"], "workforce_id": team_id, "workforce_name": team["name"], "workforce_revision": team["revision"]}
     child_id = store.create_job("Synthetic Workforce history fixture", parent_job_id=task_id, delegation_role="Synthetic reviewer", policy=policy)
+    if not store.claim_job(child_id):
+        raise SystemExit("Could not start the synthetic learning fixture")
     if not store.finish_job(child_id, "completed", result="Synthetic result; no provider was called"):
         raise SystemExit("Could not complete the synthetic learning fixture")
+    store.record_usage(child_id, "synthetic-provider", "synthetic-model", 120, 30)
     store.db.execute("UPDATE delegations SET state='completed', result='Synthetic result; no provider was called' WHERE child_job_id=?", (child_id,))
     store.db.commit()
     failed_id = store.create_job("Packaged failed task learning synthetic fixture")

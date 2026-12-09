@@ -195,24 +195,27 @@ class TaskService:
 
     def _recover_goal_execution(self) -> None:
         """Resume only goals already explicitly started; never retry uncertain failed calls."""
-        for goal in self.store.goals(100):
-            if goal.get("state") != "active":
-                continue
-            index = int(goal.get("current_step", -1))
-            steps = goal.get("steps") or []
-            if not 0 <= index < len(steps):
-                continue
-            current = steps[index]
-            if current.get("task_state") == "completed" and current.get("job_id"):
-                goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
-            try:
-                self._queue_goal_cursor_if_ready(goal)
-            except Exception:
-                # Preserve the durable checkpoint on policy or storage errors;
-                # the owner can explicitly resume after resolving the cause.
-                self.store.event(goal["id"], "goal_continuation_blocked",
-                                 "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
-                continue
+        after_id = ""
+        while True:
+            batch = self.store.active_goal_batch(after_id, 100)
+            if not batch:
+                break
+            after_id = batch[-1]["id"]
+            for goal in batch:
+                index = int(goal.get("current_step", -1))
+                steps = goal.get("steps") or []
+                if not 0 <= index < len(steps):
+                    continue
+                current = steps[index]
+                if current.get("task_state") == "completed" and current.get("job_id"):
+                    goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
+                try:
+                    self._queue_goal_cursor_if_ready(goal)
+                except Exception:
+                    # Preserve the durable checkpoint on policy or storage errors;
+                    # the owner can explicitly resume after resolving the cause.
+                    self.store.event(goal["id"], "goal_continuation_blocked",
+                                     "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
 
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
@@ -251,20 +254,21 @@ class TaskService:
             task_id = self._queue_goal_step(goal)
             return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
         if action == "pause":
-            current = goal["steps"][goal["current_step"]]
-            job_id = current.get("job_id")
-            if job_id:
-                job = self.store.job(job_id)
-                if job and job["state"] in {"queued", "running"}:
-                    self.cancel(job_id)
-                    self.store.reset_goal_step(goal_id, goal["current_step"])
-            return {"goal": self.store.set_goal_state(goal_id, "paused")}
+            updated, cancelled = self.store.stop_goal(goal_id, "paused")
+            for job_id in cancelled:
+                event = self._cancel.get(job_id)
+                if event:
+                    event.set()
+            self._wake.set()
+            return {"goal": updated}
         if action == "cancel":
-            current = goal["steps"][goal["current_step"]]
-            job_id = current.get("job_id")
-            if job_id:
-                self.cancel(job_id)
-            return {"goal": self.store.set_goal_state(goal_id, "cancelled")}
+            updated, cancelled = self.store.stop_goal(goal_id, "cancelled")
+            for job_id in cancelled:
+                event = self._cancel.get(job_id)
+                if event:
+                    event.set()
+            self._wake.set()
+            return {"goal": updated}
         if action == "accept":
             if isinstance(step_index, bool) or not isinstance(step_index, int):
                 raise ValueError("milestone index is required for evidence review")
@@ -900,6 +904,13 @@ class TaskService:
                 cancel.set()
             try:
                 if cancel.is_set(): raise RuntimeError("Task cancelled")
+                # A stop can commit after the atomic claim but before this
+                # worker reaches execution. Re-read durable ownership at the
+                # dispatch boundary so that race never starts a new request.
+                current = db.job(job_id)
+                if not current or current["state"] != "running":
+                    cancel.set()
+                    raise RuntimeError("Task cancelled")
                 if row.get("deadline") and time.time() > row["deadline"]: raise TimeoutError("task deadline exceeded")
                 session_id = row.get("session_id")
                 if self._executor:

@@ -248,9 +248,20 @@ class Store:
         return [self.get_goal(row["id"]) for row in rows]
 
     @_locked
+    def active_goal_batch(self, after_id: str = "", limit: int = 100) -> list[dict]:
+        """Page all active checkpoints for recovery independently of the UI's recent-goal cap."""
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self.db.execute("SELECT id FROM goals WHERE state='active' AND id>? ORDER BY id LIMIT ?",
+                               (after_id, safe_limit)).fetchall()
+        return [self.get_goal(row["id"]) for row in rows]
+
+    @_locked
     def set_goal_state(self, ident: str, state: str) -> dict:
         if state not in {"active", "paused", "cancelled"}:
             raise ValueError("goal state transition is invalid")
+        if state in {"paused", "cancelled"}:
+            goal, _ = self.stop_goal(ident, state)
+            return goal
         with self.db:
             row = self.db.execute("SELECT state FROM goals WHERE id=?", (ident,)).fetchone()
             if not row:
@@ -262,6 +273,49 @@ class Store:
             self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_state_changed',?,?)", (ident, f"{previous} → {state}", now))
         return self.get_goal(ident)
+
+    @_locked
+    def stop_goal(self, ident: str, state: str) -> tuple[dict, list[str]]:
+        """Atomically stop a goal and cancel its currently bound task tree."""
+        if state not in {"paused", "cancelled"}:
+            raise ValueError("goal stop state is invalid")
+        cancelled: list[str] = []
+        now = time.time()
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row:
+                raise KeyError("goal not found")
+            if row["state"] in {"completed", "cancelled"}:
+                raise ValueError("finished goals cannot be resumed or changed")
+            steps = json.loads(row["steps_json"])
+            index = int(row["current_step"])
+            current_job = steps[index].get("job_id") if 0 <= index < len(steps) else None
+            if isinstance(current_job, str):
+                root = self.db.execute("SELECT state FROM jobs WHERE id=?", (current_job,)).fetchone()
+                if root and root["state"] in {"queued", "running"}:
+                    cancelled = [item[0] for item in self.db.execute(
+                        "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                        "SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')", (current_job,)
+                    ).fetchall()]
+                    for job_id in cancelled:
+                        policy_row = self.db.execute("SELECT policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+                        self.db.execute("UPDATE jobs SET state='cancelled',error='cancelled by user',finished=?,updated=? WHERE id=? AND state IN ('queued','running')", (now, now, job_id))
+                        self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='cancelled by user',updated=? WHERE child_job_id=?", (now, job_id))
+                        try:
+                            linked_goal_id = json.loads(policy_row["policy_json"]).get("goal_id") if policy_row else None
+                        except (TypeError, ValueError, AttributeError):
+                            linked_goal_id = None
+                        if isinstance(linked_goal_id, str):
+                            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled',?)", (linked_goal_id, now))
+                    if state == "paused":
+                        steps[index].update({"state": "pending", "job_id": None})
+                        self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {index + 1} ready for explicit retry", now))
+            previous = row["state"]
+            self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_state_changed',?,?)", (ident, f"{previous} → {state}", now))
+        return self.get_goal(ident), cancelled
 
     @_locked
     def queue_goal_step(self, ident: str, step_index: int, policy: dict) -> str:
@@ -356,7 +410,7 @@ class Store:
             finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)
             all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)
             finished = finished and all_runs_completed
-            state = "completed" if finished else "active"
+            state = "completed" if finished else row["state"]
             self.db.execute("UPDATE goals SET steps_json=?,state=?,updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), state, time.time(), ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
@@ -1146,7 +1200,35 @@ class Store:
     @_locked
     def claim_job(self, job_id: str) -> bool:
         with self._lock:
-            cur = self.db.execute("UPDATE jobs SET state='running', attempts=attempts+1, started=?, updated=? WHERE id=? AND state='queued'", (time.time(), time.time(), job_id)); self.db.commit(); return cur.rowcount == 1
+            now = time.time()
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                row = self.db.execute("SELECT policy_json FROM jobs WHERE id=? AND state='queued'", (job_id,)).fetchone()
+                if not row:
+                    return False
+                try:
+                    policy = json.loads(row["policy_json"] or "{}")
+                except (TypeError, ValueError):
+                    policy = {}
+                goal_id, step_id = policy.get("goal_id"), policy.get("goal_step_id")
+                if goal_id is not None or step_id is not None:
+                    valid = isinstance(goal_id, str) and isinstance(step_id, str)
+                    goal = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone() if valid else None
+                    try:
+                        steps = json.loads(goal["steps_json"]) if goal else []
+                        index = int(goal["current_step"]) if goal else -1
+                        valid = bool(goal and goal["state"] == "active" and 0 <= index < len(steps)
+                                     and steps[index].get("id") == step_id and steps[index].get("job_id") == job_id
+                                     and steps[index].get("state") == "running")
+                    except (TypeError, ValueError, KeyError):
+                        valid = False
+                    if not valid:
+                        self.db.execute("UPDATE jobs SET state='cancelled',error='owning goal is no longer active',finished=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
+                        if isinstance(goal_id, str):
+                            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled because its goal is no longer active',?)", (goal_id, now))
+                        return False
+                cur = self.db.execute("UPDATE jobs SET state='running',attempts=attempts+1,started=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
+                return cur.rowcount == 1
 
     @_locked
     def finish_job(self, job_id: str, state: str, result: str | None = None, error: str | None = None) -> bool:

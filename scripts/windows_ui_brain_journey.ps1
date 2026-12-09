@@ -3045,9 +3045,64 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     if (-not $stoppedBatch) { throw 'Stopping automatic continuation did not leave the fifth message pending' }
     $queueAutoControlAfterStop = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($queueAutoControlAfterStop.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stop automatic continuation did not revoke the batch opt-in' }
-    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = (Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3).queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
-    if ((Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Queued local fixture journey changed the runtime paid-inference setting' }
-    Write-Host 'Packaged FIFO queue execution passed: explicit opt-in, first send, stale approval invalidated after an edit, fresh in-app authorisation of the exact revised second item, stop before the third item, Strict Free policy, ordered completed task readback, and preserved pending queue row'
+    $queueAutoSixth = 'Synthetic queued follow-up six ' + [guid]::NewGuid().ToString('N')
+    Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'add'; content = $queueAutoSixth } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
+    $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
+    $queueConfig.mode = 'SMART'; $queueConfig.model = 'fixture-free'; $queueConfig.allow_paid = $false; $queueConfig.max_cost_usd = 0; $queueConfig.free_models = @('fixture-free', 'fixture-free-alt')
+    $queueConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $queueConfigPath -Encoding utf8
+    $queueMode = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+    if ($queueMode.mode -cne 'SMART' -or $queueMode.allow_paid -ne $false) { throw 'Per-item queue reauthorization fixture did not use a no-spend SMART policy' }
+    Invoke-DesktopButton 'New task'
+    Invoke-DesktopButton 'Chat'
+    $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
+    $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
+    if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stopping the strict-free batch did not reset the per-item continuation option' }
+    $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    $manualQueueReady = $false
+    for ($attempt = 0; $attempt -lt 160; $attempt++) {
+      $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $fifthTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFifth } | Select-Object -First 1)[0]
+      if ($fifthTask -and $fifthTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoSixth -and @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoSixth }).Count -eq 0) {
+        if (Find-DesktopControl 'Continue queued message' ([System.Windows.Automation.ControlType]::Button) -Optional) { $manualQueueReady = $true; break }
+      }
+      Start-Sleep -Milliseconds 250
+    }
+    if (-not $manualQueueReady) { throw 'Per-item queue continuation did not wait for fresh confirmation after a no-spend SMART send' }
+    # Change only the selected free-compatible model after its exact message
+    # disclosure appears. The first click must refresh and update the policy
+    # disclosure without claiming or sending the item; a second click is fresh
+    # authorisation for the changed configuration.
+    $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
+    $queueConfig.model = 'fixture-free-alt'
+    $queueConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $queueConfigPath -Encoding utf8
+    $queueMode = $null
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+      $queueMode = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+      if ($queueMode.model -ceq 'fixture-free-alt') { break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $queueMode -or $queueMode.model -cne 'fixture-free-alt' -or $queueMode.allow_paid -ne $false) { throw 'Synthetic provider did not expose the changed, free-compatible model policy' }
+    $manualQueueTasksBeforeReauth = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+    Invoke-DesktopButton 'Continue queued message' -ForcePointer
+    [void](Find-DesktopTextContaining 'provider or routing policy changed' 10)
+    if (-not (Find-DesktopTextContaining 'fixture-free-alt' 10)) { throw 'Manual queue reauthorization did not show the changed provider model' }
+    $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $manualQueueTasksAfterChange = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+    if ($currentQueue.queue.Count -ne 1 -or $currentQueue.queue[0].content -cne $queueAutoSixth -or @($manualQueueTasksAfterChange | Where-Object { $_.prompt -ceq $queueAutoSixth }).Count -ne 0 -or $manualQueueTasksAfterChange.Count -ne $manualQueueTasksBeforeReauth.Count) { throw 'A queue item was dispatched without fresh review after its model policy changed' }
+    Invoke-DesktopButton 'Continue queued message' -ForcePointer
+    $manualQueueResult = $null
+    for ($attempt = 0; $attempt -lt 240; $attempt++) {
+      $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $manualQueueResult = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoSixth } | Select-Object -First 1)[0]
+      if ($manualQueueResult -and $manualQueueResult.state -ceq 'completed' -and $currentQueue.queue.Count -eq 0) { break }
+      Start-Sleep -Milliseconds 250
+    }
+    if (-not $manualQueueResult -or $manualQueueResult.state -cne 'completed' -or $manualQueueResult.result -notmatch 'fixture response' -or (Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Reauthorised manual queue continuation did not complete using the changed free model without paid use' }
+    Write-Host 'Packaged FIFO queue passed: Strict Free exact-batch invalidation/stop, then per-item no-spend SMART continuation that refreshed and disclosed a changed model, required another click, and completed only after that renewed authorisation'
   } finally {
     if ($queueProviderFixture -and -not $queueProviderFixture.HasExited) {
       Stop-Process -Id $queueProviderFixture.Id -Force

@@ -189,6 +189,177 @@ def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_
         store.db.close()
 
 
+def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart(tmp_path):
+    path = tmp_path / "goal-paused-evidence.sqlite"
+    store = Store(path)
+    second_started = threading.Event()
+    release_second = threading.Event()
+
+    def executor(prompt, _session):
+        if "Work only on this milestone: Second result" in prompt:
+            second_started.set()
+            release_second.wait(2)
+        return "Synthetic completed milestone"
+
+    service = TaskService(Settings(), store=store, executor=executor)
+    goal = service.create_goal("Keep paused while reviewing", ["First result", "Second result"])
+    started = service.goal_action(goal["id"], "start")
+    wait_for(store, started["task_id"])
+    deadline = time.monotonic() + 3
+    current = store.get_goal(goal["id"])
+    while time.monotonic() < deadline and not current["steps"][1]["job_id"]:
+        time.sleep(0.01)
+        current = store.get_goal(goal["id"])
+    assert current["steps"][1]["job_id"]
+    assert second_started.wait(2)
+    paused = service.goal_action(goal["id"], "pause")["goal"]
+    assert paused["state"] == "paused"
+    reviewed = service.goal_action(goal["id"], "accept", "Verified the first result while paused.",
+        [current["acceptance_criteria"][0]["id"]], step_index=0)["goal"]
+    assert reviewed["state"] == "paused" and reviewed["steps"][0]["state"] == "accepted"
+    release_second.set()
+    service.close()
+    store.db.close()
+
+    recovered = Store(path)
+    resumed_service = TaskService(Settings(), store=recovered, executor=lambda _prompt, _session: "Synthetic resumed milestone")
+    try:
+        resumed_service.start()
+        time.sleep(0.1)
+        still_paused = recovered.get_goal(goal["id"])
+        assert still_paused["state"] == "paused"
+        assert still_paused["steps"][1]["state"] == "pending" and still_paused["steps"][1]["job_id"] is None
+        assert len([row for row in recovered.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 2
+
+        explicit = resumed_service.goal_action(goal["id"], "resume")
+        assert explicit["continued"] is True and explicit["task_id"]
+        wait_for(recovered, explicit["task_id"])
+        finished = recovered.get_goal(goal["id"])
+        second_review = resumed_service.goal_action(goal["id"], "accept", "Verified the resumed second result.",
+            [finished["acceptance_criteria"][1]["id"]], step_index=1)["goal"]
+        assert second_review["state"] == "completed"
+    finally:
+        resumed_service.close()
+        recovered.db.close()
+
+
+def test_startup_recovers_active_goals_beyond_recent_ui_listing_limit(tmp_path):
+    store = Store(tmp_path / "goal-recovery-pagination.sqlite")
+    oldest_low_priority = store.create_goal("Older low priority recovery", ["Recover me"] , priority="low")
+    store.set_goal_state(oldest_low_priority["id"], "active")
+    for index in range(100):
+        newer = store.create_goal(f"Newer high priority goal {index}", ["Bounded synthetic step"], priority="high")
+        store.set_goal_state(newer["id"], "active")
+    assert all(item["id"] != oldest_low_priority["id"] for item in store.goals(100))
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_executor(_prompt, _session):
+        entered.set()
+        release.wait(2)
+        return "Synthetic recovered result"
+
+    service = TaskService(Settings(), store=store, executor=blocked_executor, max_workers=1)
+    try:
+        service.start()
+        deadline = time.monotonic() + 3
+        recovered = store.get_goal(oldest_low_priority["id"])
+        while time.monotonic() < deadline and not recovered["steps"][0]["job_id"]:
+            time.sleep(0.01)
+            recovered = store.get_goal(oldest_low_priority["id"])
+        assert recovered["state"] == "active" and recovered["steps"][0]["job_id"]
+        assert entered.wait(2)
+    finally:
+        release.set()
+        service.close()
+        store.db.close()
+
+
+@pytest.mark.parametrize("action", ["pause", "cancel"])
+def test_goal_stop_atomically_cancels_continuation_queued_after_stale_read(tmp_path, action):
+    store = Store(tmp_path / f"goal-stop-race-{action}.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda _prompt, _session: pytest.fail("stopped milestone must not execute"))
+    goal = service.create_goal("Stop continuation race", ["First bounded step", "Second bounded step"])
+    store.set_goal_state(goal["id"], "active")
+    first_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0})
+    assert store.finish_job(first_id, "completed", result="Synthetic success")
+    advanced = store.advance_goal_after_completed_job(first_id)
+    assert advanced["current_step"] == 1 and advanced["steps"][1]["state"] == "pending"
+
+    stale_read_done = threading.Event()
+    continue_stop = threading.Event()
+    original_get_goal = store.get_goal
+    first_read = {"pending": True}
+
+    def gated_get_goal(ident):
+        value = original_get_goal(ident)
+        if ident == goal["id"] and first_read["pending"]:
+            first_read["pending"] = False
+            stale_read_done.set()
+            assert continue_stop.wait(2)
+        return value
+
+    store.get_goal = gated_get_goal
+    outcome = {}
+    stopper = threading.Thread(target=lambda: outcome.update(service.goal_action(goal["id"], action)))
+    stopper.start()
+    try:
+        assert stale_read_done.wait(2)
+        second_id = store.queue_goal_step(goal["id"], 1, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0})
+    finally:
+        continue_stop.set()
+        stopper.join(2)
+        store.get_goal = original_get_goal
+
+    assert not stopper.is_alive() and "goal" in outcome
+    assert outcome["goal"]["state"] == ("paused" if action == "pause" else "cancelled")
+    assert store.job(second_id)["state"] == "cancelled"
+    assert store.claim_job(second_id) is False
+    stopped = store.get_goal(goal["id"])
+    if action == "pause":
+        assert stopped["steps"][1]["state"] == "pending" and stopped["steps"][1]["job_id"] is None
+    service.close()
+    store.db.close()
+
+
+def test_goal_stop_after_claim_before_dispatch_prevents_executor_start(tmp_path, monkeypatch):
+    store = Store(tmp_path / "goal-stop-dispatch-race.sqlite")
+    executor_called = threading.Event()
+    service = TaskService(Settings(), store=store, executor=lambda _prompt, _session: executor_called.set())
+    goal = service.create_goal("Stop before dispatch", ["Run only if still active"])
+    store.set_goal_state(goal["id"], "active")
+    job_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0})
+
+    claimed = threading.Event()
+    release_worker = threading.Event()
+    original_claim = Store.claim_job
+
+    def gated_claim(worker_store, ident):
+        result = original_claim(worker_store, ident)
+        if ident == job_id and result:
+            claimed.set()
+            assert release_worker.wait(2)
+        return result
+
+    monkeypatch.setattr(Store, "claim_job", gated_claim)
+    worker = threading.Thread(target=service._run, args=(job_id,))
+    worker.start()
+    try:
+        assert claimed.wait(2)
+        stopped = service.goal_action(goal["id"], "cancel")["goal"]
+        assert stopped["state"] == "cancelled"
+    finally:
+        release_worker.set()
+        worker.join(2)
+
+    assert not worker.is_alive()
+    assert not executor_called.is_set()
+    assert store.job(job_id)["state"] == "cancelled"
+    service.close()
+    store.db.close()
+
+
 def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(tmp_path):
     store = Store(tmp_path / "goal-paid-policy.sqlite")
     service = TaskService(Settings(mode="SMART", allow_paid=True, max_cost_usd=2.0), store=store,

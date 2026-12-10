@@ -1644,6 +1644,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_learning_analyze() state request(&state, "POST", "/v1/workforce/learning/proposals/analyze", Some(json!({})))
+}
+
+blocking_backend_command! {
+    backend_workforce_proposal_decide(id: String, decision: String) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid improvement proposal identifier".into()); }
+        if !matches!(decision.as_str(), "approved" | "rejected") { return Err("invalid improvement proposal decision".into()); }
+        request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}"), Some(json!({"decision": decision})))
+    }
+}
+
+blocking_backend_command! {
     backend_goals() state request(&state, "GET", "/v1/goals", None)
 }
 
@@ -2464,6 +2476,8 @@ fn main() {
             backend_swarm_status,
             backend_workforce,
             backend_workforce_learning,
+            backend_workforce_learning_analyze,
+            backend_workforce_proposal_decide,
             backend_goals,
             backend_goal_create,
             backend_goal_action,

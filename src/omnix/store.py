@@ -52,13 +52,14 @@ class Store:
             has_workforce_proposal_column = bool(has_workforce_versions and any(row["name"] == "learning_proposal_id" for row in self.db.execute("PRAGMA table_info(workforce_versions)")))
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
+            has_workforce_improvement_proposals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
             has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
             has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
             has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -99,6 +100,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS workforce_improvement_proposals (id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL, signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure')), proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')), applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(workforce_id,agent_id,source_revision,signal));
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), workforce_id TEXT, workforce_revision TEXT, state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
             """)
@@ -575,7 +577,7 @@ class Store:
 
     @_locked
     def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str,
-                         learning_proposal_id: str | None = None) -> None:
+                         learning_proposal_id: str | None = None, rollback_applied_proposals: bool = False) -> None:
         """Atomically reject stale edits, even across separate SQLite connections."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -584,23 +586,33 @@ class Store:
                 raise ValueError('Team not found; reload saved teams')
             if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
                 raise ValueError('Team changed since it was loaded; reload before updating')
+            generated_proposal = None
             if learning_proposal_id is not None:
-                review = self.db.execute("SELECT agent_role,instruction_proposal,state,evidence_json FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
-                if not review or review["state"] != "approved" or not review["instruction_proposal"]:
-                    raise ValueError("approved learning proposal is no longer valid for this Workforce revision")
-                try:
-                    provenance = json.loads(review["evidence_json"]).get("workforce")
-                except (TypeError, json.JSONDecodeError, AttributeError):
-                    provenance = None
-                if not isinstance(provenance, dict) or not all(isinstance(provenance.get(key), str) and provenance[key]
-                        for key in ("agent_id", "workforce_id", "workforce_revision")):
-                    raise ValueError("learning proposal has no saved Workforce source binding; review a task from the target agent")
-                if provenance["workforce_id"] != ident or provenance["workforce_revision"] != expected_revision:
-                    raise ValueError("learning proposal belongs to a different or stale Workforce revision")
-                if not any(isinstance(item, dict) and item.get("agent_id") == provenance["agent_id"]
-                        and item.get("role") == review["agent_role"] and item.get("prompt") == review["instruction_proposal"]
-                        for item in tasks):
-                    raise ValueError("approved proposal must be applied to its exact saved agent")
+                generated_proposal = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (learning_proposal_id,)).fetchone()
+                if generated_proposal is not None:
+                    if generated_proposal["state"] != "approved" or generated_proposal["workforce_id"] != ident or generated_proposal["source_revision"] != expected_revision:
+                        raise ValueError("approved improvement proposal is no longer valid for this Workforce revision")
+                    if not any(isinstance(item, dict) and item.get("agent_id") == generated_proposal["agent_id"]
+                            and item.get("role") == generated_proposal["agent_role"] and item.get("prompt") == generated_proposal["proposed_instruction"]
+                            for item in tasks):
+                        raise ValueError("approved proposal must be applied to its exact saved agent")
+                else:
+                    review = self.db.execute("SELECT agent_role,instruction_proposal,state,evidence_json FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
+                    if not review or review["state"] != "approved" or not review["instruction_proposal"]:
+                        raise ValueError("approved learning proposal is no longer valid for this Workforce revision")
+                    try:
+                        provenance = json.loads(review["evidence_json"]).get("workforce")
+                    except (TypeError, json.JSONDecodeError, AttributeError):
+                        provenance = None
+                    if not isinstance(provenance, dict) or not all(isinstance(provenance.get(key), str) and provenance[key]
+                            for key in ("agent_id", "workforce_id", "workforce_revision")):
+                        raise ValueError("learning proposal has no saved Workforce source binding; review a task from the target agent")
+                    if provenance["workforce_id"] != ident or provenance["workforce_revision"] != expected_revision:
+                        raise ValueError("learning proposal belongs to a different or stale Workforce revision")
+                    if not any(isinstance(item, dict) and item.get("agent_id") == provenance["agent_id"]
+                            and item.get("role") == review["agent_role"] and item.get("prompt") == review["instruction_proposal"]
+                            for item in tasks):
+                        raise ValueError("approved proposal must be applied to its exact saved agent")
             self._insert_workforce_version(ident, row['name'], row['definition_json'])
             definition = json.loads(row['definition_json'])
             if not isinstance(definition, dict):
@@ -631,6 +643,13 @@ class Store:
             definition = json.dumps(definition)
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
             self._insert_workforce_version(ident, name, definition, learning_proposal_id=learning_proposal_id)
+            if generated_proposal is not None:
+                applied_revision = self._workforce_revision(name, definition)
+                self.db.execute("UPDATE workforce_improvement_proposals SET state='applied',applied_revision=?,updated=? WHERE id=? AND state='approved'",
+                                (applied_revision, time.time(), learning_proposal_id))
+            elif rollback_applied_proposals:
+                self.db.execute("UPDATE workforce_improvement_proposals SET state='rolled_back',updated=? WHERE workforce_id=? AND applied_revision=? AND state='applied'",
+                                (time.time(), ident, expected_revision))
             self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50) AND revision NOT IN (SELECT workforce_revision FROM goals WHERE workforce_id=? AND workforce_revision IS NOT NULL)", (ident, ident, ident))
 
     @_locked
@@ -1092,7 +1111,7 @@ class Store:
                 agent = agent_groups.setdefault(key, {"team_id": team_id, "team_name": str(policy.get("workforce_name", "Saved team"))[:100],
                     "agent_id": agent_id, "workforce_revision": revision, "role": role,
                     "observed_tasks": 0, "settled_tasks": 0, "completed": 0, "failed": 0, "cancelled": 0,
-                    "attempts_total": 0, "duration_total": 0.0, "duration_samples": 0,
+                    "attempts_total": 0, "settled_attempts_total": 0, "duration_total": 0.0, "duration_samples": 0,
                     "unreviewed_failed_task_ids": [],
                     "ratings_total": 0, "rating_count": 0, "provider_reported_tokens": 0,
                     "provider_reported_token_samples": 0})
@@ -1105,6 +1124,7 @@ class Store:
                     agent[state] += 1
                 if state in {"completed", "failed"}:
                     agent["settled_tasks"] += 1
+                    agent["settled_attempts_total"] += max(0, int(row["attempts"] or 0))
                 if state == "failed" and row["rating"] is None and len(agent["unreviewed_failed_task_ids"]) < 3:
                     agent["unreviewed_failed_task_ids"].append(str(row["id"]))
                 if row["rating"] is not None:
@@ -1132,22 +1152,117 @@ class Store:
         for item in agent_groups.values():
             item["average_user_rating"] = round(item["ratings_total"] / item["rating_count"], 2) if item["rating_count"] else None
             item["average_attempts"] = round(item["attempts_total"] / item["observed_tasks"], 2) if item["observed_tasks"] else None
+            item["average_settled_attempts"] = round(item["settled_attempts_total"] / item["settled_tasks"], 2) if item["settled_tasks"] else None
             item["average_duration_seconds"] = round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None
             item["average_provider_reported_tokens"] = round(item["provider_reported_tokens"] / item["provider_reported_token_samples"]) if item["provider_reported_token_samples"] else None
-            if item["settled_tasks"] >= 3 and item["failed"] >= 2 and item["unreviewed_failed_task_ids"]:
+            if item["settled_tasks"] >= 3 and item["failed"] >= 2:
                 opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
                     "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
                     "role": item["role"], "signal": "repeated_failures", "settled_tasks": item["settled_tasks"],
                     "failed_tasks": item["failed"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
+            if item["settled_tasks"] >= 3 and item["average_settled_attempts"] is not None and item["average_settled_attempts"] >= 1.5:
+                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
+                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
+                    "role": item["role"], "signal": "retry_pressure", "settled_tasks": item["settled_tasks"],
+                    "failed_tasks": item["failed"], "reviewable_task_ids": []})
             item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
             item.pop("attempts_total")
+            item.pop("settled_attempts_total")
             item.pop("duration_total")
             agents.append(item)
+        proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in self.db.execute(
+            "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC LIMIT 100").fetchall()]
+        for proposal in proposals:
+            proposal.pop("evidence_json", None)
+            after = next((agent for agent in agents if agent["team_id"] == proposal["workforce_id"] and
+                          agent["agent_id"] == proposal["agent_id"] and agent["workforce_revision"] == proposal["applied_revision"]), None)
+            proposal["follow_up"] = after
+            baseline = proposal["evidence"]
+            proposal["deterioration_signal"] = bool(after and after["settled_tasks"] >= 3 and (
+                after["failed"] / max(1, after["settled_tasks"]) > baseline["failed_rate"] + 0.25 or
+                (after["average_settled_attempts"] is not None and baseline["average_settled_attempts"] is not None and after["average_settled_attempts"] > baseline["average_settled_attempts"] + 0.75) or
+                (baseline.get("rating_count", 0) >= 3 and after["rating_count"] >= 3 and baseline.get("average_user_rating") is not None
+                 and after["average_user_rating"] is not None and after["average_user_rating"] <= baseline["average_user_rating"] - 1.0)))
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
+                "improvement_proposals": proposals,
                 "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
                                 "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams."]}
+
+    @_locked
+    def generate_workforce_improvement_proposals(self) -> list[dict]:
+        """Create bounded, deterministic proposals from aggregate outcomes, never task text."""
+        overview = self.workforce_learning_overview()
+        created: list[str] = []
+        now = time.time()
+        for signal in overview["improvement_opportunities"]:
+            team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (signal["team_id"],)).fetchone()
+            if not team or self._workforce_revision(team["name"], team["definition_json"]) != signal["workforce_revision"]:
+                continue
+            definition = json.loads(team["definition_json"])
+            member = next((item for item in definition.get("tasks", []) if isinstance(item, dict) and
+                           item.get("agent_id") == signal["agent_id"] and item.get("role") == signal["role"]), None)
+            if member is None:
+                continue
+            metric = next((item for item in overview["agents"] if item["team_id"] == signal["team_id"] and
+                           item["agent_id"] == signal["agent_id"] and item["workforce_revision"] == signal["workforce_revision"]), None)
+            if not metric:
+                continue
+            if signal["signal"] == "repeated_failures":
+                instruction = "Before finishing, check each requested outcome against explicit evidence. State blockers and uncertainty clearly, and do not claim completion when evidence is missing."
+            else:
+                instruction = "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available."
+            evidence = {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
+                        "settled_tasks": signal["settled_tasks"], "failed_tasks": signal["failed_tasks"],
+                        "failed_rate": round(signal["failed_tasks"] / max(1, signal["settled_tasks"]), 4),
+                        "average_settled_attempts": metric["average_settled_attempts"], "average_duration_seconds": metric["average_duration_seconds"],
+                        "duration_samples": metric["duration_samples"], "average_user_rating": metric["average_user_rating"],
+                        "rating_count": metric["rating_count"],
+                        "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
+                        "provider_reported_token_samples": metric["provider_reported_token_samples"],
+                        "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
+            proposal_id = str(uuid.uuid4())
+            cur = self.db.execute("""INSERT OR IGNORE INTO workforce_improvement_proposals
+                (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
+                VALUES (?,?,?,?,?,?,?,?,'pending',?,?)""",
+                (proposal_id, signal["team_id"], signal["agent_id"], signal["workforce_revision"], signal["role"],
+                 signal["signal"], instruction, json.dumps(evidence, sort_keys=True), now, now))
+                self.db.commit()
+            if cur.rowcount:
+                created.append(proposal_id)
+        self.db.commit()
+        return created
+
+    @_locked
+    def decide_workforce_improvement_proposal(self, ident: str, decision: str) -> dict:
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("proposal decision must be approved or rejected")
+        with self.db:
+            if decision == "approved":
+                proposal = self.db.execute("SELECT workforce_id,source_revision FROM workforce_improvement_proposals WHERE id=? AND state='pending'", (ident,)).fetchone()
+                if not proposal:
+                    raise ValueError("improvement proposal is no longer pending")
+                team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
+                if not team or self._workforce_revision(team["name"], team["definition_json"]) != proposal["source_revision"]:
+                    raise ValueError("improvement proposal belongs to a stale Workforce revision")
+            cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state='pending'",
+                                  (decision, time.time(), ident))
+            if cur.rowcount != 1:
+                raise ValueError("improvement proposal is no longer pending")
+            row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
+        value = dict(row)
+        value["evidence"] = json.loads(value.pop("evidence_json"))
+        return value
+
+    @_locked
+    def workforce_improvement_proposal(self, ident: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
+        if not row:
+            return None
+        value = dict(row)
+        value["evidence"] = json.loads(value.pop("evidence_json"))
+        return value
 
     @_locked
     def evaluate_task_learning(self, task_id: str, rating: int, feedback: str = "", instruction_proposal: str = "") -> dict:

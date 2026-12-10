@@ -426,6 +426,15 @@ class TaskService:
         if learning_proposal_id is not None:
             if not isinstance(learning_proposal_id, str) or len(learning_proposal_id) > 100:
                 raise ValueError("invalid learning proposal reference")
+            improvement = self.store.workforce_improvement_proposal(learning_proposal_id)
+            if improvement:
+                if improvement.get("state") != "approved" or improvement.get("workforce_id") != ident or improvement.get("source_revision") != expected_revision:
+                    raise ValueError("improvement proposal belongs to a different or stale Workforce revision")
+                if not any(item.get("agent_id") == improvement.get("agent_id") and item.get("role") == improvement.get("agent_role")
+                           and item.get("prompt") == improvement.get("proposed_instruction") for item in tasks):
+                    raise ValueError("approved proposal must be applied to its exact saved agent")
+                self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision, learning_proposal_id)
+                return
             review = self.store.task_learning(learning_proposal_id)
             if not review or review.get("state") != "approved" or not review.get("instruction_proposal"):
                 raise ValueError("only an approved instruction proposal can be linked to a Workforce revision")
@@ -449,7 +458,7 @@ class TaskService:
             raise ValueError("Workforce history revision is unavailable")
         tasks, context, name = version.get("tasks"), version.get("shared_context"), version.get("name")
         self._validate_workforce(name, tasks, context)
-        self.store.update_workforce(ident, name, tasks, context, expected_revision)
+        self.store.update_workforce(ident, name, tasks, context, expected_revision, rollback_applied_proposals=True)
         return next(item for item in self.store.workforce() if item["id"] == ident)
 
     def _external_specialist_connection(self, ident: str) -> dict:
@@ -918,6 +927,16 @@ class TaskService:
                 else:
                     result, session_id = self._run_omnix_job(row, cancel, job_id)
                 completed = db.finish_running_job(job_id, "completed", result=result)
+                if completed and row.get("parent_job_id"):
+                    try:
+                        policy = json.loads(row.get("policy_json") or "{}")
+                        if all(isinstance(policy.get(key), str) and policy[key] for key in ("agent_id", "workforce_id", "workforce_revision")):
+                            db.generate_workforce_improvement_proposals()
+                    except Exception:
+                        try:
+                            db.event(job_id, "workforce_learning_analysis_failed", "Bounded outcome analysis failed; no proposal was applied.")
+                        except Exception:
+                            pass  # Analysis must never change task outcome or block execution.
                 if completed:
                     goal = db.advance_goal_after_completed_job(job_id)
                     try:
@@ -931,6 +950,16 @@ class TaskService:
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 db.finish_running_job(job_id, state, error=str(exc))
+                if state == "failed" and row.get("parent_job_id"):
+                    try:
+                        policy = json.loads(row.get("policy_json") or "{}")
+                        if all(isinstance(policy.get(key), str) and policy[key] for key in ("agent_id", "workforce_id", "workforce_revision")):
+                            db.generate_workforce_improvement_proposals()
+                    except Exception:
+                        try:
+                            db.event(job_id, "workforce_learning_analysis_failed", "Bounded outcome analysis failed; no proposal was applied.")
+                        except Exception:
+                            pass
         finally:
             monitor_stop.set()
             if monitor:

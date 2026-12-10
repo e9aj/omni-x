@@ -1741,6 +1741,7 @@ try {
 }
 try {
 Invoke-DesktopButton 'Workforce'
+$workforceUrl = "$Base/v1/workforce"
 Invoke-DesktopButton 'Refresh learning history' -ForcePointer
 $workforceLearningState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
 $syntheticRoleMetric = @($workforceLearningState.metrics | Where-Object { $_.role -ceq 'Synthetic reviewer' -and $_.sampled_tasks -eq 1 -and $_.completed -eq 1 } | Select-Object -First 1)[0]
@@ -1757,6 +1758,25 @@ foreach ($requiredValue in @($syntheticAgentMetric.team_name, $syntheticAgentMet
   }
 }
 if (-not (Find-DesktopTextContaining 'average provider attempts per observed task' 100) -or -not (Find-DesktopTextContaining 'provider-reported tokens across 1 records' 100)) { throw 'Workforce agent revision metrics were not visible in the desktop dashboard' }
+$generatedId = [string]$env:OMNIX_IMPROVEMENT_PROPOSAL_ID
+$generatedProposal = @($workforceLearningState.improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'pending' -and $_.workforce_id -ceq $env:OMNIX_ADAPTIVE_TEAM_ID -and $_.source_revision -ceq $env:OMNIX_ADAPTIVE_REVISION -and $_.agent_id -ceq $env:OMNIX_ADAPTIVE_AGENT_ID } | Select-Object -First 1)[0]
+if (-not $generatedProposal -or $generatedProposal.evidence.settled_tasks -ne 3 -or $generatedProposal.evidence.failed_tasks -ne 2 -or $generatedProposal.evidence.average_provider_reported_tokens -ne 150) { throw 'Evidence-backed Workforce proposal did not include the exact synthetic baseline observations' }
+if ((ConvertTo-Json -InputObject $generatedProposal -Depth 10 -Compress).Contains('Synthetic repeated failure') -or (ConvertTo-Json -InputObject $generatedProposal -Depth 10 -Compress).Contains('Synthetic result')) { throw 'Workforce proposal response leaked task prompt/result content' }
+$savedAutoWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $generatedProposal.workforce_id -and $_.revision -ceq $env:OMNIX_ADAPTIVE_REVISION } | Select-Object -First 1)[0]
+if (-not $savedAutoWorkforce) { throw 'Exact saved Workforce proposal source was not available for the packaged application journey' }
+Invoke-DesktopButton 'Approve for review' -ForcePointer
+$approvedAutoProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
+if (-not $approvedAutoProposal) { throw 'The owner approval action did not persist for the exact generated proposal' }
+Invoke-DesktopButton 'Review in exact Workforce draft' -ForcePointer
+$improvedInstruction = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
+if ($improvedInstruction.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $approvedAutoProposal.proposed_instruction) { throw 'Approved exact-revision improvement was not staged into the saved specialist draft' }
+Invoke-DesktopButton 'Update saved team' -ForcePointer
+Confirm-DesktopDialog 'OK'
+$appliedWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $approvedAutoProposal.workforce_id } | Select-Object -First 1)[0]
+$appliedProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'applied' } | Select-Object -First 1)[0]
+if (-not $appliedWorkforce -or $appliedWorkforce.revision -ceq $env:OMNIX_LEARNING_REVISION -or $appliedWorkforce.tasks[0].prompt -cne $approvedAutoProposal.proposed_instruction -or -not $appliedProposal -or $appliedProposal.applied_revision -cne $appliedWorkforce.revision) { throw 'Approved learning proposal was not applied to a new exact Workforce revision' }
+if ($appliedWorkforce.tasks[0].model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedWorkforce.tasks[0].allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
+Write-Host 'Packaged adaptive learning journey passed: aggregate evidence, private-data exclusion, explicit approval, exact-revision draft/save and retained model/permissions'
 } catch {
   $workforceLearningFailure = $_.Exception.Message
   Write-Warning "Workforce learning UI assertion blocked; continuing independent packaged journeys. $workforceLearningFailure"
@@ -1869,12 +1889,21 @@ if ($LearningTaskId) {
   $learningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 5
   $approvedReview = @($learningState.reviews | Where-Object { $_.task_id -ceq $LearningTaskId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
   if (-not $approvedReview -or -not $approvedReview.instruction_proposal) { throw 'Approved synthetic proposal was unavailable for Workforce review' }
+  $sourceBinding = $approvedReview.evidence.workforce
+  if (-not $sourceBinding -or $sourceBinding.workforce_id -notmatch '^[0-9a-f-]{36}$' -or $sourceBinding.workforce_revision -notmatch '^[0-9a-f]{64}$' -or $sourceBinding.agent_id -notmatch '^[0-9a-f-]{36}$') { throw 'Approved learning proposal did not expose an exact saved-team, revision and agent source binding' }
+  $proposalSourceTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $sourceBinding.workforce_id -and $_.revision -ceq $sourceBinding.workforce_revision } | Select-Object -First 1)[0]
+  if (-not $proposalSourceTeam) { throw 'Approved learning proposal source revision is no longer the current saved team' }
+  $proposalSourceAgentIndex = -1
+  for ($index = 0; $index -lt @($proposalSourceTeam.tasks).Count; $index++) {
+    if ($proposalSourceTeam.tasks[$index].agent_id -ceq $sourceBinding.agent_id -and $proposalSourceTeam.tasks[$index].role -ceq $approvedReview.agent_role) { $proposalSourceAgentIndex = $index; break }
+  }
+  if ($proposalSourceAgentIndex -lt 0) { throw 'Approved learning proposal source agent was not found in its bound Workforce revision' }
   # Approved proposal controls intentionally remain inside a collapsed disclosure.
   # Open the user-facing review section before selecting its saved Workforce target.
   Expand-DesktopDetails 'Instruction proposal · approved'
   $proposalTargetName = "Workforce target for proposal $($approvedReview.id)"
   $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
-  $targetValue = "$($savedTeam.id):0"
+  $targetValue = "$($proposalSourceTeam.id):$proposalSourceAgentIndex"
   try { $proposalTarget.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($targetValue) } catch { }
   $targetReadback = Get-DesktopSelectedValue $proposalTarget
   if ($targetReadback -cne $targetValue) {
@@ -1887,9 +1916,8 @@ if ($LearningTaskId) {
     foreach ($candidateTeam in $proposalTeams) {
       for ($candidateIndex = 0; $candidateIndex -lt @($candidateTeam.tasks).Count; $candidateIndex++) {
         $candidateTask = $candidateTeam.tasks[$candidateIndex]
-        if ($candidateTask.role -cne $approvedReview.agent_role) { continue }
-        if ($candidateTeam.id -ceq $savedTeam.id -and $candidateIndex -eq 0) { $proposalOptionFound = $true; break }
-        $proposalDownCount++
+        if ($candidateTeam.id -ceq $proposalSourceTeam.id -and $candidateTeam.revision -ceq $sourceBinding.workforce_revision -and $candidateTask.agent_id -ceq $sourceBinding.agent_id -and $candidateTask.role -ceq $approvedReview.agent_role) { $proposalOptionFound = $true; break }
+        if ($candidateTeam.id -ceq $proposalSourceTeam.id -and $candidateTeam.revision -ceq $sourceBinding.workforce_revision -and $candidateTask.role -ceq $approvedReview.agent_role) { $proposalDownCount++ }
       }
       if ($proposalOptionFound) { break }
     }
@@ -1904,7 +1932,7 @@ if ($LearningTaskId) {
     $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
     $targetReadback = Get-DesktopSelectedValue $proposalTarget
   }
-  $expectedTargetLabel = "$teamName · $role · agent 1"
+  $expectedTargetLabel = "$($proposalSourceTeam.name) · $($approvedReview.agent_role) · source agent"
   if ($targetReadback -cne $targetValue -and $targetReadback -cne $expectedTargetLabel) { throw "Approved proposal target did not persist its exact saved role selection: [$targetReadback]" }
   Invoke-DesktopButton 'Review proposal in Workforce draft'
   Confirm-DesktopDialog 'OK'
@@ -1914,13 +1942,16 @@ if ($LearningTaskId) {
   }
   Invoke-DesktopButton 'Update saved team'
   Confirm-DesktopDialog 'OK'
-  $proposalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
-  if (-not $proposalTeam -or $proposalTeam.tasks[0].prompt -cne $approvedReview.instruction_proposal -or $proposalTeam.shared_context -cne $initialContext -or $proposalTeam.tasks[1].prompt -cne $secondAssignment -or $proposalTeam.revision -ceq $restoredTeam.revision) {
-    throw 'Explicit proposal save did not create a new Workforce version or changed unrelated configuration'
+  $proposalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $proposalSourceTeam.id } | Select-Object -First 1)[0]
+  if (-not $proposalTeam -or $proposalTeam.tasks[$proposalSourceAgentIndex].prompt -cne $approvedReview.instruction_proposal -or $proposalTeam.shared_context -cne $proposalSourceTeam.shared_context -or $proposalTeam.revision -ceq $proposalSourceTeam.revision) {
+    throw 'Explicit proposal save did not create a new source-bound Workforce version'
   }
-  if ($proposalTeam.tasks[0].model -cne $restoredTeam.tasks[0].model -or (@($proposalTeam.tasks[0].allowed_tools) -join ',') -cne (@($restoredTeam.tasks[0].allowed_tools) -join ',')) {
+  if ($proposalTeam.tasks[$proposalSourceAgentIndex].model -cne $proposalSourceTeam.tasks[$proposalSourceAgentIndex].model -or (@($proposalTeam.tasks[$proposalSourceAgentIndex].allowed_tools) -join ',') -cne (@($proposalSourceTeam.tasks[$proposalSourceAgentIndex].allowed_tools) -join ',')) {
     throw 'Applying the instruction proposal changed its specialist model or permissions'
   }
+  $proposalHistory = Invoke-RestMethod -Uri "$Base/v1/workforce/$($proposalSourceTeam.id)/history" -Headers $Headers -TimeoutSec 5
+  $proposalVersion = @($proposalHistory.versions | Where-Object { $_.current } | Select-Object -First 1)[0]
+  if (-not $proposalVersion -or $proposalVersion.learning_proposal_id -cne $approvedReview.id) { throw 'Workforce version history did not link the approved learning proposal to the applied revision' }
   Write-Host 'Packaged learning proposal journey passed: approved proposal was staged only after target selection, reviewed in draft, explicitly saved and retained existing model/tools'
   } catch {
     $learningProposalFailure = $_.Exception.Message

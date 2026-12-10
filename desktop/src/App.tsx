@@ -199,8 +199,9 @@ type WorkforceHistory = { team_id: string; current_revision: string; versions: W
 type WorkforceLearning = {
   sampled_task_limit: number; sampled_tasks: number; roles_are_agent_identities: false;
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
-  agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; average_attempts: number | null; duration_samples: number; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null }>;
-  improvement_opportunities: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; signal: "repeated_failures"; settled_tasks: number; failed_tasks: number; reviewable_task_ids: string[] }>;
+  agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; settled_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; average_attempts: number | null; average_settled_attempts: number | null; duration_samples: number; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null }>;
+  improvement_opportunities: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; signal: "repeated_failures" | "retry_pressure"; settled_tasks: number; failed_tasks: number; reviewable_task_ids: string[] }>;
+  improvement_proposals: Array<{ id: string; workforce_id: string; agent_id: string; source_revision: string; agent_role: string; signal: "repeated_failures" | "retry_pressure"; proposed_instruction: string; evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number; average_settled_attempts: number | null; average_duration_seconds: number | null; duration_samples: number; average_user_rating: number | null; rating_count: number; average_provider_reported_tokens: number | null; provider_reported_token_samples: number; comparison_note: string }; state: "pending" | "approved" | "rejected" | "applied" | "rolled_back"; applied_revision: string | null; follow_up: WorkforceLearning["agents"][number] | null; deterioration_signal: boolean }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -2579,13 +2580,39 @@ export function App() {
     setWorkforceLearningStatus("Refreshing learning history…");
     try {
       const result = await invoke<WorkforceLearning>("backend_workforce_learning");
-      if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.improvement_opportunities) || result.improvement_opportunities.length > 50 || !result.improvement_opportunities.every((item) => item && typeof item.team_id === "string" && typeof item.team_name === "string" && typeof item.agent_id === "string" && /^[a-f0-9-]{36}$/.test(item.agent_id) && /^[a-f0-9]{64}$/.test(item.workforce_revision) && item.signal === "repeated_failures" && Number.isSafeInteger(item.settled_tasks) && Number.isSafeInteger(item.failed_tasks) && Array.isArray(item.reviewable_task_ids) && item.reviewable_task_ids.length > 0 && item.reviewable_task_ids.length <= 3 && item.reviewable_task_ids.every((id) => typeof id === "string")) || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+      if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.improvement_opportunities) || result.improvement_opportunities.length > 50 || !result.improvement_opportunities.every((item) => item && typeof item.team_id === "string" && typeof item.team_name === "string" && typeof item.agent_id === "string" && /^[a-f0-9-]{36}$/.test(item.agent_id) && /^[a-f0-9]{64}$/.test(item.workforce_revision) && ["repeated_failures", "retry_pressure"].includes(item.signal) && Number.isSafeInteger(item.settled_tasks) && Number.isSafeInteger(item.failed_tasks) && Array.isArray(item.reviewable_task_ids) && item.reviewable_task_ids.length <= 3 && item.reviewable_task_ids.every((id) => typeof id === "string")) || !Array.isArray(result.improvement_proposals) || result.improvement_proposals.length > 100 || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
       setWorkforceLearning(result);
       setWorkforceLearningStatus(`Learning history refreshed: ${result.sampled_tasks} task observations and ${result.agents.length} saved-agent revision records.`);
     } catch (error) {
       setWorkforceLearningStatus("Learning history refresh failed.");
       throw error;
     }
+  }
+  async function analyseWorkforceHistory() {
+    setWorkforceLearningStatus("Analysing bounded, local Workforce outcomes…");
+    try {
+      const result = await invoke<{ created: string[] }>("backend_workforce_learning_analyze");
+      if (!result || !Array.isArray(result.created) || !result.created.every((id) => typeof id === "string")) throw new Error("Workforce analysis response is invalid.");
+      await refreshWorkforceLearning();
+      setWorkforceLearningStatus(`${result.created.length} new evidence-backed proposal${result.created.length === 1 ? "" : "s"} generated. No team changed.`);
+    } catch (error) { setWorkforceLearningStatus("Workforce analysis failed."); setModelsError(String(error)); }
+  }
+  async function decideWorkforceImprovement(id: string, decision: "approved" | "rejected") {
+    try {
+      const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id, decision });
+      if (result?.proposal?.id !== id || result.proposal.state !== decision) throw new Error("Proposal review result did not match the selected proposal.");
+      await refreshWorkforceLearning();
+    } catch (error) { setModelsError(String(error)); }
+  }
+  function stageWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number]) {
+    const team = workforce.find((item) => item.id === proposal.workforce_id && item.revision === proposal.source_revision);
+    if (!team) { setModelsError("Load the current Workforce teams. This proposal can only be applied to its exact source revision."); return; }
+    const index = team.tasks.findIndex((item) => item.agent_id === proposal.agent_id && item.role === proposal.agent_role);
+    if (index < 0 || !window.confirm(`Stage this reviewed instruction for ${proposal.agent_role} in an unsaved draft? Existing model and permissions will be preserved.`)) return;
+    setWorkforceEditing(team); setWorkforceName(team.name); setSwarmContext(team.shared_context);
+    setSwarmTasks(team.tasks.map((item, i) => i === index ? { ...item, prompt: proposal.proposed_instruction } : item));
+    setLearningDraftProposalId(proposal.id);
+    setNavigationSelection("Workforce"); setSection("Agents");
   }
   async function saveWorkforce(update = false) {
     if (workforceSaving) return;
@@ -4002,13 +4029,30 @@ export function App() {
               </article>)}
               {workforceLearning?.improvement_opportunities.length ? <section aria-label="Outcome patterns to review">
                 <h4>Outcome patterns to review</h4>
-                <p className="muted">These deterministic signals show repeated failures among settled tasks for the exact saved agent revision. They are observational, do not explain cause, and never change an agent. Review a failed task and author any proposal yourself.</p>
+                <p className="muted">Deterministic signals use aggregate outcomes for the exact saved agent revision. They do not explain cause and never change an agent. Generated proposals contain generic guidance, not task text.</p>
                 {workforceLearning.improvement_opportunities.map((item) => <article className="candidate" key={`${item.team_id}:${item.agent_id}:${item.workforce_revision}`}>
                   <strong>{item.team_name} · {item.role}</strong>
-                  <span>{item.failed_tasks} failed of {item.settled_tasks} settled task observations · revision {item.workforce_revision.slice(0, 12)}</span>
+                  <span>{item.signal === "repeated_failures" ? `${item.failed_tasks} failed of ${item.settled_tasks} settled task observations` : `Repeated provider retry pressure across ${item.settled_tasks} settled observations`} · revision {item.workforce_revision.slice(0, 12)}</span>
                   {item.reviewable_task_ids.map((taskId, index) => <button type="button" key={taskId} disabled={!status.connected || learningBusy} onClick={() => { setLearningTaskId(taskId); setLearningRating(2); setLearningFeedback(""); setLearningProposal(""); setSection("Memory"); setNavigationSelection("Brain"); }}>{index === 0 ? "Review a failed task" : `Review failed task ${index + 1}`}</button>)}
                 </article>)}
               </section> : null}
+              <section aria-label="Agent improvement proposals">
+                <h4>Reviewed agent improvements</h4>
+                <p className="muted">Proposals compare aggregate quality, duration, retry and provider-reported usage at the source revision. Measurements are observational; similar task mix and provider conditions are not guaranteed.</p>
+                <button type="button" disabled={!status.connected} onClick={() => void analyseWorkforceHistory()}>Analyse saved outcomes</button>
+                {workforceLearning?.improvement_proposals.map((proposal) => <article className="candidate" key={proposal.id}>
+                  <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
+                  <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · {proposal.evidence.average_settled_attempts ?? "n/a"} average attempts per settled task · {proposal.evidence.average_duration_seconds ?? "n/a"} s average duration · {proposal.evidence.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per usage sample</span>
+                  <pre>{proposal.proposed_instruction}</pre>
+                  <small>{proposal.evidence.comparison_note}</small>
+                  {proposal.deterioration_signal && <p role="alert">Later revision outcomes show a possible deterioration signal. Differences are not proof the change caused it. Review version history before restoring.</p>}
+                  {proposal.follow_up && <span>Follow-up revision · {proposal.follow_up.settled_tasks} settled · {proposal.follow_up.failed} failed · {proposal.follow_up.average_settled_attempts ?? "n/a"} attempts · {proposal.follow_up.average_duration_seconds ?? "n/a"} s · {proposal.follow_up.average_user_rating ?? "n/a"}/5 across {proposal.follow_up.rating_count} ratings · {proposal.follow_up.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per usage record</span>}
+                  {proposal.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "rejected")}>Reject</button></div>}
+                  {proposal.state === "approved" && <button type="button" disabled={!status.connected} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
+                  {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. Monitor later outcomes; use Workforce version history to restore if needed.</small>}
+                </article>)}
+                {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
+              </section>
               {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">
                 <h4>Agent experience by saved revision</h4>
                 {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>

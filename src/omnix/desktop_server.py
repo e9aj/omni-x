@@ -864,6 +864,17 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 ident = self.server.tasks.save_workforce(body.get("name"), body.get("tasks"), body.get("shared_context", ""))
                 self._json(200, {"id": ident})
+            elif self.path == "/v1/workforce/learning/proposals/analyze":
+                if self._body() != {}:
+                    raise ValueError("proposal analysis does not accept input")
+                created = self.server.tasks.store.generate_workforce_improvement_proposals()
+                self._json(200, {"created": created, "learning": self.server.tasks.store.workforce_learning_overview()})
+            elif self.path.startswith("/v1/workforce/learning/proposals/"):
+                ident = self.path.rsplit("/", 1)[-1]
+                body = self._body()
+                if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != {"decision"}:
+                    raise ValueError("improvement proposal decision is invalid")
+                self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(ident, body["decision"])})
             elif self.path == "/v1/goals":
                 body = self._body()
                 if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:

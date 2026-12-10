@@ -30,11 +30,46 @@ def main() -> int:
     store.record_usage(child_id, "synthetic-provider", "synthetic-model", 120, 30)
     store.db.execute("UPDATE delegations SET state='completed', result='Synthetic result; no provider was called' WHERE child_job_id=?", (child_id,))
     store.db.commit()
+    adaptive_team_id = store.save_workforce("Synthetic adaptive learning team", [
+        {"role": "Synthetic adaptive reviewer", "prompt": "Review only the isolated adaptive-learning fixture"},
+    ], "Synthetic baseline for adaptive-learning acceptance")
+    adaptive_team = next(item for item in store.workforce() if item["id"] == adaptive_team_id)
+    adaptive_agent = adaptive_team["tasks"][0]
+    adaptive_parent = store.create_job("Synthetic adaptive-learning history parent")
+    if not store.finish_job(adaptive_parent, "completed", result="Synthetic parent; no provider was called"):
+        raise SystemExit("Could not complete the adaptive-learning synthetic parent")
+    adaptive_policy = {"agent_id": adaptive_agent["agent_id"], "workforce_id": adaptive_team_id,
+                       "workforce_name": adaptive_team["name"], "workforce_revision": adaptive_team["revision"]}
+    for index, state in enumerate(("completed", "failed", "failed")):
+        auto_child = store.create_job(f"Synthetic adaptive outcome {index + 1}", parent_job_id=adaptive_parent,
+                                      delegation_role="Synthetic adaptive reviewer", policy=adaptive_policy)
+        if not store.claim_job(auto_child):
+            raise SystemExit("Could not start the adaptive-learning synthetic outcome")
+        if not store.finish_job(auto_child, state, result="Synthetic outcome; no provider was called" if state == "completed" else None,
+                                error="Synthetic failure; no provider was called" if state == "failed" else None):
+            raise SystemExit("Could not settle an adaptive-learning synthetic outcome")
+        store.db.execute("UPDATE delegations SET state=?, result=?, error=? WHERE child_job_id=?",
+                         (state, "Synthetic outcome; no provider was called" if state == "completed" else None,
+                          "Synthetic failure; no provider was called" if state == "failed" else None, auto_child))
+        if state == "completed":
+            store.record_usage(auto_child, "synthetic-provider", "synthetic-model", 120, 30)
+    store.db.commit()
+    proposals = store.generate_workforce_improvement_proposals()
+    if len(proposals) != 1:
+        raise SystemExit("Could not seed the bounded synthetic Workforce improvement proposal")
+    proposals = store.generate_workforce_improvement_proposals()
+    if len(proposals) != 1:
+        raise SystemExit("Could not seed the bounded synthetic Workforce improvement proposal")
     failed_id = store.create_job("Packaged failed task learning synthetic fixture")
     if not store.finish_job(failed_id, "failed", error="Synthetic failure; no provider was called"):
         raise SystemExit("Could not seed the synthetic failed learning task")
     store.db.close()
-    print(json.dumps({"completed": child_id, "failed": failed_id, "agent_id": agent["agent_id"], "workforce_revision": team["revision"], "team_name": team["name"]}, separators=(",", ":")))
+    print(json.dumps({"completed": child_id, "failed": failed_id,
+                      "improvement_proposal_id": proposals[0], "agent_id": agent["agent_id"],
+                      "workforce_revision": team["revision"], "team_name": team["name"],
+                      "adaptive_agent_id": adaptive_agent["agent_id"],
+                      "adaptive_workforce_revision": adaptive_team["revision"],
+                      "adaptive_workforce_id": adaptive_team_id}, separators=(",", ":")))
     return 0
 
 

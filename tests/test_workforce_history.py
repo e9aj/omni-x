@@ -169,7 +169,7 @@ def test_proposal_application_is_bound_to_source_team_revision_and_agent(tmp_pat
     other_team_id = service.save_workforce("Other team", [{"role": "Reader", "prompt": "Other instruction"}], "")
     other_team = next(team for team in store.workforce() if team["id"] == other_team_id)
     wrong_team = [dict(other_team["tasks"][0], prompt=review["instruction_proposal"])]
-    with pytest.raises(ValueError, match="different or stale"):
+    with pytest.raises(ValueError, match="Team changed since it was loaded"):
         service.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
     with pytest.raises(ValueError, match="different or stale"):
         store.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
@@ -267,3 +267,152 @@ def test_unbound_learning_proposal_cannot_be_applied_to_workforce(tmp_path: Path
         service.update_workforce(team_id, team["name"], tasks, team["shared_context"], team["revision"], review["id"])
     service.close()
     store.db.close()
+
+
+def test_generated_workforce_improvement_requires_review_exact_revision_and_can_be_rolled_back(tmp_path: Path):
+    store = Store(tmp_path / "governed-improvements.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Measured team", [{"role": "Reviewer", "prompt": "Original", "model": "free-model", "allowed_tools": ["read_file"]}], "Shared context")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    child_ids = []
+    for index, state in enumerate(("failed", "failed", "completed")):
+        child = store.create_job(f"private prompt {index}", parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role="Reviewer")
+        store.db.execute("UPDATE jobs SET attempts=1 WHERE id=?", (child,))
+        assert store.finish_job(child, state, result=f"private result {index}")
+        child_ids.append(child)
+    store.record_usage(child_ids[-1], "synthetic-provider", "synthetic-model", 30, 20)
+
+    created = store.generate_workforce_improvement_proposals()
+    assert len(created) == 1
+    proposal = store.workforce_improvement_proposal(created[0])
+    assert proposal and proposal["state"] == "pending"
+    assert proposal["source_revision"] == team["revision"]
+    assert proposal["evidence"]["settled_tasks"] == 3
+    assert proposal["evidence"]["failed_tasks"] == 2
+    assert proposal["evidence"]["average_settled_attempts"] == 1
+    assert proposal["evidence"]["average_provider_reported_tokens"] == 50
+    assert "private prompt" not in json.dumps(proposal)
+    assert "private result" not in json.dumps(proposal)
+    assert store.generate_workforce_improvement_proposals() == []
+
+    store.decide_workforce_improvement_proposal(proposal["id"], "approved")
+    with pytest.raises(ValueError, match="Team changed since it was loaded"):
+        store.update_workforce(team_id, team["name"], team["tasks"], team["shared_context"], "0" * 64, proposal["id"])
+    current = next(item for item in store.workforce() if item["id"] == team_id)
+    revised_tasks = [dict(current["tasks"][0], prompt=proposal["proposed_instruction"])]
+    service.update_workforce(team_id, current["name"], revised_tasks, current["shared_context"], current["revision"], proposal["id"])
+    applied = next(item for item in store.workforce() if item["id"] == team_id)
+    applied_proposal = store.workforce_improvement_proposal(proposal["id"])
+    assert applied_proposal["state"] == "applied"
+    assert applied_proposal["applied_revision"] == applied["revision"]
+    assert applied["tasks"][0]["model"] == "free-model"
+    assert applied["tasks"][0]["allowed_tools"] == ["read_file"]
+    history = store.workforce_history(team_id)
+    assert next(item for item in history["versions"] if item["current"])["learning_proposal_id"] == proposal["id"]
+
+    later_parent = store.create_job("synthetic later parent")
+    for index in range(3):
+        child = store.create_job(f"later synthetic failure {index}", parent_job_id=later_parent,
+            policy={"agent_id": applied["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": applied["name"], "workforce_revision": applied["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(child, "failed", error="synthetic")
+    monitored = next(item for item in store.workforce_learning_overview()["improvement_proposals"] if item["id"] == proposal["id"])
+    assert monitored["follow_up"]["settled_tasks"] == 3
+    assert monitored["deterioration_signal"] is True
+
+    # The owner can restore a saved version after reviewing later outcomes.
+    original = next(item for item in history["versions"] if item["revision"] == team["revision"])
+    service.restore_workforce(team_id, original["revision"], applied["revision"])
+    assert store.workforce_improvement_proposal(proposal["id"])["state"] == "rolled_back"
+    service.close()
+    store.db.close()
+
+
+def test_settled_workforce_execution_generates_proposal_automatically(tmp_path: Path):
+    store = Store(tmp_path / "automatic-improvement.sqlite3")
+    service = TaskService(Settings(), store=store, executor=lambda prompt, _session: (_ for _ in ()).throw(RuntimeError("synthetic failure")) if "fail" in prompt else "synthetic success")
+    team_id = service.save_workforce("Automatic team", [{"role": "Verifier", "prompt": "Verify"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    for prompt in ("fail one", "fail two", "succeed"):
+        child = store.create_job(prompt, parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role="Verifier")
+        service._run(child)
+    overview = store.workforce_learning_overview()
+    assert len(overview["improvement_proposals"]) == 1
+    assert overview["improvement_proposals"][0]["state"] == "pending"
+    service.close()
+    store.db.close()
+
+
+def test_improvement_proposal_schema_migration_backs_up_legacy_workforce(tmp_path: Path):
+    path = tmp_path / "legacy-improvements.sqlite3"
+    original = Store(path)
+    team_id = original.save_workforce("Legacy team", [{"role": "Reader", "prompt": "Keep this data"}], "Context")
+    original.db.execute("DROP TABLE workforce_improvement_proposals")
+    original.db.commit()
+    original.db.close()
+
+    migrated = Store(path)
+    backups = list(tmp_path.glob("legacy-improvements.sqlite3.pre-request-budget-*.bak"))
+    assert len(backups) == 1
+    backup = sqlite3.connect(backups[0])
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert backup.execute("SELECT name FROM workforce WHERE id=?", (team_id,)).fetchone()[0] == "Legacy team"
+        assert backup.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone() is None
+    finally:
+        backup.close()
+    assert migrated.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
+    assert next(team for team in migrated.workforce() if team["id"] == team_id)["name"] == "Legacy team"
+    migrated.db.close()
+
+
+def test_workforce_improvement_analysis_and_decision_api_require_local_authentication(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-proposal-api-token")
+    store = Store(tmp_path / "proposal-api.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("API team", [{"role": "Analyst", "prompt": "Synthetic baseline"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    for state in ("failed", "failed", "completed"):
+        child = store.create_job("private API fixture text", parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role="Analyst")
+        store.finish_job(child, state, result="private API fixture result" if state == "completed" else None)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = service
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer synthetic-proposal-api-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        analyze = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/analyze", data=b"{}", headers={"Origin": "tauri://localhost", "Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(analyze, timeout=3)
+        assert denied.value.code == 401
+        analyze = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/analyze", data=b"{}", headers=headers, method="POST")
+        with urllib.request.urlopen(analyze, timeout=3) as response:
+            payload = json.load(response)
+        proposal = next(item for item in payload["learning"]["improvement_proposals"] if item["workforce_id"] == team_id)
+        assert payload["created"] == [proposal["id"]]
+        assert "private API fixture" not in json.dumps(proposal)
+        decide = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "approved"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(decide, timeout=3) as response:
+            decision = json.load(response)
+        assert decision["proposal"]["id"] == proposal["id"] and decision["proposal"]["state"] == "approved"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        service.close()
+        store.db.close()

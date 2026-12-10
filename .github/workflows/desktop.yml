@@ -98,8 +98,12 @@ jobs:
           $failedLearningFixtureTaskId = [string]$learningFixture.failed
           $env:OMNIX_LEARNING_AGENT_ID = [string]$learningFixture.agent_id
           $env:OMNIX_LEARNING_REVISION = [string]$learningFixture.workforce_revision
+          $env:OMNIX_IMPROVEMENT_PROPOSAL_ID = [string]$learningFixture.improvement_proposal_id
+          $env:OMNIX_ADAPTIVE_AGENT_ID = [string]$learningFixture.adaptive_agent_id
+          $env:OMNIX_ADAPTIVE_REVISION = [string]$learningFixture.adaptive_workforce_revision
+          $env:OMNIX_ADAPTIVE_TEAM_ID = [string]$learningFixture.adaptive_workforce_id
           if ($LASTEXITCODE -ne 0 -or $learningFixtureTaskId -notmatch '^[0-9a-f-]{36}$' -or $failedLearningFixtureTaskId -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic task learning fixtures could not be seeded' }
-          if ($env:OMNIX_LEARNING_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_LEARNING_REVISION -notmatch '^[0-9a-f]{64}$') { throw 'Synthetic saved-agent experience fixture could not be seeded' }
+          if ($env:OMNIX_LEARNING_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_LEARNING_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_IMPROVEMENT_PROPOSAL_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_ADAPTIVE_TEAM_ID -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic saved-agent experience and improvement fixtures could not be seeded' }
           $queueFixture = ((python scripts/seed_chat_queue_ui_fixture.py | Out-String).Trim() | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0 -or [string]$queueFixture.session_id -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic chat queue UI fixture could not be seeded' }
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1

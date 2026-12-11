@@ -1690,7 +1690,15 @@ try {
   # WebView2 can expose the status paragraph as a described-by relation rather
   # than a separate named text node. The confirmation control only appears
   # after the review state is rendered.
-  $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+  try { $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 10 }
+  catch {
+    # Reviewing only stages local UI state. A real keyboard activation is safe
+    # if WebView2 consumed the pointer without dispatching React's click.
+    $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 2
+    $reviewControl.SetFocus()
+    if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged local import review keyboard activation failed' }
+    $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+  }
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
@@ -1937,8 +1945,13 @@ if (-not $generatedProposal -or $generatedProposal.evidence.settled_tasks -ne 3 
 if ((ConvertTo-Json -InputObject $generatedProposal -Depth 10 -Compress).Contains('Synthetic repeated failure') -or (ConvertTo-Json -InputObject $generatedProposal -Depth 10 -Compress).Contains('Synthetic result')) { throw 'Workforce proposal response leaked task prompt/result content' }
 $savedAutoWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $generatedProposal.workforce_id -and $_.revision -ceq $env:OMNIX_ADAPTIVE_REVISION } | Select-Object -First 1)[0]
 if (-not $savedAutoWorkforce) { throw 'Exact saved Workforce proposal source was not available for the packaged application journey' }
-Invoke-DesktopButton 'Approve for review' -ForcePointer
-$approvedAutoProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
+Invoke-DesktopButton "Approve improvement proposal $generatedId" -ForcePointer
+$approvedAutoProposal = $null
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  $approvedAutoProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
+  if ($approvedAutoProposal) { break }
+  Start-Sleep -Milliseconds 100
+}
 if (-not $approvedAutoProposal) { throw 'The owner approval action did not persist for the exact generated proposal' }
 Invoke-DesktopButton 'Review in exact Workforce draft' -ForcePointer
 Confirm-DesktopDialog 'OK'
@@ -2022,7 +2035,8 @@ $contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Patter
 Invoke-DesktopButton 'Simulate team plan'
 [void](Find-DesktopTextContaining 'Simulation only · no agents started')
 [void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
-Invoke-DesktopButton 'Save as new team'
+$newTeamSaveButton = if (Test-DesktopControlPresent 'Save as new team' ([System.Windows.Automation.ControlType]::Button)) { 'Save as new team' } else { 'Save team' }
+Invoke-DesktopButton $newTeamSaveButton
 
 $workforceUrl = "$Base/v1/workforce"
 $savedTeam = $null

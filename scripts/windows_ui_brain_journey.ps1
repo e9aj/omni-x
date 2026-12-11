@@ -1565,7 +1565,9 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  $migrationDisclosure = Find-DesktopValueContaining 'Only this conversation will be copied to a new local Brain note' 100
+  # Find the disclosure by its full accessible text instead of assuming the
+  # renderer exposes a particular native UIA role for the status paragraph.
+  $migrationDisclosure = Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 100
   $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
@@ -1821,15 +1823,33 @@ $improvedInstruction = Find-DesktopControlAfterRefresh 'Assignment 1' ([System.W
 if ($improvedInstruction.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $approvedAutoProposal.proposed_instruction) { throw 'Approved exact-revision improvement was not staged into the saved specialist draft' }
 Invoke-DesktopButton 'Update saved team' -ForcePointer
 Confirm-DesktopDialog 'OK'
-$appliedWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $approvedAutoProposal.workforce_id } | Select-Object -First 1)[0]
-$appliedProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'applied' } | Select-Object -First 1)[0]
-$appliedRevisionChanged = $appliedWorkforce -and $appliedWorkforce.revision -cne $env:OMNIX_ADAPTIVE_REVISION
-$appliedInstructionMatches = $appliedWorkforce -and $appliedWorkforce.tasks[0].prompt -ceq $approvedAutoProposal.proposed_instruction
-$appliedProposalMatches = $appliedProposal -and $appliedProposal.applied_revision -ceq $appliedWorkforce.revision
-if (-not $appliedWorkforce -or -not $appliedRevisionChanged -or -not $appliedInstructionMatches -or -not $appliedProposalMatches) {
-  throw "Approved learning save readback mismatch: team_present=$([bool]$appliedWorkforce); source_revision=$($env:OMNIX_ADAPTIVE_REVISION); saved_revision=$($appliedWorkforce.revision); revision_advanced=$([bool]$appliedRevisionChanged); instruction_matches=$([bool]$appliedInstructionMatches); proposal_state=$($appliedProposal.state); applied_revision_matches=$([bool]$appliedProposalMatches)"
+$appliedWorkforce = $null
+$appliedProposal = $null
+$appliedAgent = $null
+$appliedRevisionChanged = $false
+$appliedInstructionMatches = $false
+$appliedProposalMatches = $false
+# Read the team and proposal as one observed state over a short bounded window.
+# The write is synchronous, but the authenticated desktop bridge and the
+# sidecar HTTP reader can observe the commit on adjacent polling turns.
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  $currentTeams = Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5
+  $currentLearning = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
+  $appliedWorkforce = @($currentTeams.workforce | Where-Object { $_.id -ceq $approvedAutoProposal.workforce_id } | Select-Object -First 1)[0]
+  $appliedProposal = @($currentLearning.improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'applied' } | Select-Object -First 1)[0]
+  if ($appliedWorkforce) {
+    $appliedAgent = @($appliedWorkforce.tasks | Where-Object { $_.agent_id -ceq $approvedAutoProposal.agent_id -and $_.role -ceq $approvedAutoProposal.agent_role } | Select-Object -First 1)[0]
+  }
+  $appliedRevisionChanged = $appliedWorkforce -and $appliedWorkforce.revision -cne $env:OMNIX_ADAPTIVE_REVISION
+  $appliedInstructionMatches = $appliedAgent -and $appliedAgent.prompt -ceq $approvedAutoProposal.proposed_instruction
+  $appliedProposalMatches = $appliedProposal -and $appliedProposal.applied_revision -ceq $appliedWorkforce.revision
+  if ($appliedProposal -and $appliedRevisionChanged -and $appliedInstructionMatches -and $appliedProposalMatches) { break }
+  Start-Sleep -Milliseconds 100
 }
-if ($appliedWorkforce.tasks[0].model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedWorkforce.tasks[0].allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
+if (-not $appliedWorkforce -or -not $appliedRevisionChanged -or -not $appliedInstructionMatches -or -not $appliedProposalMatches) {
+  throw "Approved learning save readback mismatch: team_present=$([bool]$appliedWorkforce); source_revision=$($env:OMNIX_ADAPTIVE_REVISION); saved_revision=$($appliedWorkforce.revision); revision_advanced=$([bool]$appliedRevisionChanged); agent_found=$([bool]$appliedAgent); instruction_matches=$([bool]$appliedInstructionMatches); proposal_state=$($appliedProposal.state); applied_revision=$($appliedProposal.applied_revision); applied_revision_matches=$([bool]$appliedProposalMatches)"
+}
+if ($appliedAgent.model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedAgent.allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
 Write-Host 'Packaged adaptive learning journey passed: aggregate evidence, private-data exclusion, explicit approval, exact-revision draft/save and retained model/permissions'
 } catch {
   $workforceLearningFailure = $_.Exception.Message
@@ -2141,8 +2161,10 @@ Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDr
 Invoke-DesktopButton 'Create workflow draft'
 Confirm-DesktopDialog 'OK'
 $instructionOne = Find-DesktopControlAfterRefresh 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)
+  $instructionOneValue = $instructionOne.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+Select-WorkflowStep 'step-2'
 $instructionTwo = Find-DesktopControlAfterRefresh 'Agent instruction for step-2' ([System.Windows.Automation.ControlType]::Edit)
-if ($instructionOne.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Review the synthetic project brief' -or
+  if ($instructionOneValue -cne 'Review the synthetic project brief' -or
     $instructionTwo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Draft a concise status update') {
   throw 'Natural-language workflow draft did not preserve the two authored instructions'
 }

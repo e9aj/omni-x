@@ -377,7 +377,7 @@ class Store:
 
     @_locked
     def record_security_sarif_import(self, assessment_id: str, report: dict) -> dict:
-        from .security_assessments import _passive_https_findings, normalize_target, validate_finding
+        from .security_assessments import normalize_target, validate_finding
 
         if (not isinstance(report, dict) or set(report) != {"sha256", "target", "results_seen", "findings"}
                 or not isinstance(report.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
@@ -419,7 +419,7 @@ class Store:
 
     @_locked
     def record_security_passive_http_review(self, assessment_id: str, review: dict) -> dict:
-        from .security_assessments import normalize_target, validate_finding
+        from .security_assessments import _passive_https_findings, normalize_target, validate_finding
 
         header_keys = {"strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
                        "referrer-policy", "permissions-policy", "x-frame-options"}

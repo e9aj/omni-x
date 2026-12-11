@@ -2700,7 +2700,15 @@ try { $clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20 } catc
   try { $clipboardFailure = Find-DesktopValueContaining 'Clipboard was not read' 2 } catch { throw }
   throw "Hands clipboard read was denied or unavailable: $(Get-DesktopAccessibleText $clipboardFailure)"
 }
-if ((Get-DesktopAccessibleText $clipboardPreview) -cne $clipboardFixture) { throw 'Hands did not expose the exact synthetic clipboard text for review' }
+$clipboardPreviewText = [string](Get-DesktopAccessibleText $clipboardPreview)
+# UIA TextPattern document ranges can append one paragraph terminator that is
+# not part of the clipboard value. Accept only the exact value or that single
+# standard terminator; all other differences remain a hard failure.
+if ($clipboardPreviewText -cne $clipboardFixture -and
+    $clipboardPreviewText -cne ($clipboardFixture + "`r`n") -and
+    $clipboardPreviewText -cne ($clipboardFixture + "`n")) {
+  throw "Hands clipboard preview differs from the exact synthetic value (accessible length=$($clipboardPreviewText.Length))"
+}
 Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft' -ForcePointer
 $clipboardComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
 $clipboardDraft = $clipboardComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value

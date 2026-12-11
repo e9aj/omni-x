@@ -102,8 +102,12 @@ jobs:
           $env:OMNIX_ADAPTIVE_AGENT_ID = [string]$learningFixture.adaptive_agent_id
           $env:OMNIX_ADAPTIVE_REVISION = [string]$learningFixture.adaptive_workforce_revision
           $env:OMNIX_ADAPTIVE_TEAM_ID = [string]$learningFixture.adaptive_workforce_id
+          $env:OMNIX_ROLLBACK_PROPOSAL_ID = [string]$learningFixture.rollback_proposal_id
+          $env:OMNIX_ROLLBACK_TEAM_ID = [string]$learningFixture.rollback_team_id
+          $env:OMNIX_ROLLBACK_SOURCE_REVISION = [string]$learningFixture.rollback_source_revision
+          $env:OMNIX_ROLLBACK_APPLIED_REVISION = [string]$learningFixture.rollback_applied_revision
           if ($LASTEXITCODE -ne 0 -or $learningFixtureTaskId -notmatch '^[0-9a-f-]{36}$' -or $failedLearningFixtureTaskId -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic task learning fixtures could not be seeded' }
-          if ($env:OMNIX_LEARNING_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_LEARNING_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_IMPROVEMENT_PROPOSAL_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_ADAPTIVE_TEAM_ID -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic saved-agent experience and improvement fixtures could not be seeded' }
+          if ($env:OMNIX_LEARNING_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_LEARNING_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_IMPROVEMENT_PROPOSAL_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_AGENT_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ADAPTIVE_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_ADAPTIVE_TEAM_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ROLLBACK_PROPOSAL_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ROLLBACK_TEAM_ID -notmatch '^[0-9a-f-]{36}$' -or $env:OMNIX_ROLLBACK_SOURCE_REVISION -notmatch '^[0-9a-f]{64}$' -or $env:OMNIX_ROLLBACK_APPLIED_REVISION -notmatch '^[0-9a-f]{64}$') { throw 'Synthetic saved-agent, improvement and rollback fixtures could not be seeded' }
           $queueFixture = ((python scripts/seed_chat_queue_ui_fixture.py | Out-String).Trim() | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0 -or [string]$queueFixture.session_id -notmatch '^[0-9a-f-]{36}$') { throw 'Synthetic chat queue UI fixture could not be seeded' }
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1

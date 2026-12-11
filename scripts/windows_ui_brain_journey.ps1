@@ -622,10 +622,32 @@ function Test-DesktopSettingsPersistence {
   # Each packaged run may reuse the same WebView2 profile and localStorage.
   # Keep the profile persistence fixture unique so a stale profile from an
   # earlier run cannot satisfy the Apply selector with old workspace IDs.
-  # Both persistence passes run in one harness process, before and after a
-  # packaged app restart. Keep a per-run unique name, stable across the two
-  # invocations, so the second pass verifies the same saved profile.
-  $workspaceProfileName = $WorkspaceProfileName
+  # The first account-only pass checks an early profile across app restarts.
+  # The complete journey saves a distinct profile only after its real team,
+  # workflow and Brain selections exist, so the restore assertion compares the
+  # exact context that was captured rather than state created later.
+  $workspaceProfileName = if ($SkipChatGPT) { "$WorkspaceProfileName complete" } else { $WorkspaceProfileName }
+  if ($SkipChatGPT) {
+    Invoke-DesktopButton 'Workforce'
+    Invoke-DesktopButton 'Load saved teams'
+    $profileTeamResponse = Invoke-RestMethod -Uri "$Base/v1/workforce" -Headers $Headers -TimeoutSec 5
+    $profileTeam = @($profileTeamResponse.workforce | Where-Object { $_.name -ceq $teamName } | Select-Object -First 1)[0]
+    if (-not $profileTeam) { throw 'The exact packaged profile Workforce team was unavailable before profile capture' }
+    $profileTeamButton = Find-DesktopControlContaining $teamName ([System.Windows.Automation.ControlType]::Button)
+    $profileTeamButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Confirm-DesktopDialog 'OK'
+    Invoke-DesktopButton 'Workflows'
+    $profileWorkflowResponse = Invoke-RestMethod -Uri "$Base/v1/workflows" -Headers $Headers -TimeoutSec 5
+    $profileWorkflow = @($profileWorkflowResponse.workflows | Where-Object { $_.name -ceq "$workflowName copy" } | Select-Object -First 1)[0]
+    if (-not $profileWorkflow -or $profileWorkflow.id -cne $workflowCopy.id) { throw 'The exact packaged profile workflow copy was unavailable before profile capture' }
+    Invoke-DesktopScopedButton "Saved workflow $($profileWorkflow.id): $($profileWorkflow.name)" "Edit workflow $($profileWorkflow.id)"
+    $profileWorkflowNameControl = Find-DesktopControlAfterRefresh 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
+    if ($profileWorkflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $profileWorkflow.name) { throw 'The selected profile workflow did not load its exact saved name' }
+    Invoke-DesktopButton 'Brain'
+    Invoke-DesktopButton $notePath
+    $profileNoteControl = Find-DesktopControlAfterRefresh 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)
+    if ($profileNoteControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $notePath) { throw 'The exact packaged profile Brain note was unavailable before profile capture' }
+  }
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
   Select-DesktopTab 'Profile'
@@ -675,6 +697,14 @@ function Test-DesktopSettingsPersistence {
   if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }
   [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
   if ($SkipChatGPT) {
+    Set-DesktopValue 'Workspace profile name' $workspaceProfileName
+    Invoke-DesktopButton 'Save workspace profile'
+    $capturedProfileSummary = Get-DesktopProfileCardSummary $workspaceProfileName
+    foreach ($requiredProfilePart in @($teamName, "$workflowName copy", $notePath, 'reasoning high')) {
+      if ($capturedProfileSummary.IndexOf($requiredProfilePart, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "The complete packaged profile did not capture its selected context: missing '$requiredProfilePart'"
+      }
+    }
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     Invoke-DesktopButton "Apply workspace profile: $workspaceProfileName" -ForcePointer
     Confirm-DesktopDialog 'OK'
@@ -1658,10 +1688,11 @@ try {
   Invoke-DesktopButton 'Review local import' -ForcePointer
   # Verify the exact visible scope disclosure through the confirmation button's accessible description.
   # The original full disclosure remains visible beside the confirmation controls.
-  $migrationDisclosure = Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+  [void](Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 30)
+  $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
-  [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
+  [void](Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
   $unconfirmedImportAbsent = $false
   try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null }
   catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
@@ -1942,6 +1973,25 @@ if (-not $appliedWorkforce -or -not $appliedRevisionChanged -or -not $appliedIns
 }
 if ($appliedAgent.model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedAgent.allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
 Write-Host 'Packaged adaptive learning journey passed: aggregate evidence, private-data exclusion, explicit approval, exact-revision draft/save and retained model/permissions'
+$rollbackProposalId = [string]$env:OMNIX_ROLLBACK_PROPOSAL_ID
+$rollbackState = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
+$rollbackCandidate = @($rollbackState.improvement_proposals | Where-Object { $_.id -ceq $rollbackProposalId -and $_.state -ceq 'applied' -and $_.deterioration_signal -and $_.source_revision -ceq $env:OMNIX_ROLLBACK_SOURCE_REVISION -and $_.applied_revision -ceq $env:OMNIX_ROLLBACK_APPLIED_REVISION } | Select-Object -First 1)[0]
+$rollbackCurrentTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $env:OMNIX_ROLLBACK_TEAM_ID -and $_.revision -ceq $env:OMNIX_ROLLBACK_APPLIED_REVISION } | Select-Object -First 1)[0]
+if (-not $rollbackCandidate -or -not $rollbackCurrentTeam) { throw 'Synthetic deterioration proposal or exact applied revision was unavailable for the packaged rollback journey' }
+Invoke-DesktopButton 'Review rollback to original revision' -ForcePointer
+Confirm-DesktopDialog 'OK'
+$restoredLearningTeam = $null; $rolledBackProposal = $null
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  $restoredLearningTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $env:OMNIX_ROLLBACK_TEAM_ID } | Select-Object -First 1)[0]
+  $afterRollbackLearning = Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5
+  $rolledBackProposal = @($afterRollbackLearning.improvement_proposals | Where-Object { $_.id -ceq $rollbackProposalId -and $_.state -ceq 'rolled_back' } | Select-Object -First 1)[0]
+  if ($restoredLearningTeam -and $restoredLearningTeam.revision -cne $env:OMNIX_ROLLBACK_APPLIED_REVISION -and $rolledBackProposal) { break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $restoredLearningTeam -or $restoredLearningTeam.revision -in @($env:OMNIX_ROLLBACK_APPLIED_REVISION, $env:OMNIX_ROLLBACK_SOURCE_REVISION) -or $restoredLearningTeam.tasks[0].prompt -cne 'Original synthetic baseline instruction' -or $restoredLearningTeam.shared_context -cne 'Synthetic rollback baseline context' -or -not $rolledBackProposal) {
+  throw 'Deterioration-guided rollback did not preserve the applied revision and restore the original configuration as a new revision'
+}
+Write-Host 'Packaged adaptive rollback journey passed: latest deterioration was rechecked, owner confirmed restore, applied revision stayed in history and source content returned as a new revision'
 } catch {
   $workforceLearningFailure = $_.Exception.Message
   Write-Warning "Workforce learning UI assertion blocked; continuing independent packaged journeys. $workforceLearningFailure"

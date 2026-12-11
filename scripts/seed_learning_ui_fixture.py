@@ -57,6 +57,46 @@ def main() -> int:
     proposals = store.generate_workforce_improvement_proposals()
     if len(proposals) != 1:
         raise SystemExit("Could not seed the bounded synthetic Workforce improvement proposal")
+
+    # A separate synthetic, already-applied revision with later deterioration
+    # lets the packaged journey exercise the guarded rollback user path without
+    # changing the independent approve-and-apply scenario above.
+    rollback_team_id = store.save_workforce("Synthetic rollback learning team", [
+        {"role": "Synthetic rollback reviewer", "prompt": "Original synthetic baseline instruction"},
+    ], "Synthetic rollback baseline context")
+    rollback_team = next(item for item in store.workforce() if item["id"] == rollback_team_id)
+    rollback_agent = rollback_team["tasks"][0]
+    rollback_policy = {"agent_id": rollback_agent["agent_id"], "workforce_id": rollback_team_id,
+                       "workforce_name": rollback_team["name"], "workforce_revision": rollback_team["revision"]}
+    rollback_parent = store.create_job("Synthetic rollback baseline parent")
+    for index, state in enumerate(("failed", "failed", "completed")):
+        child = store.create_job(f"Synthetic rollback baseline outcome {index + 1}", parent_job_id=rollback_parent,
+                                 delegation_role=rollback_agent["role"], policy=rollback_policy)
+        if not store.finish_job(child, state, result="Synthetic baseline outcome" if state == "completed" else None,
+                                error="Synthetic baseline failure" if state == "failed" else None):
+            raise SystemExit("Could not seed synthetic rollback baseline outcomes")
+    rollback_proposals = store.generate_workforce_improvement_proposals()
+    rollback_proposal = next((store.workforce_improvement_proposal(item) for item in rollback_proposals
+                              if store.workforce_improvement_proposal(item)["workforce_id"] == rollback_team_id), None)
+    if not rollback_proposal:
+        raise SystemExit("Could not generate the synthetic rollback proposal")
+    store.decide_workforce_improvement_proposal(rollback_proposal["id"], "approved")
+    revised_tasks = [dict(rollback_agent, prompt=rollback_proposal["proposed_instruction"])]
+    store.update_workforce(rollback_team_id, rollback_team["name"], revised_tasks,
+                           rollback_team["shared_context"], rollback_team["revision"], rollback_proposal["id"])
+    applied_team = next(item for item in store.workforce() if item["id"] == rollback_team_id)
+    applied_policy = {**rollback_policy, "workforce_revision": applied_team["revision"]}
+    followup_parent = store.create_job("Synthetic rollback follow-up parent")
+    for index in range(3):
+        child = store.create_job(f"Synthetic rollback follow-up failure {index + 1}", parent_job_id=followup_parent,
+                                 delegation_role=rollback_agent["role"], policy=applied_policy)
+        if not store.finish_job(child, "failed", error="Synthetic follow-up failure"):
+            raise SystemExit("Could not seed synthetic rollback deterioration outcomes")
+    rollback_followup = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                             if item["id"] == rollback_proposal["id"])
+    if rollback_followup["state"] != "applied" or not rollback_followup["deterioration_signal"]:
+        raise SystemExit("Synthetic rollback proposal did not reach the expected deterioration state")
+
     failed_id = store.create_job("Packaged failed task learning synthetic fixture")
     if not store.finish_job(failed_id, "failed", error="Synthetic failure; no provider was called"):
         raise SystemExit("Could not seed the synthetic failed learning task")
@@ -66,7 +106,11 @@ def main() -> int:
                       "workforce_revision": team["revision"], "team_name": team["name"],
                       "adaptive_agent_id": adaptive_agent["agent_id"],
                       "adaptive_workforce_revision": adaptive_team["revision"],
-                      "adaptive_workforce_id": adaptive_team_id}, separators=(",", ":")))
+                      "adaptive_workforce_id": adaptive_team_id,
+                      "rollback_proposal_id": rollback_proposal["id"],
+                      "rollback_team_id": rollback_team_id,
+                      "rollback_source_revision": rollback_team["revision"],
+                      "rollback_applied_revision": applied_team["revision"]}, separators=(",", ":")))
     return 0
 
 

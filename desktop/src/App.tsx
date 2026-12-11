@@ -2617,6 +2617,48 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setWorkforceRestoring(false); }
   }
+  async function rollbackDeterioratedImprovement(proposal: WorkforceLearning["improvement_proposals"][number]) {
+    if (proposal.state !== "applied" || !proposal.deterioration_signal || !proposal.applied_revision) return;
+    setWorkforceRestoring(true);
+    try {
+      // Re-read all three durable views at the action boundary. The dashboard
+      // may have been open while new jobs or a team edit changed its signal.
+      const [teamsResult, history, learning] = await Promise.all([
+        invoke<{ workforce: Workforce[] }>("backend_workforce"),
+        invoke<WorkforceHistory>("backend_workforce_history", { id: proposal.workforce_id }),
+        invoke<WorkforceLearning>("backend_workforce_learning"),
+      ]);
+      const teams = requireList<Workforce>(teamsResult?.workforce, "workforce");
+      const current = teams.find((team) => team.id === proposal.workforce_id);
+      const latestProposal = learning?.improvement_proposals?.find((item) => item.id === proposal.id);
+      if (!current || current.revision !== proposal.applied_revision || history.team_id !== proposal.workforce_id || history.current_revision !== current.revision ||
+          !history.versions.some((version) => version.revision === proposal.source_revision) ||
+          latestProposal?.state !== "applied" || latestProposal.applied_revision !== current.revision || !latestProposal.deterioration_signal) {
+        throw new Error("The team or its deterioration evidence changed. Refresh the learning history and review the current version before restoring.");
+      }
+      const baseline = history.versions.find((version) => version.revision === proposal.source_revision);
+      if (!baseline) throw new Error("The proposal's original Workforce version is no longer available in saved history.");
+      if (!window.confirm(`Later outcomes show a possible deterioration for ${proposal.agent_role}. Restore the original Workforce version ${baseline.revision.slice(0, 12)}? Current version ${current.revision.slice(0, 12)} will remain in history. This comparison is observational, not proof of cause.`)) return;
+      const result = await invoke<{ restored: boolean; workforce: Workforce }>("backend_workforce_restore", {
+        id: current.id, versionRevision: baseline.revision, expectedRevision: current.revision,
+      });
+      const restored = result?.workforce;
+      if (!result?.restored || !restored || restored.id !== current.id || restored.revision === current.revision ||
+          restored.tasks.length < 1 || restored.tasks.length > 3 || !restored.tasks.every((task) => task && typeof task.agent_id === "string" && typeof task.role === "string" && typeof task.prompt === "string")) {
+        throw new Error("The original Workforce version was not restored as a new revision.");
+      }
+      setWorkforce(teams.map((team) => team.id === restored.id ? restored : team));
+      setWorkforceEditing(restored);
+      setWorkforceName(restored.name);
+      setSwarmTasks(restored.tasks);
+      setSwarmContext(restored.shared_context);
+      await Promise.all([refreshWorkforceHistory(restored.id), refreshWorkforceLearning()]);
+      setWorkforceLearningStatus(`Restored the original ${proposal.agent_role} configuration as a new Workforce revision. Later outcomes were observational; review the new version before running it.`);
+    } catch (error) {
+      setWorkforceLearningStatus("The suggested Workforce rollback could not be completed.");
+      setModelsError(String(error));
+    } finally { setWorkforceRestoring(false); }
+  }
   async function refreshWorkforceLearning() {
     setWorkforceLearningStatus("Refreshing learning history…");
     try {
@@ -4305,6 +4347,7 @@ export function App() {
                   <small>{proposal.evidence.comparison_note}</small>
                   {proposal.deterioration_signal && <p role="alert">Later revision outcomes show a possible deterioration signal. Differences are not proof the change caused it. Review version history before restoring.</p>}
                   {proposal.follow_up && <span>Follow-up revision · {proposal.follow_up.settled_tasks} settled · {proposal.follow_up.failed} failed · {proposal.follow_up.average_settled_attempts ?? "n/a"} attempts · {proposal.follow_up.average_duration_seconds ?? "n/a"} s · {proposal.follow_up.average_user_rating ?? "n/a"}/5 across {proposal.follow_up.rating_count} ratings · {proposal.follow_up.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per usage record</span>}
+                  {proposal.state === "applied" && proposal.deterioration_signal && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void rollbackDeterioratedImprovement(proposal)}>{workforceRestoring ? "Checking current evidence…" : "Review rollback to original revision"}</button>}
                   {proposal.state === "pending" && <div><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "rejected")}>Reject</button></div>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
                   {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. Monitor later outcomes; use Workforce version history to restore if needed.</small>}

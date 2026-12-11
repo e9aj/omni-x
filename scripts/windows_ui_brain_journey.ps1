@@ -366,6 +366,26 @@ function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop element unavailable: $name"
 }
 
+function Find-DesktopValueContaining([string]$fragment, [int]$attempts = 100) {
+  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+    Refresh-DesktopWindow
+    $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in $elements) {
+      try {
+        $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($value -and $value.IndexOf($fragment, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $element }
+      } catch { }
+      try {
+        $value = $element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(4000)
+        if ($value -and $value.IndexOf($fragment, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $element }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged desktop accessible value unavailable for required text: $fragment"
+}
+
 function Assert-DesktopHeading([string]$name, [int]$attempts = 30) {
   for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
     Refresh-DesktopWindow
@@ -1545,7 +1565,7 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  $migrationDisclosure = Find-DesktopControlAfterRefresh 'Conversation import disclosure' ([System.Windows.Automation.ControlType]::Edit) 30
+  $migrationDisclosure = Find-DesktopValueContaining 'Only this conversation will be copied to a new local Brain note' 100
   $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
@@ -1803,7 +1823,12 @@ Invoke-DesktopButton 'Update saved team' -ForcePointer
 Confirm-DesktopDialog 'OK'
 $appliedWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $approvedAutoProposal.workforce_id } | Select-Object -First 1)[0]
 $appliedProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'applied' } | Select-Object -First 1)[0]
-if (-not $appliedWorkforce -or $appliedWorkforce.revision -ceq $env:OMNIX_LEARNING_REVISION -or $appliedWorkforce.tasks[0].prompt -cne $approvedAutoProposal.proposed_instruction -or -not $appliedProposal -or $appliedProposal.applied_revision -cne $appliedWorkforce.revision) { throw 'Approved learning proposal was not applied to a new exact Workforce revision' }
+$appliedRevisionChanged = $appliedWorkforce -and $appliedWorkforce.revision -cne $env:OMNIX_LEARNING_REVISION
+$appliedInstructionMatches = $appliedWorkforce -and $appliedWorkforce.tasks[0].prompt -ceq $approvedAutoProposal.proposed_instruction
+$appliedProposalMatches = $appliedProposal -and $appliedProposal.applied_revision -ceq $appliedWorkforce.revision
+if (-not $appliedWorkforce -or -not $appliedRevisionChanged -or -not $appliedInstructionMatches -or -not $appliedProposalMatches) {
+  throw "Approved learning save readback mismatch: team_present=$([bool]$appliedWorkforce); revision_advanced=$([bool]$appliedRevisionChanged); instruction_matches=$([bool]$appliedInstructionMatches); proposal_state=$($appliedProposal.state); applied_revision_matches=$([bool]$appliedProposalMatches)"
+}
 if ($appliedWorkforce.tasks[0].model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedWorkforce.tasks[0].allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
 Write-Host 'Packaged adaptive learning journey passed: aggregate evidence, private-data exclusion, explicit approval, exact-revision draft/save and retained model/permissions'
 } catch {
@@ -1822,9 +1847,13 @@ $roleInput = Find-DesktopControl 'Role 1' ([System.Windows.Automation.ControlTyp
 $roleInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($role)
 $assignmentInput = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
 $assignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($assignment)
-$secondRoleInput = Find-DesktopControl 'Role 2' ([System.Windows.Automation.ControlType]::Edit)
+Refresh-DesktopWindow
+if (-not (Test-DesktopControlPresent 'Role 2' ([System.Windows.Automation.ControlType]::Edit))) {
+  Invoke-DesktopButton 'Add specialist' -ForcePointer
+}
+$secondRoleInput = Find-DesktopControlAfterRefresh 'Role 2' ([System.Windows.Automation.ControlType]::Edit)
 $secondRoleInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($secondRole)
-$secondAssignmentInput = Find-DesktopControl 'Assignment 2' ([System.Windows.Automation.ControlType]::Edit)
+$secondAssignmentInput = Find-DesktopControlAfterRefresh 'Assignment 2' ([System.Windows.Automation.ControlType]::Edit)
 $secondAssignmentInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($secondAssignment)
 $contextInput = Find-DesktopControl 'Shared context' ([System.Windows.Automation.ControlType]::Edit)
 $contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($initialContext)

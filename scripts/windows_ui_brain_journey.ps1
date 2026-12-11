@@ -991,7 +991,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
   $optionName = switch ($name) {
     'Assessment type' { switch ($value) { 'internal' { 'Internal defensive review' } 'authorised_test' { 'Authorised test' } default { $value } } }
     'Inference provider' {
-      switch ($value) { 'nvidia' { 'NVIDIA NIM · Nemotron 3 Ultra (API billing/trial unverified)' } default { $value } }
+      switch ($value) { 'nvidia' { 'NVIDIA NIM · Nemotron 3 Ultra (prototype trial)' } default { $value } }
     }
     'Routing mode' {
       switch ($value) { 'FREE' { 'Strict Free' } 'SMART' { 'Smart' } 'PERFORMANCE' { 'Performance' } default { $value } }
@@ -2399,12 +2399,13 @@ $editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -Time
 if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false -or $editedGoal.workforce_id -cne $goalTeam.id -or $editedGoal.workforce_revision -cne $goalTeam.revision) { throw 'Packaged Goal Mode edit did not preserve the objective, Workforce revision and default-off spending choice' }
 $goalProviderFixture = $null
 $goalProviderConfigPath = Join-Path $env:OMNIX_DATA_DIR 'config.json'
+$runnerTempRoot = if ($env:RUNNER_TEMP) { [System.IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\' } else { '' }
+$goalDataRoot = if ($env:OMNIX_DATA_DIR) { [System.IO.Path]::GetFullPath($env:OMNIX_DATA_DIR).TrimEnd('\') + '\' } else { '' }
+if (-not $runnerTempRoot -or -not $goalDataRoot.StartsWith($runnerTempRoot, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Goal Mode provider fixture may only modify the disposable CI profile beneath RUNNER_TEMP' }
 $goalOriginalConfigBytes = [System.IO.File]::ReadAllBytes($goalProviderConfigPath)
 $goalProviderFixturePort = 20128
 try {
   $goalProviderConfig = [System.IO.File]::ReadAllText($goalProviderConfigPath) | ConvertFrom-Json
-  if ($goalProviderConfig.base_url -and $goalProviderConfig.base_url -cne "http://127.0.0.1:$goalProviderFixturePort/v1") { throw 'Goal Mode local provider fixture does not match the isolated profile loopback endpoint' }
-  if ($goalProviderConfig.provider -and $goalProviderConfig.provider -cne 'omniroute') { throw 'Goal Mode local provider journey requires the isolated OmniRoute-compatible test profile' }
   $goalProviderFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$goalProviderFixturePort" -WindowStyle Hidden -PassThru
   $goalFixtureReady = $false
   for ($attempt = 0; $attempt -lt 50; $attempt++) {
@@ -2418,6 +2419,8 @@ try {
   }
   if (-not $goalFixtureReady) { throw 'Local Goal Mode provider fixture did not become ready' }
   $goalProviderConfig.provider = 'omniroute'
+  $goalProviderConfig.base_url = "http://127.0.0.1:$goalProviderFixturePort/v1"
+  $goalProviderConfig.model = 'fixture-free'
   $goalProviderConfig.mode = 'FREE'
   $goalProviderConfig.allow_paid = $false
   $goalProviderConfig.max_cost_usd = 0

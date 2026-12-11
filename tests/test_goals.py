@@ -90,15 +90,58 @@ def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queu
         assert entered.wait(2)
         paused = service.goal_action(goal["id"], "pause")["goal"]
         assert paused["state"] == "paused"
+        assert paused["steps"][0]["job_id"] == started["task_id"]
         release.set()
         wait_for(store, started["task_id"])
         resumed = service.goal_action(goal["id"], "resume")
         assert resumed["continued"] and resumed["task_id"] != started["task_id"]
+        recovered_prompt = store.job(resumed["task_id"])["prompt"]
+        assert "Bounded recovery plan 1" in recovered_prompt
+        assert "prior side effects or completion are uncertain" in recovered_prompt
         wait_for(store, resumed["task_id"])
         history_kinds = {item["kind"] for item in store.goal_history(goal["id"])}
         assert {"goal_state_changed", "goal_task_cancelled", "goal_retry_ready"}.issubset(history_kinds)
     finally:
         release.set()
+        service.close()
+        store.db.close()
+
+
+def test_goal_resume_adapts_failed_milestone_without_repeating_failure_details(tmp_path):
+    store = Store(tmp_path / "goal-adaptive-replan.sqlite")
+    prompts = []
+    attempts = 0
+
+    def failing_then_successful(prompt, _session):
+        nonlocal attempts
+        prompts.append(prompt)
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("synthetic provider failure detail that must not enter recovery context")
+        return "Synthetic recovery result with evidence"
+
+    service = TaskService(Settings(), store=store, executor=failing_then_successful)
+    try:
+        goal = service.create_goal("Recover one bounded milestone", ["Verify the requested local result"], request_limit=8, token_limit=4000)
+        first = service.goal_action(goal["id"], "start")
+        wait_for(store, first["task_id"])
+        failed = store.get_goal(goal["id"])
+        assert failed["steps"][0]["task_state"] == "failed"
+        assert failed["steps"][0].get("replan_count", 0) == 0
+
+        resumed = service.goal_action(goal["id"], "resume")
+        second_prompt = store.db.execute("SELECT prompt FROM jobs WHERE id=?", (resumed["task_id"],)).fetchone()["prompt"]
+        assert "Bounded recovery plan 1" in second_prompt
+        assert "previous milestone execution failed" in second_prompt
+        assert "Keep the original acceptance criteria unchanged" in second_prompt
+        assert "synthetic provider failure detail" not in second_prompt
+        wait_for(store, resumed["task_id"])
+        recovered = store.get_goal(goal["id"])
+        assert recovered["steps"][0]["task_state"] == "completed"
+        assert recovered["steps"][0]["replan_count"] == 1
+        assert "Work only on this milestone: Verify the requested local result" in prompts[0]
+        assert len(prompts) == 2
+    finally:
         service.close()
         store.db.close()
 

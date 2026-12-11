@@ -165,7 +165,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
@@ -3644,8 +3644,8 @@ export function App() {
               <label>Provider<select aria-label="Inference provider" value={provider} disabled={!status.connected || modelsLoading} onChange={(event) => {
                 const next = event.target.value;
                 if (next === "nvidia") {
-                  if (routingMode === "FREE") { setModelsError("Strict Free mode blocks NVIDIA NIM because trial access and zero-cost eligibility are not verified. Switch mode first; paid inference remains separately disabled until authorised."); return; }
-                  if (!window.confirm("NVIDIA NIM sends prompts to NVIDIA's hosted API. Its model page currently describes a prototype/free endpoint, but continuing free eligibility and your account's billing are not verified by OMNI-X. Add your NVIDIA API key with `omnix provider-auth connect nvidia`. Selecting this provider does not authorise paid inference; OMNI-X will continue to enforce your separate paid-use setting and cost limit. Continue?")) return;
+                  if (routingMode === "FREE") { setModelsError("Strict Free mode blocks NVIDIA NIM: the prototype trial has limited, account-specific access and may require paid subscription or credits after the allowance is exhausted. Change mode explicitly; separate paid-use approval is still required."); return; }
+                  if (!window.confirm("NVIDIA marks this hosted endpoint as a free prototype for eligible Developer Program users, but access is limited and per-account limits or availability can change. NVIDIA's trial terms say use is for internal evaluation, not production, and that use after available credits may require a paid subscription. OMNI-X cannot inspect your quota or billing. Do not send confidential, personal or sensitive data; NVIDIA's terms also restrict security testing of its API without written authorisation. Add your NVIDIA API key with `omnix provider-auth connect nvidia`. Selecting this provider does not authorise paid inference; OMNI-X still enforces your separate paid-use setting and cost limit. Continue?")) return;
                 }
                 if (next === "chatgpt") {
                   if (routingMode === "FREE") { setModelsError("Strict Free mode blocks ChatGPT plan use. Choose Smart or Performance first."); return; }
@@ -3656,7 +3656,7 @@ export function App() {
                   .catch((error) => setModelsError(String(error)));
               }}>
                 {provider && !["omniroute", "chatgpt", "nvidia"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
-                {["omniroute", "chatgpt", "nvidia"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : "NVIDIA NIM · Nemotron 3 Ultra (API billing/trial unverified)"}</option>)}
+                {["omniroute", "chatgpt", "nvidia"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : "NVIDIA NIM · Nemotron 3 Ultra (prototype trial)"}</option>)}
               </select></label>
               <label>Routing mode<select aria-label="Routing mode" value={routingMode} disabled={!status.connected} onChange={(event) => {
                 const next = event.target.value;
@@ -3667,7 +3667,7 @@ export function App() {
               }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
             </div>
             {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
-            {provider === "nvidia" && <p className="muted">NVIDIA NIM routes to its OpenAI-compatible hosted API using <code>nvidia/nemotron-3-ultra-550b-a55b</code>. Save a key below and use Refresh models for an explicit, read-only connection check. NVIDIA's prototype page describes a free endpoint, but OMNI-X cannot verify your account eligibility or billing; Strict Free blocks this route and paid inference still requires separate authorisation.</p>}
+            {provider === "nvidia" && <p className="muted">NVIDIA NIM routes to its OpenAI-compatible hosted API using <code>nvidia/nemotron-3-ultra-550b-a55b</code>. NVIDIA currently lists a free prototype endpoint for Developer Program members (limited trial; account-specific limits and availability may change). Trial terms limit use to internal evaluation rather than production and say access after available credits may require a paid subscription. OMNI-X cannot inspect your quota or billing, so Strict Free blocks this route; paid inference remains separately authorised. The hosted model supports streaming, function calling, reasoning and up to 1M context, but not structured output. Trial terms describe collection of session metrics/logs and use of content for service improvement. Do not send confidential, personal or sensitive data; do not use this trial endpoint for security testing unless NVIDIA has given written authorisation. Review the current <a href="https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b" target="_blank" rel="noreferrer">model page</a> and <a href="https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf" target="_blank" rel="noreferrer">trial terms</a> before connecting.</p>}
             {provider === "nvidia" && <section className="provider-credential-manager" aria-label="NVIDIA NIM credential">
               <h3>NVIDIA API key</h3>
               <p className="muted">The key is sent only to OMNI-X's authenticated local runtime for encrypted credential storage. It is not put in WebView storage or settings. Saving does not contact NVIDIA; use Refresh models to make a separate read-only catalogue request. Removing a saved key does not clear an operating-system environment variable.</p>
@@ -4087,9 +4087,9 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
                 {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p className="muted" role="status" aria-live="polite">{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
-              {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</div>}
+              {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
@@ -4168,8 +4168,9 @@ export function App() {
                     const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;
                     const waitingForEvidence = item.state === "completed" && item.task_state === "completed";
                     return <details key={item.id} open={index === goal.current_step || waitingForEvidence}>
-                      <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}</summary>
+                    <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}{item.replan_count ? ` · recovery plan ${item.replan_count}` : ""}</summary>
                       <p>{item.prompt}</p>
+                      {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
@@ -4384,7 +4385,7 @@ export function App() {
               <button type="button" onClick={() => void readClipboardForReview()}>Read clipboard into preview</button>
               <button type="button" disabled={!clipboardPreview} onClick={addClipboardPreviewToChat}>Add reviewed clipboard text to Chat draft</button>
               <button type="button" disabled={!clipboardPreview} onClick={() => { setClipboardPreview(""); setClipboardTruncated(false); setClipboardStatus("Clipboard preview cleared from this window."); }}>Clear clipboard preview</button>
-              {clipboardStatus && <div className="document-preview" role="status" aria-live="polite" aria-label={clipboardStatus}>{clipboardStatus}</div>}
+              {clipboardStatus && <div className="document-preview" role="status" aria-live="polite">{clipboardStatus}</div>}
               {clipboardPreview && <pre aria-label="Clipboard preview">{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
             </section>}
             <h3>Pending approvals</h3>

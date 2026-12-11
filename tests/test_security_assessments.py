@@ -103,7 +103,7 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
         store.transition_security_finding(active["id"], finding["id"], "triaged", "open")
     report = report_markdown(store.security_assessment(active["id"]))
     assert "OMNI-X did not run scanners, connect to targets" in report
-    assert "FIXTURE DEPENDENCY ADVISORY" in report
+    assert "Fixture dependency advisory" in report
     assert "fixture approval" not in report
     assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
 
@@ -112,7 +112,7 @@ def test_security_report_keeps_user_markdown_inert(tmp_path):
     store = Store(tmp_path / "markdown.sqlite3")
     item = store.create_security_assessment(validate_create(assessment_payload(title="Assessment title")))
     finding = store.add_security_finding(item["id"], validate_finding(finding_payload(
-        title="Finding title", summary="- forged bullet\n[forged link](https://example.invalid)\n`inline`\n<script>alert(1)</script>")))
+        title="Finding title", summary="- forged bullet\n[forged link](https://example.invalid)\n`inline`\n<script>alert(1)</script>"), item))
     report = report_markdown(store.security_assessment(item["id"]))
     assert "\\- forged bullet" in report
     assert "\\[forged link\\](https://example.invalid)" in report

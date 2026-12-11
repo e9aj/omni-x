@@ -446,7 +446,11 @@ class Store:
                         if isinstance(linked_goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled',?)", (linked_goal_id, now))
                     if state == "paused":
-                        steps[index].update({"state": "pending", "job_id": None})
+                        # Keep the cancelled job binding until Resume can inspect
+                        # its terminal state and construct a recovery instruction.
+                        # Clearing it here would make a paused in-flight action
+                        # indistinguishable from work that never started.
+                        steps[index].update({"state": "pending"})
                         self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
                         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {index + 1} ready for explicit retry", now))
             previous = row["state"]
@@ -455,8 +459,10 @@ class Store:
         return self.get_goal(ident), cancelled
 
     @_locked
-    def queue_goal_step(self, ident: str, step_index: int, policy: dict) -> str:
+    def queue_goal_step(self, ident: str, step_index: int, policy: dict, prompt: str | None = None) -> str:
         """Atomically create the ordinary durable job and bind it to one goal step."""
+        if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000 or _LEARNING_SECRET_MARKERS.search(prompt)):
+            raise ValueError("goal milestone prompt is invalid or exceeds its bounded limit")
         job_id, now = str(uuid.uuid4()), time.time()
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -473,7 +479,7 @@ class Store:
             queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
             goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
             self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
-                            (job_id, step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
+                            (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
             step["state"], step["job_id"] = "running", job_id
             step["attempts"] = int(step.get("attempts", 0)) + 1
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
@@ -555,7 +561,13 @@ class Store:
 
     @_locked
     def reset_goal_step(self, ident: str, step_index: int) -> dict:
-        """Reset a cancelled/failed milestone for explicit owner-approved requeue."""
+        """Prepare a deterministic, bounded recovery prompt for explicit requeue.
+
+        The original milestone and acceptance criteria are retained. Failure
+        details/results are deliberately not copied into a later provider
+        request; the recovery instruction only changes how the same work is
+        approached after the owner chooses Resume.
+        """
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
@@ -566,6 +578,17 @@ class Store:
             old = self.db.execute("SELECT state FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
             if old and old["state"] in {"queued", "running"}:
                 raise ValueError("active milestone must be cancelled before retry")
+            if not old or old["state"] not in {"failed", "cancelled"}:
+                raise ValueError("only a failed or cancelled milestone can be replanned")
+            replan_count = step.get("replan_count", 0)
+            if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
+                raise ValueError("goal recovery state is invalid")
+            outcome = "failed" if old["state"] == "failed" else "cancelled"
+            step["replan_count"] = replan_count + 1
+            step["recovery_instruction"] = (
+                f"Bounded recovery plan {replan_count + 1}: the previous milestone execution {outcome} before successful completion. "
+                "Recheck current task state and available evidence first. Do not repeat external, irreversible or already-completed actions merely because the earlier result is incomplete; perform only work still required by this milestone. If prior side effects or completion are uncertain, stop and report the uncertainty for owner review. Keep the original acceptance criteria unchanged."
+            )
             step.update({"state": "pending", "job_id": None})
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))

@@ -157,11 +157,15 @@ class TaskService:
         policy = {"mode": settings.mode, "allow_paid": settings.allow_paid is True and goal["paid_authorized"] is True,
                   "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
                   "request_budget_id": goal["id"]}
+        step = goal["steps"][index]
+        step_prompt = step["prompt"]
+        recovery_instruction = step.get("recovery_instruction")
+        if isinstance(recovery_instruction, str) and recovery_instruction:
+            step_prompt += "\n\n" + recovery_instruction
         if goal.get("workforce_id") or goal.get("workforce_revision"):
             team = self._validated_goal_workforce(goal.get("workforce_id"), goal.get("workforce_revision"))
             if not team:
                 raise ValueError("Goal Mode Workforce binding is incomplete")
-            step_prompt = goal["steps"][index]["prompt"]
             context = str(team.get("shared_context", "")).strip()
             specialists = []
             for member in team["tasks"]:
@@ -177,7 +181,7 @@ class TaskService:
                                     "workforce_name": team["name"], "workforce_revision": goal["workforce_revision"]})
             self._validate_specialists(specialists, "")
             policy["swarm_tasks"] = specialists
-        task_id = self.store.queue_goal_step(goal["id"], index, policy)
+        task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt)
         self.start(); self._wake.set()
         return task_id
 

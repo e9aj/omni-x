@@ -1,6 +1,7 @@
 import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 
@@ -917,8 +918,7 @@ export function App() {
 
   async function readClipboardForReview() {
     try {
-      if (!navigator.clipboard?.readText) throw new Error("Clipboard text access is unavailable in this desktop session.");
-      const text = await navigator.clipboard.readText();
+      const text = await readText();
       if (!text.trim()) throw new Error("The clipboard does not contain text.");
       setClipboardTruncated(text.length > 20_000);
       setClipboardPreview(text.slice(0, 20_000));
@@ -4412,7 +4412,7 @@ export function App() {
               <button type="button" onClick={() => void readClipboardForReview()}>Read clipboard into preview</button>
               <button type="button" disabled={!clipboardPreview} onClick={addClipboardPreviewToChat}>Add reviewed clipboard text to Chat draft</button>
               <button type="button" disabled={!clipboardPreview} onClick={() => { setClipboardPreview(""); setClipboardTruncated(false); setClipboardStatus("Clipboard preview cleared from this window."); }}>Clear clipboard preview</button>
-              {clipboardStatus && <div className="document-preview" role="status" aria-live="polite">{clipboardStatus}</div>}
+              {clipboardStatus && <div className="document-preview" role="status" aria-live="polite" aria-label={clipboardStatus}>{clipboardStatus}</div>}
               {clipboardPreview && <pre aria-label="Clipboard preview">{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
             </section>}
             <h3>Pending approvals</h3>

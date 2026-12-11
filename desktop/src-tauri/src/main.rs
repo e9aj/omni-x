@@ -2292,6 +2292,7 @@ fn main() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(state)
         .setup(|app| {
             supervisor_log(&format!(

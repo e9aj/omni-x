@@ -19,6 +19,7 @@ in `docs/security/`.
 - Tasks have bounded steps and timeouts and can be cancelled.
 - Skills are read as instructions only; OMNI-X does not automatically execute code discovered in a skill or repository.
 - MCP stdio servers are disabled on Windows pending verified isolation and require explicit executable authorisation elsewhere. HTTP MCP uses an exact host allowlist and connects to validated pinned addresses with TLS hostname verification; private LAN addresses are unavailable, and unencrypted HTTP is limited to numeric loopback. Redirects and URL credentials are rejected, responses are bounded, and tool calls require an explicit permission callback and schema validation. Live public TLS interoperability is unverified.
+- Hands clipboard preview uses the official Tauri clipboard manager with only `clipboard-manager:allow-read-text` granted to the main window; no clipboard write, clear or image permission is enabled. OMNI-X reads text only after the user clicks the preview control, bounds the displayed preview to 20,000 characters, and keeps it in the current window until cleared. It is not saved or sent automatically; the user must separately stage it into an unsent draft and press Send. Clipboard contents may still include secrets, and any text is untrusted input.
 - Optional user-approved external Hermes/OpenClaw delegation uses scoped
   credentials and local audit, but the external runtime controls its own tools,
   data, spending and cancellation. Strict FREE blocks unknown-cost delegation.

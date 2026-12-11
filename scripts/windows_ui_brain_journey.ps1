@@ -1687,8 +1687,9 @@ try {
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
   # Verify the exact visible scope disclosure through the confirmation button's accessible description.
-  # The original full disclosure remains visible beside the confirmation controls.
-  [void](Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 30)
+  # WebView2 can expose the status paragraph as a described-by relation rather
+  # than a separate named text node. The confirmation control only appears
+  # after the review state is rendered.
   $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }

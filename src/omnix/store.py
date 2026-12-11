@@ -1808,7 +1808,8 @@ class Store:
             """SELECT s.id, s.title, s.updated, m.content, m.role
                 FROM sessions s LEFT JOIN messages m ON m.session_id=s.id
                 WHERE omnix_local_search_match(s.title || ' ' || COALESCE(m.content,''))
-                ORDER BY s.updated DESC, m.id DESC LIMIT ?""",
+                ORDER BY omnix_local_search_match(s.title || ' ' || COALESCE(m.content,'')) DESC,
+                         s.updated DESC, m.id DESC LIMIT ?""",
             (limit * 4 + 1,),
         )
         seen_sessions: set[str] = set()
@@ -1825,7 +1826,7 @@ class Store:
         jobs = search_rows(
             "SELECT id,prompt,result,state,updated FROM jobs "
             "WHERE omnix_local_search_match(prompt || ' ' || COALESCE(result,'')) "
-            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+            "ORDER BY omnix_local_search_match(prompt || ' ' || COALESCE(result,'')) DESC, updated DESC LIMIT ?", (limit + 1,),
         )
         for row in jobs[:limit]:
             results.append({"entity": "task", "reference": row["id"], "title": f"Task · {row['state']}",
@@ -1835,7 +1836,7 @@ class Store:
         memories = search_rows(
             "SELECT key,value,updated FROM memories "
             "WHERE omnix_local_search_match(key || ' ' || value) "
-            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+            "ORDER BY omnix_local_search_match(key || ' ' || value) DESC, updated DESC LIMIT ?", (limit + 1,),
         )
         for row in memories[:limit]:
             results.append({"entity": "memory", "reference": row["key"], "title": preview(row["key"], 160),
@@ -1845,7 +1846,7 @@ class Store:
         workflows = search_rows(
             "SELECT id,name,definition_json,updated FROM workflows "
             "WHERE omnix_local_search_match(name || ' ' || definition_json) "
-            "ORDER BY updated DESC LIMIT ?", (limit + 1,),
+            "ORDER BY omnix_local_search_match(name || ' ' || definition_json) DESC, updated DESC LIMIT ?", (limit + 1,),
         )
         for row in workflows[:limit]:
             results.append({"entity": "workflow", "reference": row["id"], "title": preview(row["name"], 160),

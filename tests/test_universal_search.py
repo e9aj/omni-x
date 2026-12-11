@@ -40,6 +40,31 @@ def test_universal_search_bounds_results_and_redacts_secret_like_previews(tmp_pa
     store.db.close()
 
 
+def test_universal_search_keeps_relevant_records_when_newer_records_match_one_term(tmp_path: Path):
+    store = Store(tmp_path / "search-task-ranking.sqlite3")
+    expected_task = store.create_job("Synthetic Workforce history fixture")
+    expected_session = store.new_session("Synthetic Workforce history fixture")
+    expected_workflow = store.save_workflow("Synthetic Workforce history fixture", {"steps": []})
+    expected_memory = "synthetic-workforce-history-fixture"
+    suggestion = store.add_memory_suggestion(expected_memory, "Synthetic Workforce history fixture")
+    store.decide_memory_suggestion(suggestion, "approved")
+    for index in range(25):
+        store.create_job(f"Synthetic unrelated task {index}")
+        store.new_session(f"Synthetic unrelated conversation {index}")
+        store.save_workflow(f"Synthetic unrelated workflow {index}", {"steps": []})
+        suggestion = store.add_memory_suggestion(f"synthetic-unrelated-{index}", "Synthetic unrelated memory")
+        store.decide_memory_suggestion(suggestion, "approved")
+
+    found = store.search_records("Synthetic Workforce history fixture")
+
+    for entity, expected in (("task", expected_task), ("conversation", expected_session),
+                             ("workflow", expected_workflow), ("memory", expected_memory)):
+        items = [item for item in found["results"] if item["entity"] == entity]
+        assert items[0]["reference"] == expected
+    assert found["truncated"] is True
+    store.db.close()
+
+
 def test_universal_search_rejects_empty_and_unsearchable_queries(tmp_path: Path):
     store = Store(tmp_path / "search-validation.sqlite3")
     for query in ("", "   ", "!!!", "x" * 201):

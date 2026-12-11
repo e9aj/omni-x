@@ -305,7 +305,7 @@ def report_markdown(assessment: dict) -> str:
         for review in source_reviews:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     else:
-        lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were entered into the local assessment workspace and require independent validation.", ""])
+        lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])
         for imported in sarif_imports:

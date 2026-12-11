@@ -1368,6 +1368,60 @@ function Confirm-DesktopDialog([string]$expectedButtonName) {
   throw "Expected confirmation control unavailable: $expectedButtonName"
 }
 
+function Upload-DesktopFile([string]$controlName, [string]$path) {
+  $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP)
+  $fullPath = [System.IO.Path]::GetFullPath($path)
+  if (-not $fullPath.StartsWith($runnerTemp + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Packaged file-picker fixture must remain inside RUNNER_TEMP'
+  }
+  $control = Find-DesktopNamedElement $controlName 20
+  try { $control.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  try {
+    $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  } catch {
+    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    $bounds = $control.Current.BoundingRectangle
+    if ($bounds.Width -le 0 -or $bounds.Height -le 0 -or $control.Current.IsOffscreen) { throw "File picker control is not visible: $controlName" }
+    [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
+    [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  }
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $dialog = $null
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children,
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window))
+    foreach ($candidate in $windows) {
+      if ($candidate.Current.Name -match '^(Open|Select File|Choose File)$') { $dialog = $candidate; break }
+    }
+    if ($dialog) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $dialog) { throw "Native file picker did not open for $controlName" }
+  $editCondition = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'File name:'),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
+  $filename = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+  if (-not $filename) { throw 'Native file picker filename field is unavailable' }
+  try { $filename.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($fullPath) } catch {
+    $filename.SetFocus()
+    if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($fullPath)) { throw 'Could not enter the synthetic file path in the native picker' }
+  }
+  $openButton = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+    [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Open'),
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+  if (-not $openButton) { throw 'Native file picker Open button is unavailable' }
+  $openButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    $remaining = $root.FindFirst([System.Windows.Automation.TreeScope]::Children,
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $dialog.Current.Name))
+    if (-not $remaining) { return }
+    Start-Sleep -Milliseconds 100
+  }
+  throw 'Native file picker did not close after selecting the synthetic report'
+}
+
 if (-not $ChatGPTOnly) {
 $projectFolder = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N')
 $notePath = $projectFolder + '/overview.md'
@@ -3275,6 +3329,8 @@ if (-not $ChatGPTOnly) {
   Set-DesktopValueWithKeyboard 'Security assessment name' $assessmentName
   Set-DesktopComboSelection 'Assessment type' 'authorised_test'
   Set-DesktopValueWithKeyboard 'Assessment target allowlist' $assessmentTarget
+  $sarifImportMethod = Find-DesktopControl 'Import external SARIF report (no scanning)' ([System.Windows.Automation.ControlType]::CheckBox)
+  $sarifImportMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   $scopeAttestation = Find-DesktopControl 'I confirm I own these targets or have permission to assess them' ([System.Windows.Automation.ControlType]::CheckBox)
   $scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   $assessmentExpiry = (Get-Date).AddHours(1).ToString('yyyy-MM-ddTHH:mm')
@@ -3287,8 +3343,20 @@ if (-not $ChatGPTOnly) {
     if ($assessment) { break }
     Start-Sleep -Milliseconds 100
   }
-  if (-not $assessment -or $assessment.state -cne 'authorised' -or @($assessment.targets) -cne @($assessmentTarget)) { throw 'Packaged Security workspace did not persist the explicitly authorised exact synthetic target scope' }
+  if (-not $assessment -or $assessment.state -cne 'authorised' -or @($assessment.targets) -cne @($assessmentTarget) -or $assessment.methods -notcontains 'report_import') { throw 'Packaged Security workspace did not persist the authorised exact target and SARIF import scope' }
   if (-not (Find-DesktopTextContaining 'No scanner ran and no target was contacted' 10)) { throw 'Security assessment creation did not clearly state that no scanner or target request occurred' }
+  $sarifPath = Join-Path $env:RUNNER_TEMP ('omni-x-synthetic-' + [guid]::NewGuid().ToString('N') + '.sarif')
+  $sarifFixture = [ordered]@{ version = '2.1.0'; runs = @(@{ tool = @{ driver = @{ rules = @(@{ id = 'omnix.synthetic-fixture' }) } }; results = @(@{ ruleId = 'omnix.synthetic-fixture'; level = 'warning'; message = @{ text = 'Synthetic scanner message must not be stored' }; locations = @(@{ physicalLocation = @{ artifactLocation = @{ uri = 'src/synthetic-fixture.py' }; region = @{ startLine = 17 } } }) }) }) }
+  [System.IO.File]::WriteAllText($sarifPath, ($sarifFixture | ConvertTo-Json -Depth 12 -Compress), [System.Text.UTF8Encoding]::new($false))
+  Set-DesktopComboSelection 'SARIF assessment target' $assessmentTarget
+  Upload-DesktopFile 'SARIF report file' $sarifPath
+  Invoke-DesktopButton 'Import unverified findings' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  if (-not (Find-DesktopTextContaining 'Imported 1 unverified SARIF finding' 10)) { throw 'Packaged Guardian did not display the SARIF import provenance and non-execution disclosure' }
+  $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $sarifFinding = @($assessment.findings | Where-Object { $_.title -ceq 'Imported scanner rule omnix.synthetic-fixture' } | Select-Object -First 1)[0]
+  if (-not $sarifFinding -or $sarifFinding.severity -cne 'medium' -or $sarifFinding.source -cne 'Imported SARIF; provenance unverified' -or $sarifFinding.summary -notmatch 'src/synthetic-fixture.py:17') { throw 'Packaged Guardian did not import the exact bounded SARIF evidence with unverified provenance' }
+  if ($sarifFinding.summary -match 'Synthetic scanner message must not be stored') { throw 'Packaged Guardian retained the raw external scanner message' }
   Invoke-DesktopButton 'Begin local evidence tracking' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $findingTitle = 'Synthetic dependency review fixture'
@@ -3312,12 +3380,12 @@ if (-not $ChatGPTOnly) {
   Invoke-DesktopButton 'Export redacted Markdown report' -ForcePointer
   [void](Find-DesktopTextContaining 'A local report was generated' 10)
   $assessmentReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($assessment.id)/report" -Headers $Headers -TimeoutSec 3
-  if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture') { throw 'Security assessment report failed to disclose non-execution or include its fixture finding' }
+  if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture' -or $assessmentReport.markdown -notmatch 'REPORTED MEDIUM' -or $assessmentReport.markdown -match 'Synthetic scanner message must not be stored') { throw 'Security assessment report failed to disclose non-execution, report unverified severity or suppress raw SARIF message content' }
   Invoke-DesktopButton 'Emergency stop' -ForcePointer
   Invoke-DesktopButton 'Close assessment record' -ForcePointer
   $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $assessmentTasksAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
-  if ($finalAssessment.state -cne 'closed' -or @($finalAssessment.events).Count -lt 6 -or $assessmentTasksAfter -ne $assessmentTasksBefore) { throw 'Security assessment history or no-execution invariant failed' }
+  if ($finalAssessment.state -cne 'closed' -or @($finalAssessment.events).Count -lt 7 -or $assessmentTasksAfter -ne $assessmentTasksBefore) { throw 'Security assessment history or no-execution invariant failed' }
   Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, finding review, remediation approval, separately confirmed fix, report disclosure, emergency stop and no task/provider execution'
 }
 

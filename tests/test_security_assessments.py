@@ -138,7 +138,7 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     with pytest.raises(ValueError, match="exact allowlisted target"):
         store.record_security_sarif_import(assessment["id"], wrong_scope)
     mismatched_finding = parsed | {"sha256": "1" * 64, "findings": [parsed["findings"][0] | {"target": "https://127.0.0.1:8080"}]}
-    with pytest.raises(ValueError, match="exact allowlisted target"):
+    with pytest.raises(ValueError, match="finding target is outside this assessment's exact allowlist"):
         store.record_security_sarif_import(assessment["id"], mismatched_finding)
     with store.db:
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))

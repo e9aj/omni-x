@@ -2018,13 +2018,23 @@ if ($LearningTaskId) {
   if ($proposalDraft.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $approvedReview.instruction_proposal) {
     throw 'Approved proposal was not staged as the selected Workforce instruction'
   }
-  Invoke-DesktopButton 'Update saved team'
+  Invoke-DesktopButton 'Update saved team' -ForcePointer
   Confirm-DesktopDialog 'OK'
-  $proposalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $proposalSourceTeam.id } | Select-Object -First 1)[0]
-  if (-not $proposalTeam -or $proposalTeam.tasks[$proposalSourceAgentIndex].prompt -cne $approvedReview.instruction_proposal -or $proposalTeam.shared_context -cne $proposalSourceTeam.shared_context -or $proposalTeam.revision -ceq $proposalSourceTeam.revision) {
+  $proposalTeam = $null
+  $proposalAppliedAgent = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $currentTeams = Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5
+    $proposalTeam = @($currentTeams.workforce | Where-Object { $_.id -ceq $proposalSourceTeam.id } | Select-Object -First 1)[0]
+    if ($proposalTeam) {
+      $proposalAppliedAgent = @($proposalTeam.tasks | Where-Object { $_.agent_id -ceq $sourceBinding.agent_id -and $_.role -ceq $approvedReview.agent_role } | Select-Object -First 1)[0]
+    }
+    if ($proposalAppliedAgent -and $proposalAppliedAgent.prompt -ceq $approvedReview.instruction_proposal -and $proposalTeam.revision -cne $proposalSourceTeam.revision) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $proposalTeam -or -not $proposalAppliedAgent -or $proposalAppliedAgent.prompt -cne $approvedReview.instruction_proposal -or $proposalTeam.shared_context -cne $proposalSourceTeam.shared_context -or $proposalTeam.revision -ceq $proposalSourceTeam.revision) {
     throw 'Explicit proposal save did not create a new source-bound Workforce version'
   }
-  if ($proposalTeam.tasks[$proposalSourceAgentIndex].model -cne $proposalSourceTeam.tasks[$proposalSourceAgentIndex].model -or (@($proposalTeam.tasks[$proposalSourceAgentIndex].allowed_tools) -join ',') -cne (@($proposalSourceTeam.tasks[$proposalSourceAgentIndex].allowed_tools) -join ',')) {
+  if ($proposalAppliedAgent.model -cne $proposalSourceTeam.tasks[$proposalSourceAgentIndex].model -or (@($proposalAppliedAgent.allowed_tools) -join ',') -cne (@($proposalSourceTeam.tasks[$proposalSourceAgentIndex].allowed_tools) -join ',')) {
     throw 'Applying the instruction proposal changed its specialist model or permissions'
   }
   $proposalHistory = Invoke-RestMethod -Uri "$Base/v1/workforce/$($proposalSourceTeam.id)/history" -Headers $Headers -TimeoutSec 5
@@ -2370,6 +2380,7 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
 }
 if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 2 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist a default-off, two-milestone Workforce-bound draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
+Expand-DesktopDetails "Execution history · $(@($goalFixture.history).Count) events"
 if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created', "pinned revision $($goalTeam.revision.Substring(0, 12))") 10)) { throw 'Packaged Goal Mode did not display its lifecycle history or pinned Workforce revision in the desktop UI' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
@@ -2560,20 +2571,20 @@ $clipboardFixture = 'OMNIX_SYNTHETIC_CLIPBOARD_' + [guid]::NewGuid().ToString('N
 Set-Clipboard -Value $clipboardFixture
 $clipboardTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Invoke-DesktopButton 'Hands'
-Invoke-DesktopButton 'Read clipboard into preview'
+Invoke-DesktopButton 'Read clipboard into preview' -ForcePointer
 try { $clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20 } catch {
   try { $clipboardFailure = Find-DesktopTextContaining 'Clipboard was not read' 2 } catch { throw }
   throw "Hands clipboard read was denied or unavailable: $(Get-DesktopAccessibleText $clipboardFailure)"
 }
 if ((Get-DesktopAccessibleText $clipboardPreview) -cne $clipboardFixture) { throw 'Hands did not expose the exact synthetic clipboard text for review' }
-Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft'
+Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft' -ForcePointer
 $clipboardComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
 $clipboardDraft = $clipboardComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
 if ($clipboardDraft -notmatch [regex]::Escape($clipboardFixture) -or $clipboardDraft -notmatch 'untrusted reference material') { throw 'Clipboard assistance did not create an accurately labelled unsent Chat draft' }
 $clipboardTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 if ($clipboardTaskCountAfter -ne $clipboardTaskCountBefore) { throw 'Clipboard assistance started a task or provider request before explicit Send' }
 Invoke-DesktopButton 'Hands'
-Invoke-DesktopButton 'Clear clipboard preview'
+Invoke-DesktopButton 'Clear clipboard preview' -ForcePointer
 [void](Find-DesktopTextContaining 'Clipboard preview cleared from this window')
 Write-Host 'Packaged Hands clipboard journey passed: synthetic text reviewed locally, staged as an unsent untrusted Chat draft, no task/provider request started'
 

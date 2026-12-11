@@ -1545,7 +1545,7 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  $migrationDisclosure = Find-DesktopNamedElement 'Conversation import disclosure' 30
+  $migrationDisclosure = Find-DesktopControlAfterRefresh 'Conversation import disclosure' ([System.Windows.Automation.ControlType]::Edit) 30
   $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
@@ -1796,7 +1796,8 @@ Invoke-DesktopButton 'Approve for review' -ForcePointer
 $approvedAutoProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'approved' } | Select-Object -First 1)[0]
 if (-not $approvedAutoProposal) { throw 'The owner approval action did not persist for the exact generated proposal' }
 Invoke-DesktopButton 'Review in exact Workforce draft' -ForcePointer
-$improvedInstruction = Find-DesktopControl 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
+Confirm-DesktopDialog 'OK'
+$improvedInstruction = Find-DesktopControlAfterRefresh 'Assignment 1' ([System.Windows.Automation.ControlType]::Edit)
 if ($improvedInstruction.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $approvedAutoProposal.proposed_instruction) { throw 'Approved exact-revision improvement was not staged into the saved specialist draft' }
 Invoke-DesktopButton 'Update saved team' -ForcePointer
 Confirm-DesktopDialog 'OK'

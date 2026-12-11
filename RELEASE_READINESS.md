@@ -1,6 +1,12 @@
 # OMNI-X Release Readiness
 
-Updated: 2026-12-03
+Updated: 2026-12-09
+
+## Current exact-head packaged status — Windows UI automation correction pending validation
+
+The latest fully hosted source before the harness-only correction is `9d69c3153b5bfeebc49a269d2b0cb2691f5dbcf6`. CI `48683926419` and Security `48683926330` passed; Windows Desktop `48683926342` built/installed the unsigned package and passed ten launches and earlier interaction checks, but failed in the later Brain/Workforce UI journey. The log showed stale UIA lookup after the Brain import disclosure was rendered and a missing acceptance of the Workforce learning screen's native confirmation. The test now refreshes the UIA root and acknowledges that exact modal, retaining the full import text, proposal contents, exact revision, explicit save and permissions assertions. Local PowerShell parsing and `git diff --check` pass. This correction has not yet passed an exact-head packaged rerun; installer ZIP digest from the failed run is not an EXE checksum and is not release evidence. Public release and controlled owner-testing readiness remain blocked.
+
+Other observed constraints remain: Windows sandbox isolation is not complete; cold accessible input remains above the <3 s target; Security still emits seven allowed Rust dependency-maintenance/yanked-version warnings even though the vulnerability audit passed after the `serde_json` update; provider live inference and original installed-app crash coverage are not established by this run. No current-head Windows acceptance or release clearance is claimed.
 
 ## Pending Workforce adaptive-learning increment
 

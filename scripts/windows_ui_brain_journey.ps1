@@ -1823,11 +1823,11 @@ Invoke-DesktopButton 'Update saved team' -ForcePointer
 Confirm-DesktopDialog 'OK'
 $appliedWorkforce = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 5).workforce | Where-Object { $_.id -ceq $approvedAutoProposal.workforce_id } | Select-Object -First 1)[0]
 $appliedProposal = @((Invoke-RestMethod -Uri "$Base/v1/workforce/learning" -Headers $Headers -TimeoutSec 5).improvement_proposals | Where-Object { $_.id -ceq $generatedId -and $_.state -ceq 'applied' } | Select-Object -First 1)[0]
-$appliedRevisionChanged = $appliedWorkforce -and $appliedWorkforce.revision -cne $env:OMNIX_LEARNING_REVISION
+$appliedRevisionChanged = $appliedWorkforce -and $appliedWorkforce.revision -cne $env:OMNIX_ADAPTIVE_REVISION
 $appliedInstructionMatches = $appliedWorkforce -and $appliedWorkforce.tasks[0].prompt -ceq $approvedAutoProposal.proposed_instruction
 $appliedProposalMatches = $appliedProposal -and $appliedProposal.applied_revision -ceq $appliedWorkforce.revision
 if (-not $appliedWorkforce -or -not $appliedRevisionChanged -or -not $appliedInstructionMatches -or -not $appliedProposalMatches) {
-  throw "Approved learning save readback mismatch: team_present=$([bool]$appliedWorkforce); revision_advanced=$([bool]$appliedRevisionChanged); instruction_matches=$([bool]$appliedInstructionMatches); proposal_state=$($appliedProposal.state); applied_revision_matches=$([bool]$appliedProposalMatches)"
+  throw "Approved learning save readback mismatch: team_present=$([bool]$appliedWorkforce); source_revision=$($env:OMNIX_ADAPTIVE_REVISION); saved_revision=$($appliedWorkforce.revision); revision_advanced=$([bool]$appliedRevisionChanged); instruction_matches=$([bool]$appliedInstructionMatches); proposal_state=$($appliedProposal.state); applied_revision_matches=$([bool]$appliedProposalMatches)"
 }
 if ($appliedWorkforce.tasks[0].model -cne $savedAutoWorkforce.tasks[0].model -or (@($appliedWorkforce.tasks[0].allowed_tools) -join ',') -cne (@($savedAutoWorkforce.tasks[0].allowed_tools) -join ',')) { throw 'Adaptive improvement changed model selection or specialist permissions' }
 Write-Host 'Packaged adaptive learning journey passed: aggregate evidence, private-data exclusion, explicit approval, exact-revision draft/save and retained model/permissions'

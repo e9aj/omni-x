@@ -244,10 +244,31 @@ class Handler(BaseHTTPRequestHandler):
                     # after the user chose NVIDIA NIM. It does not infer or
                     # establish account pricing, trial eligibility or billing.
                     discovered = ModelClient(settings).list_models()
-                    models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "NVIDIA NIM"),
-                               "free": False, "context_length": item.get("context_length"),
-                               "capabilities": item.get("capabilities") or {}}
-                              for item in discovered if isinstance(item, dict) and isinstance(item.get("id"), str)]
+                    models = []
+                    for item in discovered:
+                        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                            continue
+                        model_id = item["id"]
+                        # These are NVIDIA-published capabilities for this
+                        # exact hosted model. Do not infer capabilities for
+                        # other models returned by the account catalogue.
+                        nemotron = model_id == "nvidia/nemotron-3-ultra-550b-a55b"
+                        context_length = item.get("context_length")
+                        if isinstance(context_length, bool) or not isinstance(context_length, int) or not 1 <= context_length <= 10_000_000:
+                            context_length = 1_000_000 if nemotron else None
+                        owner = item.get("owned_by")
+                        if not isinstance(owner, str) or len(owner) > 100:
+                            owner = "NVIDIA NIM"
+                        raw_capabilities = item.get("capabilities")
+                        safe_capabilities = ({key: value for key, value in raw_capabilities.items()
+                                              if isinstance(key, str) and len(key) <= 64 and isinstance(value, bool)}
+                                             if isinstance(raw_capabilities, dict) else {})
+                        models.append({"id": model_id, "owned_by": owner,
+                                       "free": False,
+                                       "context_length": context_length,
+                                       "capabilities": ({"function_calling": True, "reasoning": True, "streaming": True,
+                                                         "structured_output": False, "text_input": True, "text_output": True}
+                                                        if nemotron else safe_capabilities)})
                     self._json(200, {"reachable": True, "error": None,
                                      "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                                      "provider": settings.provider, "selected": settings.model,
@@ -374,6 +395,25 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.tasks.store.workforce_learning_overview())
         elif self.path == "/v1/goals":
             self._json(200, {"goals": self.server.tasks.store.goals()})
+        elif self.path == "/v1/security/assessments":
+            self._json(200, {"assessments": self._store().security_assessments()})
+        elif self.path.startswith("/v1/security/assessments/"):
+            parts = urlsplit(self.path).path.split("/")
+            if len(parts) not in {5, 6} or not re.fullmatch(r"[a-f0-9-]{36}", parts[4]):
+                self._json(404, {"error": "security assessment not found"})
+            else:
+                assessment = self._store().security_assessment(parts[4])
+                if not assessment:
+                    self._json(404, {"error": "security assessment not found"})
+                elif len(parts) == 6 and parts[5] == "report":
+                    from .security_assessments import report_markdown
+                    self._json(200, {"markdown": report_markdown(assessment), "assessment_id": assessment["id"]})
+                elif len(parts) == 6 and parts[5] == "source-review":
+                    self._json(405, {"error": "source review requires an authenticated POST request"})
+                elif len(parts) == 5:
+                    self._json(200, {"assessment": assessment})
+                else:
+                    self._json(404, {"error": "security assessment route not found"})
         elif self.path.startswith("/v1/workforce/") and self.path.endswith("/history"):
             parts = self.path.split("/")
             if len(parts) != 5 or not parts[3] or len(parts[3]) > 64 or any(char not in "0123456789abcdef-" for char in parts[3]):
@@ -925,6 +965,54 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("proposal analysis does not accept input")
                 created = self.server.tasks.store.generate_workforce_improvement_proposals()
                 self._json(200, {"created": created, "learning": self.server.tasks.store.workforce_learning_overview()})
+            elif self.path == "/v1/security/assessments":
+                from .security_assessments import validate_create
+                self._json(201, {"assessment": self._store().create_security_assessment(validate_create(self._body()))})
+            elif self.path.startswith("/v1/security/assessments/"):
+                from .security_assessments import validate_finding
+                parts = urlsplit(self.path).path.split("/")
+                if len(parts) not in {6, 7, 8} or not re.fullmatch(r"[a-f0-9-]{36}", parts[4]):
+                    raise ValueError("security assessment route is invalid")
+                assessment_id = parts[4]
+                if len(parts) == 6 and parts[5] == "state":
+                    body = self._body()
+                    if set(body) != {"state", "expected_state"}:
+                        raise ValueError("assessment state fields are invalid")
+                    assessment = self._store().transition_security_assessment(assessment_id, body["state"], body["expected_state"])
+                    self._json(200, {"assessment": assessment})
+                elif len(parts) == 6 and parts[5] == "findings":
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    finding = self._store().add_security_finding(assessment_id, validate_finding(self._body(), assessment))
+                    self._json(201, {"finding": finding})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "state":
+                    body = self._body()
+                    if set(body) != {"state", "expected_state"}:
+                        raise ValueError("finding state fields are invalid")
+                    self._json(200, {"finding": self._store().transition_security_finding(assessment_id, parts[6], body["state"], body["expected_state"])})
+                elif len(parts) == 6 and parts[5] == "source-review":
+                    body = self._body()
+                    if set(body) != {"path"}:
+                        raise ValueError("source review accepts one workspace-relative path")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    if assessment["engagement"] != "internal":
+                        raise ValueError("local source review is restricted to internal workspace assessments")
+                    if assessment["state"] not in {"authorised", "active"} or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= time.time():
+                        raise ValueError("a current authorisation is required for source review")
+                    if "workspace://current" not in assessment["targets"] or "source_review" not in assessment["methods"]:
+                        raise ValueError("the current workspace source-review scope is not authorised")
+                    from .security_assessments import review_python_source
+                    review = review_python_source(self.server.tasks.workspace, body["path"])
+                    updated = self._store().record_security_source_review(assessment_id, review)
+                    self._json(200, {"assessment": updated, "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")},
+                                     "finding_count": len(review["findings"]), "execution": "read_only_local_python_pattern_review_no_code_or_network_execution"})
+                else:
+                    raise ValueError("security assessment action is invalid")
             elif self.path.startswith("/v1/workforce/learning/proposals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
@@ -1085,7 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
         if reasoning_effort is not None:
             from .providers import supports_reasoning_effort
             if not supports_reasoning_effort(settings.provider, settings.model):
-                raise ValueError("reasoning effort is supported only for direct OpenAI GPT-5.2 models; no request was sent")
+                raise ValueError("reasoning effort is not documented for the selected provider/model; no request was sent")
         if settings.provider == "chatgpt":
             if settings.mode == "FREE":
                 self._json(403, {"error": "Strict Free mode blocks ChatGPT plan use"})

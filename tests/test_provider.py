@@ -51,6 +51,22 @@ def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not
     assert captured[0][1]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
 
 
+@pytest.mark.parametrize(("ui_effort", "api_effort"), [("low", "none"), ("medium", "medium"), ("high", "high")])
+def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch, ui_effort, api_effort):
+    from omnix.providers import supports_reasoning_effort
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    captured = []
+    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": []})
+    provider = "nvidia"
+    model = "nvidia/nemotron-3-ultra-550b-a55b"
+    assert supports_reasoning_effort(provider, model)
+    assert not supports_reasoning_effort(provider, "nvidia/another-model")
+    client = ModelClient(Settings(provider=provider, model=model, mode="SMART", allow_paid=True))
+    client.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": ui_effort})
+    assert captured[0][1]["reasoning_effort"] == api_effort
+
+
 def test_provider_does_not_follow_redirects(monkeypatch):
     reached = threading.Event()
 
@@ -100,7 +116,7 @@ def test_gpt_52_reasoning_effort_is_added_only_to_verified_direct_openai_route(m
     assert captured[0][1]["reasoning_effort"] == "high"
 
     unsupported = ModelClient(Settings(provider="openai", model="gpt-4o", allow_paid=True, mode="SMART"))
-    with pytest.raises(ProviderError, match="verified direct OpenAI GPT-5.2"):
+    with pytest.raises(ProviderError, match="reasoning effort is unsupported"):
         unsupported.complete([{"role": "user", "content": "synthetic"}], parameters={"reasoning_effort": "high"})
     assert len(captured) == 1
     with pytest.raises(ProviderError, match="reasoning effort must be"):

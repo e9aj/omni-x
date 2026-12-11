@@ -309,6 +309,8 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; created: number; updated: number };
+type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   { label: "Workspace", items: [
     { label: "Chat", section: "Chat", icon: "chat" },
@@ -327,6 +329,7 @@ const navigation: Array<{ label: string; items: NavigationItem[] }> = [
     { label: "Council", section: "Council", icon: "council" },
     { label: "Models", section: "Models", icon: "models" },
     { label: "Voice", section: "Voice", icon: "voice" },
+    { label: "Security", section: "Security", icon: "shield" },
     { label: "Settings", section: "Settings", icon: "settings" },
   ] },
 ];
@@ -340,6 +343,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     brain: <><path d="M12 4a3 3 0 0 0-5.8 1.2A3.5 3.5 0 0 0 5 12a3.5 3.5 0 0 0 2.3 6.8A3 3 0 0 0 12 20V4Zm0 0a3 3 0 0 1 5.8 1.2A3.5 3.5 0 0 1 19 12a3.5 3.5 0 0 1-2.3 6.8A3 3 0 0 1 12 20"/><path d="M8 9h2m4 4h2m-7 3h2"/></>,
     hand: <><path d="M5 12V7a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v7c0 4-2 6-6 6h-1c-2 0-3.5-1-5-3l-2-3a1.5 1.5 0 0 1 2-2l2 2"/></>,
     browser: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01M7 13h10M7 16h7"/></>,
+    shield: <><path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></>,
     plug: <><path d="M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-5 5v5m-4-14v4a4 4 0 0 0 8 0V7"/></>,
     extension: <><path d="M4 4h6v4a2 2 0 1 0 4 0V4h6v6h-4a2 2 0 1 0 0 4h4v6h-6v-4a2 2 0 1 0-4 0v4H4v-6h4a2 2 0 1 0 0-4H4V4Z"/></>,
     control: <><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="m12 12 6-6m-3 0h3v3"/></>,
@@ -456,7 +460,8 @@ function localPreferences<T>(key: string, fallback: T): T {
 }
 
 function supportsReasoningEffort(provider: string, model: string): boolean {
-  return provider === "openai" && /^gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model);
+  return (provider === "openai" && /^gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model)) ||
+    (provider === "nvidia" && model === "nvidia/nemotron-3-ultra-550b-a55b");
 }
 
 function requireList<T>(value: unknown, label: string): T[] {
@@ -577,6 +582,24 @@ export function App() {
   const [clipboardPreview, setClipboardPreview] = useState("");
   const [clipboardTruncated, setClipboardTruncated] = useState(false);
   const [clipboardStatus, setClipboardStatus] = useState("");
+  const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
+  const [securityAssessmentId, setSecurityAssessmentId] = useState("");
+  const [securityTitle, setSecurityTitle] = useState("");
+  const [securityEngagement, setSecurityEngagement] = useState<"internal" | "authorised_test">("internal");
+  const [securityTargets, setSecurityTargets] = useState("");
+  const [securitySourcePath, setSecuritySourcePath] = useState("");
+  const [securityMethods, setSecurityMethods] = useState<string[]>(["source_review", "dependency_review"]);
+  const [securityAuthNote, setSecurityAuthNote] = useState("");
+  const [securityAuthExpiry, setSecurityAuthExpiry] = useState("");
+  const [securityAuthAttested, setSecurityAuthAttested] = useState(false);
+  const [securityFindingTitle, setSecurityFindingTitle] = useState("");
+  const [securityFindingSeverity, setSecurityFindingSeverity] = useState<SecurityFinding["severity"]>("medium");
+  const [securityFindingTarget, setSecurityFindingTarget] = useState("");
+  const [securityFindingSource, setSecurityFindingSource] = useState("Manual review");
+  const [securityFindingSummary, setSecurityFindingSummary] = useState("");
+  const [securityFindingRecommendation, setSecurityFindingRecommendation] = useState("");
+  const [securityNotice, setSecurityNotice] = useState("");
+  const [securityBusy, setSecurityBusy] = useState(false);
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
@@ -3141,6 +3164,79 @@ export function App() {
     try { const result = await invoke<{ runs: WorkflowRun[] }>("backend_workflow_runs", { id }); mergeWorkflowRunHistory(id, requireList<WorkflowRun>(result?.runs, "workflow runs")); }
     catch (error) { setModelsError(String(error)); }
   }
+  async function refreshSecurityAssessments(preferredId?: string) {
+    const result = await invoke<{ assessments: SecurityAssessment[] }>("backend_security_workspace", { action: "list", assessmentId: null, findingId: null, payload: null });
+    const rows = requireList<SecurityAssessment>(result?.assessments, "security assessments");
+    setSecurityAssessments(rows);
+    setSecurityAssessmentId((current) => preferredId && rows.some((item) => item.id === preferredId) ? preferredId : rows.some((item) => item.id === current) ? current : rows[0]?.id ?? "");
+    return rows;
+  }
+  async function createSecurityAssessment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const targets = securityTargets.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+      const expiry = securityAuthAttested ? Date.parse(securityAuthExpiry) / 1000 : null;
+      const result = await invoke<{ assessment: SecurityAssessment }>("backend_security_workspace", { action: "create", assessmentId: null, findingId: null, payload: {
+        title: securityTitle, engagement: securityEngagement, targets, methods: securityMethods,
+        authorization_note: securityAuthAttested ? securityAuthNote : "", authorization_expires: expiry,
+        authorization_attested: securityAuthAttested,
+      } });
+      await refreshSecurityAssessments(result.assessment.id); setSecurityTitle(""); setSecurityTargets(""); setSecurityAuthNote(""); setSecurityAuthExpiry(""); setSecurityAuthAttested(false);
+      setSecurityNotice("Local assessment record created. No scanner ran and no target was contacted.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function runSecuritySourceReview(item: SecurityAssessment) {
+    const path = securitySourcePath.trim();
+    if (!path || !window.confirm(`Review exactly one Python file inside the runtime workspace: ${path}? The source is read without execution; no network or provider call will occur.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; sha256: string; bytes: number; line_count: number; rule_set: string }; finding_count: number }>("backend_security_workspace", { action: "source_review", assessmentId: item.id, findingId: null, payload: { path } });
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice(`Read-only Python pattern review completed for ${result.review.path}: ${result.finding_count} candidate finding(s). This limited heuristic check is not a complete SAST assessment.`);
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function changeSecurityAssessmentState(item: SecurityAssessment, state: SecurityAssessment["state"]) {
+    if (state === "active" && !window.confirm("Start the local assessment record? This does not execute a scanner or contact targets.")) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      await invoke("backend_security_workspace", { action: "transition", assessmentId: item.id, findingId: null, payload: { state, expected_state: item.state } });
+      await refreshSecurityAssessments(item.id); setSecurityNotice(state === "paused" ? "Emergency stop recorded. No background assessment was running." : `Assessment state changed to ${state}.`);
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function addSecurityFinding(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const item = securityAssessments.find((entry) => entry.id === securityAssessmentId); if (!item) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      await invoke("backend_security_workspace", { action: "add_finding", assessmentId: item.id, findingId: null, payload: {
+        title: securityFindingTitle, severity: securityFindingSeverity, target: securityFindingTarget,
+        source: securityFindingSource, summary: securityFindingSummary, recommendation: securityFindingRecommendation,
+      } });
+      await refreshSecurityAssessments(item.id); setSecurityFindingTitle(""); setSecurityFindingSummary(""); setSecurityFindingRecommendation("");
+      setSecurityNotice("Finding saved locally. Validate it independently before reporting it as confirmed.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function changeSecurityFindingState(item: SecurityAssessment, finding: SecurityFinding, state: SecurityFinding["state"]) {
+    if ((state === "remediation_approved" || state === "fixed") && !window.confirm(state === "fixed" ? "Record that you have independently verified this finding as fixed?" : "Approve the recommended remediation for this finding?")) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      await invoke("backend_security_workspace", { action: "finding_transition", assessmentId: item.id, findingId: finding.id, payload: { state, expected_state: finding.state } });
+      await refreshSecurityAssessments(item.id); setSecurityNotice(`Finding moved to ${state}.`);
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function downloadSecurityReport(item: SecurityAssessment) {
+    try {
+      const result = await invoke<{ markdown: string }>("backend_security_workspace", { action: "report", assessmentId: item.id, findingId: null, payload: null });
+      if (typeof result?.markdown !== "string" || result.markdown.length > 250_000) throw new Error("Assessment report is unavailable or exceeds its size limit.");
+      const blob = new Blob([result.markdown], { type: "text/markdown;charset=utf-8" }); const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `omnix-assessment-${item.id.slice(0, 8)}.md`; anchor.click(); URL.revokeObjectURL(url);
+      setSecurityNotice("A local report was generated. It states that OMNI-X did not run scanners or contact targets.");
+    } catch (error) { setSecurityNotice(String(error)); }
+  }
   function addWorkflowNode() {
     const id = `step-${++workflowSequence.current}`;
     setWorkflowNodes((items) => [
@@ -3172,6 +3268,11 @@ export function App() {
   const relatedBrainEdges = selectedNote ? brainGraph.edges.filter((edge) => edge.source === selectedNote || edge.target === selectedNote) : [];
   const workflowReady = Boolean(workflowName.trim()) && workflowNodes.length > 0 && workflowNodes.every((node) =>
     node.action === "agent" ? Boolean(node.payload?.prompt?.trim()) : node.action === "approval" ? Boolean(node.payload?.action?.trim()) : node.action === "external_agent" ? Boolean(node.payload?.prompt?.trim() && node.payload?.model?.trim() && node.payload?.connection_id?.trim()) : node.action === "text" ? (!node.payload?.source_step || node.depends_on.includes(node.payload.source_step)) && (node.payload?.operation !== "replace" || Boolean(node.payload?.find)) : false);
+
+  useEffect(() => {
+    if (section === "Security" && status.connected) void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)));
+  }, [section, status.connected]);
+  const selectedSecurityAssessment = securityAssessments.find((item) => item.id === securityAssessmentId);
 
   const pinnedSessions = sessions
     .filter((item) => pinnedSessionIds.includes(item.id))
@@ -3380,6 +3481,72 @@ export function App() {
             )}
           </section>
           </section>
+        ) : section === "Security" ? (
+          <section className="panel panel-council" aria-label="Defensive security assessment workspace">
+            <p className="eyebrow">Guardian · local assessment records</p>
+            <h2>Security assessments</h2>
+            <p className="offline-notice" role="note">The desktop can run a bounded, read-only Python pattern review on one explicitly named file inside the current runtime workspace. It never executes that source or contacts the network. These heuristic checks are not full SAST. External scanners, dependency and secret scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
+            {!status.connected && <p role="alert">Connect the local runtime to use the assessment workspace.</p>}
+            {securityNotice && <p role="status" aria-label="Security assessment status">{securityNotice}</p>}
+            <form className="council-form" onSubmit={(event) => void createSecurityAssessment(event)} aria-label="Create security assessment">
+              <h3>New assessment record</h3>
+              <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
+              <label>Assessment type<select aria-label="Assessment type" value={securityEngagement} onChange={(event) => setSecurityEngagement(event.target.value as typeof securityEngagement)}><option value="internal">Internal defensive review</option><option value="authorised_test">Authorised test</option></select></label>
+              <label>Exact target allowlist · one host or origin per line<textarea aria-label="Assessment target allowlist" maxLength={6000} rows={3} value={securityTargets} onChange={(event) => setSecurityTargets(event.target.value)} placeholder="https://example.org&#10;127.0.0.1:8080&#10;workspace://current for local source review" /></label>
+              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal single-file Python source review. Listing a target does not contact it.</small>
+              <fieldset><legend>Permitted review methods</legend>{[
+                ["source_review", "Source review"], ["dependency_review", "Dependency review"], ["secret_review", "Secret review"],
+                ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
+                ["container_review", "Container review"], ["infrastructure_review", "Infrastructure review"], ["ai_agent_review", "AI agent review"],
+                ["prompt_injection_review", "Prompt-injection review"], ["permission_review", "Permissions and isolation"], ["configuration_review", "Configuration review"],
+              ].map(([value, label]) => <label key={value}><input type="checkbox" checked={securityMethods.includes(value)} onChange={(event) => setSecurityMethods((items) => event.target.checked ? [...items, value] : items.filter((item) => item !== value))} /> {label}</label>)}</fieldset>
+              <label><input type="checkbox" checked={securityAuthAttested} onChange={(event) => setSecurityAuthAttested(event.target.checked)} /> I confirm I own these targets or have permission to assess them</label>
+              {securityAuthAttested && <>
+                <label>Authorisation reference<input aria-label="Authorisation reference" maxLength={300} value={securityAuthNote} onChange={(event) => setSecurityAuthNote(event.target.value)} placeholder="Engagement or internal approval reference" /></label>
+                <label>Authorisation expires<input aria-label="Authorisation expiry" type="datetime-local" value={securityAuthExpiry} onChange={(event) => setSecurityAuthExpiry(event.target.value)} /></label>
+                <p className="muted">This is your local attestation, not independent proof of authorisation. It grants no scanner, network or filesystem capability.</p>
+              </>}
+              <button type="submit" disabled={!status.connected || securityBusy || !securityTitle.trim() || !securityTargets.trim() || securityMethods.length === 0}>Create local assessment record</button>
+            </form>
+            <section className="candidate" aria-label="Saved security assessments">
+              <h3>Assessment history</h3>
+              <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
+              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => setSecurityAssessmentId(event.target.value)}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
+              {selectedSecurityAssessment && <>
+                <article className="candidate" aria-label={`Assessment ${selectedSecurityAssessment.title}`}>
+                  <strong>{selectedSecurityAssessment.title}</strong>
+                  <span>{selectedSecurityAssessment.engagement.replace("_", " ")} · {selectedSecurityAssessment.state} · created {new Date(selectedSecurityAssessment.created * 1000).toLocaleString()}</span>
+                  <p>Exact allowlist: {selectedSecurityAssessment.targets.join(", ")}</p>
+                  <p>Permitted methods: {selectedSecurityAssessment.methods.join(", ")}</p>
+                  <p className="muted">No assessment is running in the background. Any local authorisation attestation is not independently verified.</p>
+                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("source_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text, matched values and absolute paths are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>}
+                  <button type="button" disabled={securityBusy} onClick={() => void downloadSecurityReport(selectedSecurityAssessment)}>Export redacted Markdown report</button>
+                  {(selectedSecurityAssessment.state === "authorised" || selectedSecurityAssessment.state === "paused") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, selectedSecurityAssessment.state === "paused" ? "active" : "active")}>Begin local evidence tracking</button>}
+                  {selectedSecurityAssessment.state === "active" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "paused")}>Emergency stop</button>}
+                  {selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "closed")}>Close assessment record</button>}
+                </article>
+                {selectedSecurityAssessment.state !== "draft" && selectedSecurityAssessment.state !== "closed" && <form className="council-form" onSubmit={(event) => void addSecurityFinding(event)} aria-label="Record a security finding">
+                  <h3>Record reviewed finding</h3>
+                  <label>Finding title<input aria-label="Security finding title" maxLength={160} value={securityFindingTitle} onChange={(event) => setSecurityFindingTitle(event.target.value)} /></label>
+                  <label>Severity<select aria-label="Security finding severity" value={securityFindingSeverity} onChange={(event) => setSecurityFindingSeverity(event.target.value as SecurityFinding["severity"])}>{["critical", "high", "medium", "low", "informational"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+                  <label>In-scope target<select aria-label="Finding target" value={securityFindingTarget} onChange={(event) => setSecurityFindingTarget(event.target.value)}><option value="">Choose exact target</option>{selectedSecurityAssessment.targets.map((target) => <option key={target} value={target}>{target}</option>)}</select></label>
+                  <label>Evidence source<input aria-label="Finding source" maxLength={80} value={securityFindingSource} onChange={(event) => setSecurityFindingSource(event.target.value)} placeholder="Manual review or named report" /></label>
+                  <label>Redacted summary<textarea aria-label="Finding summary" maxLength={2000} rows={3} value={securityFindingSummary} onChange={(event) => setSecurityFindingSummary(event.target.value)} /></label>
+                  <label>Recommended remediation<textarea aria-label="Finding recommendation" maxLength={2000} rows={3} value={securityFindingRecommendation} onChange={(event) => setSecurityFindingRecommendation(event.target.value)} /></label>
+                  <small>Do not paste credentials, personal data, exploit payloads or raw logs. Common credential formats are rejected server-side; evidence is stored in local SQLite.</small>
+                  <button type="submit" disabled={!status.connected || securityBusy || !securityFindingTitle.trim() || !securityFindingTarget || !securityFindingSummary.trim() || !securityFindingRecommendation.trim()}>Save finding locally</button>
+                </form>}
+                <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" key={finding.id}>
+                  <strong>{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
+                  {finding.state === "open" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
+                  {finding.state === "triaged" && <><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "accepted")}>Accept risk</button></>}
+                  {finding.state === "remediation_approved" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record independently verified fix</button>}
+                  {(finding.state === "fixed" || finding.state === "accepted") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
+                </article>)}</section>
+                <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {entry.detail}</li>)}</ol></details>
+              </>}
+            </section>
+          </section>
         ) : section === "Council" ? (
           <section className="panel panel-council">
             <p className="eyebrow">Free-first inference</p>
@@ -3545,6 +3712,7 @@ export function App() {
                   {item.billing_source === "chatgpt-plan" ? "ChatGPT plan · eligibility unknown" : `${item.owned_by} · ${item.free ? "FREE" : "paid/unverified"}`} ·
                   context {item.context_length ?? "unknown"}
                 </span>
+                {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Verified capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
                 {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || provider === "nvidia") && (
                   <button
                     disabled={!status.connected}
@@ -3919,9 +4087,9 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
                 {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-                {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><label>Import disclosure<textarea className="document-preview" aria-label="Conversation import disclosure" readOnly rows={3} value={migrationStatus} /></label><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
-              {migrationStatus && !migrationConfirming && <textarea className="document-preview" aria-label="Conversation import status" readOnly value={migrationStatus} />}
+              {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
@@ -3991,7 +4159,7 @@ export function App() {
                 const awaitingEvidence = goal.steps.filter((item) => item.state === "completed" && item.task_state === "completed").length;
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · {completedMilestones} of {goal.steps.length} milestones executed · {awaitingEvidence} awaiting owner evidence</span>
-                  {goal.workforce_id && <span>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
+                  {goal.workforce_id && <span aria-label={`Workforce: ${goal.workforce_name ?? "saved team"} · pinned revision ${goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance`}>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
@@ -4216,7 +4384,7 @@ export function App() {
               <button type="button" onClick={() => void readClipboardForReview()}>Read clipboard into preview</button>
               <button type="button" disabled={!clipboardPreview} onClick={addClipboardPreviewToChat}>Add reviewed clipboard text to Chat draft</button>
               <button type="button" disabled={!clipboardPreview} onClick={() => { setClipboardPreview(""); setClipboardTruncated(false); setClipboardStatus("Clipboard preview cleared from this window."); }}>Clear clipboard preview</button>
-              {clipboardStatus && <label>Clipboard status<textarea className="document-preview" aria-label="Clipboard status" readOnly rows={2} value={clipboardStatus} /></label>}
+              {clipboardStatus && <div className="document-preview" role="status" aria-live="polite" aria-label={clipboardStatus}>{clipboardStatus}</div>}
               {clipboardPreview && <pre aria-label="Clipboard preview">{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
             </section>}
             <h3>Pending approvals</h3>
@@ -4480,7 +4648,7 @@ export function App() {
                 <label>Default model<select value={profile.defaultModel} disabled={!status.connected || modelsLoading} onChange={(event) => updateProfile("defaultModel", event.target.value)}><option value="">Use current runtime model</option>{models.filter((item) => item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")).map((item) => <option value={item.id} key={item.id}>{item.display_name || item.id} · {item.free ? "verified free" : "ChatGPT plan"}</option>)}</select></label>
                 {models.length === 0 && <button type="button" onClick={() => navigateTo("Models", "Models")}>Load available models</button>}
                 <label>Default reasoning effort<select value={profile.defaultReasoning} onChange={(event) => updateProfile("defaultReasoning", event.target.value)}><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
-                <p className="muted">{supportsReasoningEffort(provider, model) ? "Applied to direct OpenAI GPT-5.2 requests as low, medium or high. Existing route and spending rules still apply; an unsupported response will not fall back to another provider." : "Saved for a compatible route. The current provider/model does not match the verified control, so OMNI-X sends no reasoning override."} Higher effort may use more billable reasoning tokens.</p>
+                <p className="muted">{provider === "nvidia" && model === "nvidia/nemotron-3-ultra-550b-a55b" ? "Applied to the documented NVIDIA NIM model: Low disables reasoning, Standard maps to medium, and High maps to high. Higher effort may consume more account quota or cost; no route fallback occurs." : supportsReasoningEffort(provider, model) ? "Applied to direct OpenAI GPT-5.2 requests as low, medium or high. Existing route and spending rules still apply; an unsupported response will not fall back to another provider." : "Saved for a compatible route. The current provider/model does not match the verified control, so OMNI-X sends no reasoning override."} Higher effort may use more billable reasoning tokens.</p>
                 <label>Default execution mode<select value={profile.defaultMode} onChange={(event) => updateProfile("defaultMode", event.target.value)}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
                 <button type="button" className="primary-action" disabled={!status.connected} onClick={() => void applyProfileDefaults()}>Apply supported defaults</button>
               </section>

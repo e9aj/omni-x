@@ -1635,6 +1635,26 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_security_workspace(action: String, assessment_id: Option<String>, finding_id: Option<String>, payload: Option<Value>) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        let (method, path, body) = match action.as_str() {
+            "list" if assessment_id.is_none() && finding_id.is_none() && payload.is_none() => ("GET", "/v1/security/assessments".to_owned(), None),
+            "create" if assessment_id.is_none() && finding_id.is_none() && payload.is_some() => ("POST", "/v1/security/assessments".to_owned(), payload),
+            "get" | "report" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_none() => {
+                let suffix = if action == "report" { "/report" } else { "" };
+                ("GET", format!("/v1/security/assessments/{}{suffix}", assessment_id.as_deref().unwrap_or_default()), None)
+            }
+            "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
+            "add_finding" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings", assessment_id.as_deref().unwrap_or_default()), payload),
+            "source_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/source-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "finding_transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/state", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
+            _ => return Err("security workspace request is invalid".into()),
+        };
+        request(&state, method, &path, body)
+    }
+}
+
+blocking_backend_command! {
     backend_schedules() state {
         request(&state, "GET", "/v1/schedules", None)
     }
@@ -2498,6 +2518,7 @@ fn main() {
             backend_learning,
             backend_learning_evaluate,
             backend_learning_decide,
+            backend_security_workspace,
             backend_schedules,
             backend_schedule_action,
             backend_swarm_start,

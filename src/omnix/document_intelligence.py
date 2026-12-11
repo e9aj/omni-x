@@ -20,6 +20,9 @@ from .brain import (
     _windows_pin_directories,
 )
 
+_DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".json", ".zip"}
+_SOURCE_REVIEW_EXTENSIONS = {".py"}
+
 
 class DocumentError(ValueError):
     pass
@@ -30,7 +33,7 @@ class DocumentExtractor:
         self.root = root.expanduser().resolve()
         self.allow_ocr, self.audit = allow_ocr, audit
 
-    def _path(self, path: str) -> Path:
+    def _path(self, path: str, *, source_review: bool = False) -> Path:
         if not isinstance(path, str) or not path.strip() or len(path) > 400 or "\x00" in path:
             raise DocumentError("document path is invalid")
         portable = path.replace("\\", "/")
@@ -40,15 +43,16 @@ class DocumentExtractor:
         candidate = self.root / relative
         if not candidate.is_relative_to(self.root):
             raise DocumentError("document path escapes workspace")
-        if candidate.suffix.lower() not in {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".json", ".zip"}:
+        allowed_extensions = _SOURCE_REVIEW_EXTENSIONS if source_review else _DOCUMENT_EXTENSIONS
+        if candidate.suffix.lower() not in allowed_extensions:
             raise DocumentError("unsupported document type")
         return candidate
 
-    def read_bytes(self, path: str, *, max_bytes: int = 25_000_000) -> bytes:
+    def read_bytes(self, path: str, *, max_bytes: int = 25_000_000, source_review: bool = False) -> bytes:
         """Read a workspace file through a verified handle beneath the workspace root."""
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 25_000_000:
             raise DocumentError("document size limit is invalid")
-        candidate = self._path(path)
+        candidate = self._path(path, source_review=source_review)
         if os.name == "nt":
             _reject_windows_devices(candidate)
             pinned = _windows_pin_directories(self.root, candidate.parent)
@@ -73,6 +77,14 @@ class DocumentExtractor:
         if len(raw) > max_bytes:
             raise DocumentError("document is missing or exceeds the 25 MB limit")
         return raw
+
+    def read_source_text(self, path: str, *, max_bytes: int = 2_000_000) -> str:
+        """Read one explicitly selected Python source file without following redirects."""
+        raw = self.read_bytes(path, max_bytes=max_bytes, source_review=True)
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise DocumentError("source file is not UTF-8") from exc
 
     def extract(self, path: str) -> dict[str, object]:
         candidate = self._path(path)

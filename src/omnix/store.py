@@ -57,9 +57,12 @@ class Store:
             has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
             has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
+            has_security_assessments = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessments'").fetchone())
+            has_security_findings = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_findings'").fetchone())
+            has_security_events = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_events'").fetchone())
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_security_assessments or not has_security_findings or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -103,6 +106,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS workforce_improvement_proposals (id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL, signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure')), proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')), applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(workforce_id,agent_id,source_revision,signal));
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), workforce_id TEXT, workforce_revision TEXT, state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
+            CREATE TABLE IF NOT EXISTS security_assessments (id TEXT PRIMARY KEY, title TEXT NOT NULL, engagement TEXT NOT NULL CHECK(engagement IN ('internal','authorised_test')), targets_json TEXT NOT NULL, methods_json TEXT NOT NULL, authorization_expires REAL, state TEXT NOT NULL CHECK(state IN ('draft','authorised','active','paused','closed')), created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS security_assessment_findings (id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, title TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical','high','medium','low','informational')), target TEXT NOT NULL, source TEXT NOT NULL, summary TEXT NOT NULL, recommendation TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','triaged','remediation_approved','fixed','accepted')), created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS security_assessment_events (id INTEGER PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, finding_id TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
             """)
             queue_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(session_message_queue)")}
             if "dispatch_state" not in queue_columns:
@@ -226,6 +232,135 @@ class Store:
             self.db.execute("UPDATE request_budgets SET limit_count=? WHERE id=?", (request_limit, ident))
             self.db.execute("UPDATE token_budgets SET limit_count=? WHERE id=?", (token_limit, ident))
         return self.get_goal(ident)
+
+    @_locked
+    def create_security_assessment(self, item: dict) -> dict:
+        ident, now = str(uuid.uuid4()), time.time()
+        with self.db:
+            self.db.execute("INSERT INTO security_assessments(id,title,engagement,targets_json,methods_json,authorization_expires,state,created,updated) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (ident, item["title"], item["engagement"], json.dumps(item["targets"]), json.dumps(item["methods"]),
+                             item["authorization_expires"], item["state"], now, now))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'created','Assessment record created; no scan started',?)", (ident, now))
+        return self.security_assessment(ident)
+
+    @_locked
+    def security_assessment(self, ident: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM security_assessments WHERE id=?", (ident,)).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["targets"] = json.loads(item.pop("targets_json"))
+        item["methods"] = json.loads(item.pop("methods_json"))
+        item["findings"] = [dict(value) for value in self.db.execute("SELECT * FROM security_assessment_findings WHERE assessment_id=? ORDER BY created,id", (ident,)).fetchall()]
+        item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
+        return item
+
+    @_locked
+    def security_assessments(self, limit: int = 100) -> list[dict]:
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self.db.execute("SELECT id FROM security_assessments ORDER BY updated DESC LIMIT ?", (safe_limit,)).fetchall()
+        return [self.security_assessment(row["id"]) for row in rows]
+
+    @_locked
+    def transition_security_assessment(self, ident: str, state: str, expected_state: str) -> dict:
+        transitions = {"draft": {"closed"}, "authorised": {"active", "paused", "closed"}, "active": {"paused", "closed"}, "paused": {"active", "closed"}, "closed": set()}
+        if not isinstance(state, str) or not isinstance(expected_state, str) or state not in transitions or expected_state not in transitions or state not in transitions[expected_state]:
+            raise ValueError("assessment state transition is not permitted")
+        now = time.time()
+        with self.db:
+            row = self.db.execute("SELECT state,authorization_expires FROM security_assessments WHERE id=?", (ident,)).fetchone()
+            if not row:
+                raise KeyError("assessment not found")
+            if row["state"] != expected_state:
+                raise ValueError("assessment changed; reload before applying this transition")
+            if state == "active" and (row["state"] == "paused" and not row["authorization_expires"] or row["authorization_expires"] is None or row["authorization_expires"] <= now):
+                raise ValueError("a current explicit authorisation is required to activate this assessment")
+            self.db.execute("UPDATE security_assessments SET state=?,updated=? WHERE id=? AND state=?", (state, now, ident, expected_state))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'state_changed',?,?)", (ident, f"Assessment state changed to {state}", now))
+        return self.security_assessment(ident)
+
+    @_locked
+    def add_security_finding(self, assessment_id: str, item: dict) -> dict:
+        ident, now = str(uuid.uuid4()), time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT state FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment:
+                raise KeyError("assessment not found")
+            if assessment["state"] not in {"authorised", "active", "paused"}:
+                raise ValueError("findings can only be added to an authorised assessment")
+            finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if finding_count >= 1000:
+                raise ValueError("this assessment reached its 1,000 finding limit")
+            self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
+                            (ident, assessment_id, item["title"], item["severity"], item["target"], item["source"], item["summary"], item["recommendation"], now, now))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_recorded','A bounded finding summary was recorded',?)", (assessment_id, ident, now))
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == ident)
+
+    @_locked
+    def record_security_source_review(self, assessment_id: str, review: dict) -> dict:
+        if (not isinstance(review, dict) or review.get("rule_set") != "omnix-python-patterns-v1"
+                or not isinstance(review.get("path"), str) or len(review["path"]) > 400
+                or not isinstance(review.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
+                or isinstance(review.get("bytes"), bool) or not isinstance(review.get("bytes"), int) or not 0 <= review["bytes"] <= 2_000_000
+                or isinstance(review.get("line_count"), bool) or not isinstance(review.get("line_count"), int) or not 0 <= review["line_count"] <= 1_000_000
+                or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set", "findings"}
+                or not isinstance(review.get("findings"), list) or len(review["findings"]) > 50):
+            raise ValueError("source review evidence is invalid")
+        ident, now = str(uuid.uuid4()), time.time()
+        details = {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")}
+        details["finding_count"] = len(review["findings"])
+        with self.db:
+            assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment:
+                raise KeyError("assessment not found")
+            if (assessment["state"] not in {"authorised", "active"}
+                    or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= now
+                    or "workspace://current" not in json.loads(assessment["targets_json"])
+                    or "source_review" not in json.loads(assessment["methods_json"])):
+                raise ValueError("an authorised current-workspace source review is required")
+            prior_runs = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='source_review_completed'", (assessment_id,)).fetchone()["count"]
+            if prior_runs >= 20:
+                raise ValueError("this assessment reached its limit of 20 source review runs")
+            finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if finding_count + len(review["findings"]) > 1000:
+                raise ValueError("this assessment reached its 1,000 finding limit")
+            for item in review["findings"]:
+                if (not isinstance(item, dict) or item.get("target") != "workspace://current"
+                        or set(item) != {"title", "severity", "target", "source", "summary", "recommendation", "rule_id", "line"}
+                        or not isinstance(item.get("severity"), str)
+                        or item.get("severity") not in {"critical", "high", "medium", "low", "informational"}
+                        or not isinstance(item.get("title"), str) or len(item["title"]) > 160
+                        or not isinstance(item.get("summary"), str) or len(item["summary"]) > 2000
+                        or not isinstance(item.get("source"), str) or len(item["source"]) > 80
+                        or not isinstance(item.get("recommendation"), str) or len(item["recommendation"]) > 2000
+                        or not isinstance(item.get("rule_id"), str) or len(item["rule_id"]) > 80
+                        or isinstance(item.get("line"), bool) or not isinstance(item.get("line"), int) or not 1 <= item["line"] <= review["line_count"]):
+                    raise ValueError("source review finding is invalid")
+                finding_id = str(uuid.uuid4())
+                self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
+                                (finding_id, assessment_id, item["title"], item["severity"], "workspace://current", item["source"], item["summary"], item["recommendation"], now, now))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'source_review_completed',?,?)",
+                            (assessment_id, json.dumps(details, separators=(",", ":")), now))
+        return self.security_assessment(assessment_id)
+
+    @_locked
+    def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
+        allowed = {"open": {"triaged", "accepted"}, "triaged": {"remediation_approved", "accepted"},
+                   "remediation_approved": {"fixed", "accepted"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
+        if not isinstance(state, str) or not isinstance(expected_state, str) or state not in allowed.get(expected_state, set()):
+            raise ValueError("finding state transition is not permitted")
+        now = time.time()
+        with self.db:
+            cursor = self.db.execute("UPDATE security_assessment_findings SET state=?,updated=? WHERE id=? AND assessment_id=? AND state=?",
+                                     (state, now, finding_id, assessment_id, expected_state))
+            if cursor.rowcount != 1:
+                raise ValueError("finding changed or was removed; reload before applying this transition")
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_state_changed',?,?)",
+                            (assessment_id, finding_id, f"Finding state changed to {state}", now))
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
     @_locked
     def get_goal(self, ident: str) -> dict | None:

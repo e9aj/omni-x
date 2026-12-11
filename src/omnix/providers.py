@@ -46,8 +46,9 @@ class ProviderError(RuntimeError):
 
 
 def supports_reasoning_effort(provider: str, model: str) -> bool:
-    """Return true only for the OpenAI Chat Completions family we verified."""
-    return provider == "openai" and bool(re.fullmatch(r"gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?", model, re.IGNORECASE))
+    """Return true only for provider/model pairs with a documented control."""
+    return ((provider == "openai" and bool(re.fullmatch(r"gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?", model, re.IGNORECASE)))
+            or (provider == "nvidia" and model == "nvidia/nemotron-3-ultra-550b-a55b"))
 
 
 def _anthropic_usage(usage: Any) -> dict[str, Any]:
@@ -80,8 +81,10 @@ def _safe_generation_parameters(parameters: dict[str, Any] | None, *, provider: 
         if not isinstance(reasoning_effort, str) or reasoning_effort not in {"low", "medium", "high"}:
             raise ProviderError("reasoning effort must be low, medium or high")
         if not supports_reasoning_effort(provider, model):
-            raise ProviderError("reasoning effort is supported only by the verified direct OpenAI GPT-5.2 route")
-        result["reasoning_effort"] = reasoning_effort
+            raise ProviderError("reasoning effort is unsupported for this provider/model route")
+        # NVIDIA's documented API accepts none|medium|high. The desktop's
+        # lowest setting maps to no reasoning; medium/high retain their names.
+        result["reasoning_effort"] = ("none" if provider == "nvidia" and reasoning_effort == "low" else reasoning_effort)
     return result
 
 

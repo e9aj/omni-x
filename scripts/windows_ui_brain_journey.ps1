@@ -372,6 +372,10 @@ function Find-DesktopValueContaining([string]$fragment, [int]$attempts = 100) {
     $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($element in $elements) {
+      # Text controls and live regions may expose useful content as their
+      # accessible Name instead of ValuePattern/TextPattern in WebView2.
+      # Searching this channel supplements the existing content patterns.
+      if ($element.Current.Name -and $element.Current.Name.IndexOf($fragment, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $element }
       try {
         $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         if ($value -and $value.IndexOf($fragment, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $element }
@@ -985,6 +989,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
 
 function Set-DesktopComboSelection([string]$name, [string]$value) {
   $optionName = switch ($name) {
+    'Assessment type' { switch ($value) { 'internal' { 'Internal defensive review' } 'authorised_test' { 'Authorised test' } default { $value } } }
     'Inference provider' {
       switch ($value) { 'nvidia' { 'NVIDIA NIM · Nemotron 3 Ultra (API billing/trial unverified)' } default { $value } }
     }
@@ -998,6 +1003,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
   }
   $acceptedReadbacks = @($value)
   if ($name -eq 'Temporary chat duration') { $acceptedReadbacks += $optionName }
+  if ($optionName -and $optionName -ne $value) { $acceptedReadbacks += $optionName }
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
   try { $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value) } catch { }
   Start-Sleep -Milliseconds 150
@@ -1576,7 +1582,7 @@ try {
   catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
   if (-not $unconfirmedImportAbsent) { throw 'Reviewing the packaged import unexpectedly created a Brain note before explicit confirmation' }
   Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
-  $migrationResultControl = Find-DesktopNamedElement 'Conversation import status' 60
+  $migrationResultControl = Find-DesktopValueContaining 'Imported 2 messages' 60
   $migrationResultText = Get-DesktopAccessibleText $migrationResultControl
   if ($migrationResultText -notmatch 'Imported 2 messages' -or $migrationResultText -notmatch 'No provider was called') { throw 'Packaged conversation import did not expose the exact local import result' }
   Invoke-DesktopButton 'Open imported Brain note' -ForcePointer
@@ -3255,6 +3261,62 @@ if ($workforceRollbackFailure) { $journeyBlockers += "Workforce revision rollbac
 if ($learningProposalFailure) { $journeyBlockers += "Learning proposal: $learningProposalFailure" }
 if ($goalModeFailure) { $journeyBlockers += "Goal Mode: $goalModeFailure" }
 if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }
+
+if (-not $ChatGPTOnly) {
+  # Local-only assessment-record journey. The loopback target is declared as
+  # scope metadata only; this test makes no network scan or target request.
+  $assessmentTasksBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  $assessmentName = 'Packaged synthetic assessment ' + [guid]::NewGuid().ToString('N')
+  $assessmentTarget = "http://127.0.0.1:$Port"
+  Invoke-DesktopButton 'Security'
+  Set-DesktopValueWithKeyboard 'Security assessment name' $assessmentName
+  Set-DesktopComboSelection 'Assessment type' 'authorised_test'
+  Set-DesktopValueWithKeyboard 'Assessment target allowlist' $assessmentTarget
+  $scopeAttestation = Find-DesktopControl 'I confirm I own these targets or have permission to assess them' ([System.Windows.Automation.ControlType]::CheckBox)
+  $scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  $assessmentExpiry = (Get-Date).AddHours(1).ToString('yyyy-MM-ddTHH:mm')
+  Set-DesktopValueWithKeyboard 'Authorisation reference' 'Synthetic packaged local fixture'
+  Set-DesktopValueWithKeyboard 'Authorisation expiry' $assessmentExpiry
+  Invoke-DesktopButton 'Create local assessment record' -ForcePointer
+  $assessment = $null
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.title -ceq $assessmentName } | Select-Object -First 1)[0]
+    if ($assessment) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $assessment -or $assessment.state -cne 'authorised' -or @($assessment.targets) -cne @($assessmentTarget)) { throw 'Packaged Security workspace did not persist the explicitly authorised exact synthetic target scope' }
+  if (-not (Find-DesktopTextContaining 'No scanner ran and no target was contacted' 10)) { throw 'Security assessment creation did not clearly state that no scanner or target request occurred' }
+  Invoke-DesktopButton 'Begin local evidence tracking' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  $findingTitle = 'Synthetic dependency review fixture'
+  Set-DesktopValueWithKeyboard 'Security finding title' $findingTitle
+  Set-DesktopComboSelection 'Finding target' $assessmentTarget
+  Set-DesktopValueWithKeyboard 'Finding source' 'Synthetic local report'
+  Set-DesktopValueWithKeyboard 'Finding summary' 'A synthetic pinned component requires a supported update.'
+  Set-DesktopValueWithKeyboard 'Finding recommendation' 'Update the pinned component and rerun the regression suite.'
+  Invoke-DesktopButton 'Save finding locally' -ForcePointer
+  $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $finding = @($assessment.findings | Where-Object { $_.title -ceq $findingTitle } | Select-Object -First 1)[0]
+  if (-not $finding -or $finding.state -cne 'open' -or $finding.target -cne $assessmentTarget) { throw 'Packaged Security workspace did not persist the exact-scope synthetic finding' }
+  Invoke-DesktopButton 'Mark reviewed' -ForcePointer
+  Invoke-DesktopButton 'Approve remediation' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  Invoke-DesktopButton 'Record independently verified fix' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
+  if ($finding.state -cne 'fixed') { throw 'Packaged Security workspace did not require and record the separate remediation approval and verification steps' }
+  Invoke-DesktopButton 'Export redacted Markdown report' -ForcePointer
+  [void](Find-DesktopTextContaining 'A local report was generated' 10)
+  $assessmentReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($assessment.id)/report" -Headers $Headers -TimeoutSec 3
+  if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture') { throw 'Security assessment report failed to disclose non-execution or include its fixture finding' }
+  Invoke-DesktopButton 'Emergency stop' -ForcePointer
+  Invoke-DesktopButton 'Close assessment record' -ForcePointer
+  $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $assessmentTasksAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($finalAssessment.state -cne 'closed' -or @($finalAssessment.events).Count -lt 6 -or $assessmentTasksAfter -ne $assessmentTasksBefore) { throw 'Security assessment history or no-execution invariant failed' }
+  Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, finding review, remediation approval, separately confirmed fix, report disclosure, emergency stop and no task/provider execution'
+}
 
 if (-not $ChatGPTOnly) {
   # Exercise the packaged provider credential UI only after provider-dependent

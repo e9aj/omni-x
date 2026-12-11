@@ -4413,7 +4413,7 @@ export function App() {
               <button type="button" disabled={!clipboardPreview} onClick={addClipboardPreviewToChat}>Add reviewed clipboard text to Chat draft</button>
               <button type="button" disabled={!clipboardPreview} onClick={() => { setClipboardPreview(""); setClipboardTruncated(false); setClipboardStatus("Clipboard preview cleared from this window."); }}>Clear clipboard preview</button>
               {clipboardStatus && <div className="document-preview" role="status" aria-live="polite" aria-label={clipboardStatus}>{clipboardStatus}</div>}
-              {clipboardPreview && <pre aria-label="Clipboard preview">{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
+              {clipboardPreview && <pre aria-label={`Clipboard preview: ${clipboardPreview}`}>{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
             </section>}
             <h3>Pending approvals</h3>
             {!status.connected || approvalsState !== "ready" ? (

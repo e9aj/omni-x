@@ -1313,6 +1313,20 @@ function Get-DesktopAccessibleText($element, [int]$maximumCharacters = 4000) {
   return $element.Current.Name
 }
 
+function Get-SafeGoalFailureCategory([object]$errorValue) {
+  $message = if ($errorValue -is [string]) { $errorValue } else { '' }
+  if ($message -match '(?i)provider configuration changed') { return 'provider_configuration_changed' }
+  if ($message -match '(?i)specialist model is no longer authorised') { return 'specialist_model_not_authorised' }
+  if ($message -match '(?i)connection refused|actively refused|no connection could be made') { return 'loopback_connection_refused' }
+  if ($message -match '(?i)timed? ?out|timeout') { return 'request_timed_out' }
+  if ($message -match '(?i)delegation capacity') { return 'delegation_capacity' }
+  if ($message -match '(?i)shared.*(budget|allowance).*(exhausted|unavailable)') { return 'shared_allowance_blocked' }
+  if ($message -match '(?i)cancelled|canceled') { return 'cancelled' }
+  if ($message -match '(?i)one or more specialist tasks failed') { return 'specialist_task_failed' }
+  if ($message) { return 'other_failure' }
+  return 'no_error_recorded'
+}
+
 function Test-DesktopTextIncludesAll([string[]]$fragments, [int]$attempts = 30) {
   for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
     Refresh-DesktopWindow
@@ -2526,6 +2540,10 @@ try {
     } catch { }
   }
   if (-not $reloadedHealth) { throw 'Owned Goal fixture backend did not recover after loading its isolated local provider settings' }
+  $reloadedSettings = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+  if ($reloadedSettings.provider -cne 'omniroute' -or $reloadedSettings.model -cne 'fixture-free' -or $reloadedSettings.mode -cne 'FREE' -or $reloadedSettings.allow_paid -ne $false) {
+    throw "Reloaded Goal fixture policy did not match its zero-cost local configuration: provider=$($reloadedSettings.provider); model=$($reloadedSettings.model); mode=$($reloadedSettings.mode); paid=$($reloadedSettings.allow_paid)"
+  }
   Write-Host "Reloaded local Goal fixture settings through owned backend recovery: launcher=$($ownedRoot.ProcessId); previous_backend=$($preRestartHealth.pid); new_backend=$($reloadedHealth.pid)"
   Invoke-DesktopButton 'Start goal' -ForcePointer
   $runningGoal = $null
@@ -2542,10 +2560,17 @@ try {
     Start-Sleep -Milliseconds 250
   }
   if ($goalSwarmState.job.state -cne 'completed') {
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+      if (@($goalSwarmState.children | Where-Object { $_.state -in @('queued', 'running') }).Count -eq 0) { break }
+      Start-Sleep -Milliseconds 250
+      $goalSwarmState = Invoke-RestMethod -Uri "$Base/v1/swarms/$($runningGoal.steps[0].job_id)" -Headers $Headers -TimeoutSec 3
+    }
     $childStates = @($goalSwarmState.children | ForEach-Object { "$($_.role)=$($_.state)" }) -join ', '
+    $parentFailureClass = Get-SafeGoalFailureCategory $goalSwarmState.job.error
+    $childFailureClasses = @($goalSwarmState.children | Where-Object { $_.error } | ForEach-Object { "$($_.role)=$(Get-SafeGoalFailureCategory $_.error)" }) -join ', '
     $providerAccepted = $false
     try { $providerAccepted = (Invoke-RestMethod -Uri "http://127.0.0.1:$goalProviderFixturePort/status" -TimeoutSec 2).accepted -eq $true } catch { }
-    throw "First packaged Goal milestone did not complete: parent_state=$($goalSwarmState.job.state); child_states=$childStates; local_fixture_accepted_request=$providerAccepted"
+    throw "First packaged Goal milestone did not complete: parent_state=$($goalSwarmState.job.state); parent_failure_class=$parentFailureClass; child_states=$childStates; child_failure_classes=$childFailureClasses; local_fixture_accepted_request=$providerAccepted"
   }
   $continuedGoal = $null
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
@@ -2596,6 +2621,18 @@ try {
 }
 } catch {
   $goalModeFailure = $_.Exception.Message
+  if ($runningGoal -and $runningGoal.steps[0].job_id) {
+    try {
+      Invoke-RestMethod -Method Post -Uri "$Base/v1/tasks/$($runningGoal.steps[0].job_id)" -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'cancel' } | ConvertTo-Json) -TimeoutSec 3 | Out-Null
+      $childrenDrained = $false
+      for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        $cleanupStatus = Invoke-RestMethod -Uri "$Base/v1/swarms/$($runningGoal.steps[0].job_id)" -Headers $Headers -TimeoutSec 3
+        if (@($cleanupStatus.children | Where-Object { $_.state -in @('queued', 'running') }).Count -eq 0) { $childrenDrained = $true; break }
+        Start-Sleep -Milliseconds 100
+      }
+      if (-not $childrenDrained) { $goalModeFailure += '; synthetic specialist cancellation did not settle before fixture cleanup' }
+    } catch { $goalModeFailure += '; synthetic specialist cancellation/readback failed before fixture cleanup' }
+  }
   Write-Warning "Packaged Goal Mode journey failed; continuing scheduled and queued-message journeys. $goalModeFailure"
 }
 
@@ -2696,19 +2733,12 @@ Set-Clipboard -Value $clipboardFixture
 $clipboardTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Invoke-DesktopButton 'Hands'
 Invoke-DesktopButton 'Read clipboard into preview' -ForcePointer
-try { $clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20 } catch {
+$clipboardPreviewLabel = "Clipboard preview: $clipboardFixture"
+try { $clipboardPreview = Find-DesktopNamedElement $clipboardPreviewLabel 20 } catch {
   try { $clipboardFailure = Find-DesktopValueContaining 'Clipboard was not read' 2 } catch { throw }
   throw "Hands clipboard read was denied or unavailable: $(Get-DesktopAccessibleText $clipboardFailure)"
 }
-$clipboardPreviewText = [string](Get-DesktopAccessibleText $clipboardPreview)
-# UIA TextPattern document ranges can append one paragraph terminator that is
-# not part of the clipboard value. Accept only the exact value or that single
-# standard terminator; all other differences remain a hard failure.
-if ($clipboardPreviewText -cne $clipboardFixture -and
-    $clipboardPreviewText -cne ($clipboardFixture + "`r`n") -and
-    $clipboardPreviewText -cne ($clipboardFixture + "`n")) {
-  throw "Hands clipboard preview differs from the exact synthetic value (accessible length=$($clipboardPreviewText.Length))"
-}
+if ($clipboardPreview.Current.Name -cne $clipboardPreviewLabel) { throw 'Hands did not expose the exact synthetic clipboard value in its accessible preview name' }
 Invoke-DesktopButton 'Add reviewed clipboard text to Chat draft' -ForcePointer
 $clipboardComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
 $clipboardDraft = $clipboardComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value

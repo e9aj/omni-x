@@ -471,7 +471,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert "provenance unverified" in json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}/report").read())["markdown"]
         monkeypatch.setattr("omnix.security_assessments.review_passive_https_headers", lambda target: {
             "target": target, "method": "HEAD", "status": 200,
-            "headers": {key: key == "strict-transport-security" for key in (
+            "headers": {key: True for key in (
                 "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
                 "referrer-policy", "permissions-policy", "x-frame-options")},
             "findings": [],

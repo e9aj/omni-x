@@ -79,6 +79,30 @@ def normalize_target(value: object) -> str:
     return urlunsplit((scheme, netloc, "", "", ""))
 
 
+def _passive_https_findings(target: str, header_presence: dict[str, bool]) -> list[dict]:
+    """Build only fixed, non-sensitive findings from the six presence flags."""
+    checks = {
+        "strict-transport-security": "Strict-Transport-Security",
+        "x-content-type-options": "X-Content-Type-Options",
+        "referrer-policy": "Referrer-Policy",
+        "permissions-policy": "Permissions-Policy",
+    }
+    missing = [label for key, label in checks.items() if not header_presence.get(key, False)]
+    if not header_presence.get("content-security-policy-frame-ancestors", False) and not header_presence.get("x-frame-options", False):
+        missing.append("Content-Security-Policy frame-ancestors or X-Frame-Options control")
+    return [{
+        "title": f"Review signal: {label} was not observed",
+        "severity": "informational",
+        "target": target,
+        "source": "OMNI-X passive HTTPS HEAD response-header review",
+        "summary": (f"{label} was not observed in the origin's successful HEAD response. "
+                    "This is a limited configuration signal, not proof of vulnerability; "
+                    "headers may vary by path, response type, CDN or application route."),
+        "recommendation": ("Review the applicable response configuration and verify it on the "
+                           "relevant page/API routes using an authorised full assessment."),
+    } for label in missing]
+
+
 def validate_create(body: object) -> dict:
     if not isinstance(body, dict) or set(body) != {"title", "engagement", "targets", "methods", "authorization_note", "authorization_expires", "authorization_attested"}:
         raise ValueError("assessment fields are invalid")
@@ -163,29 +187,10 @@ def review_passive_https_headers(target: object) -> dict:
     if not 200 <= status < 300:
         raise ValueError("the authorised origin did not return a successful HEAD response")
 
-    checks = {
-        "strict-transport-security": "Strict-Transport-Security",
-        "x-content-type-options": "X-Content-Type-Options",
-        "referrer-policy": "Referrer-Policy",
-        "permissions-policy": "Permissions-Policy",
-    }
-    missing = [header for key, header in checks.items() if key not in observed]
-    if "content-security-policy-frame-ancestors" not in observed and "x-frame-options" not in observed:
-        missing.append("Content-Security-Policy frame-ancestors or X-Frame-Options control")
     header_presence = {key: key in observed for key in (
         "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
         "referrer-policy", "permissions-policy", "x-frame-options")}
-    findings = [{
-        "title": f"Review signal: {header} was not observed",
-        "severity": "informational",
-        "target": canonical,
-        "source": "OMNI-X passive HTTPS HEAD response-header review",
-        "summary": (f"{header} was not observed in the origin's successful HEAD response. "
-                    "This is a limited configuration signal, not proof of vulnerability; "
-                    "headers may vary by path, response type, CDN or application route."),
-        "recommendation": ("Review the applicable response configuration and verify it on the "
-                           "relevant page/API routes using an authorised full assessment."),
-    } for header in missing]
+    findings = _passive_https_findings(canonical, header_presence)
     return {"target": canonical, "method": "HEAD", "status": status,
             "headers": header_presence,
             "findings": findings}

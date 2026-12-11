@@ -277,14 +277,15 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
 
 
 def test_passive_https_review_store_rechecks_live_scope_and_redacts_event_data(tmp_path):
+    from omnix.security_assessments import _passive_https_findings
+
+    headers = {key: key != "referrer-policy" for key in (
+        "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+        "referrer-policy", "permissions-policy", "x-frame-options")}
     review = {
         "target": "https://example.org", "method": "HEAD", "status": 200,
-        "headers": {key: key == "strict-transport-security" for key in (
-            "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
-            "referrer-policy", "permissions-policy", "x-frame-options")},
-        "findings": [{"title": "Review signal: Referrer-Policy was not observed", "severity": "informational",
-            "target": "https://example.org", "source": "OMNI-X passive HTTPS HEAD response-header review",
-            "summary": "Header not observed; server-value=synthetic-secret", "recommendation": "Review the response configuration."}],
+        "headers": headers,
+        "findings": _passive_https_findings("https://example.org", headers),
     }
     store = Store(tmp_path / "passive-http.sqlite3")
     allowed = store.create_security_assessment(validate_create(assessment_payload(
@@ -297,6 +298,9 @@ def test_passive_https_review_store_rechecks_live_scope_and_redacts_event_data(t
     assert "one unauthenticated HTTPS HEAD request" in exported
     assert "did not read or retain a response body or header values" in exported
     assert "connect to targets or perform security testing" not in exported
+    tampered = dict(review, findings=[dict(review["findings"][0], summary="Server response value: synthetic-secret")])
+    with pytest.raises(ValueError, match="fixed header-presence signals"):
+        store.record_security_passive_http_review(allowed["id"], tampered)
     wrong_method = store.create_security_assessment(validate_create(assessment_payload(
         targets=["https://example.org"], methods=["source_review"])))
     with pytest.raises(ValueError, match="exact allowlisted origin"):

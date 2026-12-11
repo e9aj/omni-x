@@ -377,7 +377,7 @@ class Store:
 
     @_locked
     def record_security_sarif_import(self, assessment_id: str, report: dict) -> dict:
-        from .security_assessments import normalize_target, validate_finding
+        from .security_assessments import _passive_https_findings, normalize_target, validate_finding
 
         if (not isinstance(report, dict) or set(report) != {"sha256", "target", "results_seen", "findings"}
                 or not isinstance(report.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
@@ -431,6 +431,8 @@ class Store:
                 or any(not isinstance(value, bool) for value in review["headers"].values())
                 or not isinstance(review.get("findings"), list) or len(review["findings"]) > 6):
             raise ValueError("passive HTTPS review evidence is invalid")
+        if review["findings"] != _passive_https_findings(review["target"], review["headers"]):
+            raise ValueError("passive HTTPS findings must match the fixed header-presence signals")
         now = time.time()
         with self.db:
             assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()

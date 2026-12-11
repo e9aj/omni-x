@@ -3611,6 +3611,37 @@ if (-not $ChatGPTOnly) {
   if (-not $treeFinding -or $treeFinding.severity -cne 'high' -or $treeReport.markdown -notmatch '1 files scanned' -or $treeReport.markdown -match 'tree-private-marker' -or $assessmentTasksAfterTreeReview -ne $assessmentTasksBefore) { throw 'Packaged workspace source review failed candidate provenance, redaction, report disclosure or no-execution checks' }
   Invoke-DesktopButton 'Close assessment record' -ForcePointer
   Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, reviewed source-tree candidate, report disclosure, no source-content persistence and no task/provider/target execution'
+
+  # Exercise the new external-request confirmation without sending any request.
+  # The only target is this runner's own loopback address; canceling the native
+  # WebView confirmation must leave the assessment audit history unchanged.
+  $passiveTarget = 'https://127.0.0.1'
+  $passiveName = 'Packaged passive-review cancellation ' + [guid]::NewGuid().ToString('N')
+  $passiveMethod = Find-DesktopControl 'Passive website review' ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($passiveMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { $passiveMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+  Set-DesktopValueWithKeyboard 'Security assessment name' $passiveName
+  Set-DesktopComboSelection 'Assessment type' 'internal'
+  Set-DesktopValueWithKeyboard 'Assessment target allowlist' $passiveTarget
+  $scopeAttestation = Find-DesktopControl 'I confirm I own these targets or have permission to assess them' ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { $scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+  Set-DesktopValueWithKeyboard 'Authorisation reference' 'Synthetic runner loopback; no request sent'
+  Set-DesktopValueWithKeyboard 'Authorisation expiry' (Get-Date).AddHours(1).ToString('yyyy-MM-ddTHH:mm')
+  Invoke-DesktopButton 'Create local assessment record' -ForcePointer
+  $passiveAssessment = $null
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    $passiveAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.title -ceq $passiveName } | Select-Object -First 1)[0]
+    if ($passiveAssessment) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $passiveAssessment -or $passiveAssessment.state -cne 'authorised' -or @($passiveAssessment.targets) -cne @($passiveTarget) -or $passiveAssessment.methods -notcontains 'website_passive') { throw 'Packaged Guardian did not persist the exact passive-review scope and authorisation expiry' }
+  Set-DesktopComboSelection 'Selected security assessment' $passiveName
+  $passiveButtonName = "Review HTTPS headers · $passiveTarget"
+  $passiveButton = Find-DesktopControl $passiveButtonName ([System.Windows.Automation.ControlType]::Button) 10
+  $passiveButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Confirm-DesktopDialog 'Cancel'
+  $passiveAfterCancel = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $passiveAssessment.id } | Select-Object -First 1)[0]
+  if (-not $passiveAfterCancel -or @($passiveAfterCancel.events).Count -ne @($passiveAssessment.events).Count -or $passiveAfterCancel.findings.Count -ne 0) { throw 'Canceling Guardian passive-review confirmation changed assessment evidence or recorded a finding' }
+  Write-Host 'Packaged Guardian passive HTTPS control passed: exact scope displayed, request confirmation opened, cancellation sent nothing and persisted no request event'
 }
 
 if (-not $ChatGPTOnly) {

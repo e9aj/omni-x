@@ -42,6 +42,7 @@ public static class OmnixUiNativeWindow {
   }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
@@ -2480,6 +2481,52 @@ try {
   $goalProviderConfig.max_cost_usd = 0
   $goalProviderConfig.free_models = @('fixture-free')
   $goalProviderConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $goalProviderConfigPath -Encoding utf8
+  # The task worker intentionally intersects the current policy with the
+  # settings snapshot captured at service startup. Restart only the backend
+  # process tree owned by this packaged test window so the fixture's local,
+  # zero-cost provider is present in that snapshot before any Goal request.
+  $goalWindowPid = 0
+  [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$goalWindowPid)
+  if ($goalWindowPid -le 0) { throw 'Could not identify the packaged desktop process for the local Goal fixture restart' }
+  $preRestartHealth = Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 3
+  $processes = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -and $_.ParentProcessId })
+  $processById = @{}
+  foreach ($process in $processes) { $processById[[int]$process.ProcessId] = $process }
+  $ownedRoot = $null
+  $cursor = [int]$preRestartHealth.pid
+  for ($depth = 0; $depth -lt 16 -and $cursor -ne $goalWindowPid; $depth++) {
+    $currentProcess = $processById[$cursor]
+    if (-not $currentProcess) { break }
+    if ([int]$currentProcess.ParentProcessId -eq $goalWindowPid) { $ownedRoot = $currentProcess; break }
+    $cursor = [int]$currentProcess.ParentProcessId
+  }
+  if (-not $ownedRoot -or $ownedRoot.Name -cne 'omnix-backend.exe') { throw 'Goal fixture refused to restart a backend process not owned by the packaged desktop' }
+  $confirmedHealth = Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 3
+  if ([int]$confirmedHealth.pid -ne [int]$preRestartHealth.pid) { throw 'Packaged backend changed while verifying Goal fixture ownership' }
+  $restartResult = & taskkill.exe /PID ([string]$ownedRoot.ProcessId) /T /F 2>&1
+  if ($LASTEXITCODE -ne 0) { Write-Host $restartResult; throw 'Could not restart the owned backend to load the isolated Goal fixture policy' }
+  $reloadedHealth = $null
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    Start-Sleep -Milliseconds 100
+    try {
+      $candidateHealth = Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 2
+      if ($candidateHealth.status -ceq 'ok' -and [int]$candidateHealth.pid -ne [int]$preRestartHealth.pid) {
+        $replacementById = @{}
+        foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -and $_.ParentProcessId })) { $replacementById[[int]$process.ProcessId] = $process }
+        $replacementRoot = $null
+        $replacementCursor = [int]$candidateHealth.pid
+        for ($depth = 0; $depth -lt 16 -and $replacementCursor -ne $goalWindowPid; $depth++) {
+          $replacementProcess = $replacementById[$replacementCursor]
+          if (-not $replacementProcess) { break }
+          if ([int]$replacementProcess.ParentProcessId -eq $goalWindowPid) { $replacementRoot = $replacementProcess; break }
+          $replacementCursor = [int]$replacementProcess.ParentProcessId
+        }
+        if ($replacementRoot -and $replacementRoot.Name -ceq 'omnix-backend.exe') { $reloadedHealth = $candidateHealth; break }
+      }
+    } catch { }
+  }
+  if (-not $reloadedHealth) { throw 'Owned Goal fixture backend did not recover after loading its isolated local provider settings' }
+  Write-Host "Reloaded local Goal fixture settings through owned backend recovery: launcher=$($ownedRoot.ProcessId); previous_backend=$($preRestartHealth.pid); new_backend=$($reloadedHealth.pid)"
   Invoke-DesktopButton 'Start goal' -ForcePointer
   $runningGoal = $null
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
@@ -2494,13 +2541,25 @@ try {
     if ($goalSwarmState.job.state -in @('completed', 'failed', 'cancelled')) { break }
     Start-Sleep -Milliseconds 250
   }
+  if ($goalSwarmState.job.state -cne 'completed') {
+    $childStates = @($goalSwarmState.children | ForEach-Object { "$($_.role)=$($_.state)" }) -join ', '
+    $providerAccepted = $false
+    try { $providerAccepted = (Invoke-RestMethod -Uri "http://127.0.0.1:$goalProviderFixturePort/status" -TimeoutSec 2).accepted -eq $true } catch { }
+    throw "First packaged Goal milestone did not complete: parent_state=$($goalSwarmState.job.state); child_states=$childStates; local_fixture_accepted_request=$providerAccepted"
+  }
   $continuedGoal = $null
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
     $continuedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
     if ($continuedGoal -and $continuedGoal.steps[1].job_id) { break }
     Start-Sleep -Milliseconds 100
   }
-  if (-not $continuedGoal -or -not $continuedGoal.steps[1].job_id -or $continuedGoal.current_step -ne 1) { throw 'Goal Mode did not automatically queue the next milestone after the first completed' }
+  if (-not $continuedGoal -or -not $continuedGoal.steps[1].job_id -or $continuedGoal.current_step -ne 1) {
+    $firstTaskState = $null
+    try { $firstTaskState = (Invoke-RestMethod -Uri "$Base/v1/tasks/$($runningGoal.steps[0].job_id)" -Headers $Headers -TimeoutSec 3).task.state } catch { }
+    $stepState = if ($continuedGoal) { $continuedGoal.steps[0].state } else { 'unavailable' }
+    $continuationEvents = @($continuedGoal.history | Where-Object { $_.kind -in @('goal_milestone_settled', 'goal_continuation_blocked') } | ForEach-Object { $_.kind }) -join ', '
+    throw "Goal Mode failed to queue its next milestone after verified success: first_task_state=$firstTaskState; goal_step_state=$stepState; current_step=$($continuedGoal.current_step); continuation_events=$continuationEvents"
+  }
   $secondGoalSwarm = $null
   for ($attempt = 0; $attempt -lt 240; $attempt++) {
     $secondGoalSwarm = Invoke-RestMethod -Uri "$Base/v1/swarms/$($continuedGoal.steps[1].job_id)" -Headers $Headers -TimeoutSec 3

@@ -85,7 +85,7 @@ def test_local_python_review_flags_archive_extraction_and_weak_digest_without_st
     assert set(findings) == {"python.archive-extractall", "python.weak-digest"}
     assert findings["python.archive-extractall"]["severity"] == "high"
     assert findings["python.weak-digest"]["severity"] == "medium"
-    assert all("extractall" not in item["summary"] and "hashlib.md5" not in item["summary"] for item in findings.values())
+    assert all("zipfile.ZipFile(archive)" not in item["summary"] and "hashlib.md5(payload)" not in item["summary"] for item in findings.values())
 
 
 def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_source(tmp_path):

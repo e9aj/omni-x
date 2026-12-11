@@ -2513,6 +2513,13 @@ $routingSelector = Find-DesktopControl 'Routing mode' ([System.Windows.Automatio
 if (-not $providerSelector.Current.IsEnabled -or -not $routingSelector.Current.IsEnabled) {
   throw 'Packaged provider and routing controls are not enabled'
 }
+$providerSelector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+Start-Sleep -Milliseconds 100
+Refresh-DesktopWindow
+$providerOptions = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+$nvidiaOption = @($providerOptions | Where-Object { $_.Current.Name -like 'NVIDIA NIM · Nemotron 3 Ultra*' }) | Select-Object -First 1
+try { $providerSelector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch { }
+if (-not $nvidiaOption) { throw 'Packaged Provider Hub does not expose the disclosed NVIDIA NIM BYOM preset' }
 [void](Find-DesktopTextContaining 'Strict Free selects only verified free models')
 Write-Host 'Packaged Provider Hub UI controls passed accessibility inspection; no provider selection, catalogue request or inference was made'
 

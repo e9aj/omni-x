@@ -22,6 +22,7 @@ def verify_credential(provider: str) -> None:
     """
     endpoints = {
         "openai": ("api.openai.com", "/v1/models"),
+        "nvidia": ("integrate.api.nvidia.com", "/v1/models"),
         "anthropic": ("api.anthropic.com", "/v1/models?limit=1"),
     }
     if provider not in endpoints:

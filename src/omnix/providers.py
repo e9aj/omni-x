@@ -25,6 +25,9 @@ class Provider:
 
 PROVIDERS = {
     "openai": Provider("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+    # NVIDIA's hosted NIM endpoint is OpenAI-compatible, but a free prototype
+    # endpoint is not a guarantee of zero-cost or continuing free access.
+    "nvidia": Provider("nvidia", "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
     "omniroute": Provider("omniroute", "http://127.0.0.1:20128/v1", "OMNIROUTE_API_KEY", free_eligible=True),
     "openrouter": Provider("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
     "groq": Provider("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", free_eligible=True),

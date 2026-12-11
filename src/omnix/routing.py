@@ -37,7 +37,7 @@ class Router:
         requested = Route(self.settings.provider, self.settings.model)
         # ChatGPT plan usage is an explicit, account-scoped route. It must not
         # fall through to an API key or a different provider after any failure.
-        if requested.provider == "chatgpt":
+        if requested.provider in {"chatgpt", "nvidia"}:
             return [requested]
         candidates = [requested]
         if self.settings.mode == "FREE" and self.settings.provider == "omniroute":
@@ -113,6 +113,9 @@ class Router:
                 continue
             if not chatgpt_plan and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
+                continue
+            if self.settings.mode == "FREE" and not provider.free_eligible and not openrouter_free_model:
+                errors.append(f"{route.provider}: Strict Free mode blocks this provider because zero-cost eligibility is not verified")
                 continue
             if self.settings.mode == "FREE" and route.provider == "omniroute":
                 known_free = route.model in self.settings.free_models or ":free" in route.model.lower() or route.model.lower().endswith("-free")

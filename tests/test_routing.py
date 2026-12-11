@@ -15,7 +15,7 @@ def test_revoked_route_guard_blocks_before_credentials_or_provider(monkeypatch):
         router.complete([{"role": "user", "content": "fixture"}])
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "nvidia"])
 def test_free_mode_rejects_paid_requested_provider(provider):
     router = Router(Settings(provider=provider, mode="FREE"))
     try:
@@ -24,6 +24,19 @@ def test_free_mode_rejects_paid_requested_provider(provider):
         assert "paid inference requires allow_paid=true" in str(exc)
     else:
         raise AssertionError("FREE mode accepted a paid-only route")
+
+
+def test_strict_free_blocks_nvidia_even_if_paid_authorisation_is_enabled(monkeypatch):
+    monkeypatch.setattr("omnix.routing.get_secret", lambda _name: True)
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_args: pytest.fail("Strict Free reached NVIDIA inference"))
+    router = Router(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="FREE", allow_paid=True))
+    with pytest.raises(ProviderError, match="Strict Free mode blocks this provider"):
+        router.complete([{"role": "user", "content": "synthetic"}])
+
+
+def test_nvidia_route_never_falls_back_to_another_provider():
+    router = Router(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    assert router._routes() == [Route("nvidia", "nvidia/nemotron-3-ultra-550b-a55b")]
 
 
 def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fallback(monkeypatch):

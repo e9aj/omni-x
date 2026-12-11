@@ -1577,6 +1577,51 @@ def test_chatgpt_provider_selection_is_explicit_account_scoped_and_free_mode_blo
         server.server_close()
 
 
+def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    save_settings(Settings(provider="omniroute", model="fixture-free", mode="FREE", free_models=["fixture-free"], allow_paid=False))
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr("omnix.providers.ModelClient.list_models", lambda _self: [{"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA"}])
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        base = f"http://127.0.0.1:{server.server_port}"
+        request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"provider": "nvidia"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(request, timeout=2)
+        assert denied.value.code == 400
+        current = urllib.request.Request(base + "/v1/settings", headers=headers)
+        with urllib.request.urlopen(current, timeout=2) as response:
+            assert json.loads(response.read())["provider"] == "omniroute"
+
+        request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"provider": "nvidia", "mode": "SMART"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            selected = json.loads(response.read())
+        assert selected["provider"] == "nvidia"
+        assert selected["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert selected["allow_paid"] is False
+        catalogue = urllib.request.Request(base + "/v1/models", headers=headers)
+        with urllib.request.urlopen(catalogue, timeout=2) as response:
+            model_listing = json.loads(response.read())
+        assert model_listing["reachable"] is True
+        assert model_listing["models"] == [{"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA", "free": False, "context_length": None, "capabilities": {}}]
+        request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"mode": "FREE"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as strict_free:
+            urllib.request.urlopen(request, timeout=2)
+        assert strict_free.value.code == 400
+        current = urllib.request.Request(base + "/v1/settings", headers=headers)
+        with urllib.request.urlopen(current, timeout=2) as response:
+            assert json.loads(response.read())["mode"] == "SMART"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_chatgpt_inference_requires_explicit_request_confirmation(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

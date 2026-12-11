@@ -3460,6 +3460,10 @@ export function App() {
             <div className="settings-grid">
               <label>Provider<select aria-label="Inference provider" value={provider} disabled={!status.connected || modelsLoading} onChange={(event) => {
                 const next = event.target.value;
+                if (next === "nvidia") {
+                  if (routingMode === "FREE") { setModelsError("Strict Free mode blocks NVIDIA NIM because trial access and zero-cost eligibility are not verified. Switch mode first; paid inference remains separately disabled until authorised."); return; }
+                  if (!window.confirm("NVIDIA NIM sends prompts to NVIDIA's hosted API. Its model page currently describes a prototype/free endpoint, but continuing free eligibility and your account's billing are not verified by OMNI-X. Add your NVIDIA API key with `omnix provider-auth connect nvidia`. Selecting this provider does not authorise paid inference; OMNI-X will continue to enforce your separate paid-use setting and cost limit. Continue?")) return;
+                }
                 if (next === "chatgpt") {
                   if (routingMode === "FREE") { setModelsError("Strict Free mode blocks ChatGPT plan use. Choose Smart or Performance first."); return; }
                   if (!window.confirm("ChatGPT plan use shares your account's plan allowance. If you separately enabled app access to credits, those may be consumed. Review ChatGPT Settings → Usage. OMNI-X will ask before each request and will never fall back to API billing. Continue to connect this provider?")) return;
@@ -3468,18 +3472,19 @@ export function App() {
                   .then((result) => { setProvider(result.provider); setModel(result.model); setRoutingMode(result.mode); setModelsError(undefined); setModelsRefresh((value) => value + 1); })
                   .catch((error) => setModelsError(String(error)));
               }}>
-                {provider && !["omniroute", "chatgpt"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
-                {["omniroute", "chatgpt"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : "ChatGPT plan (Sign in with ChatGPT)"}</option>)}
+                {provider && !["omniroute", "chatgpt", "nvidia"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
+                {["omniroute", "chatgpt", "nvidia"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : "NVIDIA NIM · Nemotron 3 Ultra (API billing/trial unverified)"}</option>)}
               </select></label>
               <label>Routing mode<select aria-label="Routing mode" value={routingMode} disabled={!status.connected} onChange={(event) => {
                 const next = event.target.value;
-                if (next === "FREE" && provider === "chatgpt") { setModelsError("Switch to a different provider before enabling Strict Free mode."); return; }
+                if (next === "FREE" && ["chatgpt", "nvidia"].includes(provider)) { setModelsError("Switch to a provider with verified free eligibility before enabling Strict Free mode."); return; }
                 void invoke<{ mode: string }>("backend_set_mode", { mode: next })
                   .then((result) => { setRoutingMode(result.mode); setModelsError(undefined); })
                   .catch((error) => setModelsError(String(error)));
               }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
             </div>
             {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
+            {provider === "nvidia" && <p className="muted">NVIDIA NIM routes to its OpenAI-compatible hosted API using <code>nvidia/nemotron-3-ultra-550b-a55b</code>. Configure the key with <code>omnix provider-auth connect nvidia</code> and verify explicitly. NVIDIA's prototype page describes a free endpoint, but OMNI-X cannot verify your account eligibility or billing; Strict Free blocks this route and paid inference still requires separate authorisation.</p>}
             <p className="muted">
               This screen discovers local gateway models or models exposed for the selected ChatGPT account. Other configured API providers remain outside this desktop selector. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>
@@ -3502,14 +3507,15 @@ export function App() {
                   {item.billing_source === "chatgpt-plan" ? "ChatGPT plan · eligibility unknown" : `${item.owned_by} · ${item.free ? "FREE" : "paid/unverified"}`} ·
                   context {item.context_length ?? "unknown"}
                 </span>
-                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan")) && (
+                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || provider === "nvidia") && (
                   <button
                     disabled={!status.connected}
-                    onClick={() =>
-                      void invoke("backend_set_model", { model: item.id })
+                      onClick={() => {
+                        if (provider === "nvidia" && !window.confirm(`Use ${item.id} for future prompts? NVIDIA has not provided OMNI-X with verified account pricing or zero-cost eligibility. No inference will be sent by this selection; paid requests remain subject to your separate permission and cost limit.`)) return;
+                        void invoke("backend_set_model", { model: item.id })
                         .then(() => setModel(item.id))
-                        .catch((error) => setModelsError(String(error)))
-                    }
+                        .catch((error) => setModelsError(String(error)));
+                      }}
                   >
                     {model === item.id ? "Selected" : "Select"}
                   </button>

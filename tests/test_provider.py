@@ -37,6 +37,20 @@ def test_openai_compatible_provider(monkeypatch):
         server.shutdown()
 
 
+def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not_free(monkeypatch):
+    from omnix.providers import PROVIDERS
+    assert PROVIDERS["nvidia"].base_url == "https://integrate.api.nvidia.com/v1"
+    assert PROVIDERS["nvidia"].free_eligible is False
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    captured = []
+    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": []})
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    client.complete([{"role": "user", "content": "synthetic"}])
+    assert captured[0][0] == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert captured[0][1]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+
+
 def test_provider_does_not_follow_redirects(monkeypatch):
     reached = threading.Event()
 

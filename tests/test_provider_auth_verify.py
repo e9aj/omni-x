@@ -8,6 +8,7 @@ from omnix import cli, provider_auth
 
 @pytest.mark.parametrize("provider,host,path,header", [
     ("openai", "api.openai.com", "/v1/models", "Authorization"),
+    ("nvidia", "integrate.api.nvidia.com", "/v1/models", "Authorization"),
     ("anthropic", "api.anthropic.com", "/v1/models?limit=1", "x-api-key"),
 ])
 def test_verify_uses_fixed_official_endpoint(monkeypatch, provider, host, path, header):

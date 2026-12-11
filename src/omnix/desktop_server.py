@@ -230,6 +230,29 @@ class Handler(BaseHTTPRequestHandler):
                                      "provider": settings.provider, "selected": settings.model,
                                      "mode": settings.mode, "models": []})
                 return
+            if settings.provider == "nvidia":
+                from .providers import ModelClient, ProviderError
+                started = time.perf_counter()
+                try:
+                    # This is an authenticated, read-only model catalogue call
+                    # after the user chose NVIDIA NIM. It does not infer or
+                    # establish account pricing, trial eligibility or billing.
+                    discovered = ModelClient(settings).list_models()
+                    models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "NVIDIA NIM"),
+                               "free": False, "context_length": item.get("context_length"),
+                               "capabilities": item.get("capabilities") or {}}
+                              for item in discovered if isinstance(item, dict) and isinstance(item.get("id"), str)]
+                    self._json(200, {"reachable": True, "error": None,
+                                     "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                                     "provider": settings.provider, "selected": settings.model,
+                                     "mode": settings.mode, "models": models})
+                except (ProviderError, OSError) as exc:
+                    self._json(200, {"reachable": False,
+                                     "error": str(exc) if isinstance(exc, ProviderError) else "NVIDIA NIM catalogue request failed",
+                                     "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                                     "provider": settings.provider, "selected": settings.model,
+                                     "mode": settings.mode, "models": []})
+                return
             if settings.provider != "omniroute":
                 # Do not present local gateway models as if they belonged to
                 # another configured API provider. Its own connection flow is
@@ -522,7 +545,13 @@ class Handler(BaseHTTPRequestHandler):
                 if mode is not None:
                     settings.mode = mode
                 if provider is not None and provider != settings.provider:
-                    if provider == "chatgpt":
+                    if provider == "nvidia":
+                        if settings.mode == "FREE":
+                            raise ValueError("Strict Free mode blocks NVIDIA NIM because account pricing and trial eligibility are not verified")
+                        settings.provider = provider
+                        settings.model = "nvidia/nemotron-3-ultra-550b-a55b"
+                        settings.base_url = ""
+                    elif provider == "chatgpt":
                         if settings.mode == "FREE":
                             raise ValueError("Strict Free mode blocks ChatGPT plan use. Change mode explicitly before selecting it.")
                         from .chatgpt_oauth import ChatGPTAuthError, manager
@@ -559,6 +588,8 @@ class Handler(BaseHTTPRequestHandler):
                     settings.model = model.strip()
                 if settings.mode == "FREE" and settings.provider == "chatgpt":
                     raise ValueError("Strict Free mode blocks ChatGPT plan use; choose another provider before changing mode")
+                if settings.mode == "FREE" and settings.provider == "nvidia":
+                    raise ValueError("Strict Free mode blocks NVIDIA NIM because account pricing and trial eligibility are not verified")
                 save_settings(settings)
                 self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime,
                                  "model": settings.model, "provider": settings.provider,

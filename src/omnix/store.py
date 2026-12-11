@@ -53,6 +53,8 @@ class Store:
             has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
             has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
             has_workforce_improvement_proposals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
+            proposal_schema = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
+            has_low_rating_proposal_signal = bool(proposal_schema and "low_user_ratings" in proposal_schema["sql"])
             has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
             has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
@@ -62,7 +64,7 @@ class Store:
             has_security_events = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_events'").fetchone())
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_security_assessments or not has_security_findings or not has_security_events):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_security_assessments or not has_security_findings or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -103,13 +105,35 @@ class Store:
             CREATE TABLE IF NOT EXISTS brain_canvas (id INTEGER PRIMARY KEY CHECK(id=1), nodes_json TEXT NOT NULL, edges_json TEXT NOT NULL, viewport_json TEXT NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_suggestions (id TEXT PRIMARY KEY, session_id TEXT, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS workforce_improvement_proposals (id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL, signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure')), proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')), applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(workforce_id,agent_id,source_revision,signal));
+            CREATE TABLE IF NOT EXISTS workforce_improvement_proposals (id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL, signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure','low_user_ratings')), proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')), applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(workforce_id,agent_id,source_revision,signal));
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), workforce_id TEXT, workforce_revision TEXT, state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
             CREATE TABLE IF NOT EXISTS security_assessments (id TEXT PRIMARY KEY, title TEXT NOT NULL, engagement TEXT NOT NULL CHECK(engagement IN ('internal','authorised_test')), targets_json TEXT NOT NULL, methods_json TEXT NOT NULL, authorization_expires REAL, state TEXT NOT NULL CHECK(state IN ('draft','authorised','active','paused','closed')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_findings (id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, title TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical','high','medium','low','informational')), target TEXT NOT NULL, source TEXT NOT NULL, summary TEXT NOT NULL, recommendation TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','triaged','remediation_approved','fixed','accepted')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_events (id INTEGER PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, finding_id TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
             """)
+            if has_workforce_improvement_proposals and not has_low_rating_proposal_signal:
+                self.db.execute("BEGIN IMMEDIATE")
+                try:
+                    self.db.execute("ALTER TABLE workforce_improvement_proposals RENAME TO workforce_improvement_proposals_legacy")
+                    self.db.execute("""CREATE TABLE workforce_improvement_proposals (
+                        id TEXT PRIMARY KEY,
+                        workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE,
+                        agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL,
+                        signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure','low_user_ratings')),
+                        proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL,
+                        state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')),
+                        applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL,
+                        UNIQUE(workforce_id,agent_id,source_revision,signal))""")
+                    self.db.execute("""INSERT INTO workforce_improvement_proposals
+                        (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,applied_revision,created,updated)
+                        SELECT id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,applied_revision,created,updated
+                        FROM workforce_improvement_proposals_legacy""")
+                    self.db.execute("DROP TABLE workforce_improvement_proposals_legacy")
+                    self.db.commit()
+                except Exception:
+                    self.db.rollback()
+                    raise
             queue_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(session_message_queue)")}
             if "dispatch_state" not in queue_columns:
                 self.db.execute("ALTER TABLE session_message_queue ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'pending' CHECK(dispatch_state IN ('pending','dispatching','review'))")
@@ -1369,11 +1393,18 @@ class Store:
                 opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
                     "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
                     "role": item["role"], "signal": "repeated_failures", "settled_tasks": item["settled_tasks"],
-                    "failed_tasks": item["failed"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
+                    "failed_tasks": item["failed"], "average_user_rating": item["average_user_rating"],
+                    "rating_count": item["rating_count"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
             if item["settled_tasks"] >= 3 and item["average_settled_attempts"] is not None and item["average_settled_attempts"] >= 1.5:
                 opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
                     "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
                     "role": item["role"], "signal": "retry_pressure", "settled_tasks": item["settled_tasks"],
+                    "failed_tasks": item["failed"], "average_user_rating": item["average_user_rating"],
+                    "rating_count": item["rating_count"], "reviewable_task_ids": []})
+            if item["rating_count"] >= 3 and item["average_user_rating"] is not None and item["average_user_rating"] <= 2.5:
+                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
+                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
+                    "role": item["role"], "signal": "low_user_ratings", "settled_tasks": item["settled_tasks"],
                     "failed_tasks": item["failed"], "reviewable_task_ids": []})
             item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
@@ -1421,14 +1452,16 @@ class Store:
                 continue
             if signal["signal"] == "repeated_failures":
                 instruction = "Before finishing, check each requested outcome against explicit evidence. State blockers and uncertainty clearly, and do not claim completion when evidence is missing."
-            else:
+            elif signal["signal"] == "retry_pressure":
                 instruction = "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available."
+            else:
+                instruction = "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task."
             evidence = {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
                         "settled_tasks": signal["settled_tasks"], "failed_tasks": signal["failed_tasks"],
                         "failed_rate": round(signal["failed_tasks"] / max(1, signal["settled_tasks"]), 4),
                         "average_settled_attempts": metric["average_settled_attempts"], "average_duration_seconds": metric["average_duration_seconds"],
                         "duration_samples": metric["duration_samples"], "average_user_rating": metric["average_user_rating"],
-                        "rating_count": metric["rating_count"],
+                        "rating_count": metric["rating_count"], "low_rating_signal": signal["signal"] == "low_user_ratings",
                         "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
                         "provider_reported_token_samples": metric["provider_reported_token_samples"],
                         "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
@@ -1510,6 +1543,16 @@ class Store:
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError("task already has an evaluation") from exc
+        if evidence.get("workforce"):
+            try:
+                self.generate_workforce_improvement_proposals()
+            except Exception:
+                # Learning is advisory and must never invalidate the owner's
+                # recorded evaluation or interfere with task completion.
+                try:
+                    self.event(task_id, "workforce_learning_analysis_failed", "Bounded outcome analysis failed; no proposal was applied.")
+                except Exception:
+                    pass
         return self.task_learning(ident)
 
     @_locked

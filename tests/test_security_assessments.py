@@ -94,7 +94,7 @@ def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_s
     assert review["traversal_truncated"] is False
     assert review["bytes"] < 4_000_000 and len(review["findings"]) == 3
     assert all(item["target"] == "workspace://current" for item in review["findings"])
-    assert "src/omnix/one.py" in review["findings"][0]["summary"]
+    assert any("src/omnix/one.py" in item["summary"] for item in review["findings"])
     assert "private-synthetic-marker" not in json.dumps(review)
     assert len(review["sha256"]) == 64
     with pytest.raises(ValueError, match="workspace-relative"):

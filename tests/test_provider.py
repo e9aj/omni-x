@@ -51,6 +51,21 @@ def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not
     assert captured[0][1]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
 
 
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_nemotron_unverified_tool_calling_fails_before_network_request(monkeypatch, method):
+    from omnix.providers import supports_tool_calling
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("unverified tool payload reached provider"))
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    assert not supports_tool_calling("nvidia", client.settings.model)
+    with pytest.raises(ProviderError, match="not documented.*request was not sent"):
+        if method == "complete":
+            client.complete([{"role": "user", "content": "synthetic"}], tools=[{"type": "function", "function": {"name": "noop"}}])
+        else:
+            client.stream([{"role": "user", "content": "synthetic"}], tools=[{"type": "function", "function": {"name": "noop"}}])
+
+
 @pytest.mark.parametrize(("ui_effort", "api_effort"), [("low", "none"), ("medium", "medium"), ("high", "high")])
 def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch, ui_effort, api_effort):
     from omnix.providers import supports_reasoning_effort

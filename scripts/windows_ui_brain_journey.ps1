@@ -615,12 +615,16 @@ function Assert-ThreeColumnChatLayout {
   Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection, CPU/RAM and process-scoped GPU availability checks'
 }
 
+$script:workspaceProfileFixtureName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'
   # Each packaged run may reuse the same WebView2 profile and localStorage.
   # Keep the profile persistence fixture unique so a stale profile from an
   # earlier run cannot satisfy the Apply selector with old workspace IDs.
-  $workspaceProfileName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+  # Both persistence passes run in one harness process, before and after a
+  # packaged app restart. Keep a per-run unique name, stable across the two
+  # invocations, so the second pass verifies the same saved profile.
+  $workspaceProfileName = $script:workspaceProfileFixtureName
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
   Select-DesktopTab 'Profile'

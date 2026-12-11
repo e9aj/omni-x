@@ -266,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
                         models.append({"id": model_id, "owned_by": owner,
                                        "free": False,
                                        "context_length": context_length,
-                                       "capabilities": ({"function_calling": True, "reasoning": True, "streaming": True,
+                                       "capabilities": ({"function_calling": False, "reasoning": True, "streaming": True,
                                                          "structured_output": False, "text_input": True, "text_output": True}
                                                         if nemotron else safe_capabilities)})
                     self._json(200, {"reachable": True, "error": None,

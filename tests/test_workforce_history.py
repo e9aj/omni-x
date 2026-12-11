@@ -352,6 +352,32 @@ def test_settled_workforce_execution_generates_proposal_automatically(tmp_path: 
     store.db.close()
 
 
+def test_repeated_low_owner_ratings_generate_review_only_revision_bound_proposal(tmp_path: Path):
+    store = Store(tmp_path / "rating-driven-improvements.sqlite3")
+    team_id = store.save_workforce("Rated team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    parent = store.create_job("synthetic parent")
+    for index, rating in enumerate((2, 2, 3)):
+        child = store.create_job(f"private synthetic prompt {index}", parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(child, "completed", result="private synthetic result")
+        store.evaluate_task_learning(child, rating, "private synthetic owner feedback", "")
+
+    overview = store.workforce_learning_overview()
+    opportunity = next(item for item in overview["improvement_opportunities"] if item["team_id"] == team_id)
+    assert opportunity["signal"] == "low_user_ratings"
+    proposal = next(item for item in overview["improvement_proposals"] if item["workforce_id"] == team_id)
+    assert proposal["state"] == "pending" and proposal["source_revision"] == team["revision"]
+    assert proposal["evidence"]["rating_count"] == 3
+    assert proposal["evidence"]["average_user_rating"] == 2.33
+    assert proposal["evidence"]["low_rating_signal"] is True
+    assert "private synthetic" not in json.dumps(proposal)
+    assert store.generate_workforce_improvement_proposals() == []
+    store.db.close()
+
+
 def test_improvement_proposal_schema_migration_backs_up_legacy_workforce(tmp_path: Path):
     path = tmp_path / "legacy-improvements.sqlite3"
     original = Store(path)
@@ -372,6 +398,60 @@ def test_improvement_proposal_schema_migration_backs_up_legacy_workforce(tmp_pat
         backup.close()
     assert migrated.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
     assert next(team for team in migrated.workforce() if team["id"] == team_id)["name"] == "Legacy team"
+    migrated.db.close()
+
+
+def test_low_rating_proposal_migration_backs_up_and_preserves_existing_data(tmp_path: Path):
+    path = tmp_path / "legacy-rating-signal.sqlite3"
+    original = Store(path)
+    team_id = original.save_workforce("Legacy signal team", [{"role": "Reader", "prompt": "Keep this agent"}], "Context")
+    team = next(item for item in original.workforce() if item["id"] == team_id)
+    proposal_id = "legacy-proposal-0001"
+    original.db.execute("""INSERT INTO workforce_improvement_proposals
+        (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
+        VALUES (?,?,?,?,?,'retry_pressure',?,'{}','pending',1,1)""",
+        (proposal_id, team_id, team["tasks"][0]["agent_id"], team["revision"], "Reader", "Old proposal"))
+    original.db.execute("ALTER TABLE workforce_improvement_proposals RENAME TO workforce_improvement_proposals_new")
+    original.db.execute("""CREATE TABLE workforce_improvement_proposals (
+        id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL,
+        signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure')),
+        proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')),
+        applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL,
+        UNIQUE(workforce_id,agent_id,source_revision,signal))""")
+    original.db.execute("""INSERT INTO workforce_improvement_proposals
+        SELECT id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,applied_revision,created,updated
+        FROM workforce_improvement_proposals_new""")
+    original.db.execute("DROP TABLE workforce_improvement_proposals_new")
+    original.db.commit()
+    original.db.close()
+
+    migrated = Store(path)
+    proposal = migrated.workforce_improvement_proposal(proposal_id)
+    assert proposal and proposal["state"] == "pending" and proposal["proposed_instruction"] == "Old proposal"
+    migrated.db.execute("""INSERT INTO workforce_improvement_proposals
+        (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
+        VALUES ('new-low-rating',?,?,?,'Reader','low_user_ratings','Review owner feedback','{}','pending',2,2)""",
+        (team_id, team["tasks"][0]["agent_id"], team["revision"]))
+    migrated.db.commit()
+    backups = list(tmp_path.glob("legacy-rating-signal.sqlite3.pre-request-budget-*.bak"))
+    assert len(backups) == 1
+    backup = sqlite3.connect(backups[0])
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        old_schema = backup.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()[0]
+        assert "low_user_ratings" not in old_schema
+        assert backup.execute("SELECT id FROM workforce_improvement_proposals WHERE id=?", (proposal_id,)).fetchone()[0] == proposal_id
+    finally:
+        backup.close()
+    restored_path = Store.restore(backups[0], tmp_path / "rollback-rating-signal.sqlite3")
+    restored = sqlite3.connect(restored_path)
+    try:
+        assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert restored.execute("SELECT id FROM workforce_improvement_proposals WHERE id=?", (proposal_id,)).fetchone()[0] == proposal_id
+    finally:
+        restored.close()
     migrated.db.close()
 
 

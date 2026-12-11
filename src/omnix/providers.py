@@ -51,6 +51,16 @@ def supports_reasoning_effort(provider: str, model: str) -> bool:
             or (provider == "nvidia" and model == "nvidia/nemotron-3-ultra-550b-a55b"))
 
 
+def supports_tool_calling(provider: str, model: str) -> bool:
+    """Return only capabilities verified for the exact provider/model route."""
+    # NVIDIA's current NIM API reference for Nemotron 3 Ultra documents text,
+    # reasoning and SSE controls, but no `tools` or `tool_choice` request fields.
+    # Training data containing function-call examples is not an API guarantee.
+    if provider == "nvidia" and model == "nvidia/nemotron-3-ultra-550b-a55b":
+        return False
+    return True
+
+
 def _anthropic_usage(usage: Any) -> dict[str, Any]:
     """Preserve missing usage rather than reporting fabricated zero counts."""
     if not isinstance(usage, dict):
@@ -121,6 +131,8 @@ class ModelClient:
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+        if tools and not supports_tool_calling(self.provider.name, self.settings.model):
+            raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import stream
             account = {"account_id": self.plan_account_id} if self.plan_account_id is not None else {}
@@ -144,6 +156,8 @@ class ModelClient:
         No retry is attempted here: replaying a partially displayed response can
         duplicate output or actions. The runtime still owns all tool dispatch.
         """
+        if tools and not supports_tool_calling(self.provider.name, self.settings.model):
+            raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import stream
             account = {"account_id": self.plan_account_id} if self.plan_account_id is not None else {}

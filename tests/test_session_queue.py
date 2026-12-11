@@ -9,7 +9,9 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from omnix.desktop_server import Handler
+from omnix.config import Settings
 from omnix.store import Store
+from omnix.task_service import TaskService
 
 
 def test_queue_is_persistent_fifo_editable_reorderable_and_session_scoped(tmp_path):
@@ -190,3 +192,24 @@ def test_existing_text_queue_is_backed_up_and_migrated_as_pending(tmp_path):
             assert "dispatch_state" not in {row[1] for row in backup.execute("PRAGMA table_info(session_message_queue)")}
     finally:
         migrated.db.close()
+
+
+def test_backend_startup_quarantines_interrupted_queue_send(tmp_path):
+    path = tmp_path / "interrupted-queue.sqlite3"
+    original = Store(path)
+    session = original.new_session("Interrupted send")
+    item = original.add_queued_message(session, "Synthetic request that may have reached its provider")
+    original.claim_queued_message(session, item["id"], item["content"])
+    original.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered)
+    try:
+        queued = recovered.queued_messages(session)
+        assert len(queued) == 1
+        assert queued[0]["id"] == item["id"]
+        assert queued[0]["content"] == item["content"]
+        assert queued[0]["dispatch_state"] == "review"
+    finally:
+        service.close()
+        recovered.db.close()

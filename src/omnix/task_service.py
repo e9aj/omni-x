@@ -83,6 +83,7 @@ class TaskService:
         if acquired:
             try:
                 self.store.recover_orphaned_jobs()
+                self.store.recover_interrupted_queue_dispatches()
             finally:
                 self._worker_lock.close()
             # An idle service must not prevent another host from running the

@@ -27,16 +27,16 @@ def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_pa
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)
     try:
-        parent = store.create_job("synthetic goal root", policy={
-            "goal_id": "synthetic-goal-id", "goal_step_id": "criterion-step-id",
-            "request_budget_id": "synthetic-goal-id", "swarm_tasks": [{"prompt": "review"}],
+        goal = store.create_goal("synthetic goal root", ["review"])
+        parent = store.queue_goal_step(goal["id"], 0, {
+            "request_budget_id": goal["id"], "swarm_tasks": [{"prompt": "review"}],
         })
         assert store.claim_job(parent)
         child = service.enqueue("synthetic specialist task", parent_job_id=parent,
             delegation_role="Reviewer", require_running_parent=True, start_worker=False,
             specialist_policy={"specialist_tools": [], "specialist_model": "fixture-free"})
         policy = json.loads(store.job(child)["policy_json"])
-        assert policy["request_budget_id"] == "synthetic-goal-id"
+        assert policy["request_budget_id"] == goal["id"]
         assert policy["specialist_model"] == "fixture-free"
         assert "goal_id" not in policy and "goal_step_id" not in policy
         assert store.claim_job(child)

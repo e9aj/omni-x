@@ -191,3 +191,7 @@ Goal recovery now handles both single-agent and Workforce prompts; paused in-fli
 ### Packaged Goal Mode follow-up — 11 December 2026
 
 The `45bf23d` Windows package exposed a real Goal root/child claim-binding defect. Specialist children now retain the shared budget and pinned Workforce policy without inheriting root-only Goal claim IDs; rejected stale claims also settle delegation state. Local loopback E2E completes two milestones with four specialists, but exact packaged acceptance is still pending. The next integration checkpoint must pass Goal execution and profile persistence without relaxing assertions. Migration disclosure and task-learning target selection accessibility remain open.
+
+### Persistent chat-queue recovery — local, pending validation
+
+At backend startup, any chat message left in `dispatching` is now moved to `review` under the exclusive worker startup lock. It remains in FIFO order with unchanged content and is never automatically replayed, because a provider may already have accepted it before the process stopped. The owner may inspect and explicitly retry through the existing UI. Regression and packaged validation remain pending; this is safe recovery, not provider exactly-once delivery.

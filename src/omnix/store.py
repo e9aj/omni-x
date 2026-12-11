@@ -1815,6 +1815,15 @@ class Store:
         ).fetchall()]
 
     @_locked
+    def recover_interrupted_queue_dispatches(self) -> int:
+        """Quarantine sends left in flight by a stopped backend; never replay them."""
+        with self.db:
+            cursor = self.db.execute(
+                "UPDATE session_message_queue SET dispatch_state='review' WHERE dispatch_state='dispatching'"
+            )
+        return cursor.rowcount
+
+    @_locked
     def add_queued_message(self, session_id: str, content: str) -> dict:
         content = self._validate_queued_text(content)
         with self._lock, self.db:

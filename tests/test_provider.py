@@ -59,6 +59,7 @@ def test_nemotron_unverified_tool_calling_fails_before_network_request(monkeypat
     monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("unverified tool payload reached provider"))
     client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
     assert not supports_tool_calling("nvidia", client.settings.model)
+    assert not supports_tool_calling("nvidia", "nvidia/unreviewed-catalogue-model")
     with pytest.raises(ProviderError, match="not documented.*request was not sent"):
         if method == "complete":
             client.complete([{"role": "user", "content": "synthetic"}], tools=[{"type": "function", "function": {"name": "noop"}}])

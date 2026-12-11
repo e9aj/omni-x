@@ -263,6 +263,10 @@ class Handler(BaseHTTPRequestHandler):
                         safe_capabilities = ({key: value for key, value in raw_capabilities.items()
                                               if isinstance(key, str) and len(key) <= 64 and isinstance(value, bool)}
                                              if isinstance(raw_capabilities, dict) else {})
+                        # NIM catalogue metadata is not sufficient to establish
+                        # the exact inference schema; tool calling remains
+                        # disabled until that model's official API is reviewed.
+                        safe_capabilities["function_calling"] = False
                         models.append({"id": model_id, "owned_by": owner,
                                        "free": False,
                                        "context_length": context_length,

@@ -52,11 +52,13 @@ def supports_reasoning_effort(provider: str, model: str) -> bool:
 
 
 def supports_tool_calling(provider: str, model: str) -> bool:
-    """Return only capabilities verified for the exact provider/model route."""
+    """Fail closed for routes whose official inference schema is unverified."""
     # NVIDIA's current NIM API reference for Nemotron 3 Ultra documents text,
     # reasoning and SSE controls, but no `tools` or `tool_choice` request fields.
-    # Training data containing function-call examples is not an API guarantee.
-    if provider == "nvidia" and model == "nvidia/nemotron-3-ultra-550b-a55b":
+    # Other dynamic catalogue entries are not assumed compatible until their
+    # exact official inference schema has been reviewed. Training data with
+    # function-call examples is not an API guarantee.
+    if provider == "nvidia":
         return False
     return True
 

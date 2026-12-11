@@ -1583,7 +1583,10 @@ def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(m
     save_settings(Settings(provider="omniroute", model="fixture-free", mode="FREE", free_models=["fixture-free"], allow_paid=False))
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
-    monkeypatch.setattr("omnix.providers.ModelClient.list_models", lambda _self: [{"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA"}])
+    monkeypatch.setattr("omnix.providers.ModelClient.list_models", lambda _self: [
+        {"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA"},
+        {"id": "nvidia/unreviewed-model", "owned_by": "NVIDIA", "capabilities": {"function_calling": True}},
+    ])
     server = DesktopServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1608,9 +1611,13 @@ def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(m
         with urllib.request.urlopen(catalogue, timeout=2) as response:
             model_listing = json.loads(response.read())
         assert model_listing["reachable"] is True
-        assert model_listing["models"] == [{"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA", "free": False, "context_length": 1_000_000,
-                                             "capabilities": {"function_calling": False, "reasoning": True, "streaming": True,
-                                                              "structured_output": False, "text_input": True, "text_output": True}}]
+        assert model_listing["models"] == [
+            {"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA", "free": False, "context_length": 1_000_000,
+             "capabilities": {"function_calling": False, "reasoning": True, "streaming": True,
+                              "structured_output": False, "text_input": True, "text_output": True}},
+            {"id": "nvidia/unreviewed-model", "owned_by": "NVIDIA", "free": False, "context_length": None,
+             "capabilities": {"function_calling": False}},
+        ]
         request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"mode": "FREE"}).encode(), headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as strict_free:
             urllib.request.urlopen(request, timeout=2)

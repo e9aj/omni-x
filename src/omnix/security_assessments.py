@@ -115,7 +115,10 @@ def review_passive_https_headers(target: object) -> dict:
     """Inspect security header presence with one unauthenticated, DNS-pinned HEAD."""
     from .pinned_http import PinnedHTTP, PinnedTransportError
 
-    canonical = normalize_target(target)
+    try:
+        canonical = normalize_target(target)
+    except (ValueError, TypeError):
+        raise ValueError("passive website review requires an exact HTTPS origin") from None
     parsed = urlsplit(canonical)
     if target != canonical or parsed.scheme != "https" or parsed.path or parsed.query or parsed.fragment:
         raise ValueError("passive website review requires an exact HTTPS origin")

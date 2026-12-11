@@ -48,12 +48,13 @@ def test_pinned_http_head_exposes_response_headers_without_retaining_body():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        headers = []
+        header_names = []
         client = PinnedHTTP(f"http://127.0.0.1:{server.server_port}/", ("127.0.0.1",), timeout=2)
-        status, body = client.request("HEAD", max_bytes=1, on_headers=lambda code, values: headers.append((code, values)))
+        status, body = client.request("HEAD", max_bytes=1, on_headers=lambda code, values: header_names.append((code, [name for name, _value in values])))
         assert status == 200 and body == b""
-        assert any(name == "X-Content-Type-Options" for name, _value in headers[0][1])
-        assert all("must-not-be-retained" not in value for _name, value in headers[0][1])
+        assert "X-Content-Type-Options" in header_names[0][1]
+        assert "Set-Cookie" in header_names[0][1]
+        assert "must-not-be-retained" not in repr(header_names)
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=2)
 

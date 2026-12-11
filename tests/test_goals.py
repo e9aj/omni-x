@@ -23,6 +23,46 @@ def wait_for(store, job_id, states=("completed", "failed", "cancelled")):
     raise AssertionError("synthetic goal task did not settle")
 
 
+def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
+    store = Store(tmp_path / "goal-specialist-claim.sqlite")
+    service = TaskService(Settings(), store=store)
+    try:
+        parent = store.create_job("synthetic goal root", policy={
+            "goal_id": "synthetic-goal-id", "goal_step_id": "criterion-step-id",
+            "request_budget_id": "synthetic-goal-id", "swarm_tasks": [{"prompt": "review"}],
+        })
+        assert store.claim_job(parent)
+        child = service.enqueue("synthetic specialist task", parent_job_id=parent,
+            delegation_role="Reviewer", require_running_parent=True, start_worker=False,
+            specialist_policy={"specialist_tools": [], "specialist_model": "fixture-free"})
+        policy = json.loads(store.job(child)["policy_json"])
+        assert policy["request_budget_id"] == "synthetic-goal-id"
+        assert policy["specialist_model"] == "fixture-free"
+        assert "goal_id" not in policy and "goal_step_id" not in policy
+        assert store.claim_job(child)
+        assert store.finish_running_job(child, "completed", result="synthetic result")
+        assert store.delegations(parent)[0]["state"] == "completed"
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_invalid_goal_bound_child_claim_settles_its_delegation_record(tmp_path):
+    store = Store(tmp_path / "goal-invalid-child-claim.sqlite")
+    try:
+        parent = store.create_job("synthetic parent")
+        child = store.create_job("synthetic invalid child", parent_job_id=parent,
+            policy={"goal_id": "missing-goal", "goal_step_id": "missing-step"}, delegation_role="Reviewer")
+        assert not store.claim_job(child)
+        row = store.job(child)
+        delegation = store.delegations(parent)[0]
+        assert row["state"] == "cancelled"
+        assert delegation["state"] == "cancelled"
+        assert delegation["error"] == "owning goal is no longer active"
+    finally:
+        store.db.close()
+
+
 def test_goal_automatically_executes_bounded_milestones_but_requires_owner_evidence_for_completion(tmp_path):
     store = Store(tmp_path / "goals.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda prompt, _session: "Synthetic result with verifiable output")

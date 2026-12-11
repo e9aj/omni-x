@@ -327,6 +327,12 @@ class TaskService:
                 raise ValueError("specialist policy requires a swarm parent")
             policy.update(specialist_policy)
             policy.pop("swarm_tasks", None)
+            # Goal ownership binds exactly one root job to one criterion.
+            # Delegated specialists share its allowance and Workforce
+            # revision, but must not inherit the root's claim token: claim_job
+            # correctly rejects any different job ID for that binding.
+            policy.pop("goal_id", None)
+            policy.pop("goal_step_id", None)
         ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role, require_running_parent=require_running_parent)
         if start_worker:
             self.start(); self._wake.set()

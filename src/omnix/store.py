@@ -1553,6 +1553,7 @@ class Store:
                         valid = False
                     if not valid:
                         self.db.execute("UPDATE jobs SET state='cancelled',error='owning goal is no longer active',finished=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
+                        self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='owning goal is no longer active',updated=? WHERE child_job_id=? AND state='running'", (now, job_id))
                         if isinstance(goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled because its goal is no longer active',?)", (goal_id, now))
                         return False

@@ -347,14 +347,17 @@ class Store:
 
     @_locked
     def record_security_sarif_import(self, assessment_id: str, report: dict) -> dict:
-        from .security_assessments import validate_finding
+        from .security_assessments import normalize_target, validate_finding
 
         if (not isinstance(report, dict) or set(report) != {"sha256", "target", "results_seen", "findings"}
                 or not isinstance(report.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
                 or not isinstance(report.get("target"), str) or isinstance(report.get("results_seen"), bool)
                 or not isinstance(report.get("results_seen"), int) or not 0 <= report["results_seen"] <= 500
-                or not isinstance(report.get("findings"), list) or len(report["findings"]) > 200):
+                or not isinstance(report.get("findings"), list) or len(report["findings"]) > 200
+                or len(report["findings"]) > report["results_seen"]):
             raise ValueError("SARIF import evidence is invalid")
+        if normalize_target(report["target"]) != report["target"]:
+            raise ValueError("SARIF target is not in canonical exact-target form")
         now = time.time()
         with self.db:
             assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
@@ -375,7 +378,7 @@ class Store:
                 raise ValueError("this assessment reached its 1,000 finding limit")
             for item in report["findings"]:
                 clean = validate_finding(item, {"targets": targets})
-                if clean["source"] != "Imported SARIF; provenance unverified":
+                if clean["source"] != "Imported SARIF; provenance unverified" or clean["target"] != report["target"]:
                     raise ValueError("SARIF import source label is invalid")
                 self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
                                 (str(uuid.uuid4()), assessment_id, clean["title"], clean["severity"], clean["target"], clean["source"], clean["summary"], clean["recommendation"], now, now))
@@ -468,7 +471,7 @@ class Store:
             index = int(row["current_step"])
             current_job = steps[index].get("job_id") if 0 <= index < len(steps) else None
             if isinstance(current_job, str):
-                root = self.db.execute("SELECT state FROM jobs WHERE id=?", (current_job,)).fetchone()
+                root = self.db.execute("SELECT state,attempts FROM jobs WHERE id=?", (current_job,)).fetchone()
                 if root and root["state"] in {"queued", "running"}:
                     cancelled = [item[0] for item in self.db.execute(
                         "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
@@ -485,13 +488,17 @@ class Store:
                         if isinstance(linked_goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled',?)", (linked_goal_id, now))
                     if state == "paused":
-                        # Keep the cancelled job binding until Resume can inspect
-                        # its terminal state and construct a recovery instruction.
-                        # Clearing it here would make a paused in-flight action
-                        # indistinguishable from work that never started.
-                        steps[index].update({"state": "pending"})
+                        # Preserve uncertain work only when dispatch reached the
+                        # running boundary. A never-started queued row is safe to
+                        # detach and must not create needless recovery guidance.
+                        started = root["state"] == "running" or int(root["attempts"] or 0) > 0
+                        if started:
+                            steps[index].update({"state": "pending"})
+                        else:
+                            steps[index].update({"state": "pending", "job_id": None})
                         self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
-                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {index + 1} ready for explicit retry", now))
+                        detail = f"Milestone {index + 1} cancelled after dispatch; review recovery before explicit retry" if started else f"Milestone {index + 1} stopped before dispatch; safe to resume"
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, detail, now))
             previous = row["state"]
             self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_state_changed',?,?)", (ident, f"{previous} → {state}", now))

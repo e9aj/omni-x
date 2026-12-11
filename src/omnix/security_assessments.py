@@ -315,7 +315,8 @@ def report_markdown(assessment: dict) -> str:
     if not findings:
         lines.append("No findings have been recorded.")
     for finding in findings:
-        lines.extend([f"### {finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Target: `{code(finding['target'])}`",
+        reported = "REPORTED " if str(finding.get("source", "")).startswith("Imported SARIF;") else ""
+        lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Target: `{code(finding['target'])}`",
                       f"- Source: {redact(finding['source'])}", f"- State: {finding['state']}", "", redact(finding["summary"]),
                       "", f"Recommended action: {redact(finding['recommendation'])}", ""])
     lines.extend(["## Limitations", "", "This is a local record, not a scan result, penetration-test attestation or proof of remediation. The supplied authorisation reference is not retained or included in the export; target ownership and authorisation remain the assessor's responsibility to verify independently.", ""])

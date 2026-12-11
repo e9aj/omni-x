@@ -129,7 +129,7 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     assert updated["findings"][0]["source"] == "Imported SARIF; provenance unverified"
     report = report_markdown(updated)
     assert "External scanner reports were imported as unverified evidence only" in report
-    assert parsed["sha256"] in report and "OMNI-X did not run scanners" in report
+    assert parsed["sha256"] in report and "OMNI-X did not run scanners" in report and "REPORTED HIGH" in report
     no_import = store.create_security_assessment(validate_create(assessment_payload(
         engagement="internal", targets=["workspace://current"], methods=["source_review"])))
     with pytest.raises(ValueError, match="report-import method"):
@@ -137,6 +137,9 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     wrong_scope = parsed | {"target": "https://127.0.0.1:8080"}
     with pytest.raises(ValueError, match="exact allowlisted target"):
         store.record_security_sarif_import(assessment["id"], wrong_scope)
+    mismatched_finding = parsed | {"sha256": "1" * 64, "findings": [parsed["findings"][0] | {"target": "https://127.0.0.1:8080"}]}
+    with pytest.raises(ValueError, match="exact allowlisted target"):
+        store.record_security_sarif_import(assessment["id"], mismatched_finding)
     with store.db:
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current assessment authorisation"):

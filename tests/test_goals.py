@@ -271,11 +271,16 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
         time.sleep(0.1)
         still_paused = recovered.get_goal(goal["id"])
         assert still_paused["state"] == "paused"
-        assert still_paused["steps"][1]["state"] == "pending" and still_paused["steps"][1]["job_id"] is None
+        assert still_paused["steps"][1]["state"] == "pending"
+        assert still_paused["steps"][1]["job_id"] == current["steps"][1]["job_id"]
+        assert recovered.job(still_paused["steps"][1]["job_id"])["state"] == "cancelled"
         assert len([row for row in recovered.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 2
 
         explicit = resumed_service.goal_action(goal["id"], "resume")
         assert explicit["continued"] is True and explicit["task_id"]
+        recovery_ready = recovered.get_goal(goal["id"])
+        assert "Bounded recovery plan 1" in recovery_ready["steps"][1]["recovery_instruction"]
+        assert "Work only on this milestone: Second result" in recovered.job(explicit["task_id"])["prompt"]
         wait_for(recovered, explicit["task_id"])
         finished = recovered.get_goal(goal["id"])
         second_review = resumed_service.goal_action(goal["id"], "accept", "Verified the resumed second result.",
@@ -362,6 +367,7 @@ def test_goal_stop_atomically_cancels_continuation_queued_after_stale_read(tmp_p
     stopped = store.get_goal(goal["id"])
     if action == "pause":
         assert stopped["steps"][1]["state"] == "pending" and stopped["steps"][1]["job_id"] is None
+        assert stopped["steps"][1].get("recovery_instruction") is None
     service.close()
     store.db.close()
 

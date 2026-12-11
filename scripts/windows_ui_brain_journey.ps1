@@ -1567,7 +1567,7 @@ try {
   Invoke-DesktopButton 'Review local import' -ForcePointer
   # Find the disclosure by its full accessible text instead of assuming the
   # renderer exposes a particular native UIA role for the status paragraph.
-  $migrationDisclosure = Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 100
+  $migrationDisclosure = Find-DesktopValueContaining 'Only this conversation will be copied to a new local Brain note' 100
   $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
@@ -2381,7 +2381,9 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
 if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 2 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist a default-off, two-milestone Workforce-bound draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
 Expand-DesktopDetails "Execution history · $(@($goalFixture.history).Count) events"
-if (-not (Test-DesktopTextIncludesAll @('Execution history', 'Draft created', "pinned revision $($goalTeam.revision.Substring(0, 12))") 10)) { throw 'Packaged Goal Mode did not display its lifecycle history or pinned Workforce revision in the desktop UI' }
+if (-not (Find-DesktopTextContaining 'Execution history' 10)) { throw 'Packaged Goal Mode did not expose its expanded execution history heading' }
+if (-not (Find-DesktopTextContaining 'Draft created' 10)) { throw 'Packaged Goal Mode did not expose the persisted draft-created history event' }
+if (-not (Find-DesktopTextContaining "pinned revision $($goalTeam.revision.Substring(0, 12))" 10)) { throw 'Packaged Goal Mode did not expose the exact pinned Workforce revision' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
 Set-DesktopValueWithKeyboard 'Objective' $goalObjective
@@ -2573,7 +2575,7 @@ $clipboardTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $
 Invoke-DesktopButton 'Hands'
 Invoke-DesktopButton 'Read clipboard into preview' -ForcePointer
 try { $clipboardPreview = Find-DesktopNamedElement 'Clipboard preview' 20 } catch {
-  try { $clipboardFailure = Find-DesktopTextContaining 'Clipboard was not read' 2 } catch { throw }
+  try { $clipboardFailure = Find-DesktopValueContaining 'Clipboard was not read' 2 } catch { throw }
   throw "Hands clipboard read was denied or unavailable: $(Get-DesktopAccessibleText $clipboardFailure)"
 }
 if ((Get-DesktopAccessibleText $clipboardPreview) -cne $clipboardFixture) { throw 'Hands did not expose the exact synthetic clipboard text for review' }

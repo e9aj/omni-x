@@ -1860,7 +1860,7 @@ $contextInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Patter
 Invoke-DesktopButton 'Simulate team plan'
 [void](Find-DesktopTextContaining 'Simulation only · no agents started')
 [void](Find-DesktopTextContaining 'Token usage: not estimated; no provider request was sent')
-Invoke-DesktopButton 'Save team'
+Invoke-DesktopButton 'Save as new team'
 
 $workforceUrl = "$Base/v1/workforce"
 $savedTeam = $null

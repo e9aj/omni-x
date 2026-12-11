@@ -670,6 +670,8 @@ function Test-DesktopSettingsPersistence {
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Confirm-DesktopDialog 'OK'
+    $appliedNotice = 'Applied “{0}”. No agent or workflow was executed.' -f $workspaceProfileName
+    [void](Find-DesktopTextContaining -fragment $appliedNotice -attempts 100)
   } else {
     Set-DesktopValue 'Workspace profile name' $workspaceProfileName
     Invoke-DesktopButton 'Save workspace profile'
@@ -698,7 +700,8 @@ function Test-DesktopSettingsPersistence {
     # note read. Wait for its accessible completion status before navigating;
     # otherwise a fast UIA client can race the async handler and read the old
     # workflow editor state.
-    [void](Find-DesktopTextContaining "Applied “$workspaceProfileName”. No agent or workflow was executed." 100)
+    $appliedNotice = 'Applied “{0}”. No agent or workflow was executed.' -f $workspaceProfileName
+    [void](Find-DesktopTextContaining -fragment $appliedNotice -attempts 100)
     [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
     Select-DesktopTab 'Profile'
     $restoredCommunication = Get-DesktopSelectedValue (Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox))
@@ -2081,7 +2084,13 @@ if ($LearningTaskId) {
     }
     if (-not $proposalOptionFound) { throw 'Saved Workforce role was not present in the API-verified proposal target list' }
     [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    $targetBounds = $proposalTarget.Current.BoundingRectangle
+    if ($targetBounds.Width -le 0 -or $targetBounds.Height -le 0) { throw 'Saved Workforce role selector has no visible bounds' }
+    if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($targetBounds.Left + ($targetBounds.Width / 2)), [int]($targetBounds.Top + ($targetBounds.Height / 2)))) { throw 'Could not position pointer on the saved Workforce role selector' }
+    [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     $proposalTarget.SetFocus()
+    Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
     for ($option = 0; $option -lt $proposalDownCount; $option++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')

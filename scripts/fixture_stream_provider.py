@@ -26,10 +26,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         payload = json.loads(self.rfile.read(length))
-        if not payload.get("stream"):
-            self.send_error(400)
-            return
         self.server.accepted.set()
+        if not payload.get("stream"):
+            response = {
+                "id": "chatcmpl-omnix-fixture",
+                "object": "chat.completion",
+                "model": "fixture-free",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "fixture response"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+            }
+            encoded = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+            return
         if self.server.mode == "stall-headers":
             time.sleep(60)
             return

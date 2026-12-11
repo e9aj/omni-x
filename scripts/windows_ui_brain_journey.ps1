@@ -694,6 +694,11 @@ function Test-DesktopSettingsPersistence {
     Invoke-DesktopButton 'Collapse navigation sidebar'
     $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Confirm-DesktopDialog 'OK'
+    # Profile application includes an authorised runtime update and a Brain
+    # note read. Wait for its accessible completion status before navigating;
+    # otherwise a fast UIA client can race the async handler and read the old
+    # workflow editor state.
+    [void](Find-DesktopTextContaining "Applied “$workspaceProfileName”. No agent or workflow was executed." 100)
     [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
     Select-DesktopTab 'Profile'
     $restoredCommunication = Get-DesktopSelectedValue (Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox))

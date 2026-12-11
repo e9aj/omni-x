@@ -8,6 +8,10 @@ The latest fully hosted source before the harness-only correction is `9d69c3153b
 
 Other observed constraints remain: Windows sandbox isolation is not complete; cold accessible input remains above the <3 s target; Security still emits seven allowed Rust dependency-maintenance/yanked-version warnings even though the vulnerability audit passed after the `serde_json` update; provider live inference and original installed-app crash coverage are not established by this run. No current-head Windows acceptance or release clearance is claimed.
 
+### Dependency follow-up after `c247c39`
+
+The exact-head RustSec log had no vulnerability findings but reported four unmaintained crates with no fixed upgrades and three yanked Serde crates at `1.0.229`. The lockfile now uses Serde `1.0.230`; `cargo test --locked` passed 20/20. The local update changed no manifest. A fresh hosted RustSec run has not yet verified the new lock, and the four no-fix maintenance warnings remain open. Treat the affected development source as pending fresh Security and Windows package validation.
+
 ## Pending Workforce adaptive-learning increment
 
 Source now records stable saved-specialist identity and exact Workforce revision on attributed child runs, then displays bounded historical outcomes in the existing learning dashboard. Backend validation rejects stale or modified team configurations; unsaved runs remain role-only. Local full isolated Python suite completed with no failures, Rust tests pass 18/18, frontend typecheck/build and PowerShell script parsing pass. This increment has not yet passed hosted CI/security or packaged Windows interaction; no installer checksum or release acceptance applies to it. Existing unsigned status, cold-input, Windows sandbox and prior packaged blockers are unchanged.

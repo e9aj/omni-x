@@ -1,5 +1,11 @@
 # OMNI-X Development Checkpoint
 
+### Follow-up — Rust yanked dependency cleanup
+
+- Security workflow `48686665132` for `c247c391516390339723bc9a911d309267f2860d` passed. Its RustSec report contained no vulnerability findings but seven allowed warnings: unmaintained `chrono`, `zbus_names`, `zvariant`, and `zvariant_derive` (each reported with no fixed upgrade), plus yanked `serde`, `serde_core`, and `serde_derive` `1.0.229`.
+- Updated only those three Serde lockfile entries to non-yanked `1.0.230` after an offline attempt showed the cached index had no eligible version. The approved online Cargo index update changed no manifest and ran no project executable. `cargo test --locked` passed 20/20 against the new lock.
+- The four unmaintained notices remain. Current dependency tree shows the zbus crates are only through `tauri-plugin-single-instance` and its Linux implementation; `chrono` is not present in the active target tree. The RustSec advisories say no fixed upgrade is available, so no compatible replacement is being guessed. Hosted audit and Windows package checks for the `1.0.230` lock are pending; the prior seven-warning audit is not evidence that the yanked warnings are cleared.
+
 ## 2026-12-09 continuation — packaged Workforce and Brain UIA failure diagnosis
 
 - Resumed on `codex/critical-overhaul` at pushed head `9d69c3153b5bfeebc49a269d2b0cb2691f5dbcf6`; the pre-existing untracked owner paths `BotNest/`, `artifacts/` and `desktop/src-tauri/binaries/` remain untouched.

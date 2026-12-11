@@ -1228,7 +1228,7 @@ class Store:
                 VALUES (?,?,?,?,?,?,?,?,'pending',?,?)""",
                 (proposal_id, signal["team_id"], signal["agent_id"], signal["workforce_revision"], signal["role"],
                  signal["signal"], instruction, json.dumps(evidence, sort_keys=True), now, now))
-                self.db.commit()
+            self.db.commit()
             if cur.rowcount:
                 created.append(proposal_id)
         self.db.commit()

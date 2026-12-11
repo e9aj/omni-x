@@ -34,6 +34,30 @@ def test_loopback_mcp_real_http_round_trip():
         thread.join(timeout=2)
 
 
+def test_pinned_http_head_exposes_response_headers_without_retaining_body():
+    class Handler(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Set-Cookie", "session=must-not-be-retained")
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+        def log_message(self, *_args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        headers = []
+        client = PinnedHTTP(f"http://127.0.0.1:{server.server_port}/", ("127.0.0.1",), timeout=2)
+        status, body = client.request("HEAD", max_bytes=1, on_headers=lambda code, values: headers.append((code, values)))
+        assert status == 200 and body == b""
+        assert any(name == "X-Content-Type-Options" for name, _value in headers[0][1])
+        assert all("must-not-be-retained" not in value for _name, value in headers[0][1])
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=2)
+
+
 def test_dns_rebinding_and_mixed_private_answers_fail_closed(monkeypatch):
     answers = ["93.184.216.34"]
     monkeypatch.setattr("omnix.pinned_http.socket.getaddrinfo", lambda *_a, **_k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 443)) for ip in answers])

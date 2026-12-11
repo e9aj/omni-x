@@ -1045,6 +1045,29 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"assessment": updated, "results_seen": parsed["results_seen"],
                                      "findings_imported": len(parsed["findings"]), "sha256": parsed["sha256"],
                                      "provenance": "unverified_external_report_no_scanner_execution"})
+                elif len(parts) == 6 and parts[5] == "passive-http-review":
+                    body = self._body()
+                    if set(body) != {"target"}:
+                        raise ValueError("passive HTTPS review requires one exact allowlisted origin")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    target = body["target"]
+                    from .security_assessments import normalize_target, review_passive_https_headers
+                    if (assessment["state"] not in {"authorised", "active"}
+                            or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= time.time()
+                            or "website_passive" not in assessment["methods"]
+                            or not isinstance(target, str) or normalize_target(target) != target
+                            or target not in assessment["targets"]):
+                        raise ValueError("a current authorisation, passive website method and exact allowlisted origin are required")
+                    review = review_passive_https_headers(target)
+                    if review["target"] != target:
+                        raise ValueError("passive HTTPS review target changed")
+                    updated = self._store().record_security_passive_http_review(assessment_id, review)
+                    self._json(200, {"assessment": updated, "status": review["status"],
+                                     "header_presence": review["headers"], "findings_recorded": len(review["findings"]),
+                                     "execution": "one_dns_pinned_https_head_no_credentials_no_redirect_no_body_retention"})
                 else:
                     raise ValueError("security assessment action is invalid")
             elif self.path.startswith("/v1/workforce/learning/proposals/"):

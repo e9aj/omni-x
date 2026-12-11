@@ -418,6 +418,47 @@ class Store:
         return self.security_assessment(assessment_id)
 
     @_locked
+    def record_security_passive_http_review(self, assessment_id: str, review: dict) -> dict:
+        from .security_assessments import normalize_target, validate_finding
+
+        header_keys = {"strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+                       "referrer-policy", "permissions-policy", "x-frame-options"}
+        if (not isinstance(review, dict) or set(review) != {"target", "method", "status", "headers", "findings"}
+                or review.get("method") != "HEAD" or isinstance(review.get("status"), bool)
+                or not isinstance(review.get("status"), int) or not 200 <= review["status"] < 300
+                or not isinstance(review.get("target"), str) or normalize_target(review["target"]) != review["target"]
+                or not isinstance(review.get("headers"), dict) or set(review["headers"]) != header_keys
+                or any(not isinstance(value, bool) for value in review["headers"].values())
+                or not isinstance(review.get("findings"), list) or len(review["findings"]) > 6):
+            raise ValueError("passive HTTPS review evidence is invalid")
+        now = time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment:
+                raise KeyError("assessment not found")
+            targets, methods = json.loads(assessment["targets_json"]), json.loads(assessment["methods_json"])
+            if (assessment["state"] not in {"authorised", "active"} or assessment["authorization_expires"] is None
+                    or assessment["authorization_expires"] <= now or "website_passive" not in methods
+                    or review["target"] not in targets):
+                raise ValueError("a current authorisation, passive website method and exact allowlisted origin are required")
+            runs = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='passive_http_review_completed'", (assessment_id,)).fetchone()["count"]
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if runs >= 20 or count + len(review["findings"]) > 1000:
+                raise ValueError("this assessment reached its passive-review or finding limit")
+            for item in review["findings"]:
+                clean = validate_finding(item, {"targets": targets})
+                if clean["target"] != review["target"] or clean["source"] != "OMNI-X passive HTTPS HEAD response-header review" or clean["severity"] != "informational":
+                    raise ValueError("passive HTTPS review finding is invalid")
+                self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
+                                (str(uuid.uuid4()), assessment_id, clean["title"], clean["severity"], clean["target"], clean["source"], clean["summary"], clean["recommendation"], now, now))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            detail = json.dumps({"target": review["target"], "method": "HEAD", "status": review["status"],
+                                 "header_presence": review["headers"], "findings_recorded": len(review["findings"]),
+                                 "body_retained": False}, sort_keys=True, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'passive_http_review_completed',?,?)", (assessment_id, detail, now))
+        return self.security_assessment(assessment_id)
+
+    @_locked
     def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
         allowed = {"open": {"triaged", "accepted"}, "triaged": {"remediation_approved", "accepted"},
                    "remediation_approved": {"fixed", "accepted"}, "fixed": {"triaged"}, "accepted": {"triaged"}}

@@ -111,8 +111,10 @@ class PinnedHTTP:
         return addresses
 
     def request(self, method: str, body: bytes = b"", headers: dict[str, str] | None = None,
-                max_bytes: int = 2_000_000, cancel_event=None) -> tuple[int, bytes]:
-        if method not in {"GET", "POST"} or not isinstance(body, bytes) or len(body) > 2_000_000 or isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 2_000_000:
+                max_bytes: int = 2_000_000, cancel_event=None, on_headers=None) -> tuple[int, bytes]:
+        if (method not in {"GET", "POST", "HEAD"} or not isinstance(body, bytes) or len(body) > 2_000_000
+                or isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 2_000_000
+                or (on_headers is not None and not callable(on_headers))):
             raise ValueError("invalid request")
         supplied = dict(headers or {})
         if any(not isinstance(k, str) or not isinstance(v, str) or re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", k) is None or k.lower() in {"host", "connection", "content-length", "transfer-encoding", "proxy-authorization"} or any(c in v for c in "\r\n") for k, v in supplied.items()):
@@ -180,7 +182,14 @@ class PinnedHTTP:
                 raise PinnedTransportError("endpoint request timed out")
             if 300 <= response.status < 400:
                 raise PinnedTransportError("redirects are not permitted")
-            if not hasattr(response, "read1"):
+            if on_headers is not None:
+                # Header consumers must explicitly filter and redact values.
+                on_headers(response.status, response.getheaders())
+            if method == "HEAD":
+                # HEAD must never download a response body, even if a server
+                # incorrectly sends one. The connection is closed below.
+                raw = b""
+            elif not hasattr(response, "read1"):
                 raw = response.read(max_bytes + 1)
             else:
                 # Poll the body read so cancellation is observed even when an

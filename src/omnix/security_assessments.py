@@ -111,6 +111,83 @@ def validate_create(body: object) -> dict:
             "state": "authorised" if attested else "draft"}
 
 
+def review_passive_https_headers(target: object) -> dict:
+    """Inspect security header presence with one unauthenticated, DNS-pinned HEAD."""
+    from .pinned_http import PinnedHTTP, PinnedTransportError
+
+    canonical = normalize_target(target)
+    parsed = urlsplit(canonical)
+    if target != canonical or parsed.scheme != "https" or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError("passive website review requires an exact HTTPS origin")
+    try:
+        literal = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        literal = None
+    if literal is not None and not literal.is_global:
+        raise ValueError("passive website review cannot target a private or loopback address")
+    observed: set[str] = set()
+    allowed = {"strict-transport-security", "content-security-policy", "x-content-type-options",
+               "referrer-policy", "permissions-policy", "x-frame-options"}
+
+    def collect_headers(_status: int, headers: list[tuple[str, str]]) -> None:
+        # Values are deliberately discarded; only the presence of fixed header
+        # names is retained, so server data cannot enter logs or the database.
+        for name, value in headers:
+            if not isinstance(name, str) or name.lower() not in allowed:
+                continue
+            key = name.lower()
+            if key == "content-security-policy":
+                # A CSP without frame-ancestors does not prevent framing. Parse
+                # only this fixed directive and never persist the raw value.
+                if isinstance(value, str) and len(value) <= 8192 and any(
+                    directive.strip().split(None, 1)[0:1] and
+                    directive.strip().split(None, 1)[0].casefold() == "frame-ancestors"
+                    for directive in value.split(";")
+                ):
+                    observed.add("content-security-policy-frame-ancestors")
+            else:
+                observed.add(key)
+
+    transport = PinnedHTTP(canonical, (parsed.hostname,), timeout=5)
+    try:
+        status, _body = transport.request(
+            "HEAD", headers={"Accept": "*/*", "Accept-Encoding": "identity",
+                             "User-Agent": "OMNI-X-Passive-Review/1.0"},
+            max_bytes=1, on_headers=collect_headers,
+        )
+    except (PinnedTransportError, PermissionError):
+        raise ValueError("passive HTTPS header review could not safely reach the authorised origin") from None
+    if not 200 <= status < 300:
+        raise ValueError("the authorised origin did not return a successful HEAD response")
+
+    checks = {
+        "strict-transport-security": "Strict-Transport-Security",
+        "x-content-type-options": "X-Content-Type-Options",
+        "referrer-policy": "Referrer-Policy",
+        "permissions-policy": "Permissions-Policy",
+    }
+    missing = [header for key, header in checks.items() if key not in observed]
+    if "content-security-policy-frame-ancestors" not in observed and "x-frame-options" not in observed:
+        missing.append("Content-Security-Policy frame-ancestors or X-Frame-Options control")
+    header_presence = {key: key in observed for key in (
+        "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+        "referrer-policy", "permissions-policy", "x-frame-options")}
+    findings = [{
+        "title": f"Review signal: {header} was not observed",
+        "severity": "informational",
+        "target": canonical,
+        "source": "OMNI-X passive HTTPS HEAD response-header review",
+        "summary": (f"{header} was not observed in the origin's successful HEAD response. "
+                    "This is a limited configuration signal, not proof of vulnerability; "
+                    "headers may vary by path, response type, CDN or application route."),
+        "recommendation": ("Review the applicable response configuration and verify it on the "
+                           "relevant page/API routes using an authorised full assessment."),
+    } for header in missing]
+    return {"target": canonical, "method": "HEAD", "status": status,
+            "headers": header_presence,
+            "findings": findings}
+
+
 def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_000) -> dict:
     """Run a bounded, read-only pattern review over one Python file in the local workspace."""
     from .document_intelligence import DocumentError, DocumentExtractor
@@ -392,6 +469,7 @@ def report_markdown(assessment: dict) -> str:
         return html.escape(value, quote=False).replace("`", "&#96;").replace("\r", "").replace("\n", "")
 
     source_reviews = []
+    passive_reviews = []
     sarif_imports = []
     for event in assessment.get("events", []):
         if event.get("kind") == "sarif_imported":
@@ -403,6 +481,28 @@ def report_markdown(assessment: dict) -> str:
                     and isinstance(imported.get("target"), str) and imported.get("provenance") == "unverified"
                     and isinstance(imported.get("findings_imported"), int) and 0 <= imported["findings_imported"] <= 200):
                 sarif_imports.append(imported)
+            continue
+        if event.get("kind") == "passive_http_review_completed":
+            try:
+                review = json.loads(event.get("detail", "{}"))
+            except (TypeError, ValueError):
+                continue
+            expected_headers = {"strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+                                "referrer-policy", "permissions-policy", "x-frame-options"}
+            try:
+                canonical_target = normalize_target(review.get("target")) if isinstance(review, dict) else None
+            except (ValueError, TypeError):
+                canonical_target = None
+            if (isinstance(review, dict) and review.get("method") == "HEAD"
+                    and isinstance(review.get("target"), str) and canonical_target == review["target"]
+                    and isinstance(review.get("status"), int) and not isinstance(review["status"], bool)
+                    and 200 <= review["status"] < 300 and review.get("body_retained") is False
+                    and isinstance(review.get("header_presence"), dict)
+                    and set(review["header_presence"]) == expected_headers
+                    and all(isinstance(value, bool) for value in review["header_presence"].values())
+                    and isinstance(review.get("findings_recorded"), int) and not isinstance(review.get("findings_recorded"), bool)
+                    and 0 <= review["findings_recorded"] <= 6):
+                passive_reviews.append(review)
             continue
         if event.get("kind") != "source_review_completed":
             continue
@@ -428,13 +528,18 @@ def report_markdown(assessment: dict) -> str:
              "", "## Permitted methods", "", *[f"- {method}" for method in assessment["methods"]],
              "", "## Execution disclosure", ""]
     if source_reviews:
-        lines.extend(["OMNI-X performed a bounded, read-only Python pattern review on the exact workspace-relative files below. It did not execute source code or contact the network. The built-in checks are heuristic and cover only a small set of patterns; they are not complete SAST, dependency analysis, DAST or penetration testing. Matches are candidates and require manual validation.", ""])
+        lines.extend(["OMNI-X performed a bounded, read-only Python pattern review on the exact workspace-relative files below. This local source review did not execute source code or contact the network. The built-in checks are heuristic and cover only a small set of patterns; they are not complete SAST, dependency analysis, DAST or penetration testing. Matches are candidates and require manual validation.", ""])
         for review in source_reviews:
             files_text = f" · {review['files_scanned']} files scanned · {review.get('skipped_files', 0)} skipped" if "files_scanned" in review else ""
             if review.get("traversal_truncated"):
                 files_text += " · traversal truncated at the configured limit"
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{files_text} · {review['finding_count']} candidate findings · `{review['rule_set']}`")
-    else:
+    if passive_reviews:
+        lines.extend(["OMNI-X did not run a scanner or active test for these requests. It sent one unauthenticated HTTPS HEAD request per recorded origin, did not follow redirects, and did not read or retain a response body or header values. The result checks only fixed header presence on one root response; it is not a website/API security assessment.", ""])
+        for review in passive_reviews:
+            present = sum(review["header_presence"].values())
+            lines.append(f"- `{code(review['target'])}` · HTTPS HEAD status {review['status']} · {present}/6 selected headers present · {review['findings_recorded']} informational signals · response body not retained")
+    if not source_reviews and not passive_reviews:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])

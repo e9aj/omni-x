@@ -558,3 +558,7 @@ The adaptive learning dashboard now exposes a direct rollback journey only after
 ### a626278 validation update
 
 CI 48737901533 failed one new Guardian redaction assertion on Linux Python 3.13 (704 passed, 1 failed, 24 skipped): it rejected a generic rule identifier containing “extractall”, despite the finding correctly omitting source code. The assertion now checks the two raw synthetic call expressions are absent. Other matrix jobs were cancelled by fail-fast; Windows jobs were still running. Security 48737901545 passed all jobs. Windows Desktop 48737901541 was building the installer. The correction is unpushed; exact-head CI/Security/Windows validation remains required, and there is no owner-test-ready installer claim.
+
+### Guardian passive website header control — local, awaiting exact-head validation
+
+The desktop now exposes a one-request passive HTTPS HEAD check only for an exact allowlisted public origin, a currently authorised/unexpired `website_passive` scope and a fresh confirmation. It sends no credentials and retains only the status and fixed security-header presence booleans. Local authenticated API, SQLite and pinned-loopback smoke passed; frontend typecheck, Python AST and diff checks pass. The focused pytest suite and actual packaged Windows control remain pending. This is not SAST, DAST or release evidence. Windows filesystem/network/credential isolation, cold accessible-input startup, original crash diagnosis and other existing release blockers remain unresolved; unsafe execution remains disabled.

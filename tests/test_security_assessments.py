@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, report_markdown, review_python_directory, review_python_source, validate_create, validate_finding
+from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, validate_create, validate_finding
 from omnix.store import Store
 
 
@@ -57,6 +57,60 @@ def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
     with pytest.raises(ValueError, match="severity"):
         validate_finding(finding_payload(severity=[]), assessment)
     assert validate_finding(finding_payload(), assessment)["severity"] == "medium"
+
+
+def test_passive_https_review_sends_one_head_and_stores_presence_not_server_values(monkeypatch):
+    captured = []
+    class Transport:
+        def __init__(self, endpoint, hosts, timeout):
+            assert endpoint == "https://example.org" and hosts == ("example.org",) and timeout == 5
+        def request(self, method, **kwargs):
+            captured.append((method, kwargs))
+            kwargs["on_headers"](200, [
+                ("Strict-Transport-Security", "max-age=31536000; token=synthetic-private-marker"),
+                ("Content-Security-Policy", "default-src 'self'"),
+                ("X-Content-Type-Options", "nosniff"),
+                ("Set-Cookie", "session=synthetic-private-marker"),
+            ])
+            return 200, b""
+    monkeypatch.setattr("omnix.pinned_http.PinnedHTTP", Transport)
+    review = review_passive_https_headers("https://example.org")
+    assert len(captured) == 1 and captured[0][0] == "HEAD" and captured[0][1]["max_bytes"] == 1
+    assert captured[0][1]["headers"]["Accept-Encoding"] == "identity"
+    assert review["headers"]["strict-transport-security"] is True
+    assert review["headers"]["x-content-type-options"] is True
+    assert review["headers"]["content-security-policy-frame-ancestors"] is False
+    assert len(review["findings"]) == 3
+    assert "synthetic-private-marker" not in json.dumps(review)
+    assert all(item["severity"] == "informational" for item in review["findings"])
+
+
+def test_passive_https_review_recognises_only_frame_ancestors_for_framing_control(monkeypatch):
+    captured = []
+    class Transport:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def request(self, method, **kwargs):
+            captured.append(method)
+            kwargs["on_headers"](200, [
+                ("Content-Security-Policy", "default-src 'self'; FRAME-ANCESTORS 'none'"),
+                ("X-Frame-Options", "DENY"),
+            ])
+            return 200, b""
+    monkeypatch.setattr("omnix.pinned_http.PinnedHTTP", Transport)
+    review = review_passive_https_headers("https://example.org")
+    assert captured == ["HEAD"]
+    assert review["headers"]["content-security-policy-frame-ancestors"] is True
+    assert review["headers"]["x-frame-options"] is True
+    assert not any("frame-ancestors or X-Frame-Options" in item["title"] for item in review["findings"])
+
+
+def test_passive_https_review_rejects_noncanonical_and_private_targets(monkeypatch):
+    monkeypatch.setattr("omnix.pinned_http.PinnedHTTP", lambda *_args, **_kwargs: pytest.fail("prohibited target reached transport"))
+    with pytest.raises(ValueError, match="exact HTTPS origin"):
+        review_passive_https_headers("https://example.org/path")
+    with pytest.raises(ValueError, match="private or loopback"):
+        review_passive_https_headers("https://127.0.0.1")
 
 
 def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_source(tmp_path):
@@ -222,6 +276,34 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     store.db.close()
 
 
+def test_passive_https_review_store_rechecks_live_scope_and_redacts_event_data(tmp_path):
+    review = {
+        "target": "https://example.org", "method": "HEAD", "status": 200,
+        "headers": {key: key == "strict-transport-security" for key in (
+            "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+            "referrer-policy", "permissions-policy", "x-frame-options")},
+        "findings": [{"title": "Review signal: Referrer-Policy was not observed", "severity": "informational",
+            "target": "https://example.org", "source": "OMNI-X passive HTTPS HEAD response-header review",
+            "summary": "Header not observed; server-value=synthetic-secret", "recommendation": "Review the response configuration."}],
+    }
+    store = Store(tmp_path / "passive-http.sqlite3")
+    allowed = store.create_security_assessment(validate_create(assessment_payload(
+        targets=["https://example.org"], methods=["website_passive"])))
+    stored = store.record_security_passive_http_review(allowed["id"], review)
+    assert len(stored["findings"]) == 1
+    assert "synthetic-secret" not in stored["events"][-1]["detail"]
+    assert '"body_retained":false' in stored["events"][-1]["detail"]
+    exported = report_markdown(stored)
+    assert "one unauthenticated HTTPS HEAD request" in exported
+    assert "did not read or retain a response body or header values" in exported
+    assert "connect to targets or perform security testing" not in exported
+    wrong_method = store.create_security_assessment(validate_create(assessment_payload(
+        targets=["https://example.org"], methods=["source_review"])))
+    with pytest.raises(ValueError, match="exact allowlisted origin"):
+        store.record_security_passive_http_review(wrong_method["id"], review)
+    store.db.close()
+
+
 def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     store = Store(tmp_path / "assessments.sqlite3")
     draft = validate_create(assessment_payload(authorization_attested=False, authorization_note="", authorization_expires=None))
@@ -383,6 +465,24 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert imported["findings_imported"] == 1 and imported["provenance"] == "unverified_external_report_no_scanner_execution"
         assert raw_sarif not in json.dumps(imported)
         assert "provenance unverified" in json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}/report").read())["markdown"]
+        monkeypatch.setattr("omnix.security_assessments.review_passive_https_headers", lambda target: {
+            "target": target, "method": "HEAD", "status": 200,
+            "headers": {key: key == "strict-transport-security" for key in (
+                "strict-transport-security", "content-security-policy-frame-ancestors", "x-content-type-options",
+                "referrer-policy", "permissions-policy", "x-frame-options")},
+            "findings": [],
+        })
+        passive_payload = assessment_payload(targets=["https://example.org"], methods=["website_passive"])
+        passive = json.loads(call("POST", "/v1/security/assessments", passive_payload).read())["assessment"]
+        with pytest.raises(urllib.error.HTTPError) as denied_scope:
+            call("POST", f"/v1/security/assessments/{passive['id']}/passive-http-review", {"target": "https://outside.example"})
+        assert denied_scope.value.code == 400
+        result = json.loads(call("POST", f"/v1/security/assessments/{passive['id']}/passive-http-review", {"target": "https://example.org"}).read())
+        assert result["execution"] == "one_dns_pinned_https_head_no_credentials_no_redirect_no_body_retention"
+        assert result["findings_recorded"] == 0
+        with pytest.raises(urllib.error.HTTPError) as disabled_method:
+            call("POST", f"/v1/security/assessments/{item['id']}/passive-http-review", {"target": "http://127.0.0.1:8080"})
+        assert disabled_method.value.code == 400
         assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     finally:
         server.shutdown(); server.server_close(); thread.join(5); store.db.close()

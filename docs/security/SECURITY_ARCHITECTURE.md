@@ -34,6 +34,20 @@ The desktop UI can request actions but cannot approve or execute tools directly.
 6. Owned subprocesses are cancelled or terminated by identity and ownership;
    unrelated processes and shared infrastructure are not targeted.
 
+### Guardian external report intake
+
+SARIF intake is evidence ingestion only. The authenticated local API accepts a
+user-selected, size-bounded SARIF 2.1.0 file (a limited parsed subset of the
+[OASIS standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html), not a full schema validator) only when a current assessment
+authorisation names `report_import` and the caller selects one exact
+allowlisted target. Parsing happens in-process and does not execute tools,
+contact targets or follow SARIF links. Only bounded rule identifiers, mapped
+reported levels, conservative relative path/line hints, report SHA-256 and
+counts are persisted. Raw messages, snippets and the source report are
+discarded. The interface and exported assessment identify provenance and all
+claims as unverified. This does not establish scanner identity, target
+ownership, finding validity, or remediation.
+
 ## Security invariants
 
 - Default deny for sensitive tools and integrations.

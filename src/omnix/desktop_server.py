@@ -1011,6 +1011,16 @@ class Handler(BaseHTTPRequestHandler):
                     updated = self._store().record_security_source_review(assessment_id, review)
                     self._json(200, {"assessment": updated, "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")},
                                      "finding_count": len(review["findings"]), "execution": "read_only_local_python_pattern_review_no_code_or_network_execution"})
+                elif len(parts) == 6 and parts[5] == "sarif-import":
+                    body = self._body()
+                    if set(body) != {"target", "sarif_base64"}:
+                        raise ValueError("SARIF import requires one exact target and a bounded encoded report")
+                    from .security_assessments import import_sarif_base64
+                    parsed = import_sarif_base64(body["sarif_base64"], body["target"])
+                    updated = self._store().record_security_sarif_import(assessment_id, parsed)
+                    self._json(200, {"assessment": updated, "results_seen": parsed["results_seen"],
+                                     "findings_imported": len(parsed["findings"]), "sha256": parsed["sha256"],
+                                     "provenance": "unverified_external_report_no_scanner_execution"})
                 else:
                     raise ValueError("security assessment action is invalid")
             elif self.path.startswith("/v1/workforce/learning/proposals/"):

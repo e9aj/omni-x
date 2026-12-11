@@ -346,6 +346,45 @@ class Store:
         return self.security_assessment(assessment_id)
 
     @_locked
+    def record_security_sarif_import(self, assessment_id: str, report: dict) -> dict:
+        from .security_assessments import validate_finding
+
+        if (not isinstance(report, dict) or set(report) != {"sha256", "target", "results_seen", "findings"}
+                or not isinstance(report.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
+                or not isinstance(report.get("target"), str) or isinstance(report.get("results_seen"), bool)
+                or not isinstance(report.get("results_seen"), int) or not 0 <= report["results_seen"] <= 500
+                or not isinstance(report.get("findings"), list) or len(report["findings"]) > 200):
+            raise ValueError("SARIF import evidence is invalid")
+        now = time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment:
+                raise KeyError("assessment not found")
+            targets, methods = json.loads(assessment["targets_json"]), json.loads(assessment["methods_json"])
+            if (assessment["state"] not in {"authorised", "active"} or assessment["authorization_expires"] is None
+                    or assessment["authorization_expires"] <= now or "report_import" not in methods
+                    or report["target"] not in targets):
+                raise ValueError("a current assessment authorisation, report-import method and exact allowlisted target are required")
+            imports = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind='sarif_imported'", (assessment_id,)).fetchall()
+            if len(imports) >= 20:
+                raise ValueError("this assessment reached its limit of 20 SARIF imports")
+            if any(json.loads(row["detail"]).get("sha256") == report["sha256"] for row in imports):
+                raise ValueError("this exact SARIF report was already imported")
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if count + len(report["findings"]) > 1000:
+                raise ValueError("this assessment reached its 1,000 finding limit")
+            for item in report["findings"]:
+                clean = validate_finding(item, {"targets": targets})
+                if clean["source"] != "Imported SARIF; provenance unverified":
+                    raise ValueError("SARIF import source label is invalid")
+                self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
+                                (str(uuid.uuid4()), assessment_id, clean["title"], clean["severity"], clean["target"], clean["source"], clean["summary"], clean["recommendation"], now, now))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            detail = json.dumps({"sha256": report["sha256"], "target": report["target"], "results_seen": report["results_seen"], "findings_imported": len(report["findings"]), "provenance": "unverified"}, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'sarif_imported',?,?)", (assessment_id, detail, now))
+        return self.security_assessment(assessment_id)
+
+    @_locked
     def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
         allowed = {"open": {"triaged", "accepted"}, "triaged": {"remediation_approved", "accepted"},
                    "remediation_approved": {"fixed", "accepted"}, "fixed": {"triaged"}, "accepted": {"triaged"}}

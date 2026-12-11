@@ -1,4 +1,5 @@
 import json
+import base64
 import sqlite3
 import threading
 import time
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import report_markdown, review_python_source, validate_create, validate_finding
+from omnix.security_assessments import import_sarif_base64, report_markdown, review_python_source, validate_create, validate_finding
 from omnix.store import Store
 
 
@@ -83,6 +84,64 @@ def test_internal_assessment_accepts_only_current_workspace_python_review_scope(
         validate_create(payload | {"methods": ["source_review", "network_discovery"]})
     with pytest.raises(ValueError, match="only for internal source review"):
         validate_create(payload | {"engagement": "authorised_test"})
+
+
+def sarif_b64(results=None):
+    document = {"version": "2.1.0", "runs": [{"tool": {"driver": {"rules": [{"id": "python.test-rule"}]}},
+                "results": results if results is not None else [{"ruleId": "python.test-rule", "level": "error",
+                "message": {"text": "raw credential api_key=synthetic-secret-value"}, "locations": [{"physicalLocation": {
+                    "artifactLocation": {"uri": "src/example.py"}, "region": {"startLine": 12}}}]}]}]}
+    return base64.b64encode(json.dumps(document).encode()).decode(), json.dumps(document)
+
+
+def test_sarif_import_is_bounded_redacted_and_marks_external_claims_unverified():
+    encoded, raw = sarif_b64()
+    parsed = import_sarif_base64(encoded, "workspace://current")
+    assert parsed["results_seen"] == 1 and parsed["sha256"]
+    finding = parsed["findings"][0]
+    assert finding["severity"] == "high" and finding["target"] == "workspace://current"
+    assert finding["source"] == "Imported SARIF; provenance unverified"
+    assert "src/example.py:12" in finding["summary"]
+    assert "synthetic-secret" not in str(parsed) and "raw credential" not in str(parsed)
+    with pytest.raises(ValueError, match="2.1.0"):
+        import_sarif_base64(base64.b64encode(b'{"version":"1.0.0","runs":[]}').decode(), "workspace://current")
+    with pytest.raises(ValueError, match="invalid UTF-8 JSON"):
+        import_sarif_base64("%%%", "workspace://current")
+    with pytest.raises(ValueError, match="invalid or missing rule"):
+        import_sarif_base64(base64.b64encode(b'{"version":"2.1.0","runs":[{"results":[{}]}]}').decode(), "workspace://current")
+    unsafe = json.loads(raw)
+    unsafe["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] = "file:///C:/Users/private.py"
+    no_path = import_sarif_base64(base64.b64encode(json.dumps(unsafe).encode()).decode(), "workspace://current")
+    assert "File hint" not in no_path["findings"][0]["summary"]
+
+
+def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp_path):
+    payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
+    store = Store(tmp_path / "sarif-import.sqlite3")
+    assessment = store.create_security_assessment(validate_create(payload))
+    encoded, _ = sarif_b64()
+    parsed = import_sarif_base64(encoded, "workspace://current")
+    store.record_security_sarif_import(assessment["id"], parsed)
+    with pytest.raises(ValueError, match="already imported"):
+        store.record_security_sarif_import(assessment["id"], parsed)
+    updated = store.security_assessment(assessment["id"])
+    assert len(updated["findings"]) == 1
+    assert updated["findings"][0]["source"] == "Imported SARIF; provenance unverified"
+    report = report_markdown(updated)
+    assert "External scanner reports were imported as unverified evidence only" in report
+    assert parsed["sha256"] in report and "OMNI-X did not run scanners" in report
+    no_import = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    with pytest.raises(ValueError, match="report-import method"):
+        store.record_security_sarif_import(no_import["id"], parsed)
+    wrong_scope = parsed | {"target": "https://127.0.0.1:8080"}
+    with pytest.raises(ValueError, match="exact allowlisted target"):
+        store.record_security_sarif_import(assessment["id"], wrong_scope)
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="current assessment authorisation"):
+        store.record_security_sarif_import(assessment["id"], parsed | {"sha256": "0" * 64})
+    store.db.close()
 
 
 def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
@@ -226,6 +285,13 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert scan["finding_count"] == 1 and scan["assessment"]["findings"][0]["state"] == "open"
         local_report = json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}/report").read())["markdown"]
         assert "bounded, read-only Python pattern review" in local_report
+        import_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
+        import_item = json.loads(call("POST", "/v1/security/assessments", import_payload).read())["assessment"]
+        encoded, raw_sarif = sarif_b64()
+        imported = json.loads(call("POST", f"/v1/security/assessments/{import_item['id']}/sarif-import", {"target": "workspace://current", "sarif_base64": encoded}).read())
+        assert imported["findings_imported"] == 1 and imported["provenance"] == "unverified_external_report_no_scanner_execution"
+        assert raw_sarif not in json.dumps(imported)
+        assert "provenance unverified" in json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}/report").read())["markdown"]
         assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     finally:
         server.shutdown(); server.server_close(); thread.join(5); store.db.close()

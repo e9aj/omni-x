@@ -37,5 +37,6 @@ in `docs/security/`.
 - Live Hermes tool calling and delegated execution remain experimental when the
   selected free provider emits no executable function call.
 - No platform currently provides a verified filesystem and network sandbox for untrusted command or browser code.
+- Guardian can import a bounded user-selected SARIF 2.1.0 report only under a current local assessment authorisation, explicit report-import method and exact target allowlist. The import parser is not a scanner: it discards raw messages/snippets, stores only rule identifiers, conservative path hints, reported level, digest and counts, marks all claims/provenance unverified, and makes no network or subprocess call. Imported metadata remains untrusted and may contain sensitive or misleading information.
 
 Report vulnerabilities privately to the repository owner rather than opening a public issue with exploit details.

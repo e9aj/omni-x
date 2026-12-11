@@ -1647,6 +1647,7 @@ blocking_backend_command! {
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
             "add_finding" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/source-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "sarif_import" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/sarif-import", assessment_id.as_deref().unwrap_or_default()), payload),
             "finding_transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/state", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             _ => return Err("security workspace request is invalid".into()),
         };

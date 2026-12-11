@@ -588,7 +588,8 @@ export function App() {
   const [securityEngagement, setSecurityEngagement] = useState<"internal" | "authorised_test">("internal");
   const [securityTargets, setSecurityTargets] = useState("");
   const [securitySourcePath, setSecuritySourcePath] = useState("");
-  const [securityMethods, setSecurityMethods] = useState<string[]>(["source_review", "dependency_review"]);
+  const [securityMethods, setSecurityMethods] = useState<string[]>(["source_review"]);
+  const [securityImportTarget, setSecurityImportTarget] = useState("");
   const [securityAuthNote, setSecurityAuthNote] = useState("");
   const [securityAuthExpiry, setSecurityAuthExpiry] = useState("");
   const [securityAuthAttested, setSecurityAuthAttested] = useState(false);
@@ -3197,6 +3198,30 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function importSecuritySarif(event: FormEvent<HTMLFormElement>, item: SecurityAssessment) {
+    event.preventDefault();
+    if (!item.methods.includes("report_import") || !["authorised", "active"].includes(item.state) || !item.targets.includes(securityImportTarget)) {
+      setSecurityNotice("A current authorisation, report-import method and exact allowlisted target are required."); return;
+    }
+    const file = new FormData(event.currentTarget).get("sarifFile");
+    if (!(file instanceof File) || file.size < 1 || file.size > 600_000) {
+      setSecurityNotice("Choose a SARIF file no larger than 600 KB."); return;
+    }
+    if (!window.confirm(`Import scanner metadata for ${securityImportTarget}? The report is untrusted, raw messages and snippets are discarded, and OMNI-X will not run a scanner or contact the target.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      const result = await invoke<{ findings_imported: number; results_seen: number; sha256: string; provenance: string }>("backend_security_workspace", {
+        action: "sarif_import", assessmentId: item.id, findingId: null,
+        payload: { target: securityImportTarget, sarif_base64: btoa(binary) },
+      });
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice(`Imported ${result.findings_imported} unverified SARIF finding(s) from ${result.results_seen} result(s). SHA-256 ${result.sha256}. OMNI-X did not execute the scanner or validate its claims.`);
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
   async function changeSecurityAssessmentState(item: SecurityAssessment, state: SecurityAssessment["state"]) {
     if (state === "active" && !window.confirm("Start the local assessment record? This does not execute a scanner or contact targets.")) return;
     setSecurityBusy(true); setSecurityNotice("");
@@ -3499,6 +3524,7 @@ export function App() {
                 ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
                 ["container_review", "Container review"], ["infrastructure_review", "Infrastructure review"], ["ai_agent_review", "AI agent review"],
                 ["prompt_injection_review", "Prompt-injection review"], ["permission_review", "Permissions and isolation"], ["configuration_review", "Configuration review"],
+                ["report_import", "Import external SARIF report (no scanning)"],
               ].map(([value, label]) => <label key={value}><input type="checkbox" checked={securityMethods.includes(value)} onChange={(event) => setSecurityMethods((items) => event.target.checked ? [...items, value] : items.filter((item) => item !== value))} /> {label}</label>)}</fieldset>
               <label><input type="checkbox" checked={securityAuthAttested} onChange={(event) => setSecurityAuthAttested(event.target.checked)} /> I confirm I own these targets or have permission to assess them</label>
               {securityAuthAttested && <>
@@ -3520,6 +3546,7 @@ export function App() {
                   <p>Permitted methods: {selectedSecurityAssessment.methods.join(", ")}</p>
                   <p className="muted">No assessment is running in the background. Any local authorisation attestation is not independently verified.</p>
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("source_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text, matched values and absolute paths are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>}
+                  {selectedSecurityAssessment.methods.includes("report_import") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Import an external SARIF report" onSubmit={(event) => void importSecuritySarif(event, selectedSecurityAssessment)}><h4>Import external SARIF 2.1.0</h4><label>Exact target covered by this report<select aria-label="SARIF assessment target" value={securityImportTarget} onChange={(event) => setSecurityImportTarget(event.target.value)}><option value="">Choose allowlisted target</option>{selectedSecurityAssessment.targets.map((target) => <option key={target} value={target}>{target}</option>)}</select></label><label>Scanner report<input aria-label="SARIF report file" name="sarifFile" type="file" accept=".sarif,.json,application/json" disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state)} /></label><small>Maximum 600 KB; up to 500 results and 200 imported findings. This parses a limited SARIF field subset and does not validate the full schema. OMNI-X stores only bounded rule identifiers, safe relative file hints, levels, digest and audit counts. Scanner messages, snippets, credentials and raw report content are discarded. Provenance is unverified; no scanner executes and no target is contacted.</small><button type="submit" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Import unverified findings</button></form>}
                   <button type="button" disabled={securityBusy} onClick={() => void downloadSecurityReport(selectedSecurityAssessment)}>Export redacted Markdown report</button>
                   {(selectedSecurityAssessment.state === "authorised" || selectedSecurityAssessment.state === "paused") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, selectedSecurityAssessment.state === "paused" ? "active" : "active")}>Begin local evidence tracking</button>}
                   {selectedSecurityAssessment.state === "active" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "paused")}>Emergency stop</button>}

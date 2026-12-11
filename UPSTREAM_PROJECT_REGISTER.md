@@ -29,7 +29,7 @@ This is a research register, not an approval to add dependencies. Canonical URLs
 
 ## Defensive security tool review — 2026-12-11
 
-The following is a selective adoption record, not a complete security-history or maintenance audit. Existing CI tools are pinned/adopted as development checks; they are not bundled in the desktop runtime. The in-app Guardian work currently uses bounded native Python pattern checks and does not launch any of these external tools.
+The following is a selective adoption record, not a complete security-history or maintenance audit. Existing CI tools are pinned/adopted as development checks; they are not bundled in the desktop runtime. Guardian uses bounded native Python pattern checks and supports passive import of unverified, bounded SARIF 2.1.0 metadata; it does not launch these external tools or adopt their runner code.
 
 | Project | Canonical source / published licence | Disposition in OMNI-X | Security and scope status |
 |---|---|---|---|

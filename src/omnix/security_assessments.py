@@ -7,6 +7,7 @@ import json
 import math
 import re
 import hashlib
+import base64
 import time
 from urllib.parse import urlsplit, urlunsplit
 
@@ -14,6 +15,7 @@ METHODS = frozenset({
     "source_review", "dependency_review", "secret_review", "website_passive",
     "api_passive", "network_discovery", "container_review", "infrastructure_review",
     "ai_agent_review", "prompt_injection_review", "permission_review", "configuration_review",
+    "report_import",
 })
 SECRET = re.compile(r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})")
 EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
@@ -97,8 +99,8 @@ def validate_create(body: object) -> dict:
             raise ValueError("explicit current authorisation and expiry are required")
     elif expires is not None:
         raise ValueError("an expiry can only be saved with an explicit authorisation")
-    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method != "source_review" for method in methods)):
-        raise ValueError("the current workspace target is available only for internal source review")
+    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method not in {"source_review", "report_import"} for method in methods)):
+        raise ValueError("the current workspace target is available only for internal source review or report import")
     return {"title": title.strip(), "engagement": engagement, "targets": clean_targets,
             "methods": methods, "authorization_expires": float(expires) if attested else None,
             "state": "authorised" if attested else "draft"}
@@ -155,6 +157,100 @@ def validate_finding(body: object, assessment: dict) -> dict:
     return {key: body[key].strip() for key in ("title", "source", "summary", "recommendation")} | {"target": target, "severity": severity}
 
 
+def import_sarif_base64(encoded: object, target: object) -> dict:
+    """Extract a bounded set of untrusted SARIF metadata; never executes or trusts a scanner."""
+    if not isinstance(encoded, str) or not encoded or len(encoded) > 800_000:
+        raise ValueError("SARIF import must be a bounded base64 report")
+    if not isinstance(target, str):
+        raise ValueError("select one exact assessment target")
+    clean_target = normalize_target(target)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > 600_000:
+            raise ValueError("SARIF report exceeds the 600 KB limit")
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("SARIF report contains duplicate JSON fields")
+                result[key] = value
+            return result
+        document = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_object)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("SARIF"):
+            raise
+        raise ValueError("SARIF report is invalid UTF-8 JSON") from exc
+    if not isinstance(document, dict) or document.get("version") != "2.1.0" or not isinstance(document.get("runs"), list) or not 1 <= len(document["runs"]) <= 5:
+        raise ValueError("only SARIF 2.1.0 reports with 1 to 5 runs are supported")
+
+    findings, results_seen = [], 0
+    for run in document["runs"]:
+        if not isinstance(run, dict) or not isinstance(run.get("results", []), list):
+            raise ValueError("SARIF run structure is invalid")
+        tool = run.get("tool", {})
+        driver = tool.get("driver", {}) if isinstance(tool, dict) else None
+        if not isinstance(driver, dict):
+            raise ValueError("SARIF tool driver structure is invalid")
+        rules = driver.get("rules", [])
+        if not isinstance(rules, list) or len(rules) > 1000:
+            raise ValueError("SARIF rule table exceeds its limit")
+        if len(run.get("results", [])) > 500 or results_seen + len(run.get("results", [])) > 500:
+            raise ValueError("SARIF report exceeds 500 results")
+        results_seen += len(run.get("results", []))
+        for result in run.get("results", []):
+            if not isinstance(result, dict):
+                raise ValueError("SARIF result structure is invalid")
+            rule_id = result.get("ruleId")
+            if rule_id is None and isinstance(result.get("ruleIndex"), int) and not isinstance(result.get("ruleIndex"), bool):
+                index = result["ruleIndex"]
+                if 0 <= index < len(rules) and isinstance(rules[index], dict):
+                    rule_id = rules[index].get("id")
+            if not isinstance(rule_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}", rule_id):
+                raise ValueError("SARIF result has an invalid or missing rule identifier")
+            level = result.get("level", "none")
+            if not isinstance(level, str):
+                raise ValueError("SARIF result has an unsupported level")
+            severity = {"error": "high", "warning": "medium", "note": "informational", "none": "informational"}.get(level)
+            if severity is None:
+                raise ValueError("SARIF result has an unsupported level")
+            location_hint = ""
+            locations = result.get("locations", [])
+            if locations:
+                if not isinstance(locations, list) or len(locations) > 20 or not isinstance(locations[0], dict):
+                    raise ValueError("SARIF location structure is invalid")
+                physical = locations[0].get("physicalLocation", {})
+                if physical is not None and not isinstance(physical, dict):
+                    raise ValueError("SARIF physical location is invalid")
+                if isinstance(physical, dict):
+                    artifact = physical.get("artifactLocation", {})
+                    if artifact is not None and not isinstance(artifact, dict):
+                        raise ValueError("SARIF artifact location is invalid")
+                    uri = artifact.get("uri") if isinstance(artifact, dict) else None
+                    safe_path = None
+                    if isinstance(uri, str) and len(uri) <= 400 and not any(ord(char) < 32 for char in uri) and not SECRET.search(uri) and not EMAIL.search(uri):
+                        candidate = uri.replace("\\", "/")
+                        if (not candidate.startswith("/") and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", candidate)
+                                and all(part not in {"", ".", ".."} for part in candidate.split("/"))):
+                            safe_path = candidate
+                    region = physical.get("region", {})
+                    line = region.get("startLine") if isinstance(region, dict) else None
+                    if safe_path:
+                        location_hint = f" File hint: {safe_path}"
+                        if isinstance(line, int) and not isinstance(line, bool) and 1 <= line <= 2_147_483_647:
+                            location_hint += f":{line}"
+            findings.append({
+                "title": f"Imported scanner rule {rule_id}"[:160], "severity": severity, "target": clean_target,
+                "source": "Imported SARIF; provenance unverified",
+                "summary": f"An external SARIF report labelled rule `{rule_id}` at level `{level}`.{location_hint} Scanner claims and file hints are unverified; inspect the original tool output and validate the issue independently. No scanner message, source snippet or evidence payload was imported.",
+                "recommendation": "Review the original report and affected code or configuration manually; rerun the named scanner in its approved environment before confirming or closing this finding.",
+            })
+            if len(findings) >= 200:
+                break
+        if len(findings) >= 200:
+            break
+    return {"sha256": hashlib.sha256(raw).hexdigest(), "target": clean_target, "results_seen": results_seen, "findings": findings}
+
+
 def report_markdown(assessment: dict) -> str:
     def redact(value: object) -> str:
         # Report text is user-entered evidence. Keep it as inert Markdown text so
@@ -172,7 +268,18 @@ def report_markdown(assessment: dict) -> str:
         return html.escape(value, quote=False).replace("`", "&#96;").replace("\r", "").replace("\n", "")
 
     source_reviews = []
+    sarif_imports = []
     for event in assessment.get("events", []):
+        if event.get("kind") == "sarif_imported":
+            try:
+                imported = json.loads(event.get("detail", "{}"))
+            except (TypeError, ValueError):
+                continue
+            if (isinstance(imported, dict) and isinstance(imported.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", imported["sha256"])
+                    and isinstance(imported.get("target"), str) and imported.get("provenance") == "unverified"
+                    and isinstance(imported.get("findings_imported"), int) and 0 <= imported["findings_imported"] <= 200):
+                sarif_imports.append(imported)
+            continue
         if event.get("kind") != "source_review_completed":
             continue
         try:
@@ -199,6 +306,10 @@ def report_markdown(assessment: dict) -> str:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     else:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were entered into the local assessment workspace and require independent validation.", ""])
+    if sarif_imports:
+        lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])
+        for imported in sarif_imports:
+            lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['findings_imported']} findings imported · provenance unverified")
     lines.extend(["", "## Findings", ""])
     findings = assessment.get("findings", [])
     if not findings:

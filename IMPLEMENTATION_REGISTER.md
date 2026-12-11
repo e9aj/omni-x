@@ -368,6 +368,8 @@ The current packaged UI follow-up gives the migration confirmation live region a
 
 Exact-head Security `48725840406` passed. CI `48725840173` exposed one invalid Goal test setup (695 passed, 24 skipped): its synthetic root used a nonexistent goal binding and was correctly rejected. The test now creates a real goal and queues its root milestone through the normal store path. The correction and the chat-queue restart regression await hosted CI; Windows Desktop `48725840093` was still in installer build, so there is no exact-head packaged result yet.
 
+CI `48727085192` then confirmed the Goal fixture also needs to activate the newly created draft before queueing; the store correctly rejected the draft. It now explicitly starts the Goal before queuing. The runtime claim policy is unchanged. This correction has not run in CI yet. The corresponding `5d29eee` Windows package reached smoke interaction; the `a28169a` Windows package was still building, with no completed journey result at the time recorded.
+
 ## IMP-100 — quarantine interrupted chat-queue sends for review
 
 Backend startup now transitions persisted chat-queue rows left in `dispatching` to `review`, while holding its existing exclusive worker-startup lock. It does not resubmit the request, change its body or reorder the FIFO. This gives the owner an explicit inspect/retry path after shutdown or crash and avoids silent duplicate provider requests when send completion is uncertain. A backend-restart regression covers state and exact-content retention. The Python test is unexecuted locally because no interpreter is installed; hosted CI and exact packaged interaction validation are pending. This does not provide provider-side exactly-once guarantees. No DB schema/dependency change.

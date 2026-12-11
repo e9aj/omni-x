@@ -668,7 +668,7 @@ function Test-DesktopSettingsPersistence {
   [void](Find-DesktopControl 'Monochrome accent' ([System.Windows.Automation.ControlType]::ComboBox))
   if ($SkipChatGPT) {
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
-    $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-DesktopButton "Apply workspace profile: $workspaceProfileName" -ForcePointer
     Confirm-DesktopDialog 'OK'
     $appliedNotice = 'Applied “{0}”. No agent or workflow was executed.' -f $workspaceProfileName
     [void](Find-DesktopTextContaining -fragment $appliedNotice -attempts 100)
@@ -694,7 +694,7 @@ function Test-DesktopSettingsPersistence {
     Refresh-DesktopWindow
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
     Invoke-DesktopButton 'Collapse navigation sidebar'
-    $savedWorkspace.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-DesktopButton "Apply workspace profile: $workspaceProfileName" -ForcePointer
     Confirm-DesktopDialog 'OK'
     # Profile application includes an authorised runtime update and a Brain
     # note read. Wait for its accessible completion status before navigating;
@@ -2065,6 +2065,7 @@ if ($LearningTaskId) {
   $proposalTargetName = "Workforce target for proposal $($approvedReview.id)"
   $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
   $targetValue = "$($proposalSourceTeam.id):$proposalSourceAgentIndex"
+  $expectedTargetLabel = "$($proposalSourceTeam.name) · $($approvedReview.agent_role) · source agent"
   try { $proposalTarget.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($targetValue) } catch { }
   $targetReadback = Get-DesktopSelectedValue $proposalTarget
   if ($targetReadback -cne $targetValue) {
@@ -2083,6 +2084,26 @@ if ($LearningTaskId) {
       if ($proposalOptionFound) { break }
     }
     if (-not $proposalOptionFound) { throw 'Saved Workforce role was not present in the API-verified proposal target list' }
+    # Prefer the exact accessible option before native keyboard interaction;
+    # WebView2 can expose the open HTML select as a UIA list item.
+    try {
+      $proposalTarget.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+      Start-Sleep -Milliseconds 100
+      Refresh-DesktopWindow
+      $optionCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $expectedTargetLabel),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+      $proposalOption = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)
+      if ($proposalOption) {
+        $proposalOption.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 150
+        Refresh-DesktopWindow
+        $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox) 10
+        $targetReadback = Get-DesktopSelectedValue $proposalTarget
+      }
+    } catch { $targetReadback = $null }
+  }
+  if ($targetReadback -cne $targetValue -and $targetReadback -cne $expectedTargetLabel) {
     [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
     $targetBounds = $proposalTarget.Current.BoundingRectangle
     if ($targetBounds.Width -le 0 -or $targetBounds.Height -le 0) { throw 'Saved Workforce role selector has no visible bounds' }
@@ -2099,7 +2120,6 @@ if ($LearningTaskId) {
     $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
     $targetReadback = Get-DesktopSelectedValue $proposalTarget
   }
-  $expectedTargetLabel = "$($proposalSourceTeam.name) · $($approvedReview.agent_role) · source agent"
   if ($targetReadback -cne $targetValue -and $targetReadback -cne $expectedTargetLabel) { throw "Approved proposal target did not persist its exact saved role selection: [$targetReadback]" }
   Invoke-DesktopButton 'Review proposal in Workforce draft'
   Confirm-DesktopDialog 'OK'

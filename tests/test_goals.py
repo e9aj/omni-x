@@ -28,6 +28,7 @@ def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_pa
     service = TaskService(Settings(), store=store)
     try:
         goal = store.create_goal("synthetic goal root", ["review"])
+        store.set_goal_state(goal["id"], "active")
         parent = store.queue_goal_step(goal["id"], 0, {
             "request_budget_id": goal["id"], "swarm_tasks": [{"prompt": "review"}],
         })

@@ -1,6 +1,10 @@
 # OMNI-X Release Readiness
 
-Updated: 2026-12-09
+Updated: 2026-12-11
+
+## Guardian workspace review — pending exact-head validation
+
+The local Guardian increment adds an opt-in, bounded read-only Python subtree pattern review. It uses the pinned Brain reader, rejects symlink/reparse paths, caps traversal/files/bytes/lines/findings and discloses truncation. Source is not executed or transmitted. The predecessor Windows run `48728283493` built and installed, passed ten launches and multiple journeys, but failed a workspace-profile assertion because a fixed synthetic profile name collided with persisted WebView2 localStorage from an earlier run. The test now uses a unique profile fixture; persistence assertions are unchanged. New Guardian source/API regressions and the packaged journey are awaiting exact-head CI, Security and Windows validation. This does not enable external scanning or restricted execution and does not clear release blockers.
 
 ## Current exact-head packaged status — Windows UI automation correction pending validation
 

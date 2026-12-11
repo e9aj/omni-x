@@ -617,7 +617,10 @@ function Assert-ThreeColumnChatLayout {
 
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'
-  $workspaceProfileName = 'OMNI-X workspace fixture'
+  # Each packaged run may reuse the same WebView2 profile and localStorage.
+  # Keep the profile persistence fixture unique so a stale profile from an
+  # earlier run cannot satisfy the Apply selector with old workspace IDs.
+  $workspaceProfileName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
   Select-DesktopTab 'Profile'
@@ -3517,7 +3520,42 @@ if (-not $ChatGPTOnly) {
   $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $assessmentTasksAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($finalAssessment.state -cne 'closed' -or @($finalAssessment.events).Count -lt 7 -or $assessmentTasksAfter -ne $assessmentTasksBefore) { throw 'Security assessment history or no-execution invariant failed' }
-  Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, finding review, remediation approval, separately confirmed fix, report disclosure, emergency stop and no task/provider execution'
+  $treeAssessmentName = 'Packaged synthetic workspace review ' + [guid]::NewGuid().ToString('N')
+  $treeDirectory = 'security-fixture-' + [guid]::NewGuid().ToString('N')
+  $treeFixtureDirectory = Join-Path $WorkspaceRoot $treeDirectory
+  [void][System.IO.Directory]::CreateDirectory($treeFixtureDirectory)
+  $treeFixturePath = Join-Path $treeFixtureDirectory 'fixture.py'
+  $treeFixtureContent = 'result = eval(user_input)' + [Environment]::NewLine + 'password = "tree-private-marker"' + [Environment]::NewLine
+  [System.IO.File]::WriteAllText($treeFixturePath, $treeFixtureContent, [System.Text.UTF8Encoding]::new($false))
+  $sourceReviewMethod = Find-DesktopControl 'Source review' ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($sourceReviewMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { $sourceReviewMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+  $sarifImportMethod = Find-DesktopControl 'Import external SARIF report (no scanning)' ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($sarifImportMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { $sarifImportMethod.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+  Set-DesktopValueWithKeyboard 'Security assessment name' $treeAssessmentName
+  Set-DesktopComboSelection 'Assessment type' 'internal'
+  Set-DesktopValueWithKeyboard 'Assessment target allowlist' 'workspace://current'
+  $scopeAttestation = Find-DesktopControl 'I confirm I own these targets or have permission to assess them' ([System.Windows.Automation.ControlType]::CheckBox)
+  if ($scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { $scopeAttestation.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+  Set-DesktopValueWithKeyboard 'Authorisation reference' 'Synthetic internal workspace fixture'
+  Set-DesktopValueWithKeyboard 'Authorisation expiry' (Get-Date).AddHours(1).ToString('yyyy-MM-ddTHH:mm')
+  Invoke-DesktopButton 'Create local assessment record' -ForcePointer
+  $treeAssessment = $null
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    $treeAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.title -ceq $treeAssessmentName } | Select-Object -First 1)[0]
+    if ($treeAssessment) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $treeAssessment -or $treeAssessment.state -cne 'authorised' -or @($treeAssessment.targets) -cne @('workspace://current') -or $treeAssessment.methods -notcontains 'source_review') { throw 'Packaged workspace source-review scope was not persisted exactly' }
+  Set-DesktopValueWithKeyboard 'Python source review directory' $treeDirectory
+  Invoke-DesktopButton 'Review workspace Python source' -ForcePointer
+  if (-not (Find-DesktopTextContaining 'Read-only Python pattern review completed for 1 file(s)' 10)) { throw 'Packaged bounded workspace Python review did not expose its exact completion count' }
+  $treeAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $treeAssessment.id } | Select-Object -First 1)[0]
+  $treeFinding = @($treeAssessment.findings | Where-Object { $_.summary -match [regex]::Escape("$treeDirectory/fixture.py") } | Select-Object -First 1)[0]
+  $treeReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($treeAssessment.id)/report" -Headers $Headers -TimeoutSec 3
+  $assessmentTasksAfterTreeReview = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if (-not $treeFinding -or $treeFinding.severity -cne 'high' -or $treeReport.markdown -notmatch '1 files scanned' -or $treeReport.markdown -match 'tree-private-marker' -or $assessmentTasksAfterTreeReview -ne $assessmentTasksBefore) { throw 'Packaged workspace source review failed candidate provenance, redaction, report disclosure or no-execution checks' }
+  Invoke-DesktopButton 'Close assessment record' -ForcePointer
+  Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, reviewed source-tree candidate, report disclosure, no source-content persistence and no task/provider/target execution'
 }
 
 if (-not $ChatGPTOnly) {

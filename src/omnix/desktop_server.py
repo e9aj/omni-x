@@ -1011,6 +1011,26 @@ class Handler(BaseHTTPRequestHandler):
                     updated = self._store().record_security_source_review(assessment_id, review)
                     self._json(200, {"assessment": updated, "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")},
                                      "finding_count": len(review["findings"]), "execution": "read_only_local_python_pattern_review_no_code_or_network_execution"})
+                elif len(parts) == 6 and parts[5] == "source-review-workspace":
+                    body = self._body()
+                    if set(body) != {"directory"}:
+                        raise ValueError("workspace source review accepts one workspace-relative directory")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    if assessment["engagement"] != "internal":
+                        raise ValueError("workspace source review is restricted to internal assessments")
+                    if assessment["state"] not in {"authorised", "active"} or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= time.time():
+                        raise ValueError("a current authorisation is required for source review")
+                    if "workspace://current" not in assessment["targets"] or "source_review" not in assessment["methods"]:
+                        raise ValueError("the current workspace source-review scope is not authorised")
+                    from .security_assessments import review_python_directory
+                    review = review_python_directory(self.server.tasks.workspace, body["directory"])
+                    updated = self._store().record_security_source_review(assessment_id, review)
+                    fields = ("path", "sha256", "bytes", "line_count", "rule_set", "files_scanned", "skipped_files", "traversal_truncated")
+                    self._json(200, {"assessment": updated, "review": {key: review[key] for key in fields},
+                                     "finding_count": len(review["findings"]), "execution": "bounded_read_only_local_python_workspace_review_no_code_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "sarif-import":
                     body = self._body()
                     if set(body) != {"target", "sarif_base64"}:

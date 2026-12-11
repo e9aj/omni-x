@@ -302,14 +302,20 @@ class Store:
         if (not isinstance(review, dict) or review.get("rule_set") != "omnix-python-patterns-v1"
                 or not isinstance(review.get("path"), str) or len(review["path"]) > 400
                 or not isinstance(review.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
-                or isinstance(review.get("bytes"), bool) or not isinstance(review.get("bytes"), int) or not 0 <= review["bytes"] <= 2_000_000
+                or isinstance(review.get("bytes"), bool) or not isinstance(review.get("bytes"), int) or not 0 <= review["bytes"] <= 4_000_000
                 or isinstance(review.get("line_count"), bool) or not isinstance(review.get("line_count"), int) or not 0 <= review["line_count"] <= 1_000_000
-                or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set", "findings"}
+                or set(review) not in ({"path", "sha256", "bytes", "line_count", "rule_set", "findings"}, {"path", "sha256", "bytes", "line_count", "rule_set", "findings", "files_scanned", "skipped_files"}, {"path", "sha256", "bytes", "line_count", "rule_set", "findings", "files_scanned", "skipped_files", "traversal_truncated"})
+                or ("files_scanned" in review and (isinstance(review["files_scanned"], bool) or not isinstance(review["files_scanned"], int) or not 1 <= review["files_scanned"] <= 100))
+                or ("skipped_files" in review and (isinstance(review["skipped_files"], bool) or not isinstance(review["skipped_files"], int) or not 0 <= review["skipped_files"] <= 100000))
+                or ("traversal_truncated" in review and not isinstance(review["traversal_truncated"], bool))
                 or not isinstance(review.get("findings"), list) or len(review["findings"]) > 50):
             raise ValueError("source review evidence is invalid")
         ident, now = str(uuid.uuid4()), time.time()
         details = {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")}
         details["finding_count"] = len(review["findings"])
+        for key in ("files_scanned", "skipped_files", "traversal_truncated"):
+            if key in review:
+                details[key] = review[key]
         with self.db:
             assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment:

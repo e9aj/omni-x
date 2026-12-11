@@ -9,7 +9,10 @@ import re
 import hashlib
 import base64
 import time
+import os
+import stat
 from urllib.parse import urlsplit, urlunsplit
+from pathlib import Path
 
 METHODS = frozenset({
     "source_review", "dependency_review", "secret_review", "website_passive",
@@ -106,14 +109,14 @@ def validate_create(body: object) -> dict:
             "state": "authorised" if attested else "draft"}
 
 
-def review_python_source(root, relative_path: object) -> dict:
+def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_000) -> dict:
     """Run a bounded, read-only pattern review over one Python file in the local workspace."""
     from .document_intelligence import DocumentError, DocumentExtractor
 
     if not isinstance(relative_path, str) or not relative_path.strip() or len(relative_path) > 400 or any(ord(char) < 32 for char in relative_path):
         raise ValueError("source path must identify one workspace-relative Python file")
     try:
-        source = DocumentExtractor(root).read_source_text(relative_path, max_bytes=2_000_000)
+        source = DocumentExtractor(root).read_source_text(relative_path, max_bytes=max_bytes)
     except DocumentError as exc:
         raise ValueError(str(exc)) from exc
     lines = source.splitlines()
@@ -138,6 +141,125 @@ def review_python_source(root, relative_path: object) -> dict:
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
             "line_count": len(lines), "rule_set": "omnix-python-patterns-v1", "findings": matches}
+
+
+def _is_link_or_reparse(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return True
+    if os.name == "nt":
+        return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+    return stat.S_ISLNK(info.st_mode)
+
+
+def review_python_directory(root, relative_directory: object) -> dict:
+    """Review a bounded Python subtree using handle-pinned, read-only file reads."""
+    if (not isinstance(relative_directory, str) or not relative_directory.strip()
+            or len(relative_directory) > 360 or any(ord(char) < 32 for char in relative_directory)
+            or SECRET.search(relative_directory) or EMAIL.search(relative_directory)):
+        raise ValueError("source review directory is invalid")
+    portable = relative_directory.replace("\\", "/")
+    parts = portable.split("/")
+    if (portable.startswith("/") or any(part in {"", ".", ".."} for part in parts)
+            or re.match(r"^[A-Za-z]:", portable)):
+        raise ValueError("source review directory must be workspace-relative")
+
+    workspace = Path(root).expanduser().resolve(strict=True)
+    directory = workspace
+    for part in parts:
+        directory = directory / part
+        if _is_link_or_reparse(directory):
+            raise ValueError("source review directory cannot contain a symlink or reparse point")
+    if not directory.is_dir():
+        raise ValueError("source review target must be a directory")
+
+    excluded = {".git", ".venv", "venv", "node_modules", "__pycache__", ".tox", "dist", "build", "target"}
+    file_limit, byte_limit, per_file_limit, line_limit, finding_limit = 100, 4_000_000, 512_000, 1_000_000, 50
+    directory_limit, per_directory_entry_limit, entry_limit = 2000, 2000, 20_000
+    files: list[str] = []
+    stack = [directory]
+    walked_dirs = walked_entries = omitted = walk_errors = 0
+    traversal_truncated = False
+    while stack:
+        current = stack.pop()
+        walked_dirs += 1
+        if walked_dirs > directory_limit or walked_entries >= entry_limit:
+            traversal_truncated = True
+            break
+        entries = []
+        try:
+            with os.scandir(current) as iterator:
+                for entry in iterator:
+                    walked_entries += 1
+                    if walked_entries > entry_limit:
+                        traversal_truncated = True
+                        break
+                    if len(entries) >= per_directory_entry_limit:
+                        traversal_truncated = True
+                        break
+                    entries.append(entry)
+        except OSError:
+            walk_errors += 1
+            continue
+        child_directories = []
+        for entry in sorted(entries, key=lambda item: item.name):
+            if entry.name.casefold() in excluded:
+                continue
+            candidate = Path(entry.path)
+            if _is_link_or_reparse(candidate):
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    child_directories.append(candidate)
+                    continue
+                if not entry.is_file(follow_symlinks=False) or candidate.suffix.lower() != ".py":
+                    continue
+                relative = candidate.relative_to(workspace).as_posix()
+            except (OSError, ValueError):
+                continue
+            if SECRET.search(relative) or EMAIL.search(relative):
+                continue
+            if len(files) >= file_limit:
+                omitted += 1
+                continue
+            files.append(relative)
+        stack.extend(reversed(child_directories))
+
+    files.sort()
+    findings: list[dict] = []
+    tree_digest = hashlib.sha256()
+    total_bytes = total_lines = scanned = skipped = 0
+    for relative in files:
+        if total_bytes >= byte_limit or len(findings) >= finding_limit:
+            skipped += 1
+            continue
+        try:
+            review = review_python_source(workspace, relative, max_bytes=min(per_file_limit, byte_limit - total_bytes))
+        except ValueError:
+            skipped += 1
+            continue
+        if total_lines + review["line_count"] > line_limit:
+            skipped += 1
+            continue
+        scanned += 1
+        total_bytes += review["bytes"]
+        total_lines += review["line_count"]
+        tree_digest.update(relative.encode("utf-8")); tree_digest.update(b"\0")
+        tree_digest.update(review["sha256"].encode("ascii")); tree_digest.update(b"\n")
+        for finding in review["findings"]:
+            finding["summary"] = (f"Candidate rule `{finding['rule_id']}` matched workspace-relative file "
+                                  f"{relative}, line {finding['line']}. File text and matched values are not stored; "
+                                  "confirm the behaviour in code review before treating this as a vulnerability.")
+            findings.append(finding)
+            if len(findings) >= finding_limit:
+                break
+    if not scanned:
+        raise ValueError("source review found no readable Python files within the bounded workspace subtree")
+    return {"path": portable + "/**/*.py", "sha256": tree_digest.hexdigest(), "bytes": total_bytes,
+            "line_count": total_lines, "rule_set": "omnix-python-patterns-v1", "findings": findings,
+            "files_scanned": scanned, "skipped_files": skipped + omitted,
+            "traversal_truncated": traversal_truncated or bool(walk_errors)}
 
 
 def validate_finding(body: object, assessment: dict) -> dict:
@@ -289,9 +411,12 @@ def report_markdown(assessment: dict) -> str:
         if (isinstance(review, dict) and review.get("rule_set") == "omnix-python-patterns-v1"
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
                 and isinstance(review.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
-                and isinstance(review.get("bytes"), int) and not isinstance(review["bytes"], bool) and 0 <= review["bytes"] <= 2_000_000
+                and isinstance(review.get("bytes"), int) and not isinstance(review["bytes"], bool) and 0 <= review["bytes"] <= 4_000_000
                 and isinstance(review.get("line_count"), int) and not isinstance(review["line_count"], bool) and 0 <= review["line_count"] <= 1_000_000
-                and isinstance(review.get("finding_count"), int) and not isinstance(review["finding_count"], bool) and 0 <= review["finding_count"] <= 50):
+                and isinstance(review.get("finding_count"), int) and not isinstance(review["finding_count"], bool) and 0 <= review["finding_count"] <= 50
+                and ("files_scanned" not in review or isinstance(review["files_scanned"], int) and not isinstance(review["files_scanned"], bool) and 1 <= review["files_scanned"] <= 100)
+                and ("skipped_files" not in review or isinstance(review["skipped_files"], int) and not isinstance(review["skipped_files"], bool) and 0 <= review["skipped_files"] <= 100000)
+                and ("traversal_truncated" not in review or isinstance(review["traversal_truncated"], bool))):
             source_reviews.append(review)
     lines = [f"# Security assessment: {redact(assessment['title'])}", "", f"- Record: `{assessment['id']}`",
              f"- Type: {assessment['engagement']}", f"- Status: {assessment['state']}",
@@ -303,7 +428,10 @@ def report_markdown(assessment: dict) -> str:
     if source_reviews:
         lines.extend(["OMNI-X performed a bounded, read-only Python pattern review on the exact workspace-relative files below. It did not execute source code or contact the network. The built-in checks are heuristic and cover only a small set of patterns; they are not complete SAST, dependency analysis, DAST or penetration testing. Matches are candidates and require manual validation.", ""])
         for review in source_reviews:
-            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
+            files_text = f" · {review['files_scanned']} files scanned · {review.get('skipped_files', 0)} skipped" if "files_scanned" in review else ""
+            if review.get("traversal_truncated"):
+                files_text += " · traversal truncated at the configured limit"
+            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{files_text} · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     else:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:

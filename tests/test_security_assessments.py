@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, report_markdown, review_python_source, validate_create, validate_finding
+from omnix.security_assessments import import_sarif_base64, report_markdown, review_python_directory, review_python_source, validate_create, validate_finding
 from omnix.store import Store
 
 
@@ -75,6 +75,70 @@ def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_s
     large.write_bytes(b"#" + b"a" * 2_000_000)
     with pytest.raises(ValueError, match="exceeds the 25 MB limit"):
         review_python_source(tmp_path, "large.py")
+
+
+def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_source(tmp_path):
+    source = tmp_path / "src" / "omnix"
+    source.mkdir(parents=True)
+    (source / "one.py").write_text('result = eval(user_input)\npassword = "private-synthetic-marker"\n', encoding="utf-8")
+    nested = source / "nested"
+    nested.mkdir()
+    (nested / "two.py").write_text("subprocess.run(command, shell=True)\n", encoding="utf-8")
+    generated = source / ".venv"
+    generated.mkdir()
+    (generated / "ignored.py").write_text("result = eval(user_input)\n", encoding="utf-8")
+
+    review = review_python_directory(tmp_path, "src/omnix")
+    assert review["path"] == "src/omnix/**/*.py"
+    assert review["files_scanned"] == 2 and review["skipped_files"] == 0
+    assert review["traversal_truncated"] is False
+    assert review["bytes"] < 4_000_000 and len(review["findings"]) == 3
+    assert all(item["target"] == "workspace://current" for item in review["findings"])
+    assert "src/omnix/one.py" in review["findings"][0]["summary"]
+    assert "private-synthetic-marker" not in json.dumps(review)
+    assert len(review["sha256"]) == 64
+    with pytest.raises(ValueError, match="workspace-relative"):
+        review_python_directory(tmp_path, "../src")
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(source, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        with pytest.raises(ValueError, match="symlink or reparse point"):
+            review_python_directory(tmp_path, "linked")
+
+
+def test_workspace_python_review_caps_file_count_and_rejects_empty_tree(tmp_path):
+    root = tmp_path / "src"
+    root.mkdir()
+    for index in range(102):
+        (root / f"module_{index:03}.py").write_text("value = 1\n", encoding="utf-8")
+    review = review_python_directory(tmp_path, "src")
+    assert review["files_scanned"] == 100 and review["skipped_files"] == 2
+    assert review["traversal_truncated"] is False
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="no readable Python files"):
+        review_python_directory(tmp_path, "empty")
+
+
+def test_workspace_python_review_discloses_bounded_directory_traversal(tmp_path):
+    root = tmp_path / "wide"
+    root.mkdir()
+    for index in range(2_002):
+        (root / f"part_{index:04}.py").write_text("value = 1\n", encoding="utf-8")
+    review = review_python_directory(tmp_path, "wide")
+    assert review["files_scanned"] == 100
+    assert review["traversal_truncated"] is True
+    assert len(review["findings"]) == 0
+    item = validate_create(assessment_payload(engagement="internal", targets=["workspace://current"], methods=["source_review"]))
+    store = Store(tmp_path / "truncated-report.sqlite3")
+    assessment = store.create_security_assessment(item)
+    stored = store.record_security_source_review(assessment["id"], review)
+    report = report_markdown(stored)
+    assert "traversal truncated at the configured limit" in report
+    store.db.close()
 
 
 def test_internal_assessment_accepts_only_current_workspace_python_review_scope():
@@ -255,6 +319,8 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "sample.py").write_text("result = eval(user_input)\n", encoding="utf-8")
+    (workspace / "src").mkdir()
+    (workspace / "src" / "module.py").write_text('result = eval(user_input)\npassword = "tree-private-marker"\n', encoding="utf-8")
     server.tasks = SimpleNamespace(store=store, workspace=workspace)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -286,8 +352,12 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         scan = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review", {"path": "sample.py"}).read())
         assert scan["execution"] == "read_only_local_python_pattern_review_no_code_or_network_execution"
         assert scan["finding_count"] == 1 and scan["assessment"]["findings"][0]["state"] == "open"
+        tree = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review-workspace", {"directory": "src"}).read())
+        assert tree["execution"] == "bounded_read_only_local_python_workspace_review_no_code_or_network_execution"
+        assert tree["review"]["files_scanned"] == 1 and tree["review"]["skipped_files"] == 0 and tree["review"]["traversal_truncated"] is False and tree["finding_count"] == 2
+        assert "tree-private-marker" not in json.dumps(tree)
         local_report = json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}/report").read())["markdown"]
-        assert "bounded, read-only Python pattern review" in local_report
+        assert "bounded, read-only Python pattern review" in local_report and "1 files scanned" in local_report
         import_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
         import_item = json.loads(call("POST", "/v1/security/assessments", import_payload).read())["assessment"]
         encoded, raw_sarif = sarif_b64()

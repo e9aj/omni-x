@@ -57,9 +57,6 @@ def main() -> int:
     proposals = store.generate_workforce_improvement_proposals()
     if len(proposals) != 1:
         raise SystemExit("Could not seed the bounded synthetic Workforce improvement proposal")
-    proposals = store.generate_workforce_improvement_proposals()
-    if len(proposals) != 1:
-        raise SystemExit("Could not seed the bounded synthetic Workforce improvement proposal")
     failed_id = store.create_job("Packaged failed task learning synthetic fixture")
     if not store.finish_job(failed_id, "failed", error="Synthetic failure; no provider was called"):
         raise SystemExit("Could not seed the synthetic failed learning task")

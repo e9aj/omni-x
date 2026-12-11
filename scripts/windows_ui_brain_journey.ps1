@@ -965,6 +965,12 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
 
 function Set-DesktopComboSelection([string]$name, [string]$value) {
   $optionName = switch ($name) {
+    'Inference provider' {
+      switch ($value) { 'nvidia' { 'NVIDIA NIM · Nemotron 3 Ultra (API billing/trial unverified)' } default { $value } }
+    }
+    'Routing mode' {
+      switch ($value) { 'FREE' { 'Strict Free' } 'SMART' { 'Smart' } 'PERFORMANCE' { 'Performance' } default { $value } }
+    }
     'Temporary chat duration' {
       switch ($value) { '300' { '5 minutes' } '900' { '15 minutes' } '1800' { '30 minutes' } '3600' { '60 minutes' } default { throw "Unexpected temporary-chat duration: $value" } }
     }
@@ -1120,6 +1126,28 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $observedLength = $observed.Length
   if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }
   throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed_chars=$observedLength, observed='$observed')"
+}
+
+function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {
+  # Never read the password field back through UI Automation: success is proved
+  # by the native store result, and failure diagnostics never include its value.
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  if ($element.Current.IsOffscreen) { throw "Packaged password control remained offscreen: $name" }
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) { Start-Sleep -Milliseconds 50 }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not focus the password control: $name" }
+  $bounds = $element.Current.BoundingRectangle
+  if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged password control has no visible bounds: $name" }
+  [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + ($bounds.Width / 2)), [int]($bounds.Top + ($bounds.Height / 2)))
+  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  $element.SetFocus()
+  Start-Sleep -Milliseconds 80
+  if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($syntheticValue)) { throw "Could not enter synthetic text into password control: $name" }
 }
 
 function Get-DesktopSelectedValue($element) {
@@ -3162,3 +3190,57 @@ if ($workforceRollbackFailure) { $journeyBlockers += "Workforce revision rollbac
 if ($learningProposalFailure) { $journeyBlockers += "Learning proposal: $learningProposalFailure" }
 if ($goalModeFailure) { $journeyBlockers += "Goal Mode: $goalModeFailure" }
 if ($journeyBlockers.Count -gt 0) { throw ($journeyBlockers -join ' | ') }
+
+if (-not $ChatGPTOnly) {
+  # Exercise the packaged provider credential UI only after provider-dependent
+  # journeys. No NVIDIA key is present in the runner or synthetic vault; the
+  # automatic model refresh therefore fails locally before opening a network
+  # connection. This synthetic key is stored, status-checked and removed only
+  # in the disposable hosted profile. Refresh models is never clicked here.
+  if ($env:NVIDIA_API_KEY) { throw 'Packaged credential journey requires no NVIDIA API key in the runner environment' }
+  $preJourneyCredentials = Invoke-RestMethod -Uri "$Base/v1/provider/credentials" -Headers $Headers -TimeoutSec 3
+  if ($preJourneyCredentials.credentials.nvidia.stored_locally) { throw 'Synthetic packaged profile unexpectedly contains a pre-existing NVIDIA credential record' }
+  $credentialPolicy = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+  if ($credentialPolicy.allow_paid -ne $false) { throw 'Provider credential journey requires paid use to remain disabled' }
+  if ($credentialPolicy.mode -ceq 'FREE') {
+    Set-DesktopComboSelection 'Routing mode' 'SMART'
+    $credentialPolicy = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+    if ($credentialPolicy.mode -cne 'SMART' -or $credentialPolicy.allow_paid -ne $false) { throw 'Could not prepare SMART mode with paid use still disabled for the credential-only UI journey' }
+  }
+  Invoke-DesktopButton 'Models'
+  Set-DesktopComboSelection 'Inference provider' 'nvidia'
+  Confirm-DesktopDialog 'OK'
+  $nvidiaSettings = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $nvidiaSettings = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+    if ($nvidiaSettings.provider -ceq 'nvidia') { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $nvidiaSettings -or $nvidiaSettings.provider -cne 'nvidia' -or $nvidiaSettings.mode -ceq 'FREE' -or $nvidiaSettings.allow_paid -ne $false -or $nvidiaSettings.model -cne 'nvidia/nemotron-3-ultra-550b-a55b') { throw 'Packaged NVIDIA selection did not preserve its exact model and disabled paid-use setting' }
+  [void](Find-DesktopControl 'NVIDIA API key' ([System.Windows.Automation.ControlType]::Edit) 10)
+  $syntheticProviderKey = 'synthetic-nvidia-key-for-packaged-local-storage-test'
+  Set-DesktopPasswordInput 'NVIDIA API key' $syntheticProviderKey
+  Invoke-DesktopButton 'Store key locally'
+  [void](Find-DesktopTextContaining 'Key stored locally. It has not been verified or used for inference' 10)
+  $storedCredentialStatus = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $storedCredentialStatus = Invoke-RestMethod -Uri "$Base/v1/provider/credentials" -Headers $Headers -TimeoutSec 3
+    if ($storedCredentialStatus.credentials.nvidia.stored_locally) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $storedCredentialStatus.credentials.nvidia.stored_locally) { throw 'Packaged NVIDIA credential was not stored by the native runtime' }
+  $credentialStatusJson = $storedCredentialStatus | ConvertTo-Json -Depth 4 -Compress
+  if ($credentialStatusJson.Contains($syntheticProviderKey)) { throw 'Provider credential status exposed its synthetic key value' }
+  $credentialTasksBeforeRemoval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  Invoke-DesktopButton 'Remove saved key'
+  Confirm-DesktopDialog 'OK'
+  $removedCredentialStatus = $null
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $removedCredentialStatus = Invoke-RestMethod -Uri "$Base/v1/provider/credentials" -Headers $Headers -TimeoutSec 3
+    if (-not $removedCredentialStatus.credentials.nvidia.stored_locally) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  $credentialTasksAfterRemoval = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($removedCredentialStatus.credentials.nvidia.stored_locally -or $credentialTasksAfterRemoval -ne $credentialTasksBeforeRemoval) { throw 'Packaged NVIDIA credential removal failed or started inference/task execution' }
+  Write-Host 'Packaged NVIDIA credential journey passed: key stored through native encrypted credential handling, status redacted, paid use remained disabled, no inference submitted, and local key removed'
+}

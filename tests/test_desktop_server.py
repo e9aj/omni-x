@@ -1622,6 +1622,43 @@ def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(m
         server.server_close()
 
 
+def test_provider_credential_desktop_journey_stores_redacts_reports_and_removes(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-test-master-key-not-a-real-secret")
+    secret = "synthetic-nvidia-api-key-not-real"
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(base + "/v1/provider/credentials", timeout=2)
+        assert unauthenticated.value.code == 401
+        save = urllib.request.Request(base + "/v1/provider/credentials", data=json.dumps({"provider": "nvidia", "action": "store", "credential": secret}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(save, timeout=2) as response:
+            saved = response.read().decode()
+        assert secret not in saved and json.loads(saved) == {"provider": "nvidia", "stored_locally": True, "verified": False}
+        from omnix.secrets import get_secret
+        assert get_secret("NVIDIA_API_KEY") == secret
+        status = urllib.request.Request(base + "/v1/provider/credentials", headers=headers)
+        with urllib.request.urlopen(status, timeout=2) as response:
+            credential_status = response.read().decode()
+        assert secret not in credential_status
+        assert json.loads(credential_status)["credentials"]["nvidia"] == {"stored_locally": True}
+
+        remove = urllib.request.Request(base + "/v1/provider/credentials", data=json.dumps({"provider": "nvidia", "action": "remove"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(remove, timeout=2) as response:
+            removed = json.loads(response.read())
+        assert removed == {"provider": "nvidia", "stored_locally": False, "removed": True}
+        assert get_secret("NVIDIA_API_KEY") is None
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_chatgpt_inference_requires_explicit_request_confirmation(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

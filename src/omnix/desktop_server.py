@@ -208,6 +208,12 @@ class Handler(BaseHTTPRequestHandler):
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
             self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid})
+        elif self.path == "/v1/provider/credentials":
+            from .providers import PROVIDERS
+            from .secrets import has_secret
+            credentials = {name: {"stored_locally": has_secret(provider.key_name)}
+                           for name, provider in PROVIDERS.items() if provider.key_name}
+            self._json(200, {"credentials": credentials})
         elif self.path == "/v1/openrouter/oauth/status":
             self._json(200, self.server.openrouter_oauth.status())
         elif self.path == "/v1/models":
@@ -594,6 +600,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime,
                                  "model": settings.model, "provider": settings.provider,
                                  "mode": settings.mode, "allow_paid": settings.allow_paid})
+            elif self.path == "/v1/provider/credentials":
+                body = self._body()
+                from .providers import PROVIDERS
+                from .secrets import delete_secret, set_secret
+                provider = body.get("provider")
+                action = body.get("action")
+                spec = PROVIDERS.get(provider) if isinstance(provider, str) else None
+                if not spec or not spec.key_name or set(body) not in ({"provider", "action", "credential"}, {"provider", "action"}):
+                    raise ValueError("provider credential request is invalid")
+                if action == "store" and set(body) == {"provider", "action", "credential"}:
+                    credential = body.get("credential")
+                    if not isinstance(credential, str) or not 8 <= len(credential) <= 8192 or any(ord(char) < 33 or ord(char) > 126 for char in credential):
+                        raise ValueError("provider credential format is invalid")
+                    set_secret(spec.key_name, credential)
+                    self._json(200, {"provider": provider, "stored_locally": True, "verified": False})
+                elif action == "remove" and set(body) == {"provider", "action"}:
+                    self._json(200, {"provider": provider, "stored_locally": False, "removed": delete_secret(spec.key_name)})
+                else:
+                    raise ValueError("provider credential action is invalid")
             elif self.path == "/v1/brain/notes":
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))

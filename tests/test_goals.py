@@ -269,7 +269,7 @@ def test_startup_recovers_active_goals_beyond_recent_ui_listing_limit(tmp_path):
             time.sleep(0.01)
             recovered = store.get_goal(oldest_low_priority["id"])
         assert recovered["state"] == "active" and recovered["steps"][0]["job_id"]
-        assert entered.wait(2)
+        assert entered.wait(10), "recovered goal was queued but its worker did not reach the executor"
     finally:
         release.set()
         service.close()

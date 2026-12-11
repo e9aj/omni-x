@@ -169,7 +169,7 @@ def test_proposal_application_is_bound_to_source_team_revision_and_agent(tmp_pat
     other_team_id = service.save_workforce("Other team", [{"role": "Reader", "prompt": "Other instruction"}], "")
     other_team = next(team for team in store.workforce() if team["id"] == other_team_id)
     wrong_team = [dict(other_team["tasks"][0], prompt=review["instruction_proposal"])]
-    with pytest.raises(ValueError, match="Team changed since it was loaded"):
+    with pytest.raises(ValueError, match="different or stale"):
         service.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
     with pytest.raises(ValueError, match="different or stale"):
         store.update_workforce(other_team_id, other_team["name"], wrong_team, other_team["shared_context"], other_team["revision"], review["id"])
@@ -271,7 +271,7 @@ def test_unbound_learning_proposal_cannot_be_applied_to_workforce(tmp_path: Path
 
 def test_generated_workforce_improvement_requires_review_exact_revision_and_can_be_rolled_back(tmp_path: Path):
     store = Store(tmp_path / "governed-improvements.sqlite3")
-    service = TaskService(Settings(), store=store)
+    service = TaskService(Settings(provider="omniroute", free_models=["free-model"]), store=store)
     team_id = service.save_workforce("Measured team", [{"role": "Reviewer", "prompt": "Original", "model": "free-model", "allowed_tools": ["read_file"]}], "Shared context")
     team = next(item for item in store.workforce() if item["id"] == team_id)
     parent = store.create_job("synthetic parent")

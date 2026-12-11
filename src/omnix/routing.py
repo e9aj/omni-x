@@ -114,6 +114,9 @@ class Router:
             if not chatgpt_plan and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
+            if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
+                errors.append("openrouter: model is not explicitly marked :free")
+                continue
             if self.settings.mode == "FREE" and not provider.free_eligible and not openrouter_free_model:
                 errors.append(f"{route.provider}: Strict Free mode blocks this provider because zero-cost eligibility is not verified")
                 continue
@@ -122,9 +125,6 @@ class Router:
                 if not known_free:
                     errors.append(f"{route.provider}: model is not verified free by discovery")
                     continue
-            if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
-                errors.append("openrouter: model is not explicitly marked :free")
-                continue
             if provider.name not in {"omniroute", "chatgpt"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue

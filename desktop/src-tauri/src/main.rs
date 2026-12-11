@@ -1267,6 +1267,32 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_provider_credentials() state {
+        request(&state, "GET", "/v1/provider/credentials", None)
+    }
+}
+
+blocking_backend_command! {
+    backend_provider_credential_action(
+        provider: String,
+        action: String,
+        credential: Option<String>,
+    ) state {
+        if provider.trim().is_empty() || provider.len() > 80 || !["store", "remove"].contains(&action.as_str()) || credential.as_ref().is_some_and(|value| value.len() > 8192) {
+            return Err("provider credential request is invalid".into());
+        }
+        let payload = if action == "store" {
+            let Some(credential) = credential else { return Err("provider credential is required".into()) };
+            json!({"provider": provider, "action": action, "credential": credential})
+        } else {
+            if credential.is_some() { return Err("credential is not accepted for removal".into()); }
+            json!({"provider": provider, "action": action})
+        };
+        request(&state, "POST", "/v1/provider/credentials", Some(payload))
+    }
+}
+
+blocking_backend_command! {
     backend_set_mode(
         mode: String,
     ) state {
@@ -2440,6 +2466,8 @@ fn main() {
             backend_models,
             backend_set_model,
             backend_set_provider,
+            backend_provider_credentials,
+            backend_provider_credential_action,
             backend_set_mode,
             backend_set_workspace_runtime,
             backend_brain_notes,

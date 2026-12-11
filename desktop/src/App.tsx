@@ -646,6 +646,10 @@ export function App() {
   const [councilSources, setCouncilSources] = useState<Array<{ source_id: string; url: string }>>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string>();
+  const [providerCredentialState, setProviderCredentialState] = useState<Record<string, { stored_locally: boolean }>>({});
+  const nvidiaCredentialInput = useRef<HTMLInputElement>(null);
+  const [nvidiaCredentialMessage, setNvidiaCredentialMessage] = useState<string>();
+  const [providerCredentialRefresh, setProviderCredentialRefresh] = useState(0);
   const [tasksError, setTasksError] = useState<string>();
   const [modelsRefresh, setModelsRefresh] = useState(0);
   const [modelsLoading, setModelsLoading] = useState(false);
@@ -1183,6 +1187,18 @@ export function App() {
       .finally(() => { if (current) setModelsLoading(false); });
     return () => { current = false; };
   }, [section, settingsTab, status.connected, modelsRefresh]);
+
+  useEffect(() => {
+    if (section !== "Models" || !status.connected) return;
+    let active = true;
+    void invoke<{ credentials: Record<string, { stored_locally: boolean }> }>("backend_provider_credentials")
+      .then((result) => {
+        if (!result || !result.credentials || typeof result.credentials !== "object") throw new Error("Provider credential status is invalid.");
+        if (active) setProviderCredentialState(result.credentials);
+      })
+      .catch((error) => { if (active) setNvidiaCredentialMessage(String(error)); });
+    return () => { active = false; };
+  }, [section, status.connected, providerCredentialRefresh]);
   useEffect(() => {
     if (section !== "Memory" || !status.connected) return;
     let current = true;
@@ -3484,7 +3500,29 @@ export function App() {
               }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
             </div>
             {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
-            {provider === "nvidia" && <p className="muted">NVIDIA NIM routes to its OpenAI-compatible hosted API using <code>nvidia/nemotron-3-ultra-550b-a55b</code>. Configure the key with <code>omnix provider-auth connect nvidia</code> and verify explicitly. NVIDIA's prototype page describes a free endpoint, but OMNI-X cannot verify your account eligibility or billing; Strict Free blocks this route and paid inference still requires separate authorisation.</p>}
+            {provider === "nvidia" && <p className="muted">NVIDIA NIM routes to its OpenAI-compatible hosted API using <code>nvidia/nemotron-3-ultra-550b-a55b</code>. Save a key below and use Refresh models for an explicit, read-only connection check. NVIDIA's prototype page describes a free endpoint, but OMNI-X cannot verify your account eligibility or billing; Strict Free blocks this route and paid inference still requires separate authorisation.</p>}
+            {provider === "nvidia" && <section className="provider-credential-manager" aria-label="NVIDIA NIM credential">
+              <h3>NVIDIA API key</h3>
+              <p className="muted">The key is sent only to OMNI-X's authenticated local runtime for encrypted credential storage. It is not put in WebView storage or settings. Saving does not contact NVIDIA; use Refresh models to make a separate read-only catalogue request. Removing a saved key does not clear an operating-system environment variable.</p>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const credential = nvidiaCredentialInput.current?.value ?? "";
+                if (!credential) return;
+                void invoke<{ stored_locally: boolean; verified: boolean }>("backend_provider_credential_action", { provider: "nvidia", action: "store", credential })
+                  .then(() => { if (nvidiaCredentialInput.current) nvidiaCredentialInput.current.value = ""; setNvidiaCredentialMessage("Key stored locally. It has not been verified or used for inference; choose Refresh models for a read-only connection check."); setProviderCredentialRefresh((value) => value + 1); })
+                  .catch((error) => setNvidiaCredentialMessage(String(error)));
+              }}>
+                <label>NVIDIA API key<input aria-label="NVIDIA API key" ref={nvidiaCredentialInput} type="password" autoComplete="new-password" maxLength={8192} /></label>
+                <button type="submit" disabled={!status.connected}>Store key locally</button>
+              </form>
+              <p role="status">{nvidiaCredentialMessage ?? (providerCredentialState.nvidia?.stored_locally ? "A local credential record exists; account validity and billing have not been checked." : "No local NVIDIA credential record found." )}</p>
+              {providerCredentialState.nvidia?.stored_locally && <button type="button" disabled={!status.connected} onClick={() => {
+                if (!window.confirm("Remove the NVIDIA API key saved in OMNI-X's encrypted local store? This does not revoke NVIDIA-side keys or remove environment variables.")) return;
+                void invoke<{ removed: boolean }>("backend_provider_credential_action", { provider: "nvidia", action: "remove", credential: null })
+                  .then(() => { if (nvidiaCredentialInput.current) nvidiaCredentialInput.current.value = ""; setNvidiaCredentialMessage("The local saved key was removed. NVIDIA-side revocation and environment variables are not changed."); setProviderCredentialRefresh((value) => value + 1); })
+                  .catch((error) => setNvidiaCredentialMessage(String(error)));
+              }}>Remove saved key</button>}
+            </section>}
             <p className="muted">
               This screen discovers local gateway models or models exposed for the selected ChatGPT account. Other configured API providers remain outside this desktop selector. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>

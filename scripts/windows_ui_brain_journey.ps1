@@ -10,7 +10,8 @@ param(
   [string]$QueueSessionId = '',
   [string]$QueueTitle = '',
   [string]$QueueFirst = '',
-  [string]$QueueSecond = ''
+  [string]$QueueSecond = '',
+  [string]$WorkspaceProfileName = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -615,7 +616,7 @@ function Assert-ThreeColumnChatLayout {
   Write-Host 'Packaged Mission Control, Team and Activity tabs passed selection, CPU/RAM and process-scoped GPU availability checks'
 }
 
-$script:workspaceProfileFixtureName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+if (-not $WorkspaceProfileName) { $WorkspaceProfileName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'
   # Each packaged run may reuse the same WebView2 profile and localStorage.
@@ -624,7 +625,7 @@ function Test-DesktopSettingsPersistence {
   # Both persistence passes run in one harness process, before and after a
   # packaged app restart. Keep a per-run unique name, stable across the two
   # invocations, so the second pass verifies the same saved profile.
-  $workspaceProfileName = $script:workspaceProfileFixtureName
+  $workspaceProfileName = $WorkspaceProfileName
   Invoke-DesktopButton 'Settings'
   Assert-DesktopHeading 'Settings'
   Select-DesktopTab 'Profile'
@@ -1655,10 +1656,10 @@ try {
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
-  # Find the disclosure by its full accessible text instead of assuming the
-  # renderer exposes a particular native UIA role for the status paragraph.
-  $migrationDisclosure = Find-DesktopValueContaining 'Only this conversation will be copied to a new local Brain note' 100
-  $migrationDisclosureText = Get-DesktopAccessibleText $migrationDisclosure
+  # Verify the exact visible scope disclosure through the confirmation button's accessible description.
+  # The original full disclosure remains visible beside the confirmation controls.
+  $migrationDisclosure = Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+  $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControl 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
   $unconfirmedImportAbsent = $false

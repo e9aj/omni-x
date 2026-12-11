@@ -63,7 +63,7 @@ def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_s
     source = tmp_path / "fixture.py"
     source.write_text('result = eval(user_input)\npassword = "example-secret-value-12345"\n', encoding="utf-8")
     review = review_python_source(tmp_path, "fixture.py")
-    assert review["rule_set"] == "omnix-python-patterns-v1"
+    assert review["rule_set"] == "omnix-python-patterns-v2"
     assert review["bytes"] < 2_000_000 and len(review["findings"]) == 2
     assert {item["rule_id"] for item in review["findings"]} == {"python.dynamic-evaluation", "python.hardcoded-secret"}
     assert all("example-secret-value" not in item["summary"] for item in review["findings"])
@@ -75,6 +75,17 @@ def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_s
     large.write_bytes(b"#" + b"a" * 2_000_000)
     with pytest.raises(ValueError, match="exceeds the 25 MB limit"):
         review_python_source(tmp_path, "large.py")
+
+
+def test_local_python_review_flags_archive_extraction_and_weak_digest_without_storing_source(tmp_path):
+    source = tmp_path / "archive.py"
+    source.write_text("zipfile.ZipFile(archive).extractall(destination)\nhashlib.md5(payload)\n", encoding="utf-8")
+    review = review_python_source(tmp_path, "archive.py")
+    findings = {item["rule_id"]: item for item in review["findings"]}
+    assert set(findings) == {"python.archive-extractall", "python.weak-digest"}
+    assert findings["python.archive-extractall"]["severity"] == "high"
+    assert findings["python.weak-digest"]["severity"] == "medium"
+    assert all("extractall" not in item["summary"] and "hashlib.md5" not in item["summary"] for item in findings.values())
 
 
 def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_source(tmp_path):
@@ -263,6 +274,13 @@ def test_source_review_evidence_and_candidates_are_persisted_without_source_text
     assert review["sha256"] in report
     assert "request_value" not in report
     assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+    # Previously saved v1 assessments and exports must remain readable after v2 rules ship.
+    legacy_item = store.create_security_assessment(item)
+    legacy_review = dict(review, rule_set="omnix-python-patterns-v1")
+    legacy_saved = store.record_security_source_review(legacy_item["id"], legacy_review)
+    assert legacy_saved["events"][-1]["detail"]
+    assert "bounded, read-only Python pattern review" in report_markdown(legacy_saved)
     store.db.close()
 
 

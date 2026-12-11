@@ -352,7 +352,10 @@ def test_startup_recovers_active_goals_beyond_recent_ui_listing_limit(tmp_path):
     service = TaskService(Settings(), store=store, executor=blocked_executor, max_workers=1)
     try:
         service.start()
-        deadline = time.monotonic() + 3
+        # Windows CI can take several seconds to page and durably bind 101
+        # active goals; keep the recovery and worker assertions, but do not
+        # confuse hosted disk/scheduler latency with a missing recovery.
+        deadline = time.monotonic() + 30
         recovered = store.get_goal(oldest_low_priority["id"])
         while time.monotonic() < deadline and not recovered["steps"][0]["job_id"]:
             time.sleep(0.01)

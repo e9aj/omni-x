@@ -31,6 +31,8 @@ PYTHON_RULES = (
     ("python.disabled-tls-verification", "high", re.compile(r"\b(?:verify\s*=\s*False|CERT_NONE)\b"), "Keep TLS certificate verification enabled."),
     ("python.shell-true", "high", re.compile(r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\([^\n]*\bshell\s*=\s*True"), "Avoid shell execution or strictly separate arguments from shell interpretation."),
     ("python.hardcoded-secret", "high", re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*['\"][^'\"]{8,}['\"]"), "Move credentials to the approved OS-protected secret store."),
+    ("python.archive-extractall", "high", re.compile(r"\b(?:zipfile|tarfile)\.(?:ZipFile|TarFile|open)\s*\([^;\n]*\)\.extractall\s*\(|\b(?:ZipFile|TarFile)\s*\([^;\n]*\)\.extractall\s*\(|\b(?:zipfile|tarfile)\.extractall\s*\("), "Validate every extracted member against the intended destination; reject traversal and link entries."),
+    ("python.weak-digest", "medium", re.compile(r"\bhashlib\.(?:md5|sha1)\s*\("), "Do not use collision-prone digests for security decisions; use a modern digest or keyed MAC."),
 )
 
 
@@ -140,7 +142,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
             break
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
-            "line_count": len(lines), "rule_set": "omnix-python-patterns-v1", "findings": matches}
+            "line_count": len(lines), "rule_set": "omnix-python-patterns-v2", "findings": matches}
 
 
 def _is_link_or_reparse(path: Path) -> bool:
@@ -257,7 +259,7 @@ def review_python_directory(root, relative_directory: object) -> dict:
     if not scanned:
         raise ValueError("source review found no readable Python files within the bounded workspace subtree")
     return {"path": portable + "/**/*.py", "sha256": tree_digest.hexdigest(), "bytes": total_bytes,
-            "line_count": total_lines, "rule_set": "omnix-python-patterns-v1", "findings": findings,
+            "line_count": total_lines, "rule_set": "omnix-python-patterns-v2", "findings": findings,
             "files_scanned": scanned, "skipped_files": skipped + omitted,
             "traversal_truncated": traversal_truncated or bool(walk_errors)}
 
@@ -408,7 +410,7 @@ def report_markdown(assessment: dict) -> str:
             review = json.loads(event.get("detail", "{}"))
         except (TypeError, ValueError):
             continue
-        if (isinstance(review, dict) and review.get("rule_set") == "omnix-python-patterns-v1"
+        if (isinstance(review, dict) and review.get("rule_set") in {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
                 and isinstance(review.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
                 and isinstance(review.get("bytes"), int) and not isinstance(review["bytes"], bool) and 0 <= review["bytes"] <= 4_000_000

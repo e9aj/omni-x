@@ -176,6 +176,7 @@ jobs:
           '@
           Add-Type -AssemblyName UIAutomationClient
           $appToken = 'smoke-app-' + [guid]::NewGuid().ToString('N')
+          $workspaceProfileFixtureName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
           $stderr = Join-Path $env:TEMP 'omnix-desktop-stderr.log'
           $stdout = Join-Path $env:TEMP 'omnix-desktop-stdout.log'
           $supervisorLog = Join-Path $env:TEMP 'omnix-desktop-supervisor.log'
@@ -337,7 +338,7 @@ jobs:
           # OAuth, contacts OpenAI or sends inference.
           $chatGPTJourneyError = $null
           try {
-            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -ChatGPTOnly
+            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -ChatGPTOnly -WorkspaceProfileName $workspaceProfileFixtureName
           } catch {
             $chatGPTJourneyError = $_.Exception.Message
             Write-Warning "Packaged ChatGPT account journey failed; continuing independent lifecycle checks: $chatGPTJourneyError"
@@ -1085,7 +1086,7 @@ jobs:
           Write-Host "Synthetic document import workspace: $journeyWorkspaceRoot (dedicated app-data workspace; no install-directory writes)"
           $journeyCloseRequiredForcedCleanup = $false
           try {
-            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)
+            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -WorkspaceProfileName $workspaceProfileFixtureName -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)
             if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           } finally {
             # A failing UI assertion must not strand the just-launched desktop

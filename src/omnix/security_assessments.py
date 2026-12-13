@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ipaddress
-import ast
 import html
 import json
 import math
@@ -199,6 +198,7 @@ def review_passive_https_headers(target: object) -> dict:
 
 def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_000) -> dict:
     """Run a bounded, read-only pattern review over one Python file in the local workspace."""
+    import ast
     from .document_intelligence import DocumentError, DocumentExtractor
 
     if not isinstance(relative_path, str) or not relative_path.strip() or len(relative_path) > 400 or any(ord(char) < 32 for char in relative_path):

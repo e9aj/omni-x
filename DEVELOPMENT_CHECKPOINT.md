@@ -1,5 +1,9 @@
 # OMNI-X Development Checkpoint
 
+### 2026-12-13 — source-review import kept off startup path
+
+The new Python syntax parser is now imported only when an authorised Guardian source review runs. A fresh interpreter importing `omnix.security_assessments` reported `ast_loaded_at_import=False`; the 23 focused assessment tests, compilation and diff checks passed. This avoids adding AST import work to normal backend module loading, but no packaged startup improvement is claimed without a current-head timing measurement. No dependency, schema, configuration or security-policy change; revert the local import placement to roll back.
+
 ### 2026-12-13 — packaged Brain note save readback
 
 Exact-head `19ea7d4` CI `49165080402` and Security `49165080407` passed. Windows Desktop `49165080472` built/installed but stopped before the corrected import/profile checks because a synthetic Brain note edit appeared in the textarea while the authenticated note remained unchanged after both UIA and pointer Save activations. The journey now requires React's derived unsaved-edit marker before saving and attempts one keyboard activation of the idempotent Save control only after exact API readback proves the first two activations did not persist the fixture. It still requires exact persisted content before preview assertions. PowerShell AST parse and `git diff --check` passed. This is a packaged acceptance-path change, not a claim that the product save worked in the failed run. No runtime, dependency, schema, credential, user-data, target, spending or release change. Revert the harness guard/retry to roll back; no migration. Selective import, full profile, Guardian UI and Windows isolation still need current-head package evidence.

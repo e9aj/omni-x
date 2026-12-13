@@ -1566,6 +1566,9 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if ($normalisedEditorValue -cne $expectedVisibleEditorValue) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
+# The textarea's UIA value alone does not prove React consumed the keyboard
+# events. Require its derived unsaved-state marker before activating Save.
+[void](Find-DesktopTextContaining 'Previewing unsaved edits' 30)
 Invoke-DesktopButton 'Save note'
 
 $saved = $false
@@ -1583,6 +1586,22 @@ if (-not $saved) {
   # Save is idempotent; retry with pointer input only after the backend readback
   # proved the semantic activation did not persist the requested content.
   Invoke-DesktopButton 'Save note' -ForcePointer
+  for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    try {
+      $note = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 2
+      $lastReadback = [string]$note.content
+      if ($note.content -ceq $fixture) { $saved = $true; break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+}
+if (-not $saved) {
+  # Saving the same note content is idempotent. If WebView2 exposed an
+  # InvokePattern and a pointer without dispatching React's click, activate
+  # the focused button once by keyboard and retain the exact API readback.
+  $saveButton = Find-DesktopControlAfterRefresh 'Save note' ([System.Windows.Automation.ControlType]::Button) 5
+  $saveButton.SetFocus()
+  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Brain note save keyboard activation failed' }
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     try {
       $note = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 2

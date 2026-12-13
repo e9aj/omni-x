@@ -684,7 +684,9 @@ export function App() {
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const [savedNoteContent, setSavedNoteContent] = useState("");
+  const [noteSaveNotice, setNoteSaveNotice] = useState("");
   const [notePreview, setNotePreview] = useState(false);
+  const noteEditorRef = useRef<HTMLTextAreaElement>(null);
   const noteRequestRevision = useRef(0);
   const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
@@ -2162,6 +2164,7 @@ export function App() {
       setSelectedNote(path);
       setNoteContent(result.content);
       setSavedNoteContent(result.content);
+      setNoteSaveNotice("");
       setNotePreview(false);
       setNoteHistory([]);
       setHistoryPreview(undefined);
@@ -2174,17 +2177,34 @@ export function App() {
   async function saveNote() {
     if (!selectedNote) return;
     const path = selectedNote;
-    const content = noteContent;
+    const content = noteEditorRef.current?.value ?? noteContent;
+    if (content !== noteContent) {
+      noteRequestRevision.current++;
+      setNoteContent(content);
+    }
     const revision = noteRequestRevision.current;
+    setNoteSaveNotice("Saving note locally…");
     try {
       await invoke("backend_brain_save", {
         path,
         content,
       });
-      if (revision === noteRequestRevision.current) setSavedNoteContent(content);
+      const readback = await invoke<{ content: string }>("backend_brain_note", { path });
+      if (!readback || readback.content !== content) throw new Error("Saved note readback did not match the editor.");
+      if (revision === noteRequestRevision.current) {
+        const visibleContent = noteEditorRef.current?.value;
+        setSavedNoteContent(content);
+        if (visibleContent !== undefined && visibleContent !== content) {
+          noteRequestRevision.current++;
+          setNoteContent(visibleContent);
+          setNoteSaveNotice("An earlier edit was saved. Newer editor changes still need saving.");
+        } else {
+          setNoteSaveNotice("Saved and verified locally.");
+        }
+      }
       void refreshBrainGraph().catch(() => setModelsError("Note saved, but the knowledge graph could not be refreshed."));
-    } catch (error) {
-      setModelsError(String(error));
+    } catch {
+      if (revision === noteRequestRevision.current) setNoteSaveNotice("Could not verify the saved note. Your editor changes remain available; retry Save.");
     }
   }
   async function createNote() {
@@ -2197,6 +2217,7 @@ export function App() {
       setSelectedNote(path);
       setNoteContent("# New note\n");
       setSavedNoteContent("# New note\n");
+      setNoteSaveNotice("");
       setNotePreview(false);
       noteRequestRevision.current++;
       setNotes((items) => [
@@ -4212,12 +4233,14 @@ export function App() {
                 <input value={selectedNote} aria-label="Selected note path" readOnly />
                 <div className="note-editor-toolbar"><button type="button" aria-pressed={!notePreview} onClick={() => setNotePreview(false)}>Edit note</button><button type="button" aria-pressed={notePreview} onClick={() => setNotePreview(true)}>Preview note</button><span>{noteContent === savedNoteContent ? "Saved content" : "Previewing unsaved edits"}</span></div>
                 {notePreview ? <article className="markdown-note-preview" aria-label="Markdown note preview"><p className="muted">Safe Markdown preview · raw HTML is shown as text</p>{noteContent.length > MAX_MARKDOWN_PREVIEW_CHARS && <p role="status">Preview limited to the first {MAX_MARKDOWN_PREVIEW_CHARS.toLocaleString()} characters</p>}{renderSafeMarkdown(noteContent.slice(0, MAX_MARKDOWN_PREVIEW_CHARS))}</article> : <textarea
+                  ref={noteEditorRef}
                   value={noteContent}
                   aria-label="Note content"
-                  onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); }}
+                  onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); setNoteSaveNotice(""); }}
                   rows={14}
                 />}
                 <button disabled={!status.connected} onClick={() => void saveNote()}>Save note</button>
+                {noteSaveNotice && <p role="status" aria-live="polite">{noteSaveNotice}</p>}
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;
                   void invoke<{ history: Array<{ path: string; updated: number; restorable: boolean }> }>("backend_brain_history", { path }).then((result) => { if (path === selectedNote) { setNoteHistory(requireList(result.history, "note history")); setHistoryPreview(undefined); } }).catch((error) => setModelsError(String(error)));

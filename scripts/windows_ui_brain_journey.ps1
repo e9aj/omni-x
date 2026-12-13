@@ -1566,9 +1566,8 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if ($normalisedEditorValue -cne $expectedVisibleEditorValue) { throw "Actual keyboard entry did not reach the controlled Brain editor; foreground=$([OmnixUiNativeWindow]::GetForegroundWindow()); value=[$editorValue]" }
-# The textarea's UIA value alone does not prove React consumed the keyboard
-# events. Require its derived unsaved-state marker before activating Save.
-[void](Find-DesktopTextContaining 'Previewing unsaved edits' 30)
+# A WebView2 keyboard edit can reach the visible textarea before React state
+# updates. Save must capture that visible text and independently verify it.
 Invoke-DesktopButton 'Save note'
 
 $saved = $false
@@ -1618,6 +1617,7 @@ if (-not $saved) {
     ForEach-Object { $_.Current.Name } | Where-Object { $_ -and $_.Length -le 240 } | Select-Object -First 20) -join ' | '
   throw "Desktop UI note edit was not persisted; activation=$script:LastDesktopButtonActivation; save_enabled=$($saveButton.Current.IsEnabled); expected_chars=$($fixture.Length); readback=[$lastReadback]; visible_text=[$saveErrorText]"
 }
+[void](Find-DesktopTextContaining 'Saved and verified locally.' 30)
 Invoke-DesktopButton 'Preview note'
 [void](Find-DesktopTextContaining 'Preview heading')
 $previewListItem = Find-DesktopNamedElement 'Preview item' 30

@@ -1,5 +1,9 @@
 # OMNI-X Development Checkpoint
 
+### 2026-12-13 — Brain Save verifies visible text and local readback
+
+The desktop Brain Save path now submits the text visible in its editor, synchronises that text into React state if a WebView2 input event has not yet done so, then reads the note back through the authenticated local runtime. It marks content saved only after an exact match and shows a local verification status; a failed or mismatched readback leaves the editor available with a retry message. If newer visible text arrives while the earlier save completes, it stays unsaved and visible. The packaged journey retains exact API persistence and now also requires the verified status. Frontend typecheck/production build, PowerShell AST syntax and `git diff --check` passed; current-head packaged validation is pending. No schema, dependency, configuration, credential, provider, external target, spending or release change. A successful write followed by failed readback can require an explicit retry and create an extra history snapshot; this is safer than claiming unverified persistence. Revert the App.tsx and journey edits together to roll back; no migration is needed.
+
 ### 2026-12-13 — source-review import kept off startup path
 
 The new Python syntax parser is now imported only when an authorised Guardian source review runs. A fresh interpreter importing `omnix.security_assessments` reported `ast_loaded_at_import=False`; the 23 focused assessment tests, compilation and diff checks passed. This avoids adding AST import work to normal backend module loading, but no packaged startup improvement is claimed without a current-head timing measurement. No dependency, schema, configuration or security-policy change; revert the local import placement to roll back.

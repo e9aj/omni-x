@@ -1,5 +1,11 @@
 # OMNI-X Development Checkpoint
 
+### 2026-12-13 — packaged profile context follow-up
+
+At pushed head `85e9ea7`, exact-head CI `48857993219` and Security `48857993220` passed. Windows Desktop `48857993228` built and installed, completed ten launches and passed adaptive learning/rollback, Workforce, workflow, Goal Mode, recurring schedule and other packaged journeys. It then failed because the saved workspace-profile card showed only generic context labels, so the journey could not verify the exact selected team, workflow and Brain note. The selective conversation-import review also did not reveal its confirmation control after pointer and keyboard activation; it remains an acceptance blocker.
+
+The local follow-up displays the exact selected team and workflow names and Brain note path in the device-local profile card. Profile exports still omit these references. The packaged import journey now verifies its destination and enabled review control before activation and records UIA control evidence if confirmation is absent. Frontend typecheck/production build, PowerShell AST parse and `git diff --check` passed. Hosted packaged validation is pending; no import success is inferred. No dependency, schema, credential, provider, external target, spending or production change occurred. Revert the profile-card display and import diagnostics to roll back; no migration is required. Windows OS isolation and cold accessible-input performance remain high-severity release blockers.
+
 ### 2026-12-11 — packaged Workforce and import continuation
 
 At pushed head `b5a0327`, CI `48855231135` and Security `48855231579` passed. Windows Desktop `48855230962` built and installed, passed ten launches, recovery, cancellation, Brain Markdown preview and the previously failing exact-task search/Task Learning journey. It later failed because a generated Workforce proposal's approval was absent from the immediate API readback; a delayed bridge result or missed UI click has not been distinguished. After that warning, the independent team-creation journey expected `Save as new team` even though no saved team was loaded, so the UI correctly showed `Save team`. The selective conversation import review also failed to reveal its confirmation control after a pointer click. No packaged acceptance is claimed.

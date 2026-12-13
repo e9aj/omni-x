@@ -1685,6 +1685,9 @@ try {
   if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
+  $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
+  if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
+  [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10)
   Invoke-DesktopButton 'Review local import' -ForcePointer
   # Verify the exact visible scope disclosure through the confirmation button's accessible description.
   # WebView2 can expose the status paragraph as a described-by relation rather
@@ -1721,7 +1724,7 @@ try {
   Remove-Item -LiteralPath $migrationSourcePath -Force
   Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
 } catch {
-  $migrationImportFailure = "Selective conversation import journey: $($_.Exception.Message)"
+  $migrationImportFailure = "Selective conversation import journey: $($_.Exception.Message); review=$((Get-DesktopNamedControlEvidence 'Review local import')); confirmation=$((Get-DesktopNamedControlEvidence 'Confirm local conversation import'))"
   Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue
   Write-Warning "Selective conversation migration assertions failed; continuing independent desktop journeys. $migrationImportFailure"
 }

@@ -142,6 +142,20 @@ def test_local_python_review_flags_archive_extraction_and_weak_digest_without_st
     assert all("zipfile.ZipFile(archive)" not in item["summary"] and "hashlib.md5(payload)" not in item["summary"] for item in findings.values())
 
 
+def test_local_python_review_detects_multiline_shell_calls_without_duplicate_or_source_text(tmp_path):
+    source = tmp_path / "multiline.py"
+    source.write_text(
+        "subprocess.run(\n    command,\n    shell=True,\n)\n"
+        "subprocess.run(command, shell=True)\n"
+        "unrelated(command, shell=True)\n",
+        encoding="utf-8",
+    )
+    review = review_python_source(tmp_path, "multiline.py")
+    shell_findings = [item for item in review["findings"] if item["rule_id"] == "python.shell-true"]
+    assert [item["line"] for item in shell_findings] == [1, 5]
+    assert "command" not in json.dumps(shell_findings)
+
+
 def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_source(tmp_path):
     source = tmp_path / "src" / "omnix"
     source.mkdir(parents=True)

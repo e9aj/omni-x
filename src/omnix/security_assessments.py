@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import ast
 import html
 import json
 import math
@@ -225,6 +226,41 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                     break
         if len(matches) >= 50:
             break
+    # The line patterns intentionally remain conservative, but a call split
+    # across lines otherwise hides shell=True from the same-line check. Parse
+    # source without executing it and report only the call site, never values.
+    if len(matches) < 50:
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = None
+        if tree is not None:
+            seen = {(finding["rule_id"], finding["line"]) for finding in matches}
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                    continue
+                if not isinstance(node.func.value, ast.Name) or node.func.value.id != "subprocess":
+                    continue
+                if node.func.attr not in {"run", "Popen", "call", "check_call", "check_output"}:
+                    continue
+                if not any(keyword.arg == "shell" and isinstance(keyword.value, ast.Constant)
+                           and keyword.value.value is True for keyword in node.keywords):
+                    continue
+                key = ("python.shell-true", node.lineno)
+                if key in seen:
+                    continue
+                matches.append({
+                    "title": "Potential python.shell-true pattern", "severity": "high",
+                    "target": "workspace://current",
+                    "source": f"OMNI-X Python pattern review v1 · line {node.lineno}",
+                    "summary": f"Candidate rule `python.shell-true` matched source line {node.lineno}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability.",
+                    "recommendation": "Avoid shell execution or strictly separate arguments from shell interpretation.",
+                    "rule_id": "python.shell-true", "line": node.lineno,
+                })
+                seen.add(key)
+                if len(matches) >= 50:
+                    break
+    matches.sort(key=lambda finding: (finding["line"], finding["rule_id"]))
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
             "line_count": len(lines), "rule_set": "omnix-python-patterns-v2", "findings": matches}

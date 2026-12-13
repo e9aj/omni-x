@@ -1,5 +1,9 @@
 # OMNI-X Development Checkpoint
 
+### 2026-12-13 — multiline Python source-review detection
+
+The explicitly authorised, workspace-only Guardian Python review now uses a bounded syntax parse to recognise multiline `subprocess` calls with a literal `shell=True`. It keeps the existing line-pattern rules, deduplicates same-line matches and reports only rule ID, line and generic guidance; source text and command values are not stored. Malformed Python falls back to the existing line review. This is a candidate signal requiring code review, not proof of exploitability or an active penetration test. Focused assessment suite passed (23 tests), Python compilation and `git diff --check` passed. Exact-head hosted checks are pending. No external target, code execution, dependency, schema, configuration, credential or spending change. Revert `security_assessments.py` and its regression together to roll back; no migration is required.
+
 ### 2026-12-13 — packaged profile context follow-up
 
 At pushed head `85e9ea7`, exact-head CI `48857993219` and Security `48857993220` passed. Windows Desktop `48857993228` built and installed, completed ten launches and passed adaptive learning/rollback, Workforce, workflow, Goal Mode, recurring schedule and other packaged journeys. It then failed because the saved workspace-profile card showed only generic context labels, so the journey could not verify the exact selected team, workflow and Brain note. The selective conversation-import review also did not reveal its confirmation control after pointer and keyboard activation; it remains an acceptance blocker.

@@ -685,8 +685,10 @@ export function App() {
   const [noteContent, setNoteContent] = useState("");
   const [savedNoteContent, setSavedNoteContent] = useState("");
   const [noteSaveNotice, setNoteSaveNotice] = useState("");
+  const [noteSaving, setNoteSaving] = useState(false);
   const [notePreview, setNotePreview] = useState(false);
   const noteEditorRef = useRef<HTMLTextAreaElement>(null);
+  const noteSaveInFlight = useRef(false);
   const noteRequestRevision = useRef(0);
   const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
@@ -1991,7 +1993,7 @@ export function App() {
   }
   function saveWorkspaceProfile() {
     const name = workspaceProfileName.trim();
-    if (!name || name.length > 50) { setWorkspaceProfileNotice("Enter a workspace profile name up to 50 characters."); return; }
+    if (!name || name.length > 50 || /[\u0000-\u001f\u007f]/.test(name)) { setWorkspaceProfileNotice("Enter a workspace profile name up to 50 characters without control characters."); return; }
     if (workspaceProfiles.length >= 12) { setWorkspaceProfileNotice("Delete a saved workspace profile before adding another; the local limit is 12."); return; }
     const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const item: WorkspaceProfile = {
@@ -2029,6 +2031,21 @@ export function App() {
       setWorkspaceProfileNotice(`Imported “${portable.name}”. Provider, account, paths and team references were not imported.`);
     } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
   }
+  async function loadWorkspaceProfileFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setWorkspaceProfileImport("");
+    if (file.size > 64 * 1024) { setWorkspaceProfileNotice("Choose a profile JSON file up to 64 KB."); return; }
+    try {
+      const contents = await file.text();
+      parsePortableWorkspaceProfile(contents);
+      setWorkspaceProfileImport(contents);
+      setWorkspaceProfileNotice(`Loaded “${file.name}”. Review and import the profile below.`);
+    } catch (error) {
+      setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile file could not be read.");
+    }
+  }
   async function applyWorkspaceProfile(item: WorkspaceProfile) {
     if (runningRef.current) { setWorkspaceProfileNotice("Wait for the active task to finish before applying a workspace profile."); return; }
     let teams = workforce;
@@ -2060,7 +2077,7 @@ export function App() {
       ? `\n\nProvider/model/mode will change for future requests (${item.provider} · ${item.model} · ${item.mode}). No prompt or charge is initiated now; later requests may consume a provider plan allowance or incur provider charges depending on the selected route. ${item.provider === "chatgpt" && item.provider !== provider ? "Selecting ChatGPT may refresh account authorization and query the available model catalogue, but it will not submit inference." : ""}Existing Strict Free, provider authorization, spending limits and per-request approval checks remain in force. Profiles do not store or change credentials, spending permissions or budgets.`
       : "";
     const workspaceDisclosure = editorDisclosure.length
-      ? `\n\nThis will load ${editorDisclosure.join(", ")} into the corresponding editors. It will not execute agents or workflow steps. The selected Brain note is a navigation/context choice, not a permission grant.`
+      ? `\n\nThis will load ${editorDisclosure.join(", ")} into the corresponding editors. It will not execute agents or workflow steps. The selected Brain note is a navigation/context choice, not a permission grant.${item.brainNotePath && selectedNote && (noteEditorRef.current?.value ?? noteContent) !== savedNoteContent ? " Unsaved changes in the current Brain note will be discarded." : ""}`
       : "";
     if (!window.confirm(`Apply workspace profile “${item.name}”?${routeDisclosure}${workspaceDisclosure}`)) return;
     try {
@@ -2154,7 +2171,7 @@ export function App() {
     setCouncilMode("research");
   }
   async function openNote(path: string, discardConfirmed = false): Promise<boolean> {
-    if (selectedNote && noteContent !== savedNoteContent && !discardConfirmed && !window.confirm("Discard unsaved changes to the current note?")) return false;
+    if (selectedNote && (noteEditorRef.current?.value ?? noteContent) !== savedNoteContent && !discardConfirmed && !window.confirm("Discard unsaved changes to the current note?")) return false;
     const revision = ++noteRequestRevision.current;
     try {
       const result = await invoke<{ content: string }>("backend_brain_note", {
@@ -2175,7 +2192,9 @@ export function App() {
     }
   }
   async function saveNote() {
-    if (!selectedNote) return;
+    if (!selectedNote || noteSaveInFlight.current) return;
+    noteSaveInFlight.current = true;
+    setNoteSaving(true);
     const path = selectedNote;
     const content = noteEditorRef.current?.value ?? noteContent;
     if (content !== noteContent) {
@@ -2205,12 +2224,15 @@ export function App() {
       void refreshBrainGraph().catch(() => setModelsError("Note saved, but the knowledge graph could not be refreshed."));
     } catch {
       if (revision === noteRequestRevision.current) setNoteSaveNotice("Could not verify the saved note. Your editor changes remain available; retry Save.");
+    } finally {
+      noteSaveInFlight.current = false;
+      setNoteSaving(false);
     }
   }
   async function createNote() {
     const path = newNotePath.trim();
     if (!path) return;
-    if (selectedNote && noteContent !== savedNoteContent && !window.confirm("Discard unsaved changes to the current note?")) return;
+    if (selectedNote && (noteEditorRef.current?.value ?? noteContent) !== savedNoteContent && !window.confirm("Discard unsaved changes to the current note?")) return;
     if (notes.some((note) => note.path === path)) { setModelsError("A note with this path already exists. Open it to edit."); return; }
     try {
       await invoke("backend_brain_create", { path, content: "# New note\n" });
@@ -4239,7 +4261,7 @@ export function App() {
                   onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); setNoteSaveNotice(""); }}
                   rows={14}
                 />}
-                <button disabled={!status.connected} onClick={() => void saveNote()}>Save note</button>
+                <button disabled={!status.connected || noteSaving} onClick={() => void saveNote()}>{noteSaving ? "Saving note…" : "Save note"}</button>
                 {noteSaveNotice && <p role="status" aria-live="polite">{noteSaveNotice}</p>}
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;
@@ -4796,7 +4818,7 @@ export function App() {
                 <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
-                  <section className="workspace-profile-import" aria-label="Import workspace profile"><button type="button" aria-expanded={workspaceProfileImportOpen} onClick={() => setWorkspaceProfileImportOpen((open) => !open)}>{workspaceProfileImportOpen ? "Close profile import" : "Import from JSON"}</button>{workspaceProfileImportOpen && <><label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => setWorkspaceProfileImport(event.target.value)} placeholder="Paste the contents of an OMNI-X profile export" /></label><button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Validate and import profile</button></>}</section>
+                  <section className="workspace-profile-import" aria-label="Import workspace profile"><button type="button" aria-expanded={workspaceProfileImportOpen} onClick={() => setWorkspaceProfileImportOpen((open) => !open)}>{workspaceProfileImportOpen ? "Close profile import" : "Import from JSON"}</button>{workspaceProfileImportOpen && <><label>Choose exported profile JSON<input aria-label="Choose exported profile JSON" type="file" accept=".json,application/json" onChange={(event) => void loadWorkspaceProfileFile(event)} /></label><label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => setWorkspaceProfileImport(event.target.value)} placeholder="Choose an exported file or paste its contents" /></label><button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Validate and import profile</button></>}</section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
                   {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>

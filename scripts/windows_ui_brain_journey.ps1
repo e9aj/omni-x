@@ -659,7 +659,7 @@ function Test-DesktopSettingsPersistence {
     if ($savedStyleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged learned writing-style sharing preference did not persist across application restart' }
     # The earlier portable-profile journey deliberately applies low reasoning.
     # Select high again before capturing this later, complete workspace profile.
-    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
+    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
     $writingSample = "I keep my notes short and clear.`n- We need one clear decision.`n- I don't want extra detail.`nMy team and I review actions every morning."
@@ -691,8 +691,8 @@ function Test-DesktopSettingsPersistence {
     $communication = Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox)
     $communicationValue = Get-DesktopSelectedValue $communication
     if (-not [string]::Equals($communicationValue, 'concise', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Reviewed writing preference was not applied to the local profile (observed '$communicationValue')" }
-    Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox)
-    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
+    Set-DesktopValue 'Communication preference' 'detailed' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
+    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
   }
   Select-DesktopTab 'Appearance'
   $theme = Find-DesktopControl 'Theme' ([System.Windows.Automation.ControlType]::ComboBox)
@@ -729,8 +729,8 @@ function Test-DesktopSettingsPersistence {
       throw "Saved workspace profile did not show its high reasoning preference: $profileCardSummary"
     }
     Select-DesktopTab 'Profile'
-    Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox)
-    Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox)
+    Set-DesktopValue 'Communication preference' 'concise' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
+    Set-DesktopValue 'Default reasoning effort' 'low' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
     Select-DesktopTab 'Appearance'
     Refresh-DesktopWindow
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
@@ -909,7 +909,7 @@ function Invoke-ProviderHubShortcut {
   } catch { Write-Host 'Post-shortcut window capture unavailable' }
 }
 
-function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit) {
+function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows.Automation.ControlType]::Edit, [switch]$ForcePointer) {
   $element = Find-DesktopControl $name $type
   if ($type -eq [System.Windows.Automation.ControlType]::ComboBox) {
     # HTML select elements exposed by WebView2 may advertise ValuePattern yet
@@ -954,6 +954,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
     # First try WebView2's semantic control patterns. Some versions expose
     # SetValue without applying it, so every attempt is accepted only after
     # the selected option is read back exactly.
+    if (-not $ForcePointer) {
     try {
       $valuePattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
       $valuePattern.SetValue($value)
@@ -991,6 +992,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
         })) { return }
       }
     } catch { $selectedValue = $null }
+    }
 
     # Scroll the real control into view and click its bounds before driving
     # the bounded native option list if semantic selection was unavailable.
@@ -1730,6 +1732,15 @@ try {
     }
   }
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
+  if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') {
+    # WebView2 can omit aria-describedby from UIA HelpText while still exposing
+    # the actual review paragraph. Bring the confirm region into view, then
+    # require the exact disclosure from a visible accessible text node.
+    try { $migrationDisclosure.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+    $disclosureNode = Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 30
+    if ($disclosureNode.Current.IsOffscreen) { throw 'Packaged conversation import disclosure remained offscreen' }
+    $migrationDisclosureText = Get-DesktopAccessibleText $disclosureNode
+  }
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }
   [void](Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button))
   $unconfirmedImportAbsent = $false

@@ -657,6 +657,9 @@ function Test-DesktopSettingsPersistence {
     if ($actual -cne $fixtureProfileName) { throw 'Packaged local profile did not persist across application restarts' }
     $savedStyleToggle = Find-DesktopControl 'Use learned writing style in chats' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($savedStyleToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged learned writing-style sharing preference did not persist across application restart' }
+    # The earlier portable-profile journey deliberately applies low reasoning.
+    # Select high again before capturing this later, complete workspace profile.
+    Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox)
   } else {
     Set-DesktopValue 'Display name' $fixtureProfileName
     $writingSample = "I keep my notes short and clear.`n- We need one clear decision.`n- I don't want extra detail.`nMy team and I review actions every morning."
@@ -1687,20 +1690,25 @@ try {
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
-  [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10)
-  Invoke-DesktopButton 'Review local import' -ForcePointer
+  $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10
+  try { $reviewControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  catch { Invoke-DesktopButton 'Review local import' -ForcePointer }
   # Verify the exact visible scope disclosure through the confirmation button's accessible description.
   # WebView2 can expose the status paragraph as a described-by relation rather
   # than a separate named text node. The confirmation control only appears
   # after the review state is rendered.
   try { $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 10 }
   catch {
-    # Reviewing only stages local UI state. A real keyboard activation is safe
-    # if WebView2 consumed the pointer without dispatching React's click.
-    $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 2
-    $reviewControl.SetFocus()
-    if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged local import review keyboard activation failed' }
-    $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+    # Reviewing stages local UI state only. Retry by pointer if WebView2
+    # exposed InvokePattern without dispatching React's click.
+    Invoke-DesktopButton 'Review local import' -ForcePointer
+    try { $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 10 }
+    catch {
+      $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 2
+      $reviewControl.SetFocus()
+      if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged local import review keyboard activation failed' }
+      $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+    }
   }
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') { throw 'Packaged conversation import disclosure did not expose its full local-only review text' }

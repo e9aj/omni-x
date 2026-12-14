@@ -276,6 +276,16 @@ class Store:
         item["targets"] = json.loads(item.pop("targets_json"))
         item["methods"] = json.loads(item.pop("methods_json"))
         item["findings"] = [dict(value) for value in self.db.execute("SELECT * FROM security_assessment_findings WHERE assessment_id=? ORDER BY created,id", (ident,)).fetchall()]
+        latest_triage = {}
+        for event in self.db.execute("SELECT id,finding_id FROM security_assessment_events WHERE assessment_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC", (ident,)):
+            latest_triage.setdefault(event["finding_id"], event["id"])
+        latest_remediation = {}
+        for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_remediation_updated' ORDER BY id DESC", (ident,)):
+            if event["finding_id"] not in latest_remediation:
+                latest_remediation[event["finding_id"]] = dict(json.loads(event["detail"]), updated=event["created"],
+                                                                verification_current=event["id"] > latest_triage.get(event["finding_id"], 0))
+        for finding in item["findings"]:
+            finding["remediation"] = latest_remediation.get(finding["id"])
         item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
         return item
 
@@ -461,6 +471,31 @@ class Store:
         return self.security_assessment(assessment_id)
 
     @_locked
+    def record_security_remediation(self, assessment_id: str, finding_id: str, body: dict) -> dict:
+        from .security_assessments import validate_remediation
+        clean = validate_remediation(body)
+        now = time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT state FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment or assessment["state"] in {"draft", "closed"}:
+                raise ValueError("remediation requires an open authorised assessment")
+            finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
+            if not finding or finding["updated"] != clean["expected_updated"]:
+                raise ValueError("finding changed or was removed; reload before saving remediation")
+            if finding["state"] not in {"triaged", "remediation_approved", "fixed"}:
+                raise ValueError("finding must be triaged before remediation is recorded")
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated'", (assessment_id, finding_id)).fetchone()["count"]
+            if count >= 20:
+                raise ValueError("finding reached its 20 remediation update limit")
+            if finding["state"] == "fixed" and not clean["verification_note"]:
+                raise ValueError("a fixed finding requires a verification note")
+            self.db.execute("UPDATE security_assessment_findings SET updated=? WHERE id=? AND assessment_id=?", (now, finding_id, assessment_id))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            detail = json.dumps({key: clean[key] for key in ("owner", "due_date", "plan", "verification_note")}, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_remediation_updated',?,?)", (assessment_id, finding_id, detail, now))
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
+
+    @_locked
     def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
         allowed = {"open": {"triaged", "accepted"}, "triaged": {"remediation_approved", "accepted"},
                    "remediation_approved": {"fixed", "accepted"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
@@ -468,6 +503,12 @@ class Store:
             raise ValueError("finding state transition is not permitted")
         now = time.time()
         with self.db:
+            if state == "fixed":
+                remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
+                        or (triage is not None and remediation["id"] <= triage["id"])):
+                    raise ValueError("a current user-attested verification note is required before recording a fix")
             cursor = self.db.execute("UPDATE security_assessment_findings SET state=?,updated=? WHERE id=? AND assessment_id=? AND state=?",
                                      (state, now, finding_id, assessment_id, expected_state))
             if cursor.rowcount != 1:

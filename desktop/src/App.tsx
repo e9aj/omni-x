@@ -310,7 +310,7 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
-type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; created: number; updated: number };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   { label: "Workspace", items: [
@@ -3368,6 +3368,18 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function saveSecurityRemediation(event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) {
+    event.preventDefault(); setSecurityBusy(true); setSecurityNotice("");
+    const form = new FormData(event.currentTarget);
+    try {
+      await invoke("backend_security_workspace", { action: "finding_remediation", assessmentId: item.id, findingId: finding.id, payload: {
+        owner: String(form.get("owner") ?? ""), due_date: String(form.get("due_date") ?? "") || null,
+        plan: String(form.get("plan") ?? ""), verification_note: String(form.get("verification_note") ?? ""), expected_updated: finding.updated,
+      } });
+      await refreshSecurityAssessments(item.id); setSecurityNotice("Remediation record saved locally. Verification remains user attested.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
   async function downloadSecurityReport(item: SecurityAssessment) {
     try {
       const result = await invoke<{ markdown: string }>("backend_security_workspace", { action: "report", assessmentId: item.id, findingId: null, payload: null });
@@ -3684,9 +3696,18 @@ export function App() {
                 </form>}
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
+                  {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
+                  {["triaged", "remediation_approved", "fixed"].includes(finding.state) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`${finding.id}-${finding.updated}`} aria-label={`Remediation for ${finding.title}`} onSubmit={(event) => void saveSecurityRemediation(event, selectedSecurityAssessment, finding)}>
+                    <label>Owner reference<input name="owner" aria-label="Remediation owner reference" maxLength={80} required defaultValue={finding.remediation?.owner ?? ""} placeholder="Team, role or ticket ID" /></label>
+                    <label>Due date<input name="due_date" aria-label="Remediation due date" type="date" defaultValue={finding.remediation?.due_date ?? ""} /></label>
+                    <label>Remediation plan<textarea name="plan" aria-label="Remediation plan" maxLength={1000} required defaultValue={finding.remediation?.plan ?? ""} /></label>
+                    <label>User-attested verification note<textarea name="verification_note" aria-label="Verification note" maxLength={1000} defaultValue={finding.remediation?.verification_note ?? ""} /></label>
+                    <small>Use a team or ticket reference; do not enter names, email addresses, credentials or raw logs. A verification note is required before a finding can be marked fixed.</small>
+                    <button type="submit" disabled={securityBusy || !status.connected}>Save remediation record</button>
+                  </form>}
                   {finding.state === "open" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
                   {finding.state === "triaged" && <><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "accepted")}>Accept risk</button></>}
-                  {finding.state === "remediation_approved" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record independently verified fix</button>}
+                  {finding.state === "remediation_approved" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
                   {(finding.state === "fixed" || finding.state === "accepted") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
                 </article>)}</section>
                 <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {entry.detail}</li>)}</ol></details>

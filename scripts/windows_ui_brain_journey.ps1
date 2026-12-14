@@ -3617,7 +3617,14 @@ if (-not $ChatGPTOnly) {
   Invoke-DesktopButton 'Mark reviewed' -ForcePointer
   Invoke-DesktopButton 'Approve remediation' -ForcePointer
   Confirm-DesktopDialog 'OK'
-  Invoke-DesktopButton 'Record independently verified fix' -ForcePointer
+  Set-DesktopValueWithKeyboard 'Remediation owner reference' 'Synthetic security team'
+  Set-DesktopValueWithKeyboard 'Remediation plan' 'Update the pinned synthetic component and rerun the local fixture.'
+  Set-DesktopValueWithKeyboard 'Verification note' 'Synthetic fixture regression passed after the controlled update.'
+  Invoke-DesktopButton 'Save remediation record' -ForcePointer
+  $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
+  if ($finding.state -cne 'remediation_approved' -or $finding.remediation.owner -cne 'Synthetic security team' -or $finding.remediation.verification_note -cne 'Synthetic fixture regression passed after the controlled update.' -or $finding.remediation.verification_current -ne $true) { throw 'Packaged Guardian remediation form did not persist current bounded verification evidence' }
+  Invoke-DesktopButton 'Record user-verified fix' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
@@ -3625,7 +3632,7 @@ if (-not $ChatGPTOnly) {
   Invoke-DesktopButton 'Export redacted Markdown report' -ForcePointer
   [void](Find-DesktopTextContaining 'A local report was generated' 10)
   $assessmentReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($assessment.id)/report" -Headers $Headers -TimeoutSec 3
-  if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture' -or $assessmentReport.markdown -notmatch 'REPORTED MEDIUM' -or $assessmentReport.markdown -match 'Synthetic scanner message must not be stored') { throw 'Security assessment report failed to disclose non-execution, report unverified severity or suppress raw SARIF message content' }
+  if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture' -or $assessmentReport.markdown -notmatch 'REPORTED MEDIUM' -or $assessmentReport.markdown -notmatch 'User-attested verification note: Synthetic fixture regression passed' -or $assessmentReport.markdown -match 'Synthetic scanner message must not be stored') { throw 'Security assessment report failed to disclose non-execution and user-attested remediation, report unverified severity or suppress raw SARIF message content' }
   Invoke-DesktopButton 'Emergency stop' -ForcePointer
   Invoke-DesktopButton 'Close assessment record' -ForcePointer
   $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]

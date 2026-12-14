@@ -11,6 +11,8 @@ import base64
 import time
 import os
 import stat
+import unicodedata
+from datetime import date
 from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
@@ -24,6 +26,29 @@ SECRET = re.compile(r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token
 EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 SEVERITIES = frozenset({"critical", "high", "medium", "low", "informational"})
 FINDING_STATES = frozenset({"open", "triaged", "remediation_approved", "fixed", "accepted"})
+
+
+def validate_remediation(body: object) -> dict:
+    if not isinstance(body, dict) or set(body) != {"owner", "due_date", "plan", "verification_note", "expected_updated"}:
+        raise ValueError("remediation fields are invalid")
+    owner, due_date, plan, note = (body[key] for key in ("owner", "due_date", "plan", "verification_note"))
+    for label, value, limit, required in (("owner", owner, 80, True), ("plan", plan, 1000, True), ("verification note", note, 1000, False)):
+        if (not isinstance(value, str) or len(value) > limit or (required and not value.strip())
+                or SECRET.search(value) or EMAIL.search(value)
+                or any((unicodedata.category(char) in {"Cc", "Cf"} and char not in ("\n", "\t") or label == "owner" and char in ("\n", "\t")) for char in value)):
+            raise ValueError(f"remediation {label} is invalid, too long or contains sensitive data")
+    if due_date is not None:
+        if not isinstance(due_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
+            raise ValueError("remediation due date must be an ISO date or empty")
+        try:
+            date.fromisoformat(due_date)
+        except ValueError as exc:
+            raise ValueError("remediation due date is invalid") from exc
+    revision = body["expected_updated"]
+    if isinstance(revision, bool) or not isinstance(revision, (int, float)) or not math.isfinite(revision) or revision <= 0:
+        raise ValueError("remediation revision is invalid")
+    return {"owner": owner.strip(), "due_date": due_date, "plan": plan.strip(),
+            "verification_note": note.strip(), "expected_updated": float(revision)}
 PYTHON_RULES = (
     ("python.dynamic-evaluation", "high", re.compile(r"\b(?:eval|exec)\s*\("), "Review dynamic evaluation of input."),
     ("python.pickle-deserialization", "high", re.compile(r"\bpickle\.(?:load|loads)\s*\("), "Avoid deserialising untrusted pickle data."),
@@ -598,5 +623,11 @@ def report_markdown(assessment: dict) -> str:
         lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Target: `{code(finding['target'])}`",
                       f"- Source: {redact(finding['source'])}", f"- State: {finding['state']}", "", redact(finding["summary"]),
                       "", f"Recommended action: {redact(finding['recommendation'])}", ""])
+        remediation = finding.get("remediation")
+        if isinstance(remediation, dict):
+            lines.extend([f"Remediation owner reference: {redact(remediation.get('owner', ''))}",
+                          f"Due date: {code(remediation.get('due_date') or 'not set')}",
+                          f"Remediation plan: {redact(remediation.get('plan', ''))}",
+                          f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}", ""])
     lines.extend(["## Limitations", "", "This is a local record, not a scan result, penetration-test attestation or proof of remediation. The supplied authorisation reference is not retained or included in the export; target ownership and authorisation remain the assessor's responsibility to verify independently.", ""])
     return "\n".join(lines)

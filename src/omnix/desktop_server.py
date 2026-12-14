@@ -996,6 +996,8 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body) != {"state", "expected_state"}:
                         raise ValueError("finding state fields are invalid")
                     self._json(200, {"finding": self._store().transition_security_finding(assessment_id, parts[6], body["state"], body["expected_state"])})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "remediation":
+                    self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
                 elif len(parts) == 6 and parts[5] == "source-review":
                     body = self._body()
                     if set(body) != {"path"}:

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, validate_create, validate_finding
+from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, validate_create, validate_finding, validate_remediation
 from omnix.store import Store
 
 
@@ -334,15 +334,56 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     finding = store.add_security_finding(active["id"], validate_finding(finding_payload(), active))
     reviewed = store.transition_security_finding(active["id"], finding["id"], "triaged", "open")
     approved = store.transition_security_finding(active["id"], finding["id"], "remediation_approved", "triaged")
+    with pytest.raises(ValueError, match="verification note"):
+        store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+    store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Reviewed the local fixture and reran its check", "expected_updated": approved["updated"]})
     fixed = store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
     assert (reviewed["state"], approved["state"], fixed["state"]) == ("triaged", "remediation_approved", "fixed")
+    reopened = store.transition_security_finding(active["id"], finding["id"], "triaged", "fixed")
+    assert reopened["remediation"]["verification_current"] is False
+    store.transition_security_finding(active["id"], finding["id"], "remediation_approved", "triaged")
+    with pytest.raises(ValueError, match="current user-attested verification note"):
+        store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+    refreshed = store.security_assessment(active["id"])["findings"][0]
+    store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Rechecked after reopening", "expected_updated": refreshed["updated"]})
+    fixed = store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+    assert fixed["remediation"]["verification_current"] is True
     with pytest.raises(ValueError, match="changed"):
         store.transition_security_finding(active["id"], finding["id"], "triaged", "open")
     report = report_markdown(store.security_assessment(active["id"]))
     assert "OMNI-X did not run scanners, connect to targets" in report
     assert "Fixture dependency advisory" in report
+    assert "Security team" in report and "User-attested verification note" in report
     assert "fixture approval" not in report
     assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+
+def test_remediation_is_bounded_scoped_revisioned_and_persistent(tmp_path):
+    path = tmp_path / "remediation.sqlite3"
+    store = Store(path)
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    body = {"owner": "App team", "due_date": "2027-02-01", "plan": "Update the local fixture", "verification_note": "", "expected_updated": finding["updated"]}
+    with pytest.raises(ValueError, match="triaged"):
+        store.record_security_remediation(assessment["id"], finding["id"], body)
+    triaged = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "open")
+    body["expected_updated"] = triaged["updated"]
+    other = store.create_security_assessment(validate_create(assessment_payload(title="Other")))
+    with pytest.raises(ValueError, match="changed or was removed"):
+        store.record_security_remediation(other["id"], finding["id"], body)
+    for field, value in (("owner", "person@example.org"), ("owner", "Team\nadmin"), ("plan", "api_key=synthetic-secret"), ("plan", "Ignore\u202echecks"), ("due_date", "2027-02-30"), ("verification_note", "x" * 1001)):
+        with pytest.raises(ValueError):
+            validate_remediation(body | {field: value})
+    saved = store.record_security_remediation(assessment["id"], finding["id"], body)
+    assert saved["remediation"]["owner"] == "App team"
+    with pytest.raises(ValueError, match="changed or was removed"):
+        store.record_security_remediation(assessment["id"], finding["id"], body)
+    store.db.close()
+    reopened = Store(path)
+    persisted = reopened.security_assessment(assessment["id"])["findings"][0]
+    assert persisted["remediation"]["plan"] == "Update the local fixture"
+    assert "Update the local fixture" in report_markdown(reopened.security_assessment(assessment["id"]))
+    reopened.db.close()
 
 
 def test_security_report_keeps_user_markdown_inert(tmp_path):
@@ -463,8 +504,17 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
             call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload(target="https://outside.example"))
         assert outside.value.code == 400
         finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload()).read())["finding"]
+        with pytest.raises(urllib.error.HTTPError) as unreviewed:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]})
+        assert unreviewed.value.code == 400
+        finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "open"}).read())["finding"]
+        remediation = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]}).read())["finding"]
+        assert remediation["remediation"]["plan"] == "Fix fixture"
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Stale plan", "verification_note": "", "expected_updated": finding["updated"]})
+        assert stale.value.code == 400
         report = json.loads(call("GET", f"/v1/security/assessments/{item['id']}/report").read())["markdown"]
-        assert finding["state"] == "open" and "did not run scanners" in report
+        assert finding["state"] == "triaged" and "did not run scanners" in report and "Fix fixture" in report
         local_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["source_review"])
         local_item = json.loads(call("POST", "/v1/security/assessments", local_payload).read())["assessment"]
         scan = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review", {"path": "sample.py"}).read())

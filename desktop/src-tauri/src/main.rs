@@ -1664,6 +1664,7 @@ blocking_backend_command! {
             "sarif_import" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/sarif-import", assessment_id.as_deref().unwrap_or_default()), payload),
             "passive_http_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/passive-http-review", assessment_id.as_deref().unwrap_or_default()), payload),
             "finding_transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/state", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
+            "finding_remediation" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/remediation", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             _ => return Err("security workspace request is invalid".into()),
         };
         request(&state, method, &path, body)

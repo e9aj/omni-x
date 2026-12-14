@@ -37,31 +37,34 @@ jobs:
           npm run build
       - name: Build managed Python backend sidecar
         run: |
-          python -m pip install --upgrade pip pyinstaller
+          python -m pip install --upgrade pip pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
           python -m pip install .
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
-          pyinstaller --clean --noconfirm --onefile --name omnix-backend --paths src src/omnix_backend_entry.py
-          Copy-Item dist/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend.exe -Force
-          Copy-Item dist/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend-x86_64-pc-windows-msvc.exe -Force
+          pyinstaller --clean --noconfirm --onedir --name omnix-backend --paths src src/omnix_backend_entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Directory-mode backend build failed' }
+          Copy-Item dist/omnix-backend/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend.exe -Force
+          Copy-Item dist/omnix-backend/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend-x86_64-pc-windows-msvc.exe -Force
+          Copy-Item dist/omnix-backend/_internal desktop/src-tauri/binaries/_internal -Recurse -Force
+          if (-not (Test-Path desktop/src-tauri/binaries/_internal/python313.dll)) { throw 'Frozen Python runtime was not staged beside the backend executable' }
       - name: Compare backend packaging startup
         shell: pwsh
         run: |
           $probeRoot = Join-Path $env:RUNNER_TEMP 'omnix-startup-comparison'
           New-Item -ItemType Directory -Force $probeRoot | Out-Null
-          pyinstaller --clean --noconfirm --onedir --name omnix-probe --paths src --distpath (Join-Path $probeRoot 'dist') --workpath (Join-Path $probeRoot 'work') --specpath $probeRoot src/omnix_backend_entry.py
-          if ($LASTEXITCODE -ne 0) { throw 'Directory-mode comparison build failed' }
+          pyinstaller --clean --noconfirm --onefile --name omnix-probe-single --paths src --distpath (Join-Path $probeRoot 'single-dist') --workpath (Join-Path $probeRoot 'single-work') --specpath (Join-Path $probeRoot 'single-spec') src/omnix_backend_entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Single-file comparison build failed' }
           $withoutCrypto = Join-Path $probeRoot 'without-crypto'
           New-Item -ItemType Directory -Force $withoutCrypto | Out-Null
           pyinstaller --clean --noconfirm --onedir --name omnix-probe-no-crypto --paths src --distpath (Join-Path $withoutCrypto 'dist') --workpath (Join-Path $withoutCrypto 'work') --specpath (Join-Path $withoutCrypto 'spec') --exclude-module cryptography --exclude-module cffi --exclude-module _cffi_backend src/omnix_backend_entry.py
           if ($LASTEXITCODE -ne 0) { throw 'Diagnostic build without OAuth crypto modules failed' }
-          $fullDir = Join-Path $probeRoot 'dist/omnix-probe'
+          $fullDir = 'dist/omnix-backend'
           $noCryptoDir = Join-Path $withoutCrypto 'dist/omnix-probe-no-crypto'
           $fullBytes = (Get-ChildItem $fullDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
           $noCryptoBytes = (Get-ChildItem $noCryptoDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
           Write-Host "Frozen OAuth crypto dependency size estimate: full_onedir_bytes=$fullBytes; no_crypto_onedir_bytes=$noCryptoBytes; difference_bytes=$($fullBytes - $noCryptoBytes) (diagnostic exclusion build; not shipped)"
           $candidates = @(
-            @{ name = 'single-file'; path = (Resolve-Path 'dist/omnix-backend.exe').Path },
-            @{ name = 'directory'; path = (Join-Path $fullDir 'omnix-probe.exe') }
+            @{ name = 'single-file'; path = (Join-Path $probeRoot 'single-dist/omnix-probe-single.exe') },
+            @{ name = 'directory'; path = (Join-Path $fullDir 'omnix-backend.exe') }
           )
           foreach ($round in 1..3) {
             $ordered = if ($round % 2 -eq 0) { @($candidates[1], $candidates[0]) } else { $candidates }
@@ -127,6 +130,8 @@ jobs:
           $installDir = Split-Path $app.FullName
           $probe = Join-Path $installDir 'omnix-backend.exe'
           if (-not (Test-Path -LiteralPath $probe)) { throw "Packaged backend not found at $probe" }
+          $runtimeDll = Join-Path $installDir '_internal/python313.dll'
+          if (-not (Test-Path -LiteralPath $runtimeDll -PathType Leaf)) { throw 'Packaged backend support runtime was not installed beside the sidecar' }
           $probeToken = 'smoke-probe-' + [guid]::NewGuid().ToString('N')
           $probeOut = Join-Path $env:TEMP 'omnix-backend-probe.stdout.log'
           $probeErr = Join-Path $env:TEMP 'omnix-backend-probe.stderr.log'
@@ -218,6 +223,7 @@ jobs:
           }
           Write-Host "Desktop-owned backend processes: $(@($ownedBackend).Count)"
           if (-not $ownedBackend -or -not $readyHealth) { Write-Host 'OMNI-X stderr:'; if (Test-Path $stderr) { Get-Content $stderr -Tail 100 }; Write-Host 'OMNI-X stdout:'; if (Test-Path $stdout) { Get-Content $stdout -Tail 100 }; Write-Host 'Supervisor log:'; if (Test-Path $supervisorLog) { Get-Content $supervisorLog -Tail 100 }; throw 'Desktop-owned backend did not reach authenticated readiness' }
+          if (@($ownedBackend).Count -ne 1 -or [int]$readyHealth.pid -ne [int]$ownedBackend[0].ProcessId) { throw 'Directory-mode backend did not run as the one desktop-owned authenticated process' }
           Write-Host "Backend authenticated readiness observed (ms): $($launchTimer.ElapsedMilliseconds) (includes window and polling overhead)"
           $frontendMarker = $null
           for ($attempt = 0; $attempt -lt 100; $attempt++) {
@@ -324,7 +330,7 @@ jobs:
             $samples = @{}
             foreach ($id in $ids) {
               $process = Get-Process -Id $id -ErrorAction SilentlyContinue
-              if ($process) { try { $samples[$id] = @{ cpu = $process.TotalProcessorTime.TotalSeconds; memory = $process.PrivateMemorySize64; started = $process.StartTime.ToUniversalTime().Ticks } } catch { } }
+              if ($process) { try { $samples[$id] = @{ name = $process.ProcessName; cpu = $process.TotalProcessorTime.TotalSeconds; memory = $process.PrivateMemorySize64; started = $process.StartTime.ToUniversalTime().Ticks } } catch { } }
             }
             return $samples
           }
@@ -337,6 +343,19 @@ jobs:
             if ($treeStart.ContainsKey($id) -and $treeStart[$id].started -eq $treeEnd[$id].started) { $treeCpu += [Math]::Max(0, $treeEnd[$id].cpu - $treeStart[$id].cpu) }
           }
           Write-Host "Desktop process-tree idle sample: processes=$($treeEnd.Count); CPU seconds over at least 2s=$treeCpu; private bytes=$treeMemory (snapshot; excludes processes outside the tree and CPU of newly started/exited children)"
+          foreach ($kind in @('desktop', 'backend', 'webview', 'other')) {
+            $members = @($treeEnd.Keys | Where-Object {
+              $name = [string]$treeEnd[$_].name
+              $category = if ($_ -eq $desktop.Id) { 'desktop' } elseif ($name -eq 'omnix-backend') { 'backend' } elseif ($name -eq 'msedgewebview2') { 'webview' } else { 'other' }
+              $category -eq $kind
+            })
+            $memory = 0.0; $cpu = 0.0
+            foreach ($member in $members) {
+              $memory += $treeEnd[$member].memory
+              if ($treeStart.ContainsKey($member) -and $treeStart[$member].started -eq $treeEnd[$member].started) { $cpu += [Math]::Max(0, $treeEnd[$member].cpu - $treeStart[$member].cpu) }
+            }
+            Write-Host "Startup process resource category=$kind count=$($members.Count) private_bytes=$memory idle_cpu_seconds=$cpu (same two-second process-tree sample)"
+          }
           # Exercise the synthetic ChatGPT account lifecycle before later
           # repeated-launch checks can independently fail. This never opens
           # OAuth, contacts OpenAI or sends inference.

@@ -1758,6 +1758,11 @@ def test_desktop_brain_vault_endpoint_is_contained_and_persistent(monkeypatch, t
     thread.start()
     try:
         headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        missing = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/brain/note?path=imports/not-created.md", headers=headers)
+        with pytest.raises(urllib.error.HTTPError) as absent:
+            urllib.request.urlopen(missing, timeout=2)
+        assert absent.value.code == 404
+        assert json.loads(absent.value.read()) == {"error": "Brain note not found"}
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/brain/notes", data=json.dumps({"path": "alpha.md", "content": "# Alpha\nlocal evidence"}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read())["path"] == "alpha.md"

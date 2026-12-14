@@ -695,6 +695,12 @@ function Test-DesktopSettingsPersistence {
     Set-DesktopValue 'Default reasoning effort' 'high' ([System.Windows.Automation.ControlType]::ComboBox) -ForcePointer
   }
   Select-DesktopTab 'Appearance'
+  # A native WebView2 selection can be visible in UIA before React records it.
+  # Remount the Profile tab and require the saved state to retain the choice.
+  Select-DesktopTab 'Profile'
+  $reasoningBeforeCapture = Get-DesktopSelectedValue (Find-DesktopControl 'Default reasoning effort' ([System.Windows.Automation.ControlType]::ComboBox))
+  if (-not [string]::Equals($reasoningBeforeCapture, 'high', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Default reasoning did not persist across a Profile tab round trip before workspace capture: '$reasoningBeforeCapture'" }
+  Select-DesktopTab 'Appearance'
   $theme = Find-DesktopControl 'Theme' ([System.Windows.Automation.ControlType]::ComboBox)
   $density = Find-DesktopControl 'Interface density' ([System.Windows.Automation.ControlType]::ComboBox)
   if (-not $theme.Current.IsEnabled -or -not $density.Current.IsEnabled) { throw 'Packaged Appearance theme and density controls are not enabled' }

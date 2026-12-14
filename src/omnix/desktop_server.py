@@ -387,7 +387,12 @@ class Handler(BaseHTTPRequestHandler):
             elif urlsplit(self.path).path == "/v1/brain/note/backlinks":
                 self._json(200, {"path": relative, "backlinks": vault.backlinks(relative)})
             else:
-                self._json(200, {"path": relative, "content": vault.read(relative)})
+                try:
+                    content = vault.read(relative)
+                except FileNotFoundError:
+                    self._json(404, {"error": "Brain note not found"})
+                else:
+                    self._json(200, {"path": relative, "content": content})
         elif self.path == "/v1/connections":
             self._json(200, {"connections": self.server.tasks.store.custom_connections()})
         elif self.path == "/v1/chatgpt/accounts":

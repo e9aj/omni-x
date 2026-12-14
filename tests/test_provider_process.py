@@ -30,9 +30,11 @@ requires_process = pytest.mark.skipif(
 
 def test_worker_environment_excludes_unrelated_values(monkeypatch):
     monkeypatch.setenv("OMNIX_UNRELATED_FIXTURE", "not-sensitive")
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-fixture")
     environment = _worker_environment(Settings(provider="omniroute"))
     assert "OMNIX_UNRELATED_FIXTURE" not in environment
     assert "OMNIX_IPC_TOKEN" not in {key.upper() for key in environment}
+    assert ("OMNIX_MASTER_KEY" in environment) is (os.name != "nt")
 
 
 def test_worker_rejects_invalid_parent_without_starting_watch():

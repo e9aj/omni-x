@@ -44,9 +44,39 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachInput);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
+  public static bool TryActivateWithAttachedInput(IntPtr target) {
+    IntPtr foreground = GetForegroundWindow();
+    if (foreground == target) return true;
+    if (foreground == IntPtr.Zero || target == IntPtr.Zero) return false;
+    int ignored;
+    uint currentThread = GetCurrentThreadId();
+    uint foregroundThread = GetWindowThreadProcessId(foreground, out ignored);
+    uint targetThread = GetWindowThreadProcessId(target, out ignored);
+    if (foregroundThread == 0 || targetThread == 0) return false;
+    bool foregroundAttached = false, targetAttached = false;
+    try {
+      if (currentThread != foregroundThread) {
+        foregroundAttached = AttachThreadInput(currentThread, foregroundThread, true);
+        if (!foregroundAttached) return false;
+      }
+      if (currentThread != targetThread && targetThread != foregroundThread) {
+        targetAttached = AttachThreadInput(currentThread, targetThread, true);
+        if (!targetAttached) return false;
+      }
+      BringWindowToTop(target);
+      SetForegroundWindow(target);
+      return GetForegroundWindow() == target;
+    } finally {
+      if (targetAttached) AttachThreadInput(currentThread, targetThread, false);
+      if (foregroundAttached) AttachThreadInput(currentThread, foregroundThread, false);
+    }
+  }
   public static bool SendSelectAll() {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
     var keys = new ushort[] { 0x11, 0x41, 0x41, 0x11 };
@@ -124,11 +154,22 @@ function Assert-DesktopForeground([string]$action) {
     }
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    # A hosted runner can leave a different input queue in the foreground
+    # after a WebView popup. Attach only for this bounded activation attempt,
+    # then detach in native finally; the exact target HWND remains required.
+    if ([OmnixUiNativeWindow]::TryActivateWithAttachedInput($WindowHandle)) {
+      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+        Start-Sleep -Milliseconds 50
+      }
+    }
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
     $targetProcessId = 0
     $foregroundProcessId = 0
     [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$targetProcessId)
     [void][OmnixUiNativeWindow]::GetWindowThreadProcessId([OmnixUiNativeWindow]::GetForegroundWindow(), [ref]$foregroundProcessId)
-    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId"
+    $foregroundName = try { (Get-Process -Id $foregroundProcessId -ErrorAction Stop).ProcessName } catch { 'unavailable' }
+    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName"
   }
 }
 

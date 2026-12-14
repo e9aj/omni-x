@@ -251,9 +251,8 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                     break
         if len(matches) >= 50:
             break
-    # The line patterns intentionally remain conservative, but a call split
-    # across lines otherwise hides shell=True from the same-line check. Parse
-    # source without executing it and report only the call site, never values.
+    # Calls split across lines otherwise hide their arguments from the line
+    # patterns. Parse without executing source and retain only rule metadata.
     if len(matches) < 50:
         try:
             tree = ast.parse(source)
@@ -261,28 +260,57 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
             tree = None
         if tree is not None:
             seen = {(finding["rule_id"], finding["line"]) for finding in matches}
+            rule_details = {rule_id: (severity, recommendation) for rule_id, severity, _pattern, recommendation in PYTHON_RULES}
             for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                    continue
-                if not isinstance(node.func.value, ast.Name) or node.func.value.id != "subprocess":
-                    continue
-                if node.func.attr not in {"run", "Popen", "call", "check_call", "check_output"}:
-                    continue
-                if not any(keyword.arg == "shell" and isinstance(keyword.value, ast.Constant)
-                           and keyword.value.value is True for keyword in node.keywords):
-                    continue
-                key = ("python.shell-true", node.lineno)
-                if key in seen:
-                    continue
-                matches.append({
-                    "title": "Potential python.shell-true pattern", "severity": "high",
-                    "target": "workspace://current",
-                    "source": f"OMNI-X Python pattern review v1 · line {node.lineno}",
-                    "summary": f"Candidate rule `python.shell-true` matched source line {node.lineno}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability.",
-                    "recommendation": "Avoid shell execution or strictly separate arguments from shell interpretation.",
-                    "rule_id": "python.shell-true", "line": node.lineno,
-                })
-                seen.add(key)
+                rule_ids: set[str] = set()
+                if isinstance(node, ast.Call):
+                    function = node.func
+                    if isinstance(function, ast.Name) and function.id in {"eval", "exec"}:
+                        rule_ids.add("python.dynamic-evaluation")
+                    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
+                        module = function.value.id
+                        if module == "subprocess" and function.attr in {"run", "Popen", "call", "check_call", "check_output"} and any(
+                            keyword.arg == "shell" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+                            for keyword in node.keywords
+                        ):
+                            rule_ids.add("python.shell-true")
+                        if module == "pickle" and function.attr in {"load", "loads"}:
+                            rule_ids.add("python.pickle-deserialization")
+                        if module == "yaml" and function.attr == "load":
+                            rule_ids.add("python.unsafe-yaml-load")
+                        if module == "hashlib" and function.attr in {"md5", "sha1"}:
+                            rule_ids.add("python.weak-digest")
+                    if any(keyword.arg == "verify" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False
+                           for keyword in node.keywords):
+                        rule_ids.add("python.disabled-tls-verification")
+                elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    if len(node.value.value) >= 8 and any(
+                        isinstance(target, ast.Name) and re.fullmatch(r"(?i)(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)", target.id)
+                        for target in node.targets
+                    ):
+                        rule_ids.add("python.hardcoded-secret")
+                for rule_id in sorted(rule_ids):
+                    key = (rule_id, node.lineno)
+                    # A line pattern may have matched an argument below the
+                    # call site. Keep that finding rather than report the same
+                    # call twice at two different line numbers.
+                    if key in seen or any(
+                        finding["rule_id"] == rule_id and node.lineno <= finding["line"] <= node.end_lineno
+                        for finding in matches
+                    ):
+                        continue
+                    severity, recommendation = rule_details[rule_id]
+                    matches.append({
+                        "title": f"Potential {rule_id} pattern", "severity": severity,
+                        "target": "workspace://current",
+                        "source": f"OMNI-X Python pattern review v1 · line {node.lineno}",
+                        "summary": f"Candidate rule `{rule_id}` matched source line {node.lineno}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability.",
+                        "recommendation": recommendation,
+                        "rule_id": rule_id, "line": node.lineno,
+                    })
+                    seen.add(key)
+                    if len(matches) >= 50:
+                        break
                 if len(matches) >= 50:
                     break
     matches.sort(key=lambda finding: (finding["line"], finding["rule_id"]))

@@ -156,6 +156,32 @@ def test_local_python_review_detects_multiline_shell_calls_without_duplicate_or_
     assert "command" not in json.dumps(shell_findings)
 
 
+def test_local_python_review_detects_multiline_risky_calls_without_retaining_values(tmp_path):
+    source = tmp_path / "multiline-rules.py"
+    source.write_text(
+        "import hashlib, pickle, yaml\n"
+        "eval(\n    untrusted_expression\n)\n"
+        "pickle.loads(\n    untrusted_bytes\n)\n"
+        "yaml.load(\n    untrusted_text,\n    Loader=loader\n)\n"
+        "hashlib.sha1(\n    security_payload\n)\n"
+        "fetch(\n    endpoint,\n    verify=False\n)\n"
+        "password = (\n    'synthetic-sensitive-fixture'\n)\n"
+        "harmless(\n    verify=True\n)\n",
+        encoding="utf-8",
+    )
+    review = review_python_source(tmp_path, source.name)
+    assert [(finding["rule_id"], finding["line"]) for finding in review["findings"]] == [
+        ("python.dynamic-evaluation", 2),
+        ("python.pickle-deserialization", 5),
+        ("python.unsafe-yaml-load", 8),
+        ("python.weak-digest", 12),
+        ("python.disabled-tls-verification", 17),
+        ("python.hardcoded-secret", 19),
+    ]
+    assert "synthetic-sensitive-fixture" not in json.dumps(review["findings"])
+    assert "untrusted_expression" not in json.dumps(review["findings"])
+
+
 def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_source(tmp_path):
     source = tmp_path / "src" / "omnix"
     source.mkdir(parents=True)

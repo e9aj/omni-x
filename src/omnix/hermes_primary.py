@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Any
@@ -92,9 +91,8 @@ os._exit(0)
 
 _HERMES_TOOL_PROBE = r'''
 import json, os, sys, time
-from pathlib import Path
 
-payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+payload = json.loads(sys.stdin.read())
 sys.path.insert(0, payload["omnix_root"])
 from omnix.hermes_primary import inject_omnix_text_calls
 from omnix.tools import ToolRegistry
@@ -174,6 +172,23 @@ class HermesPrimaryError(RuntimeError):
     """The actual Hermes runtime could not be safely invoked."""
 
 
+_HERMES_ENV_KEYS = frozenset({
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+    "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY",
+    "NO_PROXY", "ALL_PROXY",
+})
+
+
+def _hermes_environment(python_path: str) -> dict[str, str]:
+    """Pass only Python, OS and network configuration, never unrelated keys."""
+    environment = {key: value for key, value in os.environ.items() if key.upper() in _HERMES_ENV_KEYS}
+    environment["PYTHONPATH"] = python_path
+    environment["OMNIX_HERMES_PRIMARY"] = "1"
+    return environment
+
+
 def _is_explicitly_free(settings: Settings) -> bool:
     return settings.model in settings.free_models or settings.model in {"auto/best-free"} or settings.model.endswith(":free")
 
@@ -222,9 +237,7 @@ def run_hermes_primary_probe(settings: Settings, prompt: str, *, timeout: float 
     api_key = get_secret("OMNIROUTE_API_KEY") or os.environ.get("OMNIROUTE_API_KEY") or "omniroute-local"
     payload = {"base_url": settings.base_url.rstrip("/"), "api_key": api_key, "model": settings.model,
                "max_iterations": max(1, min(settings.max_steps, 8)), "prompt": prompt, **_skill_payload(prompt)}
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(source)
-    env["OMNIX_HERMES_PRIMARY"] = "1"
+    env = _hermes_environment(str(source))
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
     started = time.perf_counter()
     process = subprocess.Popen([str(python), "-c", _HERMES_PROBE], stdin=subprocess.PIPE,
@@ -314,20 +327,14 @@ def run_hermes_tool_probe(settings: Settings, prompt: str, workspace: str, *, ti
                "model": settings.model, "max_iterations": max(1, min(settings.max_steps, 6)),
                "prompt": prompt, "workspace": workspace_path, "omnix_root": project_root,
                **_skill_payload(prompt)}
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join((str(source), project_root))
-    env["OMNIX_HERMES_PRIMARY"] = "1"
+    env = _hermes_environment(os.pathsep.join((str(source), project_root)))
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
     started = time.perf_counter()
-    payload_file = tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False)
-    payload_file.write(json.dumps(payload))
-    payload_file.close()
-    payload["payload_path"] = payload_file.name
-    process = subprocess.Popen([str(python), "-c", _HERMES_TOOL_PROBE, payload_file.name],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    process = subprocess.Popen([str(python), "-c", _HERMES_TOOL_PROBE],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                cwd=str(source), env=env, creationflags=flags)
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(input=json.dumps(payload), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         if os.name == "nt":
             subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
@@ -336,11 +343,6 @@ def run_hermes_tool_probe(settings: Settings, prompt: str, workspace: str, *, ti
             process.kill()
         process.communicate(timeout=5)
         raise HermesPrimaryError("Hermes tool probe timed out") from exc
-    finally:
-        try:
-            os.unlink(payload_file.name)
-        except OSError:
-            pass
     if process.returncode != 0:
         safe_error = stderr[-1000:].replace(api_key, "[redacted]")
         raise HermesPrimaryError(f"Hermes tool probe exited with code {process.returncode}: {safe_error}")

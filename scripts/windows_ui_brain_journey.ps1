@@ -106,6 +106,32 @@ function Refresh-DesktopWindow {
   if (-not $script:window) { throw 'Packaged desktop window disappeared during UI journey' }
 }
 
+function Assert-DesktopForeground([string]$action) {
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle) { return }
+  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+    Start-Sleep -Milliseconds 50
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    # Windows can reject SetForegroundWindow after a native select or popup
+    # takes focus. A bounded ALT key press releases the documented foreground
+    # lock, then we still require the exact main HWND before any pointer input.
+    if ([OmnixUiNativeWindow]::SendKey(0x12)) {
+      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+        Start-Sleep -Milliseconds 50
+      }
+    }
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    $targetProcessId = 0
+    $foregroundProcessId = 0
+    [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$targetProcessId)
+    [void][OmnixUiNativeWindow]::GetWindowThreadProcessId([OmnixUiNativeWindow]::GetForegroundWindow(), [ref]$foregroundProcessId)
+    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId"
+  }
+}
+
 function Find-DesktopControlAfterRefresh([string]$name, $type, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
   $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -281,11 +307,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   }
   # WebView2 does not expose InvokePattern for every native HTML button.
   # Use a real mouse click at its accessible bounds for those controls.
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for button activation' }
+  Assert-DesktopForeground 'button activation'
   # Re-query after the semantic invocation; the captured element may belong
   # to the previous React view and its rectangle can point at a different item.
   Refresh-DesktopWindow

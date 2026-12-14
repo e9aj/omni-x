@@ -481,11 +481,7 @@ function Invoke-DesktopToggleOnce([string]$name) {
     return
   }
   if (-not $button.Current.IsKeyboardFocusable) { throw "Packaged toggle has neither InvokePattern nor keyboard focus: $name" }
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not foreground the packaged desktop for toggle: $name" }
+  Assert-DesktopForeground "toggle: $name"
   $button.SetFocus()
   Start-Sleep -Milliseconds 80
   [System.Windows.Forms.SendKeys]::SendWait(' ')
@@ -893,11 +889,7 @@ function Invoke-ProviderHubShortcut {
   # Hosted WebView2 omits this rendered HTML button from UIA even though the
   # packaged capture shows it. Use its right-aligned sticky-header location,
   # scaled against the captured, fixed-layout desktop window, as a real click.
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground desktop for Provider Hub shortcut' }
+  Assert-DesktopForeground 'Provider Hub shortcut'
   Refresh-DesktopWindow
   $bounds = $window.Current.BoundingRectangle
   if ($bounds.Width -lt 900 -or $bounds.Height -lt 700) { throw 'Packaged desktop window is outside the Provider Hub UI fixture layout bounds' }
@@ -958,13 +950,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       'high' { 2 }
       default { throw "Unexpected option in packaged UI fixture: $value" }
     }
-    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-    for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-      Start-Sleep -Milliseconds 50
-    }
-    if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
-      throw 'Could not foreground the packaged desktop before selecting a workflow action'
-    }
+    Assert-DesktopForeground 'workflow action selection'
     $expectedValue = switch ($value) {
       'agent' { 'Agent' }
       'text' { 'Local text' }
@@ -1133,9 +1119,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
       $bounds = $element.Current.BoundingRectangle
       if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Select control has no visible bounds: $name" }
-      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) { Start-Sleep -Milliseconds 50 }
-      if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not focus the desktop before selecting the Brain project filter' }
+      Assert-DesktopForeground 'Brain project filter selection'
       if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
         throw "Could not position pointer over select control: $name"
       }
@@ -1181,11 +1165,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   Refresh-DesktopWindow
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged desktop edit remained offscreen after scrolling: $name" }
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-    Start-Sleep -Milliseconds 50
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not focus the packaged desktop edit: $name" }
+  Assert-DesktopForeground "edit: $name"
   $bounds = $element.Current.BoundingRectangle
   if ($element.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
     throw "Packaged desktop edit has no visible bounds after scrolling: $name"
@@ -1243,9 +1223,7 @@ function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {
   Refresh-DesktopWindow
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged password control remained offscreen: $name" }
-  [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-  for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) { Start-Sleep -Milliseconds 50 }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw "Could not focus the password control: $name" }
+  Assert-DesktopForeground "password control: $name"
   $bounds = $element.Current.BoundingRectangle
   if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged password control has no visible bounds: $name" }
   [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + ($bounds.Width / 2)), [int]($bounds.Top + ($bounds.Height / 2)))
@@ -1302,11 +1280,7 @@ function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName, [swi
     $button = $current.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
     if ($button -and $button.Current.IsEnabled) {
       if ($ForcePointer) {
-        [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-        for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-          Start-Sleep -Milliseconds 50
-        }
-        if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for scoped button activation' }
+        Assert-DesktopForeground 'scoped button activation'
         Refresh-DesktopWindow
         $label = Find-DesktopControlContaining $nearText
         $current = $label
@@ -1473,7 +1447,7 @@ function Upload-DesktopFile([string]$controlName, [string]$path) {
   try {
     $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   } catch {
-    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    Assert-DesktopForeground "file picker: $controlName"
     $bounds = $control.Current.BoundingRectangle
     if ($bounds.Width -le 0 -or $bounds.Height -le 0 -or $control.Current.IsOffscreen) { throw "File picker control is not visible: $controlName" }
     [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
@@ -2246,7 +2220,7 @@ if ($LearningTaskId) {
     } catch { $targetReadback = $null }
   }
   if ($targetReadback -cne $targetValue -and $targetReadback -cne $expectedTargetLabel) {
-    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    Assert-DesktopForeground 'saved Workforce role selection'
     $targetBounds = $proposalTarget.Current.BoundingRectangle
     if ($targetBounds.Width -le 0 -or $targetBounds.Height -le 0) { throw 'Saved Workforce role selector has no visible bounds' }
     if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($targetBounds.Left + ($targetBounds.Width / 2)), [int]($targetBounds.Top + ($targetBounds.Height / 2)))) { throw 'Could not position pointer on the saved Workforce role selector' }
@@ -2502,11 +2476,7 @@ if (-not $activeWorkflowRun) {
     throw "A workflow run appeared before the keyboard retry; refusing to launch a duplicate: $((@($observedNewRuns | ForEach-Object { "$($_.id):$($_.state):$($_.error)" }) -join ', '))"
   }
   if (-not $activeWorkflowRun) {
-    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-    for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-      Start-Sleep -Milliseconds 50
-    }
-    if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) { throw 'Could not foreground the packaged desktop for the verified keyboard retry' }
+    Assert-DesktopForeground 'verified workflow keyboard retry'
     $label = Find-DesktopControlContaining $workflowUiLabel
     $buttonCondition = [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $workflowRunButtonName),

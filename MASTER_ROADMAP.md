@@ -1,7 +1,9 @@
 # OMNI-X Master Roadmap
 
-Updated: 2026-12-11
+Updated: 2026-12-14 (local audit; exact-head package pending)
 Branch: `codex/critical-overhaul`
+
+The current per-journey classification, 16-route source review and release blockers are in `RELEASE_READINESS.md` under “Current completion audit”. The pushed `36a22bf` has exact-head hosted runs in progress; later local commits require separate push approval and their own packaged validation. Historical status rows below preserve their original evidence and should not be promoted to current-head completion claims.
 
 ### Adaptive learning increment — 2026-12-03
 

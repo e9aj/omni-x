@@ -28,6 +28,12 @@ in `docs/security/`.
   runtime restrictions and cannot broaden them.
 - The desktop UI cannot execute or approve tools directly; approvals are
   enforced by the authenticated Python backend.
+- The on-demand Diagnostics Centre uses authenticated loopback access and a
+  fixed export schema: runtime version, capture time, SQLite quick-check state
+  and four operational counts. It does not export prompts, results, errors,
+  paths, accounts, credentials, logs or opaque task/session identifiers. A
+  shared export still reveals activity timing/counts, and quick check is not a
+  verified restore or complete integrity guarantee.
 - Saved-chat follow-up text is bounded and session-scoped in local SQLite. Queue entries contain no saved provider or approval. Default-off foreground continuation starts only after the user explicitly sends the first item, is bounded to five entries and reuses current provider/spending/Guardian checks. Each automatic continuation requires fresh confirmation; prior tool approvals are not reused. SQLite atomically claims a row before sending. After interruption, an unresolved dispatch stays blocked until the user checks the conversation and explicitly marks it for review; any retry is a new authorised send because provider acceptance may be unknown. The queue never dispatches automatically on restart. Each item must still be reviewed as ordinary prompt data.
 
 ## Known limitations

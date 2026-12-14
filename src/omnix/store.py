@@ -1196,6 +1196,24 @@ class Store:
             target.close()
         return destination
 
+    @_locked
+    def diagnostics_snapshot(self) -> dict:
+        """Return fixed operational counts; never include stored user content."""
+        with self._lock:
+            try:
+                database_check = "passed" if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok" else "failed"
+            except sqlite3.DatabaseError:
+                database_check = "unavailable"
+            counts = {}
+            for label, query in (
+                ("queued_jobs", "SELECT COUNT(*) FROM jobs WHERE state='queued'"),
+                ("running_jobs", "SELECT COUNT(*) FROM jobs WHERE state='running'"),
+                ("active_goals", "SELECT COUNT(*) FROM goals WHERE state='active'"),
+                ("queue_items_needing_review", "SELECT COUNT(*) FROM session_message_queue WHERE dispatch_state='review'"),
+            ):
+                counts[label] = int(self.db.execute(query).fetchone()[0])
+        return {"database_check": database_check, **counts}
+
     @staticmethod
     def restore(backup: Path, destination: Path) -> Path:
         """Restore a verified backup to a new database path."""

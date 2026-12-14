@@ -1,6 +1,10 @@
 # OMNI-X Release Readiness
 
-Updated: 2026-12-11
+Updated: 2026-12-14 (local development audit; newer commits unpushed)
+
+Current decision: **not release-ready and not owner-test ready**. The current completion audit near the end gives the latest per-journey classification and validation. Historical sections retain their original exact-source evidence and must not be read as current-head clearance.
+
+The authorised `36a22bf1809c4ad8e451e14229a4dde9e3c20cc5` push was verified on `codex/critical-overhaul`. CI, Security and Windows Desktop started for that exact source. Later local Guardian, onedir packaging and intelligence commits are not covered by those runs or the earlier push approval. Packaged Brain Save, selective import, complete-profile acceptance, cold input under three seconds and Windows OS-enforced isolation remain open until their exact packaged evidence passes.
 
 ## Guardian workspace review — pending exact-head validation
 
@@ -562,3 +566,39 @@ CI 48737901533 failed one new Guardian redaction assertion on Linux Python 3.13 
 ### Guardian passive website header control — local, awaiting exact-head validation
 
 The desktop now exposes a one-request passive HTTPS HEAD check only for an exact allowlisted public origin, a currently authorised/unexpired `website_passive` scope and a fresh confirmation. It sends no credentials and retains only the status and fixed security-header presence booleans. Local authenticated API, SQLite and pinned-loopback smoke passed; frontend typecheck, Python AST and diff checks pass. The focused pytest suite and actual packaged Windows control remain pending. This is not SAST, DAST or release evidence. Windows filesystem/network/credential isolation, cold accessible-input startup, original crash diagnosis and other existing release blockers remain unresolved; unsafe execution remains disabled.
+
+## Current completion audit — 13 December 2026, local uncommitted source
+
+Source audit used the current `codex/critical-overhaul` tree, the Master Directive V2.0, later owner directives, `MASTER_ROADMAP.md`, implementation/checkpoint/risk registers, route handlers, desktop navigation, CSS and existing regression files. The last pushed SHA remains `5aa1951f04d30c14f8acf2a0059c513296c1c9df`; local committed tip is `36a22bf1809c4ad8e451e14229a4dde9e3c20cc5`, with further uncommitted work. CI `49180544051` and Security `49180544052` passed at the pushed SHA. Windows `49180544083` built/installed and passed several synthetic journeys but failed selective import/profile acceptance. No current-tree packaged result or release clearance exists. Classifications below concern complete user journeys, not the presence of a button, endpoint or fixture alone.
+
+| Requirement | Classification | Evidence and remaining acceptance |
+|---|---|---|
+| Screen Awareness | Not implemented | No consented screen-capture-to-interpretation journey or sensitive-region protection is evidenced. `desktop/src/App.tsx` Hands offers clipboard preview only. |
+| Browser and computer control | Blocked | `src/omnix/native_browser.py` inspects local HTML without execution; `SECURITY.md` disables Windows command/browser execution. OS-enforced isolation and adversarial packaged proof are absent. |
+| AI Migration | Partially implemented | `src/omnix/conversation_migration.py` and `tests/test_conversation_migration.py` cover selected ChatGPT text export and Markdown import. Windows `49180544083` failed the selective-import disclosure interaction; other source formats and end-to-end acceptance remain open. |
+| Brain knowledge management | Partially implemented | `src/omnix/brain.py`, `store.py`, `tests/test_brain.py` and `tests/test_brain_graph_api.py` cover local notes, history, links, canvas and governed memory. The prior packaged Brain note readback passed; current Save/profile corrections need exact-head acceptance. Complete backup and semantic quality remain open. |
+| Universal search | Implemented but unverified | `store.py`, `tests/test_universal_search.py` and `tests/test_current_brain_search.py` cover authenticated bounded local keyword search and relevance ordering. Exact current packaged result/navigation is pending; it is not neural semantic search or an ACL. |
+| Interactive artefacts | Not implemented | Brain canvas/Markdown preview are bounded existing views, not a general editable artefact execution/export journey. No full acceptance evidence. |
+| Extension Hub | Partially implemented | `src/omnix/skills_manager.py`, integration catalogue and `tests/test_skill_draft.py` cover reviewed disabled skill drafts and explicit activation. General extension package lifecycle, provenance and OS isolation remain incomplete. |
+| Studio | Not implemented | No complete image/audio/video/document creation workspace or packaged artefact journey; heavy engines remain optional and uninstalled. |
+| Voice and meeting intelligence | Partially implemented | `src/omnix/voice.py`, `tests/test_voice.py` and Voice UI support local playback and unsent transcript-derived drafts. Optional speech engine/hardware, meeting capture and complete packaged acceptance are missing. |
+| Simulation and dry run | Partially implemented | `tests/test_workflow_preview.py`, workflow/Workforce read-only previews and UI disclose zero execution and unknown tokens/cost. They do not predict model tool choices or real side effects. |
+| Natural-language workflow creation | Partially implemented | Deterministic instruction-to-editable-draft path in `task_service.py` and the Workflows UI is locally tested. It still needs exact packaged review/simulate/save/run acceptance and is not autonomous workflow synthesis. |
+| Proactive assistance | Not implemented | Schedules require explicit creation; no verified consented, event-triggered suggestion and review journey exists. |
+| External agent federation | Partially implemented | `tests/test_federation_probe.py`, `test_federation_cli.py`, custom Connections and A2A discovery/delegation paths exist. Remote tools, cost and cancellation are outside local enforcement; live interoperability is unverified. |
+| Provider connectivity | Partially implemented | `tests/test_provider*.py` and Models/Connections cover bounded provider routes and credentials. Actual eligibility, quota, live streaming and authorised Nemotron billing are not established. Strict Free still rejects unknown-cost routes. |
+| Workspace configurations | Partially implemented | Settings saves local workspace preferences and a portable redacted profile. Windows `49180544083` did not accept complete-profile reasoning; local fixture correction awaits exact-head package evidence. Profiles are not workspace ACLs. |
+| Offline functionality | Partially implemented | Device-local preferences and available local data exist; Chat now explicitly reports that sends/history/queue saves require the runtime. No complete offline mode, capability matrix or reconciliation journey is verified. |
+| Portable encrypted backups | Not implemented | `Store.backup/restore` protects SQLite migration/recovery, and profile JSON is portable but not encrypted. No complete encrypted multi-store export/selective restore journey exists. |
+| Secure updates | Not implemented | No signed manifest verification, opt-in install or rollback journey; the development installer is unsigned. |
+| Hierarchical custom instructions | Not implemented | No versioned global/workspace/project/team/agent/task precedence resolver or test. Existing module-specific preferences never override security policy. |
+| Diagnostics and onboarding | Partially implemented | New authenticated on-demand diagnostics exports only fixed operational counts, runtime version, capture time and SQLite quick-check state (`tests/test_diagnostics.py` passes). Packaged tab/download and complete first-run onboarding are unverified. |
+| Windows isolation and cold start | Blocked | `RISK-045` records missing filesystem/network/process/credential denial. Cold accessible input was 4,842 ms at `5aa1951`, above the three-second target; current onedir packaging needs exact-head measurement. |
+
+### Source-level screen review
+
+All 16 sidebar routes in `desktop/src/App.tsx` were mapped to their render branches: Chat, Workforce, Swarms, Workflows, Brain, Hands, Browser, Connections, Extensions, Mission Control, Task Queue, Council, Models, Voice, Security and Settings. `desktop/src/styles.css` has keyboard focus, forced-colour, reduced-motion and container-width rules, and the canonical logo is imported by the shell. Current source/build review does **not** replace an interactive packaged visual, keyboard, screen-reader and responsive pass. Chat now has a specific offline state; Settings gains an on-demand Diagnostics tab. Browser/Hands clearly disclose disabled unsafe execution; Voice, Federation, Extensions and Security disclose unavailable capabilities. Dense Brain/Workforce/Settings content, WebView2 accessibility of import confirmation and complete-profile controls, every functional action at 1680×945 and 1366×768, and contrast/zoom behaviour still require the owner checklist's packaged pass. No screen is marked fully visually accepted at this local head.
+
+### Current validation and release decision
+
+The full current-tree local `python -m pytest -q` reached 100% and exited 0 with existing skips; focused `tests/test_diagnostics.py tests/test_skill_draft.py -q` passed with one existing skip. Frontend `npm run build` (including TypeScript build) passed after the final diagnostics error-state change. Python compileall and `git diff --check` passed. Production `npm audit --omit=dev --audit-level=high --json` reported zero vulnerabilities across the six production packages; it does not replace hosted full-dependency, secret or Rust scanning. `cargo fmt --check` still reports pre-existing formatting differences in `main.rs`; no broad rewrite was applied. Local Rust compilation/tests were previously blocked by an unwritable dependency build output and have not been claimed. Rust tests/lint, hosted dependency/secret checks, packaged install, startup/resource, shutdown/restart and persistence gates must run on the eventual exact pushed head. No deployment, signing or public release is authorised.

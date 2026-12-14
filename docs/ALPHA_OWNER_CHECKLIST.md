@@ -1,40 +1,34 @@
-# OMNI-X Windows alpha owner checklist
+# OMNI-X Windows owner testing checklist
 
-This checklist is for owner review. It does not publish, merge or deploy
-anything.
+This is a controlled development checklist, not approval to publish or bypass Windows protections. There is no current owner-test candidate. Use only an exact-head Windows Desktop run that passes its full packaged acceptance journey.
 
-## Candidate identity
+## Identify the candidate
 
-- Source branch: `codex/alpha-candidate`
-- Source commit: record the exact commit from the workflow artifact
-- Version: `0.1.0-alpha`
-- Installer: hosted Windows Desktop workflow artifact `omnix-windows-installer-*`
-- Signing: development artifact is unsigned unless the workflow explicitly reports a certificate
-- SHA-256 and byte size: record from the downloaded artifact before distribution
+- [ ] Record branch `codex/critical-overhaul`, full source SHA, Windows Desktop run ID, installer EXE SHA-256 and byte size. Verify the downloaded EXE against the run evidence.
+- [ ] Record Authenticode status. An unsigned development installer is not a signed release.
+- [ ] Confirm exact-source CI and Security jobs passed. A green installer build alone is insufficient.
+- [ ] Make a recoverable copy of the existing OMNI-X data directory before testing installation, upgrade or restore. Keep that copy outside the installer directory.
 
-## Verified gates
+## Installed Windows lifecycle
 
-- Python regression suite: hosted security/CI gate passed at the recorded head.
-- TypeScript production build: passed locally on the recorded head.
-- Rust formatting: passed locally; hosted Windows compilation is the authoritative packaging gate.
-- Installer lifecycle: require install, launch, authenticated health, owned sidecar shutdown and silent uninstall.
-- Live provider inference: unverified unless a real response is recorded for this exact candidate.
+- [ ] Install and launch on an authorised Windows 11 test device without disabling SmartScreen or antivirus. Check the original OMNI-X logo and monochrome shell.
+- [ ] Run ten cold/warm launch-close cycles. Record backend health, first WebView frame, enabled accessible Chat input, shutdown time, idle CPU/RAM and the complete owned process tree. Inspect for freezes and orphan processes.
+- [ ] Force-close a disposable test session, reopen, and confirm recovery does not silently replay an uncertain provider request or queued message.
+- [ ] Check clean uninstall and reinstall without deleting the backed-up user data. Test upgrade only with an explicitly identified prior development build.
 
-## Owner approval before distribution
+## Product journeys using synthetic local data
 
-1. Download the artifact from the successful Windows Desktop workflow.
-2. Verify the SHA-256 against the value recorded in the release evidence.
-3. Review the unsigned-build warning and test only on an authorised Windows 11 environment.
-4. Confirm the known limitations in `docs/RELEASE_NOTES_v0.1.0-alpha.md`.
-5. Approve any GitHub PR, release draft or website deployment separately.
+- [ ] Save a Brain note, require exact authenticated readback, close and reopen, then verify the same text and version history. Check Markdown preview and Universal Search exact-result navigation.
+- [ ] Inspect a ChatGPT export, select one conversation, verify the local-only disclosure and absence of any note before confirmation, then import and open the attributed note. Do not use a real private export for acceptance.
+- [ ] Save, apply, export and import a portable workspace profile. Reopen and verify exact appearance, reasoning, selected team/workflow/Brain context, and the warning before replacing unsaved Brain edits.
+- [ ] Exercise Goal Mode plan, bounded budget, native Workforce delegation, milestone evidence review, pause/cancel and restart recovery. No failed or uncertain external action may be replayed silently.
+- [ ] Exercise the saved-chat FIFO queue, changed-item rejection, Strict Free continuation, interruption quarantine and explicit retry review. Check current provider and permission policy for each send.
+- [ ] In Settings → Diagnostics, refresh and download the JSON. Check that it contains only version, capture time, database quick-check state and four operational counts; no prompt, result, token, path, account or raw log may appear.
+- [ ] Navigate every sidebar route and Settings tab at 1680×945 and 1366×768. Verify keyboard focus, screen-reader names, responsive scroll, reduced motion, error/loading states and functional actions. Preserve the canonical logo and monochrome design.
 
-## If GitHub write access is unavailable
+## Security boundaries and release decision
 
-Create the draft PR manually at:
-
-https://github.com/e9aj/omni-x/compare/main...codex/alpha-candidate?expand=1
-
-Suggested title: `feat: prepare OMNI-X Windows alpha candidate`
-
-Use the verified test evidence, installer checksum, security limitations and
-the explicit statement that no production release is being published.
+- [ ] Confirm Windows command, arbitrary browser/computer execution, stdio MCP and external scanner execution remain disabled while filesystem, network, process and credential isolation lack adversarial packaged proof.
+- [ ] Run only synthetic/local security fixtures. Live provider, external target, account, spending and remote delegation checks need separate exact-scope authorisation.
+- [ ] Stop and report any failed privacy, persistence, ownership, isolation, startup or shutdown assertion with the exact source SHA and reproducible steps. Do not mark a partially completed journey as passed.
+- [ ] Keep public release, production deployment, monetisation and signing claims blocked until the release-readiness gates and owner decisions are complete.

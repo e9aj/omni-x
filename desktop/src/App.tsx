@@ -12,6 +12,7 @@ type BackendStatus = {
   error?: string;
 };
 type LocalResourceMetrics = { cpu_percent: number | null; memory_bytes: number; process_count: number; sampled_at_ms: number; gpu_percent: number | null };
+type DiagnosticsSnapshot = { version: string; captured_at: number; database_check: "passed" | "failed" | "unavailable"; queued_jobs: number; running_jobs: number; active_goals: number; queue_items_needing_review: number };
 type ChatResult = {
   answer: string;
   session_id: string;
@@ -542,7 +543,10 @@ export function App() {
   const [section, setSection] = useState("Chat");
   const [navigationSelection, setNavigationSelection] = useState("Chat");
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
-  const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences">("Profile");
+  const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences" | "Diagnostics">("Profile");
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot>();
+  const [diagnosticsError, setDiagnosticsError] = useState("");
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
   const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>(loadWorkspaceProfiles);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
@@ -2117,6 +2121,32 @@ export function App() {
     }
   }
   function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
+  async function refreshDiagnostics() {
+    setDiagnosticsBusy(true);
+    setDiagnosticsError("");
+    try {
+      const response = await invoke<{ diagnostics: DiagnosticsSnapshot }>("backend_diagnostics");
+      const item = response?.diagnostics;
+      if (!item || typeof item.version !== "string" || item.version.length > 80 ||
+          !Number.isFinite(item.captured_at) || !["passed", "failed", "unavailable"].includes(item.database_check) ||
+          !([item.queued_jobs, item.running_jobs, item.active_goals, item.queue_items_needing_review]
+            .every((value) => Number.isSafeInteger(value) && value >= 0))) throw new Error("The diagnostics response was invalid.");
+      setDiagnostics({ version: item.version, captured_at: item.captured_at, database_check: item.database_check,
+        queued_jobs: item.queued_jobs, running_jobs: item.running_jobs, active_goals: item.active_goals,
+        queue_items_needing_review: item.queue_items_needing_review });
+    } catch { setDiagnosticsError("Diagnostics are unavailable. No export was created; check the local runtime and try again."); setDiagnostics(undefined); }
+    finally { setDiagnosticsBusy(false); }
+  }
+  function exportDiagnostics() {
+    if (!diagnostics) return;
+    const payload = JSON.stringify({ format: "omnix-diagnostics-v1", ...diagnostics }, null, 2);
+    const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "omnix-diagnostics.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
   function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -3527,6 +3557,7 @@ export function App() {
         )}
         {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to {temporaryDurationSeconds / 60} minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
         {section === "Chat" && temporaryChatStatus && <p className="muted" role="status" aria-label="Temporary chat status">{temporaryChatStatus}</p>}
+        {!status.connected && section === "Chat" && <p className="offline-notice" role="status">The local runtime is unavailable. Chat cannot send, load history or save queued follow-ups until it reconnects. Device-local appearance and profile preferences remain available; displayed conversation content may be incomplete.</p>}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.
@@ -4790,7 +4821,7 @@ export function App() {
           <section className="panel panel-settings">
             <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
             <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-              {(["Profile", "Appearance", "Preferences"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => setSettingsTab(tab)}>{tab}</button>)}
+              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => setSettingsTab(tab)}>{tab}</button>)}
             </div>
             {settingsTab === "Profile" ? <div className="profile-settings settings-grid">
               <section className="profile-identity">
@@ -4858,7 +4889,13 @@ export function App() {
                   {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>
               </div>
-            </section> : <div className="settings-workbench">
+            </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">
+              <section><h3>Local diagnostics</h3><p className="muted">Refresh on demand. The export contains a runtime version, a database quick-check result and operational counts. It excludes prompts, results, credentials, paths, logs and account details. Counts may still reveal recent activity.</p>
+                <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>
+                {diagnosticsError && <p role="alert">{diagnosticsError}</p>}
+                {diagnostics && <><p className="muted" role="status">Captured {new Date(diagnostics.captured_at * 1000).toLocaleString()} · runtime {diagnostics.version}</p><dl><div><dt>Database quick check</dt><dd>{diagnostics.database_check}</dd></div><div><dt>Queued jobs</dt><dd>{diagnostics.queued_jobs}</dd></div><div><dt>Running jobs</dt><dd>{diagnostics.running_jobs}</dd></div><div><dt>Active goals</dt><dd>{diagnostics.active_goals}</dd></div><div><dt>Queued messages needing review</dt><dd>{diagnostics.queue_items_needing_review}</dd></div></dl><button type="button" onClick={exportDiagnostics}>Download sanitised JSON</button></>}
+              </section>
+            </div> : <div className="settings-workbench">
               <section><h3>Runtime preferences</h3>
                 <label>Content style<select value={contentPreference} disabled={!status.connected} onChange={(event) => { updateProfile("assistantBehaviour", event.target.value); void changeContentPreference(event.target.value); }}><option value="standard">Standard</option><option value="creative">Creative</option><option value="open">Open</option></select></label>
                 <p className="muted">This affects OMNI-X prompting only. It never changes terminal, browser, filesystem or provider permissions.</p>

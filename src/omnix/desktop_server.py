@@ -193,6 +193,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/health":
             self._json(200, {"status": "ok", "version": __version__, "pid": os.getpid()})
+        elif self.path == "/v1/diagnostics":
+            self._json(200, {"diagnostics": {"version": __version__,
+                "captured_at": time.time(), **self._store().diagnostics_snapshot()}})
         elif urlsplit(self.path).path == "/v1/chat/stream":
             stream_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
             with self.server.state.lock:

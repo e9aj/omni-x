@@ -887,7 +887,8 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     ));
     *child_guard = Some(child);
     drop(child_guard);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let health_poll_started = Instant::now();
+    let deadline = health_poll_started + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Ok(value) = request(state, "GET", "/v1/health", None) {
             if let Some(actual_pid) = value["pid"].as_u64().map(|value| value as u32) {
@@ -923,7 +924,14 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
             discard_child(state);
             return Err("backend exited before authenticated health check".into());
         }
-        thread::sleep(Duration::from_millis(250));
+        // The packaged backend normally becomes ready within the first two
+        // seconds. Observe that transition promptly without polling at 20 Hz
+        // for the entire 30-second failure window.
+        thread::sleep(if health_poll_started.elapsed() < Duration::from_secs(3) {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(250)
+        });
     }
     eprintln!("OMNI-X backend authenticated health check timed out");
     supervisor_log(&format!("health timeout pid={expected_pid}"));

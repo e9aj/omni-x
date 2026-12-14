@@ -528,3 +528,7 @@ backlinks and document inspection. The desktop Memory view now reports graph
 node/link counts and searches the local vault. No embeddings, external document
 service or live AI memory is claimed.
 
+## Offline context-governor fixture — 13 December 2026
+
+Run `python scripts/benchmark_context_governor.py` on a local checkout. The fixed SHA-256 fixture `f3c6f214d6daa756f7d4fd57c2e4600b5e37daed950fb795dfec19a335af3ff0` contains eight identical synthetic tool results plus one distinct result. In 100 preparation runs, the median was 0.155 ms on this host. OMNI-X's character-based estimate changed from 16,775 to 4,214 prompt tokens (12,561 or 74.88% estimated reduction); seven duplicate bodies became references while the first and distinct bodies remained exact. This is a reproducible synthetic compression benchmark, not provider-reported token use, a model-quality comparison or a billing measurement. No network, model or repository content was used.
+

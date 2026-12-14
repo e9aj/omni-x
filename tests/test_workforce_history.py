@@ -218,6 +218,7 @@ def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_r
     available_failure = record("failed", "available")
     record("completed", "success")
     store.record_usage(available_failure, "synthetic-provider", "synthetic-model", 123, 45)
+    store.record_usage(available_failure, "synthetic-provider", "synthetic-model", 10, 5)
     store.evaluate_task_learning(reviewed_failure, 2, "synthetic owner feedback", "")
 
     small_team_id = service.save_workforce("Small sample team", [{"role": "Reader", "prompt": "Other instruction"}], "")
@@ -244,8 +245,8 @@ def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_r
     exact_revision = next(item for item in overview["agents"] if item["team_id"] == team_id and item["workforce_revision"] == team["revision"])
     assert exact_revision["duration_samples"] == 3 and exact_revision["average_duration_seconds"] is not None
     assert exact_revision["average_attempts"] == 0.75
-    assert exact_revision["provider_reported_tokens"] == 168 and exact_revision["provider_reported_token_samples"] == 1
-    assert exact_revision["average_provider_reported_tokens"] == 168
+    assert exact_revision["provider_reported_tokens"] == 183 and exact_revision["provider_reported_token_samples"] == 1
+    assert exact_revision["average_provider_reported_tokens"] == 183
     assert "synthetic task" not in json.dumps(overview["improvement_opportunities"])
     assert not any(item["team_id"] == small_team_id for item in overview["improvement_opportunities"])
     service.close()
@@ -284,6 +285,8 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
         store.db.execute("UPDATE jobs SET attempts=1 WHERE id=?", (child,))
         assert store.finish_job(child, state, result=f"private result {index}")
         child_ids.append(child)
+    store.record_usage(child_ids[0], "synthetic-provider", "synthetic-model", 10, 10)
+    store.record_usage(child_ids[1], "synthetic-provider", "synthetic-model", 10, 10)
     store.record_usage(child_ids[-1], "synthetic-provider", "synthetic-model", 30, 20)
 
     created = store.generate_workforce_improvement_proposals()
@@ -294,7 +297,8 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     assert proposal["evidence"]["settled_tasks"] == 3
     assert proposal["evidence"]["failed_tasks"] == 2
     assert proposal["evidence"]["average_settled_attempts"] == 1
-    assert proposal["evidence"]["average_provider_reported_tokens"] == 50
+    assert proposal["evidence"]["average_provider_reported_tokens"] == 30
+    assert proposal["evidence"]["provider_reported_token_samples"] == 3
     assert "private prompt" not in json.dumps(proposal)
     assert "private result" not in json.dumps(proposal)
     assert store.generate_workforce_improvement_proposals() == []
@@ -321,9 +325,14 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
                     "workforce_name": applied["name"], "workforce_revision": applied["revision"]},
             delegation_role="Reviewer")
         assert store.finish_job(child, "failed", error="synthetic")
+        store.record_usage(child, "synthetic-provider", "synthetic-model", 12, 8)
     monitored = next(item for item in store.workforce_learning_overview()["improvement_proposals"] if item["id"] == proposal["id"])
     assert monitored["follow_up"]["settled_tasks"] == 3
     assert monitored["deterioration_signal"] is True
+    assert monitored["comparison"]["status"] == "observational"
+    assert monitored["comparison"]["failed_rate_delta"] == pytest.approx(0.3333, abs=0.0001)
+    assert monitored["comparison"]["average_tokens_per_task_delta"] == -10
+    assert monitored["comparison"]["baseline_token_tasks"] == monitored["comparison"]["follow_up_token_tasks"] == 3
 
     # The owner can restore a saved version after reviewing later outcomes.
     original = next(item for item in history["versions"] if item["revision"] == team["revision"])

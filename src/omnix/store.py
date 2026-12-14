@@ -1148,6 +1148,20 @@ class Store:
         return [{**dict(row), "result": json.loads(row["result_json"]) if row["result_json"] else None} for row in rows]
 
     @_locked
+    def workflow_skill_candidate(self, workflow_id: str) -> dict:
+        """Read current owner-saved procedure and recent run states, never results."""
+        if not isinstance(workflow_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", workflow_id):
+            raise ValueError("workflow identifier is invalid")
+        row = self.db.execute("SELECT name,definition_json,updated FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+        if not row:
+            raise ValueError("workflow was not found")
+        runs = self.db.execute("SELECT state FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
+        if len(runs) != 3 or any(run["state"] != "completed" for run in runs):
+            raise ValueError("skill candidate requires three consecutive completed runs since the latest workflow edit")
+        return {"name": row["name"], "definition": json.loads(row["definition_json"]),
+                "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3}
+
+    @_locked
     def start_workflow_run(self, workflow_id: str) -> str:
         ident, now = str(uuid.uuid4()), time.time()
         with self._lock:
@@ -1383,7 +1397,7 @@ class Store:
                FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
                LEFT JOIN task_learning l ON l.task_id=j.id
                LEFT JOIN (SELECT task_id, SUM(input_tokens + output_tokens) AS total_tokens,
-                                 SUM(CASE WHEN input_tokens > 0 OR output_tokens > 0 THEN 1 ELSE 0 END) AS usage_samples
+                                 MAX(CASE WHEN input_tokens > 0 OR output_tokens > 0 THEN 1 ELSE 0 END) AS usage_samples
                           FROM usage WHERE task_id IS NOT NULL GROUP BY task_id) u ON u.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
                ORDER BY j.updated DESC LIMIT ?""", (safe_limit,)
@@ -1405,7 +1419,7 @@ class Store:
             else:
                 item["running_or_queued"] += 1
             item["attempts_total"] += max(0, int(row["attempts"] or 0))
-            if row["started"] is not None and row["finished"] is not None:
+            if state in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None:
                 item["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
                 item["duration_samples"] += 1
             if row["rating"] is not None:
@@ -1435,7 +1449,7 @@ class Store:
                     "provider_reported_token_samples": 0})
                 agent["observed_tasks"] += 1
                 agent["attempts_total"] += max(0, int(row["attempts"] or 0))
-                if row["started"] is not None and row["finished"] is not None:
+                if state in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None:
                     agent["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
                     agent["duration_samples"] += 1
                 if state in {"completed", "failed", "cancelled"}:
@@ -1504,6 +1518,25 @@ class Store:
                           agent["agent_id"] == proposal["agent_id"] and agent["workforce_revision"] == proposal["applied_revision"]), None)
             proposal["follow_up"] = after
             baseline = proposal["evidence"]
+            enough = bool(after and after["settled_tasks"] >= 3)
+            def comparable_delta(before: object, later: object, before_count: int, later_count: int) -> float | None:
+                if before_count < 3 or later_count < 3 or not isinstance(before, (int, float)) or not isinstance(later, (int, float)):
+                    return None
+                return round(float(later) - float(before), 2)
+            proposal["comparison"] = {
+                "status": "observational" if enough else "insufficient_follow_up",
+                "baseline_settled_tasks": baseline.get("settled_tasks", 0),
+                "follow_up_settled_tasks": after["settled_tasks"] if after else 0,
+                "failed_rate_delta": round(after["failed"] / after["settled_tasks"] - baseline["failed_rate"], 4) if enough else None,
+                "average_rating_delta": comparable_delta(baseline.get("average_user_rating"), after.get("average_user_rating") if after else None,
+                    baseline.get("rating_count", 0), after["rating_count"] if after else 0),
+                "average_duration_seconds_delta": comparable_delta(baseline.get("average_duration_seconds"), after.get("average_duration_seconds") if after else None,
+                    baseline.get("duration_samples", 0), after["duration_samples"] if after else 0),
+                "average_tokens_per_task_delta": comparable_delta(baseline.get("average_provider_reported_tokens"), after.get("average_provider_reported_tokens") if after else None,
+                    baseline.get("provider_reported_token_samples", 0), after["provider_reported_token_samples"] if after else 0),
+                "baseline_token_tasks": baseline.get("provider_reported_token_samples", 0),
+                "follow_up_token_tasks": after["provider_reported_token_samples"] if after else 0,
+            }
             proposal["deterioration_signal"] = bool(after and after["settled_tasks"] >= 3 and (
                 after["failed"] / max(1, after["settled_tasks"]) > baseline["failed_rate"] + 0.25 or
                 (after["average_settled_attempts"] is not None and baseline["average_settled_attempts"] is not None and after["average_settled_attempts"] > baseline["average_settled_attempts"] + 0.75) or

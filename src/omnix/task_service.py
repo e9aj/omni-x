@@ -18,7 +18,7 @@ from typing import Callable
 from .config import Settings
 from .scheduling import parse_schedule
 from .runtime import AgentRuntime
-from .store import Store
+from .store import Store, _LEARNING_SECRET_MARKERS
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .tools import call_with_optional_deadline
 from .worker_lock import WorkerLock
@@ -623,6 +623,51 @@ class TaskService:
             steps.append(WorkflowStep(id=item["id"], action=item.get("action", "agent"), payload=payload,
                                       depends_on=tuple(dependencies), retries=retries, timeout_seconds=timeout))
         return steps
+
+    def skill_draft_from_workflow(self, workflow_id: str) -> dict:
+        """Stage a disabled-skill candidate from repeated local workflow success.
+
+        This never writes a skill or copies run results. The owner must review
+        and separately approve creation through SkillsManager.
+        """
+        source = self.store.workflow_skill_candidate(workflow_id)
+        steps = self._workflow_steps(source["definition"])
+        if not 1 <= len(steps) <= 8 or any(step.action not in {"agent", "text"} for step in steps):
+            raise ValueError("skill candidates support one to eight native agent or text steps only")
+        stages = WorkflowRunner.plan(steps)
+        if any(len(stage) != 1 for stage in stages):
+            raise ValueError("parallel workflow branches cannot be represented as a skill candidate")
+        ordered = [next(step for step in steps if step.id == ident) for stage in stages for ident in stage]
+        lines = ["# Candidate procedure", "", "Review and adapt this procedure to the new task. Its prior runs do not prove quality or permission for new actions.", ""]
+        for index, step in enumerate(ordered, 1):
+            predecessor = ordered[index - 2].id if index > 1 else None
+            if step.depends_on != ((predecessor,) if predecessor else ()) or step.retries:
+                raise ValueError("skill candidate requires a single linear procedure without hidden retries")
+            if step.action == "agent":
+                if set(step.payload) != {"prompt"}:
+                    raise ValueError("workflow agent settings cannot be represented as a skill candidate")
+                instruction = step.payload.get("prompt")
+                if (not isinstance(instruction, str) or not instruction.strip() or len(instruction) > 1500
+                        or _LEARNING_SECRET_MARKERS.search(instruction)
+                        or re.search(r"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b", instruction)):
+                    raise ValueError("workflow instruction contains sensitive or oversized content; prepare the skill manually")
+                lines.extend([f"## Step {index}: {step.id}", instruction.strip(), ""])
+            else:
+                operation = step.payload.get("operation")
+                if (operation not in {"trim", "uppercase", "lowercase"} or not predecessor
+                        or set(step.payload) != {"operation", "source_step"}
+                        or step.payload.get("source_step") != predecessor):
+                    raise ValueError("workflow text transform is not suitable for an automatic skill candidate")
+                lines.extend([f"## Step {index}: {step.id}", f"Apply the {operation} text transform to the preceding step output.", ""])
+        instructions = "\n".join(lines)
+        if len(instructions) > 12_000:
+            raise ValueError("skill candidate exceeds its size limit")
+        clean_name = re.sub(r"[^a-z0-9]+", "-", source["name"].lower()).strip("-")[:40].strip("-") or "workflow"
+        description = f"Candidate from saved workflow {workflow_id[:8]} after three completed runs"
+        return {"name": f"{clean_name}-{workflow_id[:8]}", "description": description,
+                "instructions": instructions, "source_workflow_sha256": source["sha256"],
+                "completed_runs": source["completed_runs"],
+                "disclosure": "Local run states only; no independent quality validation. Draft remains disabled and requires separate creation and enable approvals."}
 
     def workflow_draft_from_task(self, job_id: str, transforms: list[str] | None = None) -> dict:
         """Prepare an editable draft; do not persist or replay the task."""

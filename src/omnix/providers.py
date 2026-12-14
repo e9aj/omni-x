@@ -53,11 +53,10 @@ def supports_reasoning_effort(provider: str, model: str) -> bool:
 
 def supports_tool_calling(provider: str, model: str) -> bool:
     """Fail closed for routes whose official inference schema is unverified."""
-    # NVIDIA's current NIM API reference for Nemotron 3 Ultra documents text,
-    # reasoning and SSE controls, but no `tools` or `tool_choice` request fields.
-    # Other dynamic catalogue entries are not assumed compatible until their
-    # exact official inference schema has been reviewed. Training data with
-    # function-call examples is not an API guarantee.
+    # NVIDIA's model page advertises function calling, but the hosted Nemotron
+    # 3 Ultra request schema documents text, reasoning and SSE without `tools`
+    # or `tool_choice`. Keep this route disabled until that endpoint contract
+    # and response handling are verified, independently of model capability.
     if provider == "nvidia":
         return False
     return True

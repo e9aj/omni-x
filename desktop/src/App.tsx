@@ -202,7 +202,7 @@ type WorkforceLearning = {
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
   agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; settled_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; average_attempts: number | null; average_settled_attempts: number | null; duration_samples: number; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null }>;
   improvement_opportunities: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; settled_tasks: number; failed_tasks: number; average_user_rating: number | null; rating_count: number; reviewable_task_ids: string[] }>;
-  improvement_proposals: Array<{ id: string; workforce_id: string; agent_id: string; source_revision: string; agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; proposed_instruction: string; evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number; average_settled_attempts: number | null; average_duration_seconds: number | null; duration_samples: number; average_user_rating: number | null; rating_count: number; low_rating_signal?: boolean; average_provider_reported_tokens: number | null; provider_reported_token_samples: number; comparison_note: string }; state: "pending" | "approved" | "rejected" | "applied" | "rolled_back"; applied_revision: string | null; follow_up: WorkforceLearning["agents"][number] | null; deterioration_signal: boolean }>;
+  improvement_proposals: Array<{ id: string; workforce_id: string; agent_id: string; source_revision: string; agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; proposed_instruction: string; evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number; average_settled_attempts: number | null; average_duration_seconds: number | null; duration_samples: number; average_user_rating: number | null; rating_count: number; low_rating_signal?: boolean; average_provider_reported_tokens: number | null; provider_reported_token_samples: number; comparison_note: string }; state: "pending" | "approved" | "rejected" | "applied" | "rolled_back"; applied_revision: string | null; follow_up: WorkforceLearning["agents"][number] | null; comparison: { status: "observational" | "insufficient_follow_up"; baseline_settled_tasks: number; follow_up_settled_tasks: number; failed_rate_delta: number | null; average_rating_delta: number | null; average_duration_seconds_delta: number | null; average_tokens_per_task_delta: number | null; baseline_token_tasks: number; follow_up_token_tasks: number }; deterioration_signal: boolean }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -743,6 +743,7 @@ export function App() {
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
+  const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserResult, setBrowserResult] = useState("");
@@ -2805,9 +2806,20 @@ export function App() {
       const result = await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
+      setSkillDraftSourceNotice("");
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
+  }
+  async function stageWorkflowSkillDraft(workflowId: string) {
+    try {
+      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workflow_sha256: string; completed_runs: number; disclosure: string } }>("backend_workflow_skill_draft", { id: workflowId });
+      const draft = result?.draft;
+      if (!draft || typeof draft.name !== "string" || typeof draft.description !== "string" || typeof draft.instructions !== "string" || !/^[a-f0-9]{64}$/.test(draft.source_workflow_sha256) || draft.completed_runs !== 3) throw new Error("Workflow skill candidate is invalid.");
+      setSkillDraftName(draft.name); setSkillDraftDescription(draft.description); setSkillDraftInstructions(draft.instructions);
+      setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Review and edit the content before requesting a disabled draft.`);
+      navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
   }
   async function fetchPublicPage(event: FormEvent) {
     event.preventDefault();
@@ -4110,7 +4122,7 @@ export function App() {
               <article className="candidate" key={workflow.id} aria-label={`Saved workflow ${workflow.id}: ${workflow.name}`}>
                 <strong>{workflow.name}</strong>
                 <span>{workflow.definition.nodes.length} steps</span>
-                <button aria-label={`Edit workflow ${workflow.id}`} onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button aria-label={`Run workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button aria-label={`Schedule workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button aria-label={`Refresh workflow history ${workflow.id}`} disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button>
+                <button aria-label={`Edit workflow ${workflow.id}`} onClick={() => loadWorkflowDefinition(workflow)}>Edit</button><button aria-label={`Run workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void runWorkflow(workflow.id)}>Run workflow</button><button aria-label={`Schedule workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void scheduleWorkflow(workflow.id)}>Schedule</button><button aria-label={`Refresh workflow history ${workflow.id}`} disabled={!status.connected} onClick={() => void loadWorkflowRuns(workflow.id)}>Refresh history</button><button type="button" aria-label={`Prepare skill candidate from workflow ${workflow.id}`} disabled={!status.connected} onClick={() => void stageWorkflowSkillDraft(workflow.id)}>Prepare skill candidate</button>
                 {(workflowRuns[workflow.id] ?? []).map((run) => <span key={run.id}><small aria-label={`Workflow run ${run.id}: ${workflowCancelling[run.id] ? "stopping" : run.state}`}>{workflowCancelling[run.id] ? "stopping" : run.state}{run.error ? ` · ${run.error}` : ""}</small>{run.state === "running" && <button aria-label={`Stop workflow run ${run.id}${workflowCancelling[run.id] ? ": Stopping" : ""}`} disabled={!status.connected || Boolean(workflowCancelling[run.id])} onClick={() => void cancelWorkflow(run.id, workflow.id)}>{workflowCancelling[run.id] ? "Stopping" : "Stop"}</button>}{run.result && <details><summary>View step results</summary><pre>{JSON.stringify(run.result, null, 2)}</pre></details>}</span>)}
               </article>
             ))}
@@ -4406,7 +4418,7 @@ export function App() {
                 <strong>{metric.role} · {metric.sampled_tasks} observed task{metric.sampled_tasks === 1 ? "" : "s"}</strong>
                 <span>{metric.completed} completed · {metric.failed} failed · {metric.cancelled} cancelled · {metric.running_or_queued} active or queued</span>
                 <span>{metric.average_duration_seconds == null ? "Duration unavailable" : `${metric.average_duration_seconds} s average duration`} · {metric.average_attempts == null ? "attempt count unavailable" : `${metric.average_attempts} average attempts`}</span>
-                <span>{metric.average_provider_reported_tokens == null ? "No provider-reported token usage" : `${metric.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${metric.provider_reported_token_samples} usage records · ${metric.average_provider_reported_tokens.toLocaleString()} average per record`}</span>
+                <span>{metric.average_provider_reported_tokens == null ? "No provider-reported token usage" : `${metric.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${metric.provider_reported_token_samples} task(s) with usage · ${metric.average_provider_reported_tokens.toLocaleString()} average per task with usage`}</span>
                 <span>{metric.average_user_rating == null ? "No user ratings yet" : `${metric.average_user_rating}/5 from ${metric.user_rating_count} user rating${metric.user_rating_count === 1 ? "" : "s"}`} · {metric.manual_use_approved} proposal approvals for manual use · {metric.proposal_rejected} rejected</span>
               </article>)}
               {workforceLearning?.improvement_opportunities.length ? <section aria-label="Outcome patterns to review">
@@ -4424,11 +4436,12 @@ export function App() {
                 <button type="button" disabled={!status.connected} onClick={() => void analyseWorkforceHistory()}>Analyse saved outcomes</button>
                 {workforceLearning?.improvement_proposals.map((proposal) => <article className="candidate" key={proposal.id}>
                   <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
-                  <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · {proposal.evidence.average_settled_attempts ?? "n/a"} average attempts per settled task · {proposal.evidence.average_duration_seconds ?? "n/a"} s average duration · {proposal.evidence.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per usage sample</span>
+                  <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · {proposal.evidence.average_settled_attempts ?? "n/a"} average attempts per settled task · {proposal.evidence.average_duration_seconds ?? "n/a"} s average settled duration · {proposal.evidence.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per task with usage</span>
                   <pre>{proposal.proposed_instruction}</pre>
                   <small>{proposal.evidence.comparison_note}</small>
                   {proposal.deterioration_signal && <p role="alert">Later revision outcomes show a possible deterioration signal. Differences are not proof the change caused it. Review version history before restoring.</p>}
-                  {proposal.follow_up && <span>Follow-up revision · {proposal.follow_up.settled_tasks} settled · {proposal.follow_up.failed} failed · {proposal.follow_up.average_settled_attempts ?? "n/a"} attempts · {proposal.follow_up.average_duration_seconds ?? "n/a"} s · {proposal.follow_up.average_user_rating ?? "n/a"}/5 across {proposal.follow_up.rating_count} ratings · {proposal.follow_up.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per usage record</span>}
+                  {proposal.follow_up && <span>Follow-up revision · {proposal.follow_up.settled_tasks} settled · {proposal.follow_up.failed} failed · {proposal.follow_up.average_settled_attempts ?? "n/a"} attempts · {proposal.follow_up.average_duration_seconds ?? "n/a"} s · {proposal.follow_up.average_user_rating ?? "n/a"}/5 across {proposal.follow_up.rating_count} ratings · {proposal.follow_up.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per task with usage</span>}
+                  <p className="muted">Revision comparison: {proposal.comparison.status === "observational" ? `${proposal.comparison.baseline_settled_tasks} baseline and ${proposal.comparison.follow_up_settled_tasks} follow-up settled tasks; failure-rate change ${proposal.comparison.failed_rate_delta == null ? "unavailable" : `${(proposal.comparison.failed_rate_delta * 100).toFixed(1)} percentage points`}` : `awaiting at least three settled follow-up tasks (${proposal.comparison.follow_up_settled_tasks} observed)`}. Rating change {proposal.comparison.average_rating_delta ?? "unavailable"}/5; duration change {proposal.comparison.average_duration_seconds_delta ?? "unavailable"} s; provider-reported token change {proposal.comparison.average_tokens_per_task_delta ?? "unavailable"} per task with usage ({proposal.comparison.baseline_token_tasks} baseline, {proposal.comparison.follow_up_token_tasks} follow-up). Missing values mean fewer than three comparable observations. These differences do not establish causation.</p>
                   {proposal.state === "applied" && proposal.deterioration_signal && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void rollbackDeterioratedImprovement(proposal)}>{workforceRestoring ? "Checking current evidence…" : "Review rollback to original revision"}</button>}
                   {proposal.state === "pending" && <div><button type="button" aria-label={`Approve improvement proposal ${proposal.id}`} disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "rejected")}>Reject</button></div>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
@@ -4583,9 +4596,10 @@ export function App() {
               ))
             )}
             <h3>Skills catalogue</h3>
-            <details>
+            <details open={Boolean(skillDraftSourceNotice)}>
               <summary>Create a local skill draft</summary>
               <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>
+              {skillDraftSourceNotice && <p className="muted" role="status">{skillDraftSourceNotice}</p>}
               <form className="council-form" onSubmit={createSkillDraft}>
                 <label>Skill name (lowercase, digits and hyphens)<input maxLength={64} value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} /></label>
                 <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>

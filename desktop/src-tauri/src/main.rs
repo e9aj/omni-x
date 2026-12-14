@@ -2154,6 +2154,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workflow_skill_draft(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+            return Err("workflow id is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/workflows/{id}/skill-draft"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_integration_action(
         name: String,
         action: String,
@@ -2594,6 +2603,7 @@ fn main() {
             backend_workflow_cancel,
             backend_workflow_schedule,
             backend_workflow_runs,
+            backend_workflow_skill_draft,
             backend_integration_action,
             backend_sessions,
             backend_temporary_session_start,

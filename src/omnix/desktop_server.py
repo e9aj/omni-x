@@ -464,6 +464,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"devices": service.devices()})
         elif self.path == "/v1/workflows":
             self._json(200, {"workflows": self._store().workflows()})
+        elif self.path.startswith("/v1/workflows/") and self.path.endswith("/skill-draft"):
+            parts = urlsplit(self.path).path.split("/")
+            if len(parts) != 5 or not re.fullmatch(r"[a-f0-9-]{36}", parts[3]):
+                self._json(404, {"error": "workflow skill candidate not found"})
+            else:
+                self._json(200, {"draft": self.server.tasks.skill_draft_from_workflow(parts[3])})
         elif self.path.startswith("/v1/workflows/") and self.path.endswith("/runs"):
             workflow_id = self.path.split("/")[3]
             self._json(200, {"runs": self._store().workflow_runs(workflow_id)})

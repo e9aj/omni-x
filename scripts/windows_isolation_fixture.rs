@@ -1,7 +1,8 @@
 //! Disposable local-only adversarial fixture for the Windows LPAC probe.
 //! The binary has no agent runtime, provider, credentials or external target.
 
-use std::{env, ffi::c_void, fs, net::{Ipv4Addr, SocketAddrV4, TcpStream}, process, ptr};
+use std::{env, ffi::c_void, fs, net::{Ipv4Addr, SocketAddrV4, TcpStream},
+    os::windows::process::CommandExt, process::{self, Command}, ptr};
 
 #[repr(C)]
 struct DataBlob { length: u32, data: *mut u8 }
@@ -40,6 +41,14 @@ fn run() -> i32 {
                 if handle.is_null() { if GetLastError() == 5 { 40 } else { 41 } }
                 else { CloseHandle(handle); 0 }
             }
+        }
+        "child" => {
+            let root = env::var("SystemRoot").unwrap_or_else(|_| String::from("C:\\Windows"));
+            let mut child = Command::new(format!("{root}\\System32\\cmd.exe"));
+            let status = child.args(["/d", "/c", "exit", "0"])
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .status();
+            if status.is_ok_and(|result| result.success()) { 0 } else { 60 }
         }
         "dpapi" => {
             let Ok(mut ciphertext) = fs::read(&args[2]) else { return 51; };

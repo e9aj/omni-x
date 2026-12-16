@@ -164,6 +164,19 @@ function Assert-DesktopForeground([string]$action) {
     }
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    # Ask UI Automation to focus the exact HWND before one final native
+    # activation attempt. No pointer or keyboard input is sent unless Windows
+    # confirms that this HWND, rather than a shell window, owns foreground.
+    try {
+      $focusTarget = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
+      if ($focusTarget -and $focusTarget.Current.IsEnabled) { $focusTarget.SetFocus() }
+    } catch { }
+    [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+    for ($attempt = 0; $attempt -lt 10 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+      Start-Sleep -Milliseconds 50
+    }
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
     $targetProcessId = 0
     $foregroundProcessId = 0
     [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$targetProcessId)

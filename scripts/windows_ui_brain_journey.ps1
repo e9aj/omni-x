@@ -105,10 +105,12 @@ public static class OmnixUiNativeWindow {
     inputs[1].value.keyboard = new KeyboardInput { virtualKey = virtualKey, flags = KEYEVENTF_KEYUP };
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
-  public static bool SendUnicodeText(string text) {
+  public static bool SendUnicodeText(string text) { return SendUnicodeText(text, IntPtr.Zero); }
+  public static bool SendUnicodeText(string text, IntPtr expectedForeground) {
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
     const int CHUNK_CHARACTERS = 16;
     for (int offset = 0; offset < text.Length; offset += CHUNK_CHARACTERS) {
+      if (expectedForeground != IntPtr.Zero && GetForegroundWindow() != expectedForeground) return false;
       int characters = Math.Min(CHUNK_CHARACTERS, text.Length - offset);
       var inputs = new Input[characters * 2];
       for (int i = 0; i < characters; i++) {
@@ -184,6 +186,21 @@ function Assert-DesktopForeground([string]$action) {
     $foregroundName = try { (Get-Process -Id $foregroundProcessId -ErrorAction Stop).ProcessName } catch { 'unavailable' }
     throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName"
   }
+}
+
+function Assert-DesktopPointerBounds($element, [string]$action) {
+  Refresh-DesktopWindow
+  $windowBounds = $script:window.Current.BoundingRectangle
+  $bounds = $element.Current.BoundingRectangle
+  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+  if ($element.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0 -or
+      $windowBounds.Width -le 0 -or $windowBounds.Height -le 0 -or
+      $x -lt $windowBounds.Left -or $x -ge $windowBounds.Right -or
+      $y -lt $windowBounds.Top -or $y -ge $windowBounds.Bottom) {
+    throw "Packaged desktop pointer target is outside the verified window: $action"
+  }
+  return @{ X = $x; Y = $y }
 }
 
 function Find-DesktopControlAfterRefresh([string]$name, $type, [int]$attempts = 100) {
@@ -376,11 +393,9 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
     if ($button.Current.IsOffscreen) { throw "Packaged desktop button remained offscreen after scrolling: $name" }
   }
-  $bounds = $button.Current.BoundingRectangle
-  if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged desktop button has no clickable bounds: $name" }
-  $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
-  $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
-  if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for packaged desktop button: $name" }
+  $point = Assert-DesktopPointerBounds $button "button: $name"
+  Assert-DesktopForeground "button activation: $name"
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   $script:LastDesktopButtonActivation = 'pointer'
@@ -1220,11 +1235,8 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged desktop edit remained offscreen after scrolling: $name" }
   Assert-DesktopForeground "edit: $name"
-  $bounds = $element.Current.BoundingRectangle
-  if ($element.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
-    throw "Packaged desktop edit has no visible bounds after scrolling: $name"
-  }
-  if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + ($bounds.Width / 2)), [int]($bounds.Top + ($bounds.Height / 2)))) {
+  $point = Assert-DesktopPointerBounds $element "edit: $name"
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) {
     throw "Could not position pointer over packaged desktop edit: $name"
   }
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
@@ -1234,8 +1246,9 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
+  Assert-DesktopForeground "typing: $name"
   if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }
-  if (-not [OmnixUiNativeWindow]::SendUnicodeText($value)) { throw "Could not type into packaged desktop edit: $name" }
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
     $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
@@ -1278,14 +1291,14 @@ function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged password control remained offscreen: $name" }
   Assert-DesktopForeground "password control: $name"
-  $bounds = $element.Current.BoundingRectangle
-  if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw "Packaged password control has no visible bounds: $name" }
-  [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + ($bounds.Width / 2)), [int]($bounds.Top + ($bounds.Height / 2)))
+  $point = Assert-DesktopPointerBounds $element "password: $name"
+  if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer over packaged password control: $name" }
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
-  if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($syntheticValue)) { throw "Could not enter synthetic text into password control: $name" }
+  Assert-DesktopForeground "typing password control: $name"
+  if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($syntheticValue, $WindowHandle)) { throw "Could not enter synthetic text into password control: $name" }
 }
 
 function Get-DesktopSelectedValue($element) {

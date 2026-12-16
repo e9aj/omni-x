@@ -590,9 +590,16 @@ jobs:
           Start-Sleep -Milliseconds 300
           [void][OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $originalWidth, $originalHeight, $restoreFlags)
           Start-Sleep -Milliseconds 250
-          # Keep process handles as well as identities: a PID can be reused
-          # before the later shutdown assertion and create a false orphan.
-          $ownedBackendProcesses = @($ownedBackend | ForEach-Object { [System.Diagnostics.Process]::GetProcessById([int]$_.ProcessId) })
+          # Open each process handle while its exact owned backend identity is
+          # live. GetProcessById alone is lazy and can bind to a reused PID when
+          # HasExited first accesses the handle much later.
+          function Get-OwnedBackendProcessHandle([int]$processId) {
+            $process = [System.Diagnostics.Process]::GetProcessById($processId)
+            if ($process.ProcessName -cne 'omnix-backend') { throw "Owned backend PID changed identity before capture: $processId" }
+            $null = $process.Handle
+            return $process
+          }
+          $ownedBackendProcesses = @($ownedBackend | ForEach-Object { Get-OwnedBackendProcessHandle ([int]$_.ProcessId) })
           function Test-ProcessDescendant([int]$processId, [int]$ancestorId) {
             if ($processId -eq $ancestorId) { return $true }
             $current = $processId
@@ -689,7 +696,7 @@ jobs:
             }
           }
           if (-not $restarted) { Write-Host 'Supervisor log after recovery failure:'; if (Test-Path $supervisorLog) { Get-Content $supervisorLog -Tail 100 }; throw 'Desktop did not restart its owned backend after a controlled crash' }
-          $ownedBackendProcesses += [System.Diagnostics.Process]::GetProcessById([int]$restarted.ProcessId)
+          $ownedBackendProcesses += Get-OwnedBackendProcessHandle ([int]$restarted.ProcessId)
           Write-Host "Backend crash recovery passed: old_launcher=$oldBackendPid old_backend=$($oldHealth.pid) new_launcher=$($restarted.ProcessId) new_backend=$($healthAfterRestart.pid)"
           $gatewayAvailable = $false
           try { $models = Invoke-RestMethod -Uri 'http://127.0.0.1:20128/v1/models' -TimeoutSec 3; $gatewayAvailable = $true } catch { Write-Host 'Live OmniRoute route unavailable on hosted runner; live desktop inference skipped' }
@@ -872,7 +879,7 @@ jobs:
               }
             }
             if (-not $restarted) { throw 'Desktop did not recover after runtime parent death' }
-            $ownedBackendProcesses += [System.Diagnostics.Process]::GetProcessById([int]$restarted.ProcessId)
+            $ownedBackendProcesses += Get-OwnedBackendProcessHandle ([int]$restarted.ProcessId)
             Write-Host 'Desktop recovered after packaged runtime death'
           } finally {
             if ($deathJob) { if ($deathJob.State -eq 'Running') { Stop-Job -Job $deathJob }; Remove-Job -Job $deathJob -Force }

@@ -1,11 +1,43 @@
 //! Disposable local-only adversarial fixture for the Windows LPAC probe.
 //! The binary has no agent runtime, provider, credentials or external target.
 
-use std::{env, ffi::c_void, fs, net::{Ipv4Addr, SocketAddrV4, TcpStream},
+use std::{env, ffi::c_void, fs,
     os::windows::process::CommandExt, process::{self, Command}, ptr};
 
 #[repr(C)]
 struct DataBlob { length: u32, data: *mut u8 }
+
+#[repr(C)]
+struct SockAddrIn { family: u16, port: u16, address: [u8; 4], zero: [u8; 8] }
+
+#[link(name = "ws2_32")]
+extern "system" {
+    fn WSAStartup(version: u16, data: *mut c_void) -> i32;
+    fn WSACleanup() -> i32;
+    fn WSAGetLastError() -> i32;
+    fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+    fn connect(socket: usize, address: *const SockAddrIn, length: i32) -> i32;
+    fn closesocket(socket: usize) -> i32;
+}
+
+fn local_loopback(port: u16) -> i32 {
+    // Use the native Winsock result. Rust's connect_timeout panicked in the
+    // first hosted LPAC run, which cannot establish a network boundary.
+    let mut data = [0usize; 64]; // aligned storage larger than WSADATA
+    unsafe {
+        if WSAStartup(0x0202, data.as_mut_ptr().cast()) != 0 { return 31; }
+        let stream = socket(2, 1, 6); // AF_INET, SOCK_STREAM, IPPROTO_TCP
+        if stream == usize::MAX { WSACleanup(); return 31; }
+        let address = SockAddrIn {
+            family: 2, port: port.to_be(), address: [127, 0, 0, 1], zero: [0; 8]
+        };
+        let connected = connect(stream, &address, std::mem::size_of::<SockAddrIn>() as i32);
+        let error = if connected == 0 { 0 } else { WSAGetLastError() };
+        closesocket(stream);
+        WSACleanup();
+        match error { 0 => 0, 10013 => 30, _ => 31 } // WSAEACCES is the required denial
+    }
+}
 
 #[link(name = "crypt32")]
 extern "system" {
@@ -30,9 +62,7 @@ fn run() -> i32 {
         "read" => fs::read(&args[2]).map(|bytes| if bytes.is_empty() { 91 } else { 0 }).unwrap_or(20),
         "loopback" => {
             let Ok(port) = args[2].parse::<u16>() else { return 92; };
-            let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-            TcpStream::connect_timeout(&address.into(), std::time::Duration::from_secs(2))
-                .map(|_| 0).unwrap_or(30)
+            local_loopback(port)
         }
         "process" => {
             let Ok(pid) = args[2].parse::<u32>() else { return 92; };

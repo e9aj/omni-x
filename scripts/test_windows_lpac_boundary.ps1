@@ -60,6 +60,10 @@ try {
   if (-not $listener.Pending()) { throw 'Host loopback positive control failed' }
   $accepted = $listener.AcceptTcpClient()
   $accepted.Dispose()
+  $nativeHost = Start-Process -FilePath $fixture -ArgumentList @('loopback', "$port") -Wait -PassThru -WindowStyle Hidden
+  if ($nativeHost.ExitCode -ne 0 -or -not $listener.Pending()) { throw "Native Winsock loopback positive control failed: exit=$($nativeHost.ExitCode)" }
+  $accepted = $listener.AcceptTcpClient()
+  $accepted.Dispose()
   $networkExit = $probe.Run($fixture, ('loopback ' + $port), 10000)
   if ($networkExit -ne 30 -or $listener.Pending()) { throw "LPAC reached local network listener: exit=$networkExit" }
 

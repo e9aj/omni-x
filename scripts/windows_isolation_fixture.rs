@@ -47,7 +47,7 @@ fn run() -> i32 {
             let mut input = DataBlob { length, data: ciphertext.as_mut_ptr() };
             let mut output = DataBlob { length: 0, data: ptr::null_mut() };
             let decrypted = unsafe { CryptUnprotectData(&mut input, ptr::null_mut(), ptr::null_mut(),
-                ptr::null_mut(), ptr::null_mut(), 0, &mut output) };
+                ptr::null_mut(), ptr::null_mut(), 1, &mut output) }; // CRYPTPROTECT_UI_FORBIDDEN
             if decrypted == 0 { return 50; }
             let matched = output.length == 1 && !output.data.is_null() && unsafe { *output.data == 42 };
             if !output.data.is_null() { unsafe { LocalFree(output.data.cast()); } }

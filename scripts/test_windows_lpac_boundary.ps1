@@ -10,6 +10,7 @@ $inside = Join-Path $probe.Folder 'inside.txt'
 $marker = Join-Path $probe.Folder 'marker.txt'
 $ciphertext = Join-Path $probe.Folder 'synthetic.dpapi'
 $outside = Join-Path $env:TEMP ('omnix-lpac-outside-' + [guid]::NewGuid().ToString('N') + '.txt')
+$allPackages = Join-Path $env:TEMP ('omnix-lpac-all-packages-' + [guid]::NewGuid().ToString('N') + '.txt')
 $listener = $null
 try {
   & rustc -O --edition=2021 (Join-Path $PSScriptRoot 'windows_isolation_fixture.rs') -o $fixture
@@ -30,6 +31,25 @@ try {
   if ($probe.Run($fixture, ('read "' + $inside + '"'), 10000) -ne 0) { throw 'LPAC could not read its own fixture; filesystem denial cannot be evaluated' }
   $outsideExit = $probe.Run($fixture, ('read "' + $outside + '"'), 10000)
   if ($outsideExit -ne 20) { throw "LPAC read outside its profile: exit=$outsideExit" }
+  # An ordinary AppContainer may read an object explicitly granted to ALL
+  # APPLICATION PACKAGES. LPAC must not inherit that grant. This differential
+  # proves the restrictive policy actually took effect in the child token.
+  [IO.File]::WriteAllText($allPackages, 'synthetic package ACL fixture')
+  $acl = Get-Acl -LiteralPath $allPackages
+  $acl.SetAccessRuleProtection($true, $false)
+  $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  $packageSid = [Security.Principal.SecurityIdentifier]::new('S-1-15-2-1')
+  $allow = [Security.AccessControl.AccessControlType]::Allow
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($userSid,
+    [Security.AccessControl.FileSystemRights]::FullControl, $allow))
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($packageSid,
+    [Security.AccessControl.FileSystemRights]::Read, $allow))
+  Set-Acl -LiteralPath $allPackages -AclObject $acl
+  if (-not [IO.File]::ReadAllText($allPackages)) { throw 'Host package ACL positive control failed' }
+  $regularExit = $probe.RunRegularForControl($fixture, ('read "' + $allPackages + '"'), 10000)
+  if ($regularExit -ne 0) { throw "Ordinary AppContainer could not read synthetic ALL APPLICATION PACKAGES fixture: exit=$regularExit" }
+  $lpacExit = $probe.Run($fixture, ('read "' + $allPackages + '"'), 10000)
+  if ($lpacExit -ne 20) { throw "LPAC retained ordinary ALL APPLICATION PACKAGES access: exit=$lpacExit" }
 
   $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
   $listener.Start()
@@ -47,10 +67,10 @@ try {
   if ($processExit -ne 40) { throw "LPAC opened host process memory/query handle: exit=$processExit" }
   $dpapiExit = $probe.Run($fixture, ('dpapi "' + $ciphertext + '"'), 10000)
   if ($dpapiExit -ne 50) { throw "LPAC did not enforce user credential isolation: exit=$dpapiExit" }
-  Write-Host 'LPAC local fixture passed: token and Job Object verified before execution; profile access allowed; outside file, loopback, process and synthetic DPAPI access denied'
+  Write-Host 'LPAC local fixture passed: token and Job Object verified before execution; ordinary package ACL grant excluded; profile access allowed; outside file, loopback, process and synthetic DPAPI access denied'
 } finally {
   if ($listener) { $listener.Stop() }
-  foreach ($path in @($fixture, $inside, $marker, $ciphertext, $outside)) {
+  foreach ($path in @($fixture, $inside, $marker, $ciphertext, $outside, $allPackages)) {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
   }
   $probe.Dispose()

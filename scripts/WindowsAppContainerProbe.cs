@@ -151,6 +151,18 @@ public sealed class WindowsAppContainerProbe : IDisposable
 
     public int Run(string application, string arguments, uint timeoutMilliseconds)
     {
+        return RunCore(application, arguments, timeoutMilliseconds, true);
+    }
+
+    // Positive control for the synthetic ALL APPLICATION PACKAGES ACL test.
+    // Never use this ordinary AppContainer path for a product worker.
+    public int RunRegularForControl(string application, string arguments, uint timeoutMilliseconds)
+    {
+        return RunCore(application, arguments, timeoutMilliseconds, false);
+    }
+
+    private int RunCore(string application, string arguments, uint timeoutMilliseconds, bool lessPrivileged)
+    {
         if (disposed) throw new ObjectDisposedException(nameof(WindowsAppContainerProbe));
         if (!Path.IsPathRooted(application) || timeoutMilliseconds == 0 || timeoutMilliseconds > 30000)
             throw new ArgumentException("Probe launch arguments are invalid");
@@ -160,10 +172,11 @@ public sealed class WindowsAppContainerProbe : IDisposable
         try
         {
             IntPtr size = IntPtr.Zero;
-            InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            int attributeCount = lessPrivileged ? 2 : 1;
+            InitializeProcThreadAttributeList(IntPtr.Zero, attributeCount, 0, ref size);
             if (size == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             list = Marshal.AllocHGlobal(size);
-            if (!InitializeProcThreadAttributeList(list, 2, 0, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!InitializeProcThreadAttributeList(list, attributeCount, 0, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
             initialised = true;
             var capabilities = new SecurityCapabilities { AppContainerSid = sid };
             capsBuffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SecurityCapabilities)));
@@ -171,11 +184,14 @@ public sealed class WindowsAppContainerProbe : IDisposable
             if (!UpdateProcThreadAttribute(list, 0, (IntPtr)SecurityCapabilitiesAttribute,
                 capsBuffer, (IntPtr)Marshal.SizeOf(typeof(SecurityCapabilities)), IntPtr.Zero, IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
-            policyBuffer = Marshal.AllocHGlobal(sizeof(int));
-            Marshal.WriteInt32(policyBuffer, 1); // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
-            if (!UpdateProcThreadAttribute(list, 0, (IntPtr)AllApplicationPackagesPolicyAttribute,
-                policyBuffer, (IntPtr)sizeof(int), IntPtr.Zero, IntPtr.Zero))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "LPAC policy was unavailable");
+            if (lessPrivileged)
+            {
+                policyBuffer = Marshal.AllocHGlobal(sizeof(int));
+                Marshal.WriteInt32(policyBuffer, 1); // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+                if (!UpdateProcThreadAttribute(list, 0, (IntPtr)AllApplicationPackagesPolicyAttribute,
+                    policyBuffer, (IntPtr)sizeof(int), IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "LPAC policy was unavailable");
+            }
             var startup = new StartupInfoEx { lpAttributeList = list };
             startup.StartupInfo.cb = (uint)Marshal.SizeOf(typeof(StartupInfoEx));
             string root = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";

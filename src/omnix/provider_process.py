@@ -13,7 +13,7 @@ from dataclasses import asdict, fields
 from typing import Any
 
 from .config import Settings
-from .process_isolation import OwnedProcessJob, ProcessIsolationError
+from .process_isolation import OwnedProcessJob
 from .providers import PROVIDERS, ProviderError
 from .secrets import get_secret
 
@@ -116,7 +116,8 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     try:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    env=_worker_environment(settings),
-                                   creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)),
+                                   creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                                                  | (0x00000004 if os.name == "nt" else 0)),  # CREATE_SUSPENDED
                                    start_new_session=(os.name != "nt"))
     except OSError as exc:
         raise ProviderError("Provider worker could not start") from exc
@@ -124,7 +125,13 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     if os.name == "nt":
         try:
             job = OwnedProcessJob(process, max_processes=1, require_native_handle=True)
-        except ProcessIsolationError as exc:
+            job.resume()
+        except Exception as exc:
+            if job is not None:
+                try:
+                    job.close()
+                except Exception:
+                    pass  # Still attempt owned-process termination below.
             if not _stop_worker(process):
                 raise ProviderCleanupError("Provider worker cleanup could not be verified") from exc
             raise ProviderError("Provider worker process containment unavailable") from exc
@@ -215,9 +222,13 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
                 raise ProviderError("Provider worker returned invalid data")
     finally:
         stopped.set()
+        job_closed = True
         if job is not None:
-            job.close()
-        cleanup_ok = _stop_worker(process)
+            try:
+                job.close()
+            except Exception:
+                job_closed = False
+        cleanup_ok = _stop_worker(process) and job_closed
         if writer_started:
             writer.join(timeout=2)
         if reader_started:

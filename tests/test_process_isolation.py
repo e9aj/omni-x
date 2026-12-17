@@ -39,3 +39,21 @@ def test_owned_worker_cannot_create_a_second_process():
 def test_required_native_worker_handle_fails_closed():
     with pytest.raises(ProcessIsolationError, match="handle unavailable"):
         OwnedProcessJob(object(), max_processes=1, require_native_handle=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects only")
+def test_suspended_worker_does_not_execute_before_job_assignment(tmp_path):
+    marker = tmp_path / "worker-started.txt"
+    process = subprocess.Popen([sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('started')", str(marker)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=0x00000004 | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        with OwnedProcessJob(process, max_processes=1, require_native_handle=True) as job:
+            assert not marker.exists()
+            job.resume()
+            assert process.wait(timeout=10) == 0
+            assert marker.read_text() == "started"
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)

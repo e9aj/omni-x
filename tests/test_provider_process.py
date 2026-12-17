@@ -20,6 +20,7 @@ from omnix.config import Settings
 from omnix.provider_process import _worker_environment, execute_provider
 from omnix.provider_worker import _watch_parent, worker_main
 from omnix.providers import ProviderError
+from omnix.process_isolation import ProcessIsolationError
 
 
 class _FakeOwnedProcessJob:
@@ -29,6 +30,9 @@ class _FakeOwnedProcessJob:
         pass
 
     def close(self):
+        pass
+
+    def resume(self):
         pass
 
 
@@ -213,6 +217,8 @@ def test_parent_pipes_only_selected_credential_after_job_attachment(monkeypatch)
             observed["job_attached"] = True
         def close(self):
             pass
+        def resume(self):
+            observed["resumed"] = True
 
     monkeypatch.setenv("NVIDIA_API_KEY", "selected-fixture-value")
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-fixture-value")
@@ -223,10 +229,38 @@ def test_parent_pipes_only_selected_credential_after_job_attachment(monkeypatch)
                      [], None, None, None, threading.Event())
     payload = json.loads(observed["process"].stdin.sent)
     assert observed["job_attached"]
+    assert observed["resumed"]
     assert payload["credential"] == "selected-fixture-value"
     assert "NVIDIA_API_KEY" not in observed["environment"]
     assert "OPENAI_API_KEY" not in observed["environment"]
     assert "selected-fixture-value" not in " ".join(observed["command"])
+
+
+def test_failed_suspended_worker_resume_never_sends_payload(monkeypatch):
+    observed = {}
+    class FakeProcess:
+        def __init__(self, _command, **kwargs):
+            observed["flags"] = kwargs["creationflags"]
+            self.stdin, self.stdout, self.pid = io.BytesIO(), io.BytesIO(), 123
+            observed["process"] = self
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+    class FailedJob:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def resume(self):
+            raise ProcessIsolationError("synthetic resume failure")
+        def close(self):
+            observed["job_closed"] = True
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", FailedJob)
+    with pytest.raises(ProviderError, match="containment unavailable"):
+        execute_provider(Settings(provider="omniroute"), [], None, None, None, threading.Event())
+    assert observed["flags"] & 0x00000004
+    assert observed["job_closed"]
+    assert observed["process"].stdin.getvalue() == b""
 
 
 def test_provider_worker_request_carries_only_the_pinned_chatgpt_account(monkeypatch):

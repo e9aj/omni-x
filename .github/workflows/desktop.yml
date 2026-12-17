@@ -240,25 +240,28 @@ jobs:
             # HWND. Resolve the exact, visible OMNI-X window owned by this PID
             # before asking UIA for its accessibility tree.
             $inputWindowHandle = [IntPtr]::Zero
-            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            # Bound the entire cold input measurement from process launch.
+            # A fresh hosted WebView can exceed the old two nine-second polls;
+            # retaining its actual slow value is more useful than dropping it.
+            $coldInputDeadlineMs = 45000
+            while ($launchTimer.ElapsedMilliseconds -lt $coldInputDeadlineMs) {
               $inputWindowHandle = [OmnixInputWindow]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
               if ($inputWindowHandle -ne [IntPtr]::Zero) { break }
               Start-Sleep -Milliseconds 100
             }
-            if ($inputWindowHandle -eq [IntPtr]::Zero) { throw 'Visible OMNI-X window unavailable for input measurement' }
+            if ($inputWindowHandle -eq [IntPtr]::Zero) { throw "Visible OMNI-X window unavailable for input measurement after $($launchTimer.ElapsedMilliseconds) ms" }
             Write-Host "Cold input measurement HWND resolved from visible process window: $inputWindowHandle"
             $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($inputWindowHandle)
             $automationStage = 'condition'
             $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
             $automationStage = 'find-input'
             $inputElement = $null
-            # First WebView2 start on a fresh Windows runner can take longer
-            # than the backend's authenticated readiness probe. Give the
-            # accessible input a bounded 9-second poll window after that probe
-            # instead of classifying slow renderer startup as missing input.
+            # The same absolute deadline applies to renderer and accessibility
+            # readiness, so a slow native window cannot silently extend the
+            # measurement beyond 45 seconds from launch.
             # Reacquire the root periodically because a WebView2 AutomationElement
             # captured before document load can retain an empty/stale subtree.
-            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            for ($attempt = 0; $launchTimer.ElapsedMilliseconds -lt $coldInputDeadlineMs; $attempt++) {
               if ($attempt % 5 -eq 0) {
                 $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($inputWindowHandle)
                 if (-not $windowElement) { throw 'Packaged window root disappeared during input readiness measurement' }

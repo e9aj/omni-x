@@ -1627,6 +1627,7 @@ Start-Sleep -Milliseconds 300
 $editorValue = ''
 $normalisedEditorValue = ''
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
+  $editor = Find-DesktopControlAfterRefresh 'Note content' ([System.Windows.Automation.ControlType]::Edit) 5
   $editorValue = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   # WebView2 UIA exposes multiline textarea values with platform-dependent
   # whitespace normalisation. Preserve strict text/order checks here, then the

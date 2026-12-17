@@ -687,6 +687,8 @@ export function App() {
   const [brainProjectFilter, setBrainProjectFilter] = useState("All projects");
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
+  const noteInputValueRef = useRef(noteContent);
+  noteInputValueRef.current = noteContent;
   const [savedNoteContent, setSavedNoteContent] = useState("");
   const [noteSaveNotice, setNoteSaveNotice] = useState("");
   const [noteSaving, setNoteSaving] = useState(false);
@@ -2259,6 +2261,16 @@ export function App() {
       noteSaveInFlight.current = false;
       setNoteSaving(false);
     }
+  }
+  function recordNoteInput(value: string) {
+    // WebView2 can deliver an input event before React's change event. Keep
+    // the controlled value in sync from either path so a later render does
+    // not replace a visible edit with the previously saved content.
+    if (noteInputValueRef.current === value) return;
+    noteInputValueRef.current = value;
+    noteRequestRevision.current++;
+    setNoteContent(value);
+    setNoteSaveNotice("");
   }
   async function createNote() {
     const path = newNotePath.trim();
@@ -4322,7 +4334,9 @@ export function App() {
                   ref={noteEditorRef}
                   value={noteContent}
                   aria-label="Note content"
-                  onChange={(event) => { noteRequestRevision.current++; setNoteContent(event.target.value); setNoteSaveNotice(""); }}
+                  onInput={(event) => recordNoteInput(event.currentTarget.value)}
+                  onChange={(event) => recordNoteInput(event.currentTarget.value)}
+                  onBlur={(event) => recordNoteInput(event.currentTarget.value)}
                   rows={14}
                 />}
                 <button disabled={!status.connected || noteSaving} onClick={() => void saveNote()}>{noteSaving ? "Saving note…" : "Save note"}</button>

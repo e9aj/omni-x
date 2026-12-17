@@ -1246,7 +1246,25 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
-  Assert-DesktopForeground "typing: $name"
+  try { Assert-DesktopForeground "typing: $name" }
+  catch {
+    # A native Windows surface can take foreground after the exact WebView
+    # edit receives focus. Never send keyboard input to that surface. Set the
+    # identified UIA edit directly, then require its exact value; downstream
+    # enabled-state and authenticated API checks still prove React consumed it.
+    if ($_.Exception.Message -notlike 'Could not foreground the packaged desktop*') { throw }
+    $foregroundError = $_.Exception.Message
+    try {
+      $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+      for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        Refresh-DesktopWindow
+        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+        if ($element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $value) { return }
+        Start-Sleep -Milliseconds 100
+      }
+    } catch { }
+    throw "Packaged desktop foreground was lost and semantic edit did not read back exactly: $name ($foregroundError)"
+  }
   if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }
   if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
   for ($attempt = 0; $attempt -lt 30; $attempt++) {

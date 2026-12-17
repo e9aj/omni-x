@@ -22,6 +22,16 @@ from omnix.provider_worker import _watch_parent, worker_main
 from omnix.providers import ProviderError
 
 
+class _FakeOwnedProcessJob:
+    """Only for fake Popen objects without a native Windows process handle."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def close(self):
+        pass
+
+
 requires_process = pytest.mark.skipif(
     os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1",
     reason="requires authorised subprocess and loopback fixture execution",
@@ -124,6 +134,7 @@ def test_parent_consumes_worker_events_without_command_line_content(monkeypatch)
         def wait(self, timeout=None):
             return 0
     monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", _FakeOwnedProcessJob)
     chunks = []
     result = execute_provider(Settings(provider="omniroute"), [{"role": "user", "content": "fixture prompt"}],
                               None, None, chunks.append, threading.Event())
@@ -152,6 +163,7 @@ def test_worker_request_uses_only_core_settings(monkeypatch):
         def wait(self, timeout=None):
             return 0
     monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", _FakeOwnedProcessJob)
     execute_provider(ExtendedSettings(provider="omniroute"), [], None, None, None, threading.Event())
     assert "custom_note" not in json.loads(processes[0].stdin.sent)["settings"]
 
@@ -175,6 +187,7 @@ def test_provider_worker_request_carries_only_the_pinned_chatgpt_account(monkeyp
             return 0
 
     monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", _FakeOwnedProcessJob)
     execute_provider(Settings(provider="chatgpt", model="fixture", mode="SMART"), [], None, None,
                      None, threading.Event(), plan_account_id="oaiapp_fixture")
     assert json.loads(processes[0].stdin.sent)["plan_account_id"] == "oaiapp_fixture"

@@ -13,6 +13,7 @@ from dataclasses import asdict, fields
 from typing import Any
 
 from .config import Settings
+from .process_isolation import OwnedProcessJob, ProcessIsolationError
 from .providers import PROVIDERS, ProviderError
 
 _MAX_MESSAGE = 16_000_000
@@ -110,6 +111,14 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
                                    start_new_session=(os.name != "nt"))
     except OSError as exc:
         raise ProviderError("Provider worker could not start") from exc
+    job = None
+    if os.name == "nt":
+        try:
+            job = OwnedProcessJob(process, max_processes=1, require_native_handle=True)
+        except ProcessIsolationError as exc:
+            if not _stop_worker(process):
+                raise ProviderCleanupError("Provider worker cleanup could not be verified") from exc
+            raise ProviderError("Provider worker process containment unavailable") from exc
     stopped = threading.Event()
     writer_failed = threading.Event()
     events: queue.Queue[dict | None] = queue.Queue(maxsize=8)
@@ -197,6 +206,8 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
                 raise ProviderError("Provider worker returned invalid data")
     finally:
         stopped.set()
+        if job is not None:
+            job.close()
         cleanup_ok = _stop_worker(process)
         if writer_started:
             writer.join(timeout=2)

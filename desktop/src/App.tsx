@@ -864,6 +864,7 @@ export function App() {
 
   useEffect(() => { workflowRevision.current++; setWorkflowPreview(undefined); }, [workflowNodes]);
   useEffect(() => {
+    if (section !== "Voice") return;
     const speech = window.speechSynthesis;
     if (!speech) return;
     const refreshVoices = () => {
@@ -878,11 +879,11 @@ export function App() {
       localSpeechGeneration.current++;
       speech.cancel();
     };
-  }, []);
+  }, [section]);
   useEffect(() => {
     if (section === "Voice") return;
     localSpeechGeneration.current++;
-    window.speechSynthesis?.cancel();
+    if (localSpeechActive) window.speechSynthesis?.cancel();
     setLocalSpeechActive(false);
     setLocalSpeechStatus("");
   }, [section]);
@@ -898,7 +899,7 @@ export function App() {
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
   useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
   useEffect(() => {
-    if (!appearance.contextVisible || missionTab !== "Mission Control") return;
+    if (booting || !appearance.contextVisible || missionTab !== "Mission Control") return;
     let disposed = false;
     let inFlight = false;
     const sample = async () => {
@@ -913,7 +914,7 @@ export function App() {
     void sample();
     const timer = window.setInterval(() => void sample(), 3000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [appearance.contextVisible, missionTab]);
+  }, [booting, appearance.contextVisible, missionTab]);
   useEffect(() => {
     // Each destination starts at its own heading. Reusing the previous
     // section's scroll position can strand new controls outside the viewport.

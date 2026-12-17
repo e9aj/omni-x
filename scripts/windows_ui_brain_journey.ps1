@@ -147,17 +147,6 @@ function Assert-DesktopForeground([string]$action) {
     Start-Sleep -Milliseconds 50
   }
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
-    # Windows can reject SetForegroundWindow after a native select or popup
-    # takes focus. A bounded ALT key press releases the documented foreground
-    # lock, then we still require the exact main HWND before any pointer input.
-    if ([OmnixUiNativeWindow]::SendKey(0x12)) {
-      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
-      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
-        Start-Sleep -Milliseconds 50
-      }
-    }
-  }
-  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
     # SW_SHOW requests activation of the already-visible exact window without
     # sending input to the shell surface that currently owns foreground.
     # Keep the exact HWND postcondition before any pointer or keyboard action.
@@ -1208,6 +1197,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
       [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
       Start-Sleep -Milliseconds 100
+      Assert-DesktopForeground "keyboard selection: $name"
       if ($choice -ge 0 -and $name -ne 'Filter Brain notes by project') {
         [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
         for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
@@ -1226,6 +1216,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
           if (-not [OmnixUiNativeWindow]::SendKey(0x28)) { throw "Could not select the fixture project option in: $name" } # DOWN
         }
       }
+      Assert-DesktopForeground "selection confirmation: $name"
       if (-not [OmnixUiNativeWindow]::SendEnter()) { throw "Could not confirm the selected option: $name" }
       Start-Sleep -Milliseconds 150
       Refresh-DesktopWindow
@@ -1240,6 +1231,20 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
   }
 }
 
+function Set-DesktopSemanticValue([string]$name, [string]$value) {
+  try {
+    $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+    $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      Refresh-DesktopWindow
+      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
+      if ($element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $value) { return $true }
+      Start-Sleep -Milliseconds 100
+    }
+  } catch { }
+  return $false
+}
+
 function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
@@ -1247,7 +1252,16 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   Refresh-DesktopWindow
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged desktop edit remained offscreen after scrolling: $name" }
-  Assert-DesktopForeground "edit: $name"
+  try { Assert-DesktopForeground "edit: $name" }
+  catch {
+    # SearchHost can already own foreground before the pointer is positioned.
+    # Use only the exact identified UIA edit and require exact readback; the
+    # import's downstream UI and authenticated API checks remain mandatory.
+    if ($_.Exception.Message -notlike 'Could not foreground the packaged desktop*') { throw }
+    $foregroundError = $_.Exception.Message
+    if (Set-DesktopSemanticValue $name $value) { return }
+    throw "Packaged desktop foreground was unavailable and semantic edit did not read back exactly: $name ($foregroundError)"
+  }
   $point = Assert-DesktopPointerBounds $element "edit: $name"
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) {
     throw "Could not position pointer over packaged desktop edit: $name"
@@ -1267,15 +1281,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
     # enabled-state and authenticated API checks still prove React consumed it.
     if ($_.Exception.Message -notlike 'Could not foreground the packaged desktop*') { throw }
     $foregroundError = $_.Exception.Message
-    try {
-      $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
-      for ($attempt = 0; $attempt -lt 20; $attempt++) {
-        Refresh-DesktopWindow
-        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
-        if ($element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $value) { return }
-        Start-Sleep -Milliseconds 100
-      }
-    } catch { }
+    if (Set-DesktopSemanticValue $name $value) { return }
     throw "Packaged desktop foreground was lost and semantic edit did not read back exactly: $name ($foregroundError)"
   }
   if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }
@@ -1295,17 +1301,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
     # visible edit retained focus. Try its semantic value pattern as a second
     # path, accepting it only after exact readback; downstream enabled-state
     # and API assertions still prove the React control consumed the value.
-    try {
-      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
-      $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
-      for ($attempt = 0; $attempt -lt 20; $attempt++) {
-        Refresh-DesktopWindow
-        $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
-        $observed = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-        if ($observed -ceq $value) { return }
-        Start-Sleep -Milliseconds 100
-      }
-    } catch { }
+    if (Set-DesktopSemanticValue $name $value) { return }
   }
   $observedLength = $observed.Length
   if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }

@@ -43,6 +43,8 @@ public static class OmnixUiNativeWindow {
   }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachInput);
@@ -151,6 +153,17 @@ function Assert-DesktopForeground([string]$action) {
     if ([OmnixUiNativeWindow]::SendKey(0x12)) {
       [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
       for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+        Start-Sleep -Milliseconds 50
+      }
+    }
+  }
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    # SW_SHOW requests activation of the already-visible exact window without
+    # sending input to the shell surface that currently owns foreground.
+    # Keep the exact HWND postcondition before any pointer or keyboard action.
+    if ([OmnixUiNativeWindow]::IsWindowVisible($WindowHandle)) {
+      [void][OmnixUiNativeWindow]::ShowWindow($WindowHandle, 5)
+      for ($attempt = 0; $attempt -lt 10 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
         Start-Sleep -Milliseconds 50
       }
     }

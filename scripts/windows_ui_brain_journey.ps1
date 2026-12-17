@@ -79,7 +79,8 @@ public static class OmnixUiNativeWindow {
       if (foregroundAttached) AttachThreadInput(currentThread, foregroundThread, false);
     }
   }
-  public static bool SendSelectAll() {
+  public static bool SendSelectAll(IntPtr expectedForeground) {
+    if (expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground) return false;
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
     var keys = new ushort[] { 0x11, 0x41, 0x41, 0x11 };
     var inputs = new Input[keys.Length];
@@ -89,7 +90,8 @@ public static class OmnixUiNativeWindow {
     }
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
-  public static bool SendEnter() {
+  public static bool SendEnter(IntPtr expectedForeground) {
+    if (expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground) return false;
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
     var inputs = new Input[2];
     foreach (int i in new int[] { 0, 1 }) {
@@ -98,7 +100,8 @@ public static class OmnixUiNativeWindow {
     }
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
-  public static bool SendKey(ushort virtualKey) {
+  public static bool SendKey(ushort virtualKey, IntPtr expectedForeground) {
+    if (expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground) return false;
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2;
     var inputs = new Input[2];
     inputs[0].type = INPUT_KEYBOARD;
@@ -107,8 +110,8 @@ public static class OmnixUiNativeWindow {
     inputs[1].value.keyboard = new KeyboardInput { virtualKey = virtualKey, flags = KEYEVENTF_KEYUP };
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
-  public static bool SendUnicodeText(string text) { return SendUnicodeText(text, IntPtr.Zero); }
   public static bool SendUnicodeText(string text, IntPtr expectedForeground) {
+    if (expectedForeground == IntPtr.Zero) return false;
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
     const int CHUNK_CHARACTERS = 16;
     for (int offset = 0; offset < text.Length; offset += CHUNK_CHARACTERS) {
@@ -188,6 +191,11 @@ function Assert-DesktopForeground([string]$action) {
     $foregroundName = try { (Get-Process -Id $foregroundProcessId -ErrorAction Stop).ProcessName } catch { 'unavailable' }
     throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName"
   }
+}
+
+function Send-DesktopKeys([string]$sequence) {
+  Assert-DesktopForeground 'keyboard input'
+  [System.Windows.Forms.SendKeys]::SendWait($sequence)
 }
 
 function Assert-DesktopPointerBounds($element, [string]$action) {
@@ -430,11 +438,11 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle) {
         $keyboardButton.SetFocus()
         Start-Sleep -Milliseconds 80
-        [System.Windows.Forms.SendKeys]::SendWait(' ')
+        Send-DesktopKeys(' ')
         # A long conversation can leave the shared workspace viewport scrolled
         # below the destination title even after route state changes.
         Start-Sleep -Milliseconds 100
-        [System.Windows.Forms.SendKeys]::SendWait('^{HOME}')
+        Send-DesktopKeys('^{HOME}')
         for ($attempt = 0; $attempt -lt 20; $attempt++) {
           Refresh-DesktopWindow
           $headingVisible = -not $expectedHeading -or
@@ -555,7 +563,7 @@ function Invoke-DesktopToggleOnce([string]$name) {
   Assert-DesktopForeground "toggle: $name"
   $button.SetFocus()
   Start-Sleep -Milliseconds 80
-  [System.Windows.Forms.SendKeys]::SendWait(' ')
+  Send-DesktopKeys(' ')
 }
 
 function Assert-ThreeColumnChatLayout {
@@ -1101,13 +1109,13 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       Start-Sleep -Milliseconds 175
       # A mouse click opens the select. HOME then walks a known, bounded option
       # list, and the selected value must be read back before proceeding.
-      [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+      Send-DesktopKeys('{HOME}')
       Start-Sleep -Milliseconds 150
       for ($index = 0; $index -lt $choice; $index++) {
-        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
+        Send-DesktopKeys('{DOWN}')
         Start-Sleep -Milliseconds 125
       }
-      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      Send-DesktopKeys('{ENTER}')
       Start-Sleep -Milliseconds 200
       $selectedValue = Get-DesktopSelectedValue $element
       if ($selectedValue -and ([string]::Equals($selectedValue, $value, [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -1199,25 +1207,25 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       Start-Sleep -Milliseconds 100
       Assert-DesktopForeground "keyboard selection: $name"
       if ($choice -ge 0 -and $name -ne 'Filter Brain notes by project') {
-        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
-        for ($index = 0; $index -lt $choice; $index++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 50 }
+        Send-DesktopKeys('{HOME}')
+        for ($index = 0; $index -lt $choice; $index++) { Send-DesktopKeys('{DOWN}'); Start-Sleep -Milliseconds 50 }
       } else {
         # HTML select popups on hosted WebView2 may expose options, but the
         # flattened UIA list index is not necessarily the popup's option index.
         # Use native keyboard selection for this isolated, one-project fixture.
         if ($value -eq 'All projects') {
-          if (-not [OmnixUiNativeWindow]::SendKey(0x24)) { throw "Could not select the first option in: $name" } # HOME
+          if (-not [OmnixUiNativeWindow]::SendKey(0x24, $WindowHandle)) { throw "Could not select the first option in: $name" } # HOME
         } else {
           # This packaged fixture creates exactly one project folder. Select its
           # option by native keyboard order; WebView2's popup does not reliably
           # deliver Unicode type-ahead, and flattened UIA indices are not native
           # option indices. Exact selected-value readback below remains required.
-          if (-not [OmnixUiNativeWindow]::SendKey(0x24)) { throw "Could not focus the first option in: $name" } # HOME
-          if (-not [OmnixUiNativeWindow]::SendKey(0x28)) { throw "Could not select the fixture project option in: $name" } # DOWN
+          if (-not [OmnixUiNativeWindow]::SendKey(0x24, $WindowHandle)) { throw "Could not focus the first option in: $name" } # HOME
+          if (-not [OmnixUiNativeWindow]::SendKey(0x28, $WindowHandle)) { throw "Could not select the fixture project option in: $name" } # DOWN
         }
       }
       Assert-DesktopForeground "selection confirmation: $name"
-      if (-not [OmnixUiNativeWindow]::SendEnter()) { throw "Could not confirm the selected option: $name" }
+      if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw "Could not confirm the selected option: $name" }
       Start-Sleep -Milliseconds 150
       Refresh-DesktopWindow
       $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
@@ -1284,7 +1292,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
     if (Set-DesktopSemanticValue $name $value) { return }
     throw "Packaged desktop foreground was lost and semantic edit did not read back exactly: $name ($foregroundError)"
   }
-  if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw "Could not select packaged desktop edit text: $name" }
+  if (-not [OmnixUiNativeWindow]::SendSelectAll($WindowHandle)) { throw "Could not select packaged desktop edit text: $name" }
   if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
@@ -1325,7 +1333,7 @@ function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
   Assert-DesktopForeground "typing password control: $name"
-  if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($syntheticValue, $WindowHandle)) { throw "Could not enter synthetic text into password control: $name" }
+  if (-not [OmnixUiNativeWindow]::SendSelectAll($WindowHandle) -or -not [OmnixUiNativeWindow]::SendUnicodeText($syntheticValue, $WindowHandle)) { throw "Could not enter synthetic text into password control: $name" }
 }
 
 function Get-DesktopSelectedValue($element) {
@@ -1567,7 +1575,11 @@ function Upload-DesktopFile([string]$controlName, [string]$path) {
   if (-not $filename) { throw 'Native file picker filename field is unavailable' }
   try { $filename.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($fullPath) } catch {
     $filename.SetFocus()
-    if (-not [OmnixUiNativeWindow]::SendSelectAll() -or -not [OmnixUiNativeWindow]::SendUnicodeText($fullPath)) { throw 'Could not enter the synthetic file path in the native picker' }
+    $dialogHandle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
+    if ($dialogHandle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
+      throw 'Native file picker did not own foreground for synthetic path input'
+    }
+    if (-not [OmnixUiNativeWindow]::SendSelectAll($dialogHandle) -or -not [OmnixUiNativeWindow]::SendUnicodeText($fullPath, $dialogHandle)) { throw 'Could not enter the synthetic file path in the native picker' }
   }
   $openButton = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.AndCondition]::new(
@@ -1629,9 +1641,9 @@ Start-Sleep -Milliseconds 150
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 $editor.SetFocus()
 Start-Sleep -Milliseconds 100
-if (-not [OmnixUiNativeWindow]::SendSelectAll()) { throw 'Windows keyboard input could not select the synthetic Brain note content' }
+if (-not [OmnixUiNativeWindow]::SendSelectAll($WindowHandle)) { throw 'Windows keyboard input could not select the synthetic Brain note content' }
 Start-Sleep -Milliseconds 100
-if (-not [OmnixUiNativeWindow]::SendUnicodeText('# Packaged UI fixture')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
+if (-not [OmnixUiNativeWindow]::SendUnicodeText('# Packaged UI fixture', $WindowHandle)) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
 $firstLineValue = ''
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
   $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit) 5
@@ -1640,15 +1652,15 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if ($firstLineValue -cne '# Packaged UI fixture') { throw "Keyboard input did not replace Brain note content with the verified first line; value=[$firstLineValue]" }
-if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Windows keyboard input could not insert a line break in the Brain editor' }
-if (-not [OmnixUiNativeWindow]::SendUnicodeText('Created and saved through desktop controls.')) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
+if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Windows keyboard input could not insert a line break in the Brain editor' }
+if (-not [OmnixUiNativeWindow]::SendUnicodeText('Created and saved through desktop controls.', $WindowHandle)) { throw 'Windows keyboard input could not be delivered to the focused Brain editor' }
 # The acceptance fixture includes formatted Markdown and script-like text. Type
 # every remaining line through real keyboard input before comparing the full
 # editor value; the API readback below independently checks exact persistence.
 $fixtureLines = $fixture -split "`n"
 for ($lineIndex = 2; $lineIndex -lt $fixtureLines.Length; $lineIndex++) {
-  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Windows keyboard input could not insert a Brain fixture line break' }
-  if (-not [OmnixUiNativeWindow]::SendUnicodeText($fixtureLines[$lineIndex])) { throw 'Windows keyboard input could not type a complete Brain fixture line' }
+  if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Windows keyboard input could not insert a Brain fixture line break' }
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($fixtureLines[$lineIndex], $WindowHandle)) { throw 'Windows keyboard input could not type a complete Brain fixture line' }
 }
 Start-Sleep -Milliseconds 300
 $editorValue = ''
@@ -1699,7 +1711,7 @@ if (-not $saved) {
   # the focused button once by keyboard and retain the exact API readback.
   $saveButton = Find-DesktopControlAfterRefresh 'Save note' ([System.Windows.Automation.ControlType]::Button) 5
   $saveButton.SetFocus()
-  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Brain note save keyboard activation failed' }
+  if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Packaged Brain note save keyboard activation failed' }
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     try {
       $note = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 2
@@ -1759,7 +1771,7 @@ $migrationStatusDiagnostics = @()
 try { Invoke-DesktopButton 'Inspect export' -ForcePointer }
 catch {
   $inspectExportControl.SetFocus()
-  if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Inspect export could not be activated by its accessible keyboard control' }
+  if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Packaged Inspect export could not be activated by its accessible keyboard control' }
 }
 try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 5 }
 catch {
@@ -1768,7 +1780,7 @@ catch {
   catch { $inspectExportControl = $null }
   if ($inspectExportControl -and $inspectExportControl.Current.IsEnabled) {
     $inspectExportControl.SetFocus()
-    if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged Inspect export keyboard retry could not be sent' }
+    if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Packaged Inspect export keyboard retry could not be sent' }
   }
   try { $migrationSelectionControl = Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 30 }
   catch {
@@ -1824,7 +1836,7 @@ try {
     catch {
       $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 2
       $reviewControl.SetFocus()
-      if (-not [OmnixUiNativeWindow]::SendEnter()) { throw 'Packaged local import review keyboard activation failed' }
+      if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Packaged local import review keyboard activation failed' }
       $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
     }
   }
@@ -2329,9 +2341,9 @@ if ($LearningTaskId) {
     [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     $proposalTarget.SetFocus()
     Start-Sleep -Milliseconds 100
-    [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
-    for ($option = 0; $option -lt $proposalDownCount; $option++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Send-DesktopKeys('{HOME}')
+    for ($option = 0; $option -lt $proposalDownCount; $option++) { Send-DesktopKeys('{DOWN}') }
+    Send-DesktopKeys('{ENTER}')
     Start-Sleep -Milliseconds 200
     Refresh-DesktopWindow
     $proposalTarget = Find-DesktopControl $proposalTargetName ([System.Windows.Automation.ControlType]::ComboBox)
@@ -2595,7 +2607,7 @@ if (-not $activeWorkflowRun) {
     }
     $runButton.SetFocus()
     Write-Host "Packaged scoped keyboard activation: button='$workflowRunButtonName'; workflow='$($savedWorkflow.id)'"
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Send-DesktopKeys('{ENTER}')
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
       try {
         $runResponse = Invoke-RestMethod -Uri $workflowRunsUrl -Headers $Headers -TimeoutSec 2
@@ -3180,13 +3192,13 @@ if ($SkipChatGPT) {
   $promptComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($promptDraft)
   $promptDisclosure = Find-DesktopControlContaining 'Reusable prompts' ([System.Windows.Automation.ControlType]::Button)
   try { $promptDisclosure.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-  catch { $promptDisclosure.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' ') }
+  catch { $promptDisclosure.SetFocus(); Send-DesktopKeys(' ') }
   Set-DesktopValue 'Reusable prompt name' $promptName
   Invoke-DesktopButton 'Save draft'
   $promptSelector = Find-DesktopControl 'Saved chat prompts' ([System.Windows.Automation.ControlType]::ComboBox)
   $promptSelector.SetFocus()
-  [System.Windows.Forms.SendKeys]::SendWait($promptName)
-  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  Send-DesktopKeys($promptName)
+  Send-DesktopKeys('{ENTER}')
   Invoke-DesktopButton 'Load into composer'
   $promptComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
   if ($promptComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $promptDraft) { throw 'Reusable prompt did not load into the composer exactly' }

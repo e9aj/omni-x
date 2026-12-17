@@ -186,9 +186,32 @@ function Assert-DesktopForeground([string]$action) {
   if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
     $targetProcessId = 0
     $foregroundProcessId = 0
+    $foregroundHandle = [OmnixUiNativeWindow]::GetForegroundWindow()
     [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$targetProcessId)
-    [void][OmnixUiNativeWindow]::GetWindowThreadProcessId([OmnixUiNativeWindow]::GetForegroundWindow(), [ref]$foregroundProcessId)
-    $foregroundName = try { (Get-Process -Id $foregroundProcessId -ErrorAction Stop).ProcessName } catch { 'unavailable' }
+    [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($foregroundHandle, [ref]$foregroundProcessId)
+    $foregroundProcess = try { Get-Process -Id $foregroundProcessId -ErrorAction Stop } catch { $null }
+    $foregroundName = if ($foregroundProcess) { $foregroundProcess.ProcessName } else { 'unavailable' }
+    $foregroundPath = try { if ($foregroundProcess) { $foregroundProcess.Path } else { '' } } catch { '' }
+    $windowsSystemApps = if ($env:WINDIR) { (Join-Path $env:WINDIR 'SystemApps') + [IO.Path]::DirectorySeparatorChar } else { '' }
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $foregroundName -eq 'SearchHost' -and
+        $windowsSystemApps -and $foregroundPath -and
+        $foregroundPath.StartsWith($windowsSystemApps, [StringComparison]::OrdinalIgnoreCase) -and
+        $foregroundHandle -ne [IntPtr]::Zero -and
+        [OmnixUiNativeWindow]::IsWindowVisible($foregroundHandle) -and
+        [OmnixUiNativeWindow]::IsWindowVisible($WindowHandle)) {
+      # The hosted desktop can leave Windows Search above the installed app.
+      # Dismiss only that verified shell window; never direct input to it.
+      # Navigation still needs the exact OMNI-X foreground HWND and route UI.
+      [void][OmnixUiNativeWindow]::ShowWindow($foregroundHandle, 6) # SW_MINIMIZE
+      [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
+      for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
+        Start-Sleep -Milliseconds 50
+      }
+      if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle) {
+        Write-Host 'Dismissed the competing hosted Windows Search window; OMNI-X owns foreground'
+        return
+      }
+    }
     throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName"
   }
 }
@@ -417,7 +440,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       }
     } catch { }
   }
-  Assert-DesktopForeground 'button activation'
+  Assert-DesktopForeground "button activation: $name"
   # Re-query after the semantic invocation; the captured element may belong
   # to the previous React view and its rectangle can point at a different item.
   Refresh-DesktopWindow

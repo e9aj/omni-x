@@ -696,6 +696,7 @@ export function App() {
   const noteEditorRef = useRef<HTMLTextAreaElement>(null);
   const noteSaveInFlight = useRef(false);
   const noteRequestRevision = useRef(0);
+  const noteListRevision = useRef(0);
   const [noteHistory, setNoteHistory] = useState<Array<{ path: string; updated: number; restorable: boolean }>>([]);
   const [historyPreview, setHistoryPreview] = useState<{ note: string; version: string; content: string }>();
   const [newNotePath, setNewNotePath] = useState("note.md");
@@ -1246,6 +1247,7 @@ export function App() {
     if (section !== "Memory" || !status.connected) return;
     let current = true;
     const graphRevision = ++brainGraphRevision.current;
+    const listRevision = noteListRevision.current;
     void Promise.all([
       invoke<{ notes: BrainNote[] }>("backend_brain_notes"),
       invoke<BrainGraph>("backend_brain_graph"),
@@ -1261,7 +1263,7 @@ export function App() {
         requireList(canvas?.edges, "canvas");
         const loadedSuggestions = requireList<MemorySuggestion>(suggestions?.suggestions, "memory suggestions");
         if (!Array.isArray(learningResult?.eligible_tasks) || !Array.isArray(learningResult?.reviews)) throw new Error("Learning history is invalid.");
-        setNotes(loadedNotes);
+        if (listRevision === noteListRevision.current) setNotes(loadedNotes);
         setLearning(learningResult);
         if (graphRevision === brainGraphRevision.current) setBrainGraph(graphResult);
         setBrainCanvas(canvas);
@@ -2292,6 +2294,7 @@ export function App() {
       setNoteSaveNotice("");
       setNotePreview(false);
       noteRequestRevision.current++;
+      noteListRevision.current++;
       setNotes((items) => [
         ...items.filter((item) => item.path !== path),
         { path, size: 12, updated: Date.now() / 1000 },
@@ -2376,6 +2379,7 @@ export function App() {
       if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
       setMigrationImportedPath(result.path);
       setMigrationStatus(`Imported ${result.message_count} messages from “${result.title}” as a new Brain note. No provider was called.`);
+      noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
     } catch (error) { setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
@@ -2409,6 +2413,7 @@ export function App() {
       setMarkdownMigrationStatus(`Imported as ${result.path}. Source provenance is attached; content remains untrusted and was not sent to a provider.`);
       const loaded = await invoke<{ notes: BrainNote[] }>("backend_brain_notes");
       const nextNotes = requireList<BrainNote>(loaded?.notes, "Brain notes");
+      noteListRevision.current++;
       setNotes(nextNotes);
       await openNote(result.path);
     } catch (error) { setMarkdownMigrationStatus(String(error)); }

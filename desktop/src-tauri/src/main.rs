@@ -1031,11 +1031,27 @@ fn shutdown_backend(state: &BackendState) {
 }
 
 #[tauri::command]
-fn frontend_ready(state: State<'_, BackendState>) {
+fn frontend_ready(
+    state: State<'_, BackendState>,
+    response_end_ms: Option<u32>,
+    dom_content_loaded_ms: Option<u32>,
+    frame_ms: Option<u32>,
+) {
     supervisor_log(&format!(
         "frontend animation frame elapsed_ms={}",
         state.launched_at.elapsed().as_millis()
     ));
+    if let (Some(response), Some(dom), Some(frame)) =
+        (response_end_ms, dom_content_loaded_ms, frame_ms)
+    {
+        // The renderer is not an authority for native launch timing. Accept
+        // only bounded, monotonic, content-free page timing diagnostics.
+        if response <= dom && dom <= frame && frame <= 120_000 {
+            supervisor_log(&format!(
+                "frontend page timing response_end_ms={response} dom_content_loaded_ms={dom} first_frame_ms={frame}"
+            ));
+        }
+    }
 }
 
 #[tauri::command]

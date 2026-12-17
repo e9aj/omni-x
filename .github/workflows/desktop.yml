@@ -252,7 +252,7 @@ jobs:
             # Bound the entire cold input measurement from process launch.
             # A fresh hosted WebView can exceed the old two nine-second polls;
             # retaining its actual slow value is more useful than dropping it.
-            $coldInputDeadlineMs = 45000
+            $coldInputDeadlineMs = 90000
             while ($launchTimer.ElapsedMilliseconds -lt $coldInputDeadlineMs) {
               $inputWindowHandle = [OmnixInputWindow]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
               if ($inputWindowHandle -ne [IntPtr]::Zero) { break }
@@ -267,7 +267,7 @@ jobs:
             $inputElement = $null
             # The same absolute deadline applies to renderer and accessibility
             # readiness, so a slow native window cannot silently extend the
-            # measurement beyond 45 seconds from launch.
+            # measurement beyond 90 seconds from launch.
             # Reacquire the root periodically because a WebView2 AutomationElement
             # captured before document load can retain an empty/stale subtree.
             for ($attempt = 0; $launchTimer.ElapsedMilliseconds -lt $coldInputDeadlineMs; $attempt++) {
@@ -325,7 +325,7 @@ jobs:
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           if (Test-Path $supervisorLog) {
-            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|frontend animation frame elapsed_ms=|frontend chat composer ready elapsed_ms=')
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
             if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
             if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
           } else { Write-Host 'Startup supervisor log unavailable' }
@@ -361,6 +361,22 @@ jobs:
             if ($treeStart.ContainsKey($id) -and $treeStart[$id].started -eq $treeEnd[$id].started) { $treeCpu += [Math]::Max(0, $treeEnd[$id].cpu - $treeStart[$id].cpu) }
           }
           Write-Host "Desktop process-tree idle sample: processes=$($treeEnd.Count); CPU seconds over at least 2s=$treeCpu; private bytes=$treeMemory (snapshot; excludes processes outside the tree and CPU of newly started/exited children)"
+          try {
+            $hostSystem = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+            Write-Host "Startup host context: logical_processors=$([Environment]::ProcessorCount) physical_memory_bytes=$([int64]$hostSystem.TotalPhysicalMemory) windows_version=$([Environment]::OSVersion.Version) (sampled after cold input probe)"
+          } catch { Write-Host "Startup host resource context unavailable ($($_.Exception.GetType().Name))" }
+          $webviewStartOffsets = @()
+          $webviewVersion = 'unavailable'
+          foreach ($id in $treeEnd.Keys) {
+            if ($treeEnd[$id].name -ne 'msedgewebview2') { continue }
+            if ($treeEnd.ContainsKey($desktop.Id)) {
+              $webviewStartOffsets += [math]::Round(($treeEnd[$id].started - $treeEnd[$desktop.Id].started) / 10000)
+            }
+            if ($webviewVersion -eq 'unavailable') {
+              try { $webviewVersion = (Get-Process -Id $id -ErrorAction Stop).MainModule.FileVersionInfo.ProductVersion } catch { }
+            }
+          }
+          Write-Host "WebView process start offsets from desktop process (ms): $((@($webviewStartOffsets | Sort-Object)) -join ','); runtime_version=$webviewVersion (observed after cold probe, no path or command line logged)"
           foreach ($kind in @('desktop', 'backend', 'webview', 'other')) {
             $members = @($treeEnd.Keys | Where-Object {
               $name = [string]$treeEnd[$_].name

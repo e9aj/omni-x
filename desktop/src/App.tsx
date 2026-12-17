@@ -991,7 +991,13 @@ export function App() {
     // backend starts or recovers. Readiness remains visible in the status UI.
     const frame = window.requestAnimationFrame(() => {
       setBooting(false);
-      void invoke("frontend_ready").catch(() => undefined);
+      const navigation = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      const boundedMs = (value: number | undefined) => value !== undefined && Number.isFinite(value) && value >= 0 && value <= 120_000 ? Math.round(value) : undefined;
+      void invoke("frontend_ready", {
+        responseEndMs: boundedMs(navigation?.responseEnd),
+        domContentLoadedMs: boundedMs(navigation?.domContentLoadedEventEnd),
+        frameMs: boundedMs(window.performance.now()),
+      }).catch(() => undefined);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);

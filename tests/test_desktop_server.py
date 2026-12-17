@@ -601,6 +601,9 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
     monkeypatch.setattr("omnix.desktop_server.AgentRuntime", FakeRuntime)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.state = DesktopState()
+    # The desktop server owns an already opened task store. Avoid timing the
+    # first SQLite migration inside the request thread on contended runners.
+    server.tasks = SimpleNamespace(store=Store())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -635,6 +638,7 @@ def test_failed_stream_exposes_its_persisted_session(monkeypatch, tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(15)
+        server.tasks.store.db.close()
 
 
 def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_path):

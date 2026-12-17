@@ -193,16 +193,25 @@ function Assert-DesktopForeground([string]$action) {
     $foregroundName = if ($foregroundProcess) { $foregroundProcess.ProcessName } else { 'unavailable' }
     $foregroundPath = try { if ($foregroundProcess) { $foregroundProcess.Path } else { '' } } catch { '' }
     $windowsSystemApps = if ($env:WINDIR) { (Join-Path $env:WINDIR 'SystemApps') + [IO.Path]::DirectorySeparatorChar } else { '' }
-    if ($env:GITHUB_ACTIONS -eq 'true' -and $foregroundName -eq 'SearchHost' -and
-        $windowsSystemApps -and $foregroundPath -and
-        $foregroundPath.StartsWith($windowsSystemApps, [StringComparison]::OrdinalIgnoreCase) -and
+    $verifiedSearchHost = $foregroundName -eq 'SearchHost' -and $windowsSystemApps -and $foregroundPath -and
+      $foregroundPath.StartsWith($windowsSystemApps, [StringComparison]::OrdinalIgnoreCase)
+    $sameForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $foregroundHandle
+    $currentForegroundProcessId = 0
+    if ($sameForeground) { [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($foregroundHandle, [ref]$currentForegroundProcessId) }
+    if ($foregroundName -eq 'SearchHost') {
+      Write-Host "Hosted SearchHost activation evidence: ci=$($env:GITHUB_ACTIONS -eq 'true') system_app=$([bool]$verifiedSearchHost) same_hwnd=$sameForeground target_visible=$([OmnixUiNativeWindow]::IsWindowVisible($WindowHandle))"
+    }
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $verifiedSearchHost -and $sameForeground -and
+        $currentForegroundProcessId -eq $foregroundProcessId -and
         $foregroundHandle -ne [IntPtr]::Zero -and
-        [OmnixUiNativeWindow]::IsWindowVisible($foregroundHandle) -and
         [OmnixUiNativeWindow]::IsWindowVisible($WindowHandle)) {
       # The hosted desktop can leave Windows Search above the installed app.
       # Dismiss only that verified shell window; never direct input to it.
       # Navigation still needs the exact OMNI-X foreground HWND and route UI.
       [void][OmnixUiNativeWindow]::ShowWindow($foregroundHandle, 6) # SW_MINIMIZE
+      if ([OmnixUiNativeWindow]::GetForegroundWindow() -eq $foregroundHandle) {
+        [void][OmnixUiNativeWindow]::ShowWindow($foregroundHandle, 11) # SW_FORCEMINIMIZE for a non-responsive shell thread
+      }
       [void][OmnixUiNativeWindow]::SetForegroundWindow($WindowHandle)
       for ($attempt = 0; $attempt -lt 20 -and [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle; $attempt++) {
         Start-Sleep -Milliseconds 50

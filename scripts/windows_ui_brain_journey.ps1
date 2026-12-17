@@ -388,6 +388,12 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   }
   # WebView2 does not expose InvokePattern for every native HTML button.
   # Use a real mouse click at its accessible bounds for those controls.
+  # Focusing the identified button can also restore its WebView's input queue
+  # after a native picker has left SearchHost in foreground. The exact HWND
+  # guard below still decides whether pointer input is permitted.
+  if ($expectedControl -or $expectedHeading) {
+    try { $button.SetFocus() } catch { }
+  }
   Assert-DesktopForeground 'button activation'
   # Re-query after the semantic invocation; the captured element may belong
   # to the previous React view and its rectangle can point at a different item.

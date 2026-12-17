@@ -393,6 +393,29 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   # guard below still decides whether pointer input is permitted.
   if ($expectedControl -or $expectedHeading) {
     try { $button.SetFocus() } catch { }
+    # The first accessibility invocation can be lost while WebView2 is
+    # inactive. Retry only an idempotent route button after focusing it, then
+    # require the same destination control and heading before accepting it.
+    try {
+      Refresh-DesktopWindow
+      $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 2
+      $focusedInvoke = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+      if ($focusedInvoke) {
+        $focusedInvoke.Invoke()
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+          Refresh-DesktopWindow
+          $headingVisible = -not $expectedHeading -or
+            (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Text)) -or
+            (Test-DesktopVisibleControl $expectedHeading ([System.Windows.Automation.ControlType]::Header))
+          $destinationVisible = -not $expectedControl -or (Test-DesktopControlPresent $expectedControl $expectedControlType)
+          if ($headingVisible -and $destinationVisible) {
+            $script:LastDesktopButtonActivation = 'focused InvokePattern'
+            return
+          }
+          Start-Sleep -Milliseconds 100
+        }
+      }
+    } catch { }
   }
   Assert-DesktopForeground 'button activation'
   # Re-query after the semantic invocation; the captured element may belong
@@ -1617,7 +1640,7 @@ $projectFilter = Find-DesktopControl 'Filter Brain notes by project' ([System.Wi
 Set-DesktopValueWithKeyboard 'Filter Brain notes by project' $projectFolder
 $projectNote = $null
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
-  try { $projectNote = Find-DesktopControl $notePath ([System.Windows.Automation.ControlType]::Button) 2; break } catch { }
+  try { $projectNote = Find-DesktopControlAfterRefresh $notePath ([System.Windows.Automation.ControlType]::Button) 2; break } catch { }
   Start-Sleep -Milliseconds 100
 }
 if (-not $projectNote) {

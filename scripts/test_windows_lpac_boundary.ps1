@@ -64,20 +64,36 @@ try {
   $listener.Start()
   $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
   $hostConnection = [Net.Sockets.TcpClient]::new()
-  try { $hostConnection.Connect([Net.IPAddress]::Loopback, $port) }
+  try {
+    $hostConnect = $hostConnection.ConnectAsync([Net.IPAddress]::Loopback, $port)
+    if (-not $hostConnect.Wait(5000)) { throw 'Managed host loopback positive control timed out while connecting' }
+    [void]$hostConnect.GetAwaiter().GetResult()
+  }
   finally { $hostConnection.Dispose() }
   if (-not $listener.Pending()) { throw 'Host loopback positive control failed' }
-  $accepted = $listener.AcceptTcpClient()
+  Report-Stage 'managed host loopback connected'
+  $acceptedTask = $listener.AcceptTcpClientAsync()
+  if (-not $acceptedTask.Wait(5000)) { throw 'Managed host loopback positive control timed out while accepting' }
+  $accepted = $acceptedTask.Result
   $accepted.Dispose()
-  $nativeHost = Start-Process -FilePath $fixture -ArgumentList @('loopback', "$port") -PassThru -WindowStyle Hidden
+  Report-Stage 'native host loopback launch'
+  $nativeStart = [Diagnostics.ProcessStartInfo]::new($fixture, "loopback $port")
+  $nativeStart.UseShellExecute = $false
+  $nativeStart.CreateNoWindow = $true
+  $nativeHost = [Diagnostics.Process]::Start($nativeStart)
+  if (-not $nativeHost) { throw 'Native Winsock loopback positive control could not start' }
   if (-not $nativeHost.WaitForExit(5000)) {
     $nativeHost.Kill()
     [void]$nativeHost.WaitForExit(5000)
     throw 'Native Winsock loopback positive control timed out'
   }
   if ($nativeHost.ExitCode -ne 0 -or -not $listener.Pending()) { throw "Native Winsock loopback positive control failed: exit=$($nativeHost.ExitCode)" }
-  $accepted = $listener.AcceptTcpClient()
+  Report-Stage 'native host loopback connected'
+  $acceptedTask = $listener.AcceptTcpClientAsync()
+  if (-not $acceptedTask.Wait(5000)) { throw 'Native Winsock loopback positive control timed out while accepting' }
+  $accepted = $acceptedTask.Result
   $accepted.Dispose()
+  Report-Stage 'LPAC loopback denial'
   $networkExit = $probe.Run($fixture, ('loopback ' + $port), 10000)
   # On one Windows host LPAC socket creation returned Win32 107 instead of
   # WSAEACCES. Both are observed socket-creation failures; the native host

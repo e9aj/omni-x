@@ -1885,7 +1885,10 @@ $markdownDestination = 'projects/ui-markdown-' + [guid]::NewGuid().ToString('N')
 $markdownHash = (Get-FileHash -LiteralPath $markdownSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $markdownTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValueWithKeyboard 'Markdown source path' $markdownSourceName
-Invoke-DesktopButton 'Inspect Markdown source' -ForcePointer
+# A hosted Windows session may keep SearchHost in the foreground. Exercise
+# the accessible semantic button action first; the exact preview control and
+# source hash below prove that the UI action actually took effect.
+Invoke-DesktopButton 'Inspect Markdown source'
 $markdownPreview = $null
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
   try {
@@ -1900,7 +1903,10 @@ if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obs
   throw "Markdown import preview did not expose the exact synthetic fixture through its read-only value (control=$($markdownPreviewControl.Current.ControlType.ProgrammaticName), name='$($markdownPreviewControl.Current.Name)')"
 }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
-Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
+# Invoke once: a write action must not be repeated as a pointer fallback when
+# the semantic action's delivery is uncertain. The saved note and task count
+# checks below remain the acceptance gate.
+Invoke-DesktopButton 'Import Markdown into Brain'
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3

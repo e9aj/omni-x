@@ -1326,6 +1326,9 @@ def test_legacy_hermes_setting_migrates_to_native_runtime(monkeypatch, tmp_path)
                             allow_paid=False, max_cost_usd=0.0))
     monkeypatch.setattr("omnix.desktop_server.AgentRuntime.run", lambda self, prompt, session_id=None: ("native desktop result", session_id or "native-session"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
+    # Keep first-write SQLite initialisation outside the two-second request
+    # deadline. The request still creates and persists its own new session.
+    warm_session_id = server.tasks.store.new_session("migration fixture warm-up")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -1336,6 +1339,8 @@ def test_legacy_hermes_setting_migrates_to_native_runtime(monkeypatch, tmp_path)
             payload = json.loads(response.read())
         assert payload["answer"] == "native desktop result"
         assert payload["runtime"] == "omnix"
+        assert payload["session_id"] != warm_session_id
+        assert server.tasks.store.db.execute("SELECT 1 FROM sessions WHERE id=?", (payload["session_id"],)).fetchone()
     finally:
         server.shutdown()
         thread.join(timeout=2)

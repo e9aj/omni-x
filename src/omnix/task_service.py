@@ -182,7 +182,22 @@ class TaskService:
                                     "workforce_name": team["name"], "workforce_revision": goal["workforce_revision"]})
             self._validate_specialists(specialists, "")
             policy["swarm_tasks"] = specialists
-        task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt)
+        try:
+            task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt)
+        except ValueError as error:
+            if str(error) != "goal milestone was already queued":
+                raise
+            # Recovery and an explicit start can observe the same pending step.
+            # The store still creates at most one job; use only the exact job
+            # atomically bound to this cursor by the winning caller.
+            current_goal = self.store.get_goal(goal["id"])
+            if (not current_goal or current_goal["state"] != "active" or
+                    current_goal["current_step"] != index):
+                raise
+            task_id = current_goal["steps"][index].get("job_id")
+            existing = self.store.job(task_id) if task_id else None
+            if not existing or existing["state"] not in {"queued", "running", "completed"}:
+                raise
         self.start(); self._wake.set()
         return task_id
 

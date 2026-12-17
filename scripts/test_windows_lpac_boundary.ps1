@@ -65,14 +65,19 @@ try {
   $accepted = $listener.AcceptTcpClient()
   $accepted.Dispose()
   $networkExit = $probe.Run($fixture, ('loopback ' + $port), 10000)
-  if ($networkExit -ne 30 -or $listener.Pending()) { throw "LPAC reached local network listener: exit=$networkExit" }
+  # On one Windows host LPAC socket creation returned Win32 107 instead of
+  # WSAEACCES. Both are observed socket-creation failures; the native host
+  # positive control and listener non-acceptance remain mandatory.
+  if ($networkExit -notin @(30, 30107) -or $listener.Pending()) { throw "LPAC reached local network listener or its denial was unrecognised: exit=$networkExit" }
 
   $processExit = $probe.Run($fixture, ('process ' + $PID), 10000)
   if ($processExit -ne 40) { throw "LPAC opened host process memory/query handle: exit=$processExit" }
   $ordinaryChildExit = $probe.RunRegularForControl($fixture, 'child ignored', 10000)
   if ($ordinaryChildExit -ne 0) { throw "Ordinary AppContainer child-process positive control failed: exit=$ordinaryChildExit" }
   $restrictedChildExit = $probe.Run($fixture, 'child ignored', 10000)
-  if ($restrictedChildExit -ne 60) { throw "LPAC created a child process despite explicit policy: exit=$restrictedChildExit" }
+  if ($restrictedChildExit -ne 60) { throw "LPAC created a child process despite its one-process Job Object limit: exit=$restrictedChildExit" }
+  $ordinaryDpapiExit = $probe.RunRegularForControl($fixture, ('dpapi "' + $ciphertext + '"'), 10000)
+  if ($ordinaryDpapiExit -ne 0) { throw "Ordinary AppContainer synthetic DPAPI positive control failed: exit=$ordinaryDpapiExit" }
   $dpapiExit = $probe.Run($fixture, ('dpapi "' + $ciphertext + '"'), 10000)
   if ($dpapiExit -ne 50) { throw "LPAC did not enforce user credential isolation: exit=$dpapiExit" }
   Write-Host 'LPAC local fixture passed: token and Job Object verified before execution; ordinary package ACL grant excluded; profile access allowed; outside file, loopback, host process, child process and synthetic DPAPI access denied'

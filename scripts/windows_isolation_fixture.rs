@@ -25,9 +25,14 @@ fn local_loopback(port: u16) -> i32 {
     // first hosted LPAC run, which cannot establish a network boundary.
     let mut data = [0usize; 64]; // aligned storage larger than WSADATA
     unsafe {
-        if WSAStartup(0x0202, data.as_mut_ptr().cast()) != 0 { return 31; }
+        let startup_error = WSAStartup(0x0202, data.as_mut_ptr().cast());
+        if startup_error != 0 { return 20_000 + startup_error; }
         let stream = socket(2, 1, 6); // AF_INET, SOCK_STREAM, IPPROTO_TCP
-        if stream == usize::MAX { WSACleanup(); return 31; }
+        if stream == usize::MAX {
+            let error = WSAGetLastError();
+            WSACleanup();
+            return 30_000 + error;
+        }
         let address = SockAddrIn {
             family: 2, port: port.to_be(), address: [127, 0, 0, 1], zero: [0; 8]
         };
@@ -35,7 +40,7 @@ fn local_loopback(port: u16) -> i32 {
         let error = if connected == 0 { 0 } else { WSAGetLastError() };
         closesocket(stream);
         WSACleanup();
-        match error { 0 => 0, 10013 => 30, _ => 31 } // WSAEACCES is the required denial
+        match error { 0 => 0, 10013 => 30, _ => 40_000 + error } // WSAEACCES is the required denial
     }
 }
 

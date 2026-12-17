@@ -15,10 +15,10 @@ public sealed class WindowsAppContainerProbe : IDisposable
     private const uint CreateNoWindow = 0x08000000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint SecurityCapabilitiesAttribute = 0x00020009;
-    private const uint ChildProcessPolicyAttribute = 0x0002000E;
     private const uint AllApplicationPackagesPolicyAttribute = 0x0002000F;
     private const int JobExtendedLimitInformation = 9;
     private const uint KillOnJobClose = 0x00002000;
+    private const uint ActiveProcessLimit = 0x00000008;
     private const uint TokenQuery = 0x0008;
     private const uint WaitObject0 = 0;
 
@@ -167,13 +167,13 @@ public sealed class WindowsAppContainerProbe : IDisposable
         if (disposed) throw new ObjectDisposedException(nameof(WindowsAppContainerProbe));
         if (!Path.IsPathRooted(application) || timeoutMilliseconds == 0 || timeoutMilliseconds > 30000)
             throw new ArgumentException("Probe launch arguments are invalid");
-        IntPtr list = IntPtr.Zero, environment = IntPtr.Zero, job = IntPtr.Zero, capsBuffer = IntPtr.Zero, policyBuffer = IntPtr.Zero, childBuffer = IntPtr.Zero;
+        IntPtr list = IntPtr.Zero, environment = IntPtr.Zero, job = IntPtr.Zero, capsBuffer = IntPtr.Zero, policyBuffer = IntPtr.Zero;
         ProcessInformation process = new ProcessInformation();
         bool initialised = false, resumed = false;
         try
         {
             IntPtr size = IntPtr.Zero;
-            int attributeCount = lessPrivileged ? 3 : 1;
+            int attributeCount = lessPrivileged ? 2 : 1;
             InitializeProcThreadAttributeList(IntPtr.Zero, attributeCount, 0, ref size);
             if (size == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             list = Marshal.AllocHGlobal(size);
@@ -192,11 +192,6 @@ public sealed class WindowsAppContainerProbe : IDisposable
                 if (!UpdateProcThreadAttribute(list, 0, (IntPtr)AllApplicationPackagesPolicyAttribute,
                     policyBuffer, (IntPtr)sizeof(int), IntPtr.Zero, IntPtr.Zero))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "LPAC policy was unavailable");
-                childBuffer = Marshal.AllocHGlobal(sizeof(int));
-                Marshal.WriteInt32(childBuffer, 1); // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
-                if (!UpdateProcThreadAttribute(list, 0, (IntPtr)ChildProcessPolicyAttribute,
-                    childBuffer, (IntPtr)sizeof(int), IntPtr.Zero, IntPtr.Zero))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Child-process restriction was unavailable");
             }
             var startup = new StartupInfoEx { lpAttributeList = list };
             startup.StartupInfo.cb = (uint)Marshal.SizeOf(typeof(StartupInfoEx));
@@ -214,7 +209,8 @@ public sealed class WindowsAppContainerProbe : IDisposable
             job = CreateJobObjectW(IntPtr.Zero, null);
             if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             var limits = new ExtendedLimitInformation();
-            limits.BasicLimitInformation.LimitFlags = KillOnJobClose;
+            limits.BasicLimitInformation.LimitFlags = KillOnJobClose | (lessPrivileged ? ActiveProcessLimit : 0);
+            if (lessPrivileged) limits.BasicLimitInformation.ActiveProcessLimit = 1;
             if (!SetInformationJobObject(job, JobExtendedLimitInformation, ref limits,
                 (uint)Marshal.SizeOf(typeof(ExtendedLimitInformation))) ||
                 !AssignProcessToJobObject(job, process.hProcess))
@@ -241,7 +237,6 @@ public sealed class WindowsAppContainerProbe : IDisposable
             if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
             if (capsBuffer != IntPtr.Zero) Marshal.FreeHGlobal(capsBuffer);
             if (policyBuffer != IntPtr.Zero) Marshal.FreeHGlobal(policyBuffer);
-            if (childBuffer != IntPtr.Zero) Marshal.FreeHGlobal(childBuffer);
         }
     }
 

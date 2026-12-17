@@ -15,6 +15,7 @@ from typing import Any
 from .config import Settings
 from .process_isolation import OwnedProcessJob, ProcessIsolationError
 from .providers import PROVIDERS, ProviderError
+from .secrets import get_secret
 
 _MAX_MESSAGE = 16_000_000
 _ENV_KEYS = {
@@ -31,10 +32,9 @@ class ProviderCleanupError(ProviderError):
 
 
 def _worker_environment(settings: Settings) -> dict[str, str]:
-    selected_key = PROVIDERS[settings.provider].key_name.upper()
     return {key: value for key, value in os.environ.items()
-            if key.upper() in _ENV_KEYS or key.upper() == selected_key
-            or (os.name != "nt" and key.upper() == "OMNIX_MASTER_KEY")
+            if key.upper() in _ENV_KEYS
+            or (settings.provider == "chatgpt" and os.name != "nt" and key.upper() == "OMNIX_MASTER_KEY")
             or (getattr(sys, "frozen", False) and key.startswith("_PYI_"))}
 
 
@@ -82,6 +82,14 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
     if deadline is not None and time.monotonic() >= deadline:
         raise RuntimeError("Task timeout exceeded")
     try:
+        provider = PROVIDERS.get(settings.provider)
+        if provider is None:
+            raise ProviderError("Provider route is invalid")
+        try:
+            credential = (None if provider.kind == "chatgpt" else
+                          get_secret(provider.key_name) or os.environ.get(provider.key_name))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ProviderError("Provider credential is unavailable") from exc
         core_fields = {field.name for field in fields(Settings)}
         core_settings = {key: value for key, value in asdict(settings).items() if key in core_fields}
         if plan_account_id is not None and (settings.provider != "chatgpt"
@@ -96,7 +104,8 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
         payload = json.dumps({"parent_pid": os.getpid(), "parent_created": parent_created,
                               "settings": core_settings, "messages": messages, "tools": tools,
                               "parameters": parameters, "stream": on_delta is not None,
-                              "plan_account_id": plan_account_id}, ensure_ascii=True).encode() + b"\n"
+                              "plan_account_id": plan_account_id,
+                              "credential": credential}, ensure_ascii=True).encode() + b"\n"
         timeout = max(1.0, float(settings.agent_execution_timeout_seconds))
     except (OSError, TypeError, ValueError) as exc:
         raise ProviderError("Provider request is invalid") from exc

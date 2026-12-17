@@ -110,8 +110,12 @@ def _validate_http_url(url: str) -> str:
     return url
 
 
+_CREDENTIAL_UNSET = object()
+
+
 class ModelClient:
-    def __init__(self, settings: Settings, *, plan_account_id: str | None = None):
+    def __init__(self, settings: Settings, *, plan_account_id: str | None = None,
+                 credential_override: str | None | object = _CREDENTIAL_UNSET):
         if settings.provider not in PROVIDERS:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
@@ -125,8 +129,11 @@ class ModelClient:
             canonical = urlparse(self.provider.base_url)
             if (configured.scheme.lower(), configured.hostname, configured.port) != (canonical.scheme.lower(), canonical.hostname, canonical.port):
                 raise ProviderError("custom provider endpoint must use the provider's official origin")
+        if credential_override is not _CREDENTIAL_UNSET and credential_override is not None and not isinstance(credential_override, str):
+            raise ProviderError("Provider credential is invalid")
         self.api_key = (None if self.provider.kind == "chatgpt" else
-                        get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name))
+                        (get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name)
+                         if credential_override is _CREDENTIAL_UNSET else credential_override))
         if not self.api_key and self.provider.name not in {"omniroute", "chatgpt"}:
             raise ProviderError(f"No credential configured for {self.provider.name}; use 'omnix config set-key {self.provider.key_name}'")
 

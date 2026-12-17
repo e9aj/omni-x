@@ -41,10 +41,13 @@ requires_process = pytest.mark.skipif(
 def test_worker_environment_excludes_unrelated_values(monkeypatch):
     monkeypatch.setenv("OMNIX_UNRELATED_FIXTURE", "not-sensitive")
     monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-fixture")
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-fixture")
     environment = _worker_environment(Settings(provider="omniroute"))
     assert "OMNIX_UNRELATED_FIXTURE" not in environment
     assert "OMNIX_IPC_TOKEN" not in {key.upper() for key in environment}
-    assert ("OMNIX_MASTER_KEY" in environment) is (os.name != "nt")
+    assert "NVIDIA_API_KEY" not in environment
+    assert "OMNIX_MASTER_KEY" not in environment
+    assert ("OMNIX_MASTER_KEY" in _worker_environment(Settings(provider="chatgpt"))) is (os.name != "nt")
 
 
 def test_worker_rejects_invalid_parent_without_starting_watch():
@@ -70,7 +73,7 @@ def test_windows_process_identity_matches_owned_handle():
 
 
 def test_worker_protocol_emits_stream_and_result_without_external_access(monkeypatch):
-    request = {"parent_pid": 123, "settings": asdict(Settings(provider="omniroute")), "messages": [], "tools": [], "stream": True}
+    request = {"parent_pid": 123, "settings": asdict(Settings(provider="omniroute")), "messages": [], "tools": [], "stream": True, "credential": None}
     stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
     stdout = io.StringIO()
     class FakeClient:
@@ -93,14 +96,15 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
 
 def test_worker_protocol_preserves_chatgpt_account_pin(monkeypatch):
     request = {"parent_pid": 123, "settings": asdict(Settings(provider="chatgpt", model="fixture", mode="SMART")),
-               "messages": [], "tools": [], "stream": False, "plan_account_id": "oaiapp_fixture"}
+               "messages": [], "tools": [], "stream": False, "plan_account_id": "oaiapp_fixture", "credential": None}
     stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
     stdout = io.StringIO()
     observed = []
 
     class FakeClient:
-        def __init__(self, _settings, *, plan_account_id=None):
+        def __init__(self, _settings, *, plan_account_id=None, credential_override=None):
             observed.append(plan_account_id)
+            assert credential_override is None
         def complete(self, *_args):
             return {"choices": [{"message": {"content": "fixture"}}]}
 
@@ -119,6 +123,19 @@ def test_worker_protocol_rejects_invalid_input_without_echoing_it(monkeypatch):
     monkeypatch.setattr("sys.stdout", stdout)
     assert worker_main() == 1
     assert json.loads(stdout.getvalue()) == {"type": "error", "error": "Provider worker failed"}
+
+
+def test_worker_protocol_rejects_missing_scoped_credential(monkeypatch):
+    request = {"parent_pid": 123, "settings": asdict(Settings(provider="nvidia")),
+               "messages": [], "tools": [], "stream": False}
+    stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
+    stdout = io.StringIO()
+    monkeypatch.setattr("omnix.provider_worker._watch_parent", lambda *_args: None)
+    monkeypatch.setattr("omnix.provider_worker.ModelClient", lambda *_args, **_kwargs: pytest.fail("unscoped worker started"))
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    assert worker_main() == 1
+    assert json.loads(stdout.getvalue()) == {"type": "error", "error": "Provider request is invalid"}
 
 
 def test_parent_consumes_worker_events_without_command_line_content(monkeypatch):
@@ -166,6 +183,50 @@ def test_worker_request_uses_only_core_settings(monkeypatch):
     monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", _FakeOwnedProcessJob)
     execute_provider(ExtendedSettings(provider="omniroute"), [], None, None, None, threading.Event())
     assert "custom_note" not in json.loads(processes[0].stdin.sent)["settings"]
+
+
+def test_parent_pipes_only_selected_credential_after_job_attachment(monkeypatch):
+    observed = {}
+    class CapturePipe(io.BytesIO):
+        def write(self, data):
+            assert observed.get("job_attached") is True
+            return super().write(data)
+        def close(self):
+            self.sent = self.getvalue()
+            super().close()
+
+    class FakeProcess:
+        def __init__(self, command, **kwargs):
+            observed["command"] = command
+            observed["environment"] = kwargs["env"]
+            self.stdin = CapturePipe()
+            self.stdout = io.BytesIO(b'{"type":"result","result":{}}\n')
+            self.pid = 123
+            observed["process"] = self
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+
+    class TrackedJob:
+        def __init__(self, *_args, **_kwargs):
+            observed["job_attached"] = True
+        def close(self):
+            pass
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "selected-fixture-value")
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-fixture-value")
+    monkeypatch.setattr("omnix.provider_process.get_secret", lambda _name: None)
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", TrackedJob)
+    execute_provider(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b"),
+                     [], None, None, None, threading.Event())
+    payload = json.loads(observed["process"].stdin.sent)
+    assert observed["job_attached"]
+    assert payload["credential"] == "selected-fixture-value"
+    assert "NVIDIA_API_KEY" not in observed["environment"]
+    assert "OPENAI_API_KEY" not in observed["environment"]
+    assert "selected-fixture-value" not in " ".join(observed["command"])
 
 
 def test_provider_worker_request_carries_only_the_pinned_chatgpt_account(monkeypatch):

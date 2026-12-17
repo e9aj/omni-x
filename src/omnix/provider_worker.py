@@ -64,7 +64,10 @@ def worker_main() -> int:
                 or not 8 <= len(plan_account_id) <= 256
                 or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in plan_account_id)):
             raise ProviderError("ChatGPT account selection is invalid")
-        client = ModelClient(settings, plan_account_id=plan_account_id)
+        if "credential" not in request:
+            raise ProviderError("Provider request is invalid")
+        client = ModelClient(settings, plan_account_id=plan_account_id,
+                             credential_override=request["credential"])
         if request.get("stream"):
             result = client.stream(request["messages"], request.get("tools"), request.get("parameters"),
                                    lambda text: emit({"type": "delta", "text": text}))

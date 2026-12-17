@@ -37,6 +37,17 @@ def test_openai_compatible_provider(monkeypatch):
         server.shutdown()
 
 
+def test_worker_credential_override_does_not_open_shared_store(monkeypatch):
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: pytest.fail("worker opened credential store"))
+    monkeypatch.setenv("NVIDIA_API_KEY", "unrelated-environment-value")
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b"),
+                         credential_override="selected-fixture-value")
+    assert client.api_key == "selected-fixture-value"
+    with pytest.raises(ProviderError, match="No credential configured"):
+        ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b"),
+                    credential_override=None)
+
+
 def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not_free(monkeypatch):
     from omnix.providers import PROVIDERS
     assert PROVIDERS["nvidia"].base_url == "https://integrate.api.nvidia.com/v1"

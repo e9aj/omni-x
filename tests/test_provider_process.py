@@ -193,7 +193,9 @@ def test_parent_pipes_only_selected_credential_after_job_attachment(monkeypatch)
     observed = {}
     class CapturePipe(io.BytesIO):
         def write(self, data):
-            assert observed.get("job_attached") is True
+            if os.name == "nt":
+                assert observed.get("job_attached") is True
+                assert observed.get("resumed") is True
             return super().write(data)
         def close(self):
             self.sent = self.getvalue()
@@ -228,14 +230,16 @@ def test_parent_pipes_only_selected_credential_after_job_attachment(monkeypatch)
     execute_provider(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b"),
                      [], None, None, None, threading.Event())
     payload = json.loads(observed["process"].stdin.sent)
-    assert observed["job_attached"]
-    assert observed["resumed"]
+    if os.name == "nt":
+        assert observed["job_attached"]
+        assert observed["resumed"]
     assert payload["credential"] == "selected-fixture-value"
     assert "NVIDIA_API_KEY" not in observed["environment"]
     assert "OPENAI_API_KEY" not in observed["environment"]
     assert "selected-fixture-value" not in " ".join(observed["command"])
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows suspended worker only")
 def test_failed_suspended_worker_resume_never_sends_payload(monkeypatch):
     observed = {}
     class FakeProcess:

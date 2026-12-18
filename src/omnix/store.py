@@ -287,7 +287,7 @@ class Store:
             step = steps[step_index]
             if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
                 raise ValueError("goal milestone changed; reload before replanning")
-            permitted_states = {"pending"} if step_index > cursor else {"pending", "running"}
+            permitted_states = {"pending"} if step_index > cursor else {"pending", "running", "rejected"}
             if step.get("state") not in permitted_states or step.get("accepted_at") or step.get("evidence"):
                 raise ValueError("only an unaccepted, settled or future milestone can be replanned")
             count = step.get("replan_count", 0)
@@ -299,7 +299,8 @@ class Store:
                 raise ValueError("current milestone task binding is missing")
             if expected_job_id:
                 job = self.db.execute("SELECT state FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
-                if not job or job["state"] not in {"failed", "cancelled"}:
+                allowed_job_states = {"completed"} if step.get("state") == "rejected" else {"failed", "cancelled"}
+                if not job or job["state"] not in allowed_job_states:
                     raise ValueError("current milestone task must settle before replanning")
                 active = self.db.execute(
                     "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
@@ -321,6 +322,7 @@ class Store:
                 raise ValueError("goal milestone history is invalid")
             if expected_job_id:
                 prior_jobs = [*prior_jobs, expected_job_id]
+            was_rejected = step.get("state") == "rejected"
             step.update({
                 "id": str(uuid.uuid4()), "title": revised_criterion.strip()[:100],
                 "prompt": (f"Objective: {row['objective']}\n\nWork only on this milestone: {revised_criterion.strip()}\n\n"
@@ -331,14 +333,65 @@ class Store:
             })
             if expected_job_id:
                 step["recovery_instruction"] = (
-                    "The earlier execution failed or was cancelled. Check existing state and evidence before acting. "
-                    "Do not repeat possibly completed external or irreversible work; stop for owner review when effects are uncertain."
+                    ("The earlier completed output did not pass owner review. " if was_rejected else
+                     "The earlier execution failed or was cancelled. ")
+                    + "Check existing state and evidence before acting. Do not repeat possibly completed external or irreversible work; "
+                    "stop for owner review when effects are uncertain."
                 )
             now = time.time()
             self.db.execute("UPDATE goals SET acceptance_json=?,steps_json=?,updated=? WHERE id=?",
                             (json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_replanned',?,?)",
                             (ident, f"Owner revised milestone {step_index + 1}; execution remains pending", now))
+        return self.get_goal(ident)
+
+    @_locked
+    def reject_goal_step(self, ident: str, step_index: int, expected_step_id: str,
+                         expected_job_id: str, reason: str) -> dict:
+        """Pause a completed milestone after an exact, owner-reviewed rejection.
+
+        No provider request is queued. Rejection text stays in local goal data,
+        never in later provider prompts or the bounded lifecycle event ledger.
+        """
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("goal milestone index is invalid")
+        if (not isinstance(expected_step_id, str) or len(expected_step_id) != 36
+                or not isinstance(expected_job_id, str) or len(expected_job_id) != 36):
+            raise ValueError("expected milestone and task identifiers are required")
+        if (not isinstance(reason, str) or not reason.strip() or len(reason) > 2000
+                or "\x00" in reason or _LEARNING_SECRET_MARKERS.search(reason)):
+            raise ValueError("rejection reason must contain 1 to 2000 characters and no credential")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"active", "paused"}:
+                raise ValueError("only an unfinished goal can be reviewed")
+            steps = json.loads(row["steps_json"])
+            if step_index != row["current_step"] or not 0 <= step_index < len(steps):
+                raise ValueError("only the current milestone can be rejected")
+            step = steps[step_index]
+            if (step.get("id") != expected_step_id or step.get("job_id") != expected_job_id
+                    or step.get("state") != "completed" or step.get("accepted_at")):
+                raise ValueError("milestone changed or is not awaiting review")
+            job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
+            if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
+                raise ValueError("milestone must have a completed task result before rejection")
+            active = self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+                (expected_job_id,)).fetchone()
+            if active:
+                raise ValueError("specialist tasks must settle before owner review")
+            reviews = step.get("review_rejections", [])
+            if not isinstance(reviews, list) or len(reviews) > 3:
+                raise ValueError("milestone rejection history is invalid")
+            now = time.time()
+            reviews.append({"job_id": expected_job_id, "reason": reason.strip(), "at": now})
+            step.update({"state": "rejected", "review_rejections": reviews})
+            self.db.execute("UPDATE goals SET steps_json=?,state='paused',updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_rejected',?,?)",
+                            (ident, f"Owner rejected milestone {step_index + 1}; goal paused for revision", now))
         return self.get_goal(ident)
 
     @_locked

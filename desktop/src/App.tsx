@@ -6,6 +6,7 @@ import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { screenCropPixels } from "./screen-crop";
+import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { renderReviewedScreenText } from "./screen-review";
 
 type BackendStatus = {
@@ -171,7 +172,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
@@ -629,6 +630,7 @@ export function App() {
   const [securityFindingRecommendation, setSecurityFindingRecommendation] = useState("");
   const [securityNotice, setSecurityNotice] = useState("");
   const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityReportPreview, setSecurityReportPreview] = useState<{ assessmentId: string; updated: number; markdown: string } | null>(null);
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
@@ -754,6 +756,7 @@ export function App() {
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
   const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
+  const [goalRejectionDraft, setGoalRejectionDraft] = useState<Record<string, string>>({});
   const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
   const [goalReplanNotice, setGoalReplanNotice] = useState<Record<string, string>>({});
   const [goalSelectedCriteria, setGoalSelectedCriteria] = useState<Record<string, string[]>>({});
@@ -889,6 +892,8 @@ export function App() {
   const [voiceMeetingSaveStatus, setVoiceMeetingSaveStatus] = useState("");
   const [voiceActions, setVoiceActions] = useState<string[]>([]);
   const [voiceActionStatus, setVoiceActionStatus] = useState("");
+  const [voiceDecisions, setVoiceDecisions] = useState<string[]>([]);
+  const [voiceDecisionStatus, setVoiceDecisionStatus] = useState("");
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -2767,6 +2772,8 @@ export function App() {
     setVoiceText(value);
     setVoiceActions([]);
     setVoiceActionStatus("");
+    setVoiceDecisions([]);
+    setVoiceDecisionStatus("");
   }
   async function speakVoice() {
     try { await invoke("backend_voice_speak", { text: voiceText, outputPath: null }); }
@@ -2869,6 +2876,28 @@ export function App() {
     setVoiceActionStatus(actions.length
       ? `Found ${actions.length} explicitly labelled action${actions.length === 1 ? "" : "s"}. Review the text before preparing a task.`
       : "No explicitly labelled actions were found. Add “Action:” lines or an “Actions:” section to the transcript; OMNI-X will not infer actions automatically.");
+  }
+  function reviewMeetingDecisions() {
+    const decisions = extractExplicitMeetingDecisions(voiceText.trim());
+    setVoiceDecisions(decisions);
+    setVoiceDecisionStatus(decisions.length
+      ? `Found ${decisions.length} explicitly labelled decision${decisions.length === 1 ? "" : "s"}. Review each before staging a Studio draft.`
+      : "No explicitly labelled decisions were found. Add “Decision:” lines or a “Decisions:” section; OMNI-X will not infer decisions.");
+  }
+  function stageMeetingDecisionsInStudio() {
+    let content: string;
+    try { content = renderMeetingDecisionDraft(voiceDecisions); }
+    catch (error) { setVoiceDecisionStatus(String(error)); return; }
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with these reviewed meeting decisions?")) return;
+    setStudioTitle("Meeting decisions");
+    setStudioPath("");
+    setStudioContent(content);
+    setStudioOrigin("local");
+    setStudioSavedSnapshot("");
+    setStudioSavedPath("");
+    setStudioStatus("Reviewed meeting decisions staged as an unsaved Studio draft. Check the text and choose a new Brain note path before saving.");
+    setVoiceDecisionStatus("Decisions moved to an unsaved Studio draft. No note or task was created.");
+    navigateTo("Studio", "Studio");
   }
   function prepareMeetingActionTask(action: string, index: number) {
     const reviewed = action.trim();
@@ -3036,6 +3065,21 @@ export function App() {
       setGoalReplanDraft((items) => { const next = { ...items }; delete next[key]; return next; });
       setGoalReplanNotice((items) => ({ ...items, [key]: "Revised milestone saved. No task was queued. Resume a paused goal explicitly when ready." }));
     } catch (error) { setGoalReplanNotice((items) => ({ ...items, [key]: `Replan was not confirmed: ${String(error)}` })); }
+    finally { setGoalBusy(false); }
+  }
+  async function rejectGoalStep(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const key = `${goal.id}:${step.id}`;
+    const reason = (goalRejectionDraft[key] ?? "").trim();
+    if (goalBusy || !step.job_id || !reason || reason.length > 2000) return;
+    setGoalBusy(true);
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", { id: goal.id, action: "reject", stepIndex, expectedStepId: step.id, expectedJobId: step.job_id, rejectionReason: reason });
+      if (!result?.goal || result.goal.id !== goal.id || result.goal.state !== "paused" || result.goal.steps[stepIndex]?.state !== "rejected" || result.task_id !== null || result.continued !== false) throw new Error("The rejection acknowledgement was invalid.");
+      setGoals((items) => items.map((item) => item.id === goal.id ? result.goal : item));
+      setGoalRejectionDraft((items) => { const next = { ...items }; delete next[key]; return next; });
+      setGoalReplanDraft((items) => ({ ...items, [key]: goal.acceptance_criteria.find((criterion) => step.criterion_ids.includes(criterion.id))?.text ?? step.title }));
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
   async function startSwarm(event: FormEvent) {
@@ -3885,14 +3929,34 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
-  async function downloadSecurityReport(item: SecurityAssessment) {
+  async function previewSecurityReport(item: SecurityAssessment) {
+    setSecurityBusy(true); setSecurityNotice(""); setSecurityReportPreview(null);
     try {
       const result = await invoke<{ markdown: string }>("backend_security_workspace", { action: "report", assessmentId: item.id, findingId: null, payload: null });
-      if (typeof result?.markdown !== "string" || result.markdown.length > 250_000) throw new Error("Assessment report is unavailable or exceeds its size limit.");
-      const blob = new Blob([result.markdown], { type: "text/markdown;charset=utf-8" }); const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `omnix-assessment-${item.id.slice(0, 8)}.md`; anchor.click(); URL.revokeObjectURL(url);
-      setSecurityNotice("A local report was generated. It states that OMNI-X did not run scanners or contact targets.");
+      if (typeof result?.markdown !== "string" || !result.markdown || result.markdown.length > 250_000) throw new Error("Assessment report is unavailable or exceeds its size limit.");
+      setSecurityReportPreview({ assessmentId: item.id, updated: item.updated, markdown: result.markdown });
+      setSecurityNotice("Review the generated report before saving it. The preview stays in this window only.");
     } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function downloadSecurityReport(item: SecurityAssessment) {
+    const preview = securityReportPreview;
+    if (!preview || preview.assessmentId !== item.id || preview.updated !== item.updated) {
+      setSecurityNotice("Preview the current assessment report before saving it."); return;
+    }
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ markdown: string }>("backend_security_workspace", { action: "report", assessmentId: item.id, findingId: null, payload: null });
+      if (typeof result?.markdown !== "string" || !result.markdown || result.markdown.length > 250_000) throw new Error("Assessment report is unavailable or exceeds its size limit.");
+      if (result.markdown !== preview.markdown) {
+        setSecurityReportPreview({ assessmentId: item.id, updated: item.updated, markdown: result.markdown });
+        setSecurityNotice("The report changed since your preview. Review the refreshed text before saving."); return;
+      }
+      const blob = new Blob([preview.markdown], { type: "text/markdown;charset=utf-8" }); const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `omnix-assessment-${item.id.slice(0, 8)}.md`; anchor.click(); URL.revokeObjectURL(url);
+      setSecurityNotice("Saved the report you reviewed. Its findings and remediation claims remain user attested.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
   }
   function addWorkflowNode() {
     const id = `step-${++workflowSequence.current}`;
@@ -4173,7 +4237,7 @@ export function App() {
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
               <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
-              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => setSecurityAssessmentId(event.target.value)}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
+              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
               {selectedSecurityAssessment && <>
                 <article className="candidate" aria-label={`Assessment ${selectedSecurityAssessment.title}`}>
                   <strong>{selectedSecurityAssessment.title}</strong>
@@ -4189,7 +4253,13 @@ export function App() {
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python workspace for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSecretReview(selectedSecurityAssessment); }}><h4>Bounded workspace secret-candidate review</h4><label>Workspace-relative directory<input aria-label="Secret candidate review directory" maxLength={360} value={securitySecretDirectory} onChange={(event) => setSecuritySecretDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Only bounded Python source under this directory is read. Symlinks and generated folders are skipped; candidate values and source text are never stored. A truncated walk is reported as partial. This does not establish whether any credential is valid or exposed.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace secret candidates</button></form>}
                   {selectedSecurityAssessment.methods.includes("website_passive") && ["authorised", "active"].includes(selectedSecurityAssessment.state) && selectedSecurityAssessment.authorization_expires != null && selectedSecurityAssessment.authorization_expires > Date.now() / 1000 && selectedSecurityAssessment.targets.filter((target) => target.startsWith("https://")).map((target) => <button key={target} type="button" disabled={!status.connected || securityBusy} onClick={() => void runPassiveWebsiteReview(selectedSecurityAssessment, target)}>Review HTTPS headers · {target}</button>)}
                   {selectedSecurityAssessment.methods.includes("report_import") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Import an external SARIF report" onSubmit={(event) => void importSecuritySarif(event, selectedSecurityAssessment)}><h4>Import external SARIF 2.1.0</h4><label>Exact target covered by this report<select aria-label="SARIF assessment target" value={securityImportTarget} onChange={(event) => setSecurityImportTarget(event.target.value)}><option value="">Choose allowlisted target</option>{selectedSecurityAssessment.targets.map((target) => <option key={target} value={target}>{target}</option>)}</select></label><label>Scanner report<input aria-label="SARIF report file" name="sarifFile" type="file" accept=".sarif,.json,application/json" disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state)} /></label><small>Maximum 600 KB; up to 500 results and 200 imported findings. This parses a limited SARIF field subset and does not validate the full schema. OMNI-X stores only bounded rule identifiers, safe relative file hints, levels, digest and audit counts. Scanner messages, snippets, credentials and raw report content are discarded. Provenance is unverified; no scanner executes and no target is contacted.</small><button type="submit" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Import unverified findings</button></form>}
-                  <button type="button" disabled={securityBusy} onClick={() => void downloadSecurityReport(selectedSecurityAssessment)}>Export redacted Markdown report</button>
+                  <button type="button" disabled={!status.connected || securityBusy} onClick={() => void previewSecurityReport(selectedSecurityAssessment)}>Preview redacted Markdown report</button>
+                  {securityReportPreview?.assessmentId === selectedSecurityAssessment.id && securityReportPreview.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Security report preview">
+                    <h4>Report preview</h4>
+                    <p className="muted">Review targets, finding summaries and owner notes before saving. This plain-text preview stays in this window; no report file is created until you choose Save.</p>
+                    <textarea aria-label="Redacted security report preview" value={securityReportPreview.markdown} readOnly rows={16} />
+                    <button type="button" disabled={!status.connected || securityBusy} onClick={() => void downloadSecurityReport(selectedSecurityAssessment)}>Save reviewed Markdown report</button>
+                  </section>}
                   {(selectedSecurityAssessment.state === "authorised" || selectedSecurityAssessment.state === "paused") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, selectedSecurityAssessment.state === "paused" ? "active" : "active")}>Begin local evidence tracking</button>}
                   {selectedSecurityAssessment.state === "active" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "paused")}>Emergency stop</button>}
                   {selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "closed")}>Close assessment record</button>}
@@ -4458,6 +4528,16 @@ export function App() {
                 <div className="voice-action-list">{voiceActions.map((action, index) => action.trim() && <article className="candidate" key={`meeting-action-${index}`}><strong>Action {index + 1}</strong><span>{action.trim()}</span><button type="button" aria-label={`Prepare meeting action ${index + 1} as task draft`} disabled={action.trim().length > 500} onClick={() => prepareMeetingActionTask(action, index)}>Prepare task draft</button></article>)}</div>
               </>}
               {voiceActionStatus && <p className="muted" role="status">{voiceActionStatus}</p>}
+            </section>
+            <section className="candidate voice-action-tasks" aria-label="Review explicit meeting decisions">
+              <h3>Review meeting decisions locally</h3>
+              <p className="muted">Find only “Decision:” lines or bullets beneath a “Decisions:” heading. Edit the extracted text, then stage an unsaved Studio draft. No model is asked to infer a decision, and no note is created until you review and save it in Studio.</p>
+              <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingDecisions}>Find explicitly labelled decisions</button>
+              {voiceDecisions.length > 0 && <>
+                <label>Review decisions, one per line<textarea aria-label="Review extracted meeting decisions" rows={Math.min(6, voiceDecisions.length)} maxLength={6000} value={voiceDecisions.join("\n")} onChange={(event) => { setVoiceDecisions(event.target.value.split(/\r?\n/).slice(0, 12).map((line) => line.slice(0, 500))); setVoiceDecisionStatus("Edited decisions remain untrusted transcript content. Review them before staging Studio."); }} /></label>
+                <button type="button" disabled={!voiceDecisions.some((item) => item.trim())} onClick={stageMeetingDecisionsInStudio}>Stage decisions in Studio</button>
+              </>}
+              {voiceDecisionStatus && <p className="muted" role="status">{voiceDecisionStatus}</p>}
             </section>
             <section className="candidate voice-brain-save" aria-label="Save voice transcript to Brain">
               <h3>Keep a local meeting record</h3>
@@ -4873,13 +4953,16 @@ export function App() {
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
+                      {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
                       {waitingForEvidence && <div>
                         <strong>Review the result against the assigned acceptance criterion</strong>
                         {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [reviewKey]: event.currentTarget.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
                         <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
                         <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept", index)}>Record owner evidence</button>
+                        <label>Why this result does not meet the criterion<textarea rows={2} maxLength={2000} value={goalRejectionDraft[`${goal.id}:${item.id}`] ?? ""} onChange={(event) => setGoalRejectionDraft((values) => ({ ...values, [`${goal.id}:${item.id}`]: event.target.value }))} placeholder="Describe the missing evidence or incomplete work" /></label>
+                        <button type="button" disabled={!status.connected || goalBusy || !goalRejectionDraft[`${goal.id}:${item.id}`]?.trim()} onClick={() => void rejectGoalStep(goal, item, index)}>Reject result and pause goal</button>
                       </div>}
-                      {((goal.state === "active" || goal.state === "paused") && ((index > goal.current_step && item.state === "pending" && !item.job_id) || (goal.state === "paused" && index === goal.current_step && (item.task_state === "failed" || item.task_state === "cancelled")))) && <div className="goal-replan" role="group" aria-label={`Revise milestone ${index + 1}`}>
+                      {((goal.state === "active" || goal.state === "paused") && ((index > goal.current_step && item.state === "pending" && !item.job_id) || (goal.state === "paused" && index === goal.current_step && (item.state === "rejected" || item.task_state === "failed" || item.task_state === "cancelled")))) && <div className="goal-replan" role="group" aria-label={`Revise milestone ${index + 1}`}>
                         <strong>Owner-reviewed milestone revision</strong>
                         <p className="muted">Update this unfinished criterion after reviewing the latest evidence. The objective, accepted milestones, shared budgets and permissions stay in force. Saving a revision does not queue work. An active goal may automatically run this future milestone when earlier work is accepted; pause the goal if you need another review. A paused goal requires explicit Resume.</p>
                         <label>Revised criterion<textarea rows={2} maxLength={500} value={goalReplanDraft[`${goal.id}:${item.id}`] ?? goal.acceptance_criteria.find((criterion) => item.criterion_ids.includes(criterion.id))?.text ?? item.title} onChange={(event) => setGoalReplanDraft((items) => ({ ...items, [`${goal.id}:${item.id}`]: event.target.value }))} /></label>
@@ -4891,7 +4974,8 @@ export function App() {
                   })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
-                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected"} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
                   {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || (step?.task_state === "failed" && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" ? "start" : "pause")}>{step?.task_state === "failed" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
                   {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}
                   {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}

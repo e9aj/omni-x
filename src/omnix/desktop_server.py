@@ -1176,6 +1176,12 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         revised_criterion=body["revised_criterion"])
+                elif action == "reject":
+                    if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "rejection_reason"}:
+                        raise ValueError("goal rejection fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
+                        rejection_reason=body["rejection_reason"])
                 elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
                     result = self.server.tasks.goal_action(ident, action)
                 else:

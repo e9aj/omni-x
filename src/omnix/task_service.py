@@ -282,7 +282,7 @@ class TaskService:
                     paid_authorized: bool = False, workforce_id: str | None = None,
                     workforce_revision: str | None = None, step_index: int | None = None,
                     expected_step_id: str | None = None, expected_job_id: str | None = None,
-                    revised_criterion: str | None = None) -> dict:
+                    revised_criterion: str | None = None, rejection_reason: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -296,6 +296,8 @@ class TaskService:
         if action in {"start", "resume"}:
             if goal["state"] not in {"draft", "paused", "active"}:
                 raise ValueError("goal cannot be started in its current state")
+            if goal["steps"][goal["current_step"]].get("state") == "rejected":
+                raise ValueError("rejected milestone requires an owner-reviewed revision before resuming")
             if goal["state"] != "active":
                 goal = self.store.set_goal_state(goal_id, "active")
             current = goal["steps"][goal["current_step"]]
@@ -346,7 +348,11 @@ class TaskService:
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept or replan")
+        if action == "reject":
+            goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
+                                               expected_job_id, rejection_reason)
+            return {"goal": goal, "task_id": None, "continued": False}
+        raise ValueError("goal action must be start, resume, pause, cancel, accept, reject or replan")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

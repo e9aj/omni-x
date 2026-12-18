@@ -1806,10 +1806,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>) state {
+    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "modify" | "replan") { return Err("invalid goal action".into()); }
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "reject" | "modify" | "replan") { return Err("invalid goal action".into()); }
         let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?}) }
+        else if action == "reject" {
+            let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
+            let job_id = expected_job_id.ok_or("expected task identifier is required")?;
+            let reason = rejection_reason.ok_or("owner rejection reason is required")?;
+            let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+            if !valid_id(&step_id) || !valid_id(&job_id) || reason.trim().is_empty() || reason.len() > 2000 { return Err("goal rejection is invalid".into()); }
+            json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "rejection_reason": reason})
+        }
         else if action == "replan" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
             let criterion = revised_criterion.ok_or("revised milestone criterion is required")?;

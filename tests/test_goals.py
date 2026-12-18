@@ -115,6 +115,84 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
         store.db.close()
 
 
+def test_owner_rejects_completed_result_then_revises_without_automatic_retry(tmp_path):
+    store = Store(tmp_path / "goal-rejected-result.sqlite")
+    prompts = []
+
+    def executor(prompt, _session):
+        prompts.append(prompt)
+        return "Synthetic completed output; owner must verify quality"
+
+    service = TaskService(Settings(), store=store, executor=executor)
+    try:
+        goal = service.create_goal("Complete a local review", ["Cite the source excerpt", "Check the final summary"],
+                                   request_limit=6, token_limit=4000)
+        first_id = service.goal_action(goal["id"], "start")["task_id"]
+        assert wait_for(store, first_id)["state"] == "completed"
+        deadline = time.monotonic() + 3
+        current = store.get_goal(goal["id"])
+        while time.monotonic() < deadline and current["steps"][0]["state"] != "completed":
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+        assert current["steps"][0]["state"] == "completed"
+        original_step = current["steps"][0]
+        budget_before = (current["request_budget"], current["token_budget"])
+        reason = "The output did not cite the synthetic source excerpt."
+        with pytest.raises(ValueError, match="credential"):
+            service.goal_action(goal["id"], "reject", step_index=0, expected_step_id=original_step["id"],
+                                expected_job_id=first_id, rejection_reason="api_key=synthetic-secret")
+        rejected = service.goal_action(goal["id"], "reject", step_index=0, expected_step_id=original_step["id"],
+                                       expected_job_id=first_id, rejection_reason=reason)
+        assert rejected["goal"]["state"] == "paused" and rejected["continued"] is False and rejected["task_id"] is None
+        assert rejected["goal"]["steps"][0]["state"] == "rejected"
+        assert rejected["goal"]["steps"][0]["review_rejections"][-1]["reason"] == reason
+        assert rejected["goal"]["steps"][1]["job_id"] is None and len(prompts) == 1
+        assert (rejected["goal"]["request_budget"], rejected["goal"]["token_budget"]) == budget_before
+        assert all(reason not in event["detail"] for event in rejected["goal"]["history"])
+        with pytest.raises(ValueError, match="requires an owner-reviewed revision"):
+            service.goal_action(goal["id"], "resume")
+        with pytest.raises(ValueError, match="changed"):
+            service.goal_action(goal["id"], "replan", step_index=0, expected_step_id=str(uuid.uuid4()),
+                                expected_job_id=first_id, revised_criterion="Cite the local excerpt")
+        revised = service.goal_action(goal["id"], "replan", step_index=0, expected_step_id=original_step["id"],
+                                      expected_job_id=first_id, revised_criterion="Cite the local excerpt")
+        assert revised["goal"]["state"] == "paused" and revised["goal"]["steps"][0]["job_id"] is None
+        assert revised["goal"]["steps"][0]["prior_job_ids"] == [first_id]
+        assert store.job(first_id)["state"] == "completed" and len(prompts) == 1
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["task_id"] != first_id and resumed["continued"]
+        retry_prompt = store.job(resumed["task_id"])["prompt"]
+        assert "earlier completed output did not pass owner review" in retry_prompt
+        assert "Do not repeat possibly completed external or irreversible work" in retry_prompt
+        assert reason not in retry_prompt
+        assert wait_for(store, resumed["task_id"])["state"] == "completed"
+        deadline = time.monotonic() + 3
+        current = store.get_goal(goal["id"])
+        while time.monotonic() < deadline and current["steps"][0]["state"] != "completed":
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+        assert current["steps"][0]["state"] == "completed"
+        accepted = service.goal_action(goal["id"], "accept", "Owner checked the revised local citation.",
+                                       current["steps"][0]["criterion_ids"], step_index=0)
+        final_id = accepted["task_id"]
+        assert final_id and final_id not in {first_id, resumed["task_id"]}
+        assert wait_for(store, final_id)["state"] == "completed"
+        deadline = time.monotonic() + 3
+        current = store.get_goal(goal["id"])
+        while time.monotonic() < deadline and current["steps"][1]["state"] != "completed":
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+        assert current["steps"][1]["state"] == "completed"
+        completed = service.goal_action(goal["id"], "accept", "Owner checked the final local summary.",
+                                        current["steps"][1]["criterion_ids"], step_index=1)
+        assert completed["goal"]["state"] == "completed" and len(prompts) == 3
+        assert completed["goal"]["steps"][0]["prior_job_ids"] == [first_id]
+        assert completed["goal"]["steps"][0]["review_rejections"][0]["reason"] == reason
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queue(tmp_path):
     store = Store(tmp_path / "goal-pause.sqlite")
     entered = threading.Event()
@@ -846,6 +924,42 @@ def test_goal_replan_api_requires_exact_fields_and_returns_revised_checkpoint(mo
         assert revised["goal"]["acceptance_criteria"][0]["text"] == "Inspect saved local evidence"
         assert revised["goal"]["steps"][0]["prior_job_ids"] == [task_id]
         assert server.tasks.store.job(task_id)["state"] == "failed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_goal_rejection_api_requires_exact_fields_and_pauses_without_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-rejection-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer goal-rejection-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        goal = server.tasks.create_goal("Local API fixture", ["Cite the fixture", "Check the result"])
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        server.tasks.store.set_goal_state(goal["id"], "active")
+        task_id = server.tasks.store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert server.tasks.store.claim_job(task_id)
+        assert server.tasks.store.finish_running_job(task_id, "completed", result="Synthetic result without citation")
+        server.tasks.store.advance_goal_after_completed_job(task_id)
+        step = server.tasks.store.get_goal(goal["id"])["steps"][0]
+        payload = {"action": "reject", "step_index": 0, "expected_step_id": step["id"],
+                   "expected_job_id": task_id, "rejection_reason": "Citation missing"}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"extra": True}).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert denied.value.code == 400
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                           headers=headers, method="POST"), timeout=2) as response:
+            result = json.loads(response.read())
+        assert result["goal"]["state"] == "paused" and result["goal"]["steps"][0]["state"] == "rejected"
+        assert result["task_id"] is None and result["continued"] is False
+        assert result["goal"]["steps"][1]["job_id"] is None
+        assert all("Citation missing" not in event["detail"] for event in result["goal"]["history"])
     finally:
         server.shutdown()
         thread.join(timeout=2)

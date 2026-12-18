@@ -3630,6 +3630,27 @@ if ($SkipChatGPT) {
   $afterMeetingActionDraftCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($afterMeetingActionDraftCount -ne $meetingTaskCount) { throw 'Preparing a reviewed meeting action created a task before the user chose Queue task' }
   Invoke-DesktopButton 'Voice'
+  Set-DesktopValueWithKeyboard 'Transcription or text to speak' $meetingActionTranscript
+  Invoke-DesktopButton 'Find explicitly labelled decisions' -ForcePointer
+  $decisionEditor = Find-DesktopControl 'Review extracted meeting decisions' ([System.Windows.Automation.ControlType]::Edit)
+  $decisionText = [string]$decisionEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($decisionText -cne 'The group approved the draft.') { throw 'Voice decision review included unlabelled transcript content or lost the explicit decision' }
+  Invoke-DesktopButton 'Stage decisions in Studio' -ForcePointer
+  $decisionDraft = [string](Find-DesktopControl 'Studio Markdown draft' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($decisionDraft -notmatch 'untrusted, user-provided transcript' -or $decisionDraft -notmatch 'The group approved the draft' -or $decisionDraft -match 'Morgan will review later') { throw 'Voice decisions were not staged as an untrusted, selective Studio draft' }
+  $decisionTaskCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  if ($decisionTaskCount -ne $meetingTaskCount) { throw 'Staging Voice decisions in Studio started a provider task' }
+  $decisionPath = 'studio/ui-meeting-decisions-' + [guid]::NewGuid().ToString('N') + '.md'
+  Set-DesktopValueWithKeyboard 'Studio Brain note path' $decisionPath
+  Invoke-DesktopButton 'Create Brain note'
+  $decisionSaved = $null
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    try { $decisionSaved = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($decisionPath))" -Headers $Headers -TimeoutSec 2; if ($decisionSaved.content -match 'The group approved the draft') { break } } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $decisionSaved -or $decisionSaved.content -notmatch 'untrusted, user-provided transcript' -or $decisionSaved.content -notmatch 'The group approved the draft') { throw 'Reviewed Voice decision draft was not created and read back as a local Brain note' }
+  if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $meetingTaskCount) { throw 'Voice decision Brain save started a provider task' }
+  Write-Host 'Packaged Voice decision journey passed: explicit extraction, unsent Studio review, create-only Brain save and readback; no provider task'
   $meetingDrafts = @(
     @{ Button = 'Draft meeting summary'; Marker = 'Draft a concise meeting summary' },
     @{ Button = 'Extract decisions and actions'; Marker = 'Extract only decisions and action items' },
@@ -4003,10 +4024,14 @@ if (-not $ChatGPTOnly) {
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
   if ($finding.state -cne 'fixed') { throw 'Packaged Security workspace did not require and record the separate remediation approval and verification steps' }
-  Invoke-DesktopButton 'Export redacted Markdown report' -ForcePointer
-  [void](Find-DesktopTextContaining 'A local report was generated' 10)
+  Invoke-DesktopButton 'Preview redacted Markdown report' -ForcePointer
+  $previewEditor = Find-DesktopControlAfterRefresh 'Redacted security report preview' ([System.Windows.Automation.ControlType]::Edit) 20
+  $previewText = [string]$previewEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   $assessmentReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($assessment.id)/report" -Headers $Headers -TimeoutSec 3
   if ($assessmentReport.markdown -notmatch 'OMNI-X did not run scanners' -or $assessmentReport.markdown -notmatch 'Synthetic dependency review fixture' -or $assessmentReport.markdown -notmatch 'REPORTED MEDIUM' -or $assessmentReport.markdown -notmatch 'User-attested verification note: Synthetic fixture regression passed' -or $assessmentReport.markdown -match 'Synthetic scanner message must not be stored') { throw 'Security assessment report failed to disclose non-execution and user-attested remediation, report unverified severity or suppress raw SARIF message content' }
+  if ($previewText -cne [string]$assessmentReport.markdown) { throw 'Packaged Guardian preview did not show the exact current redacted report before saving' }
+  Invoke-DesktopButton 'Save reviewed Markdown report' -ForcePointer
+  [void](Find-DesktopTextContaining 'Saved the report you reviewed' 10)
   Invoke-DesktopButton 'Emergency stop' -ForcePointer
   Invoke-DesktopButton 'Close assessment record' -ForcePointer
   $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]

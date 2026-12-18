@@ -248,6 +248,9 @@ class LpacWorker:
                      and bool(folder_ptr), "Windows LPAC profile folder is unavailable")
             self._folder = Path(ctypes.wstring_at(folder_ptr))
             _require(self._folder.is_dir(), "Windows LPAC profile folder is unavailable")
+            _require(self._folder.name.lower() == "ac"
+                     and self._folder.parent.name.lower() == self._name.lower(),
+                     "Windows LPAC profile folder did not match its disposable identity")
         finally:
             if sid_text:
                 self._kernel.LocalFree(sid_text)
@@ -358,9 +361,15 @@ class LpacWorker:
                 startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = ipc_handles
             system_root = os.environ.get("SystemRoot")
             _require(bool(system_root) and Path(system_root).is_dir(), "Windows system root is unavailable")
-            environment = "\0".join((f"LOCALAPPDATA={self._folder}", f"PATH={Path(system_root) / 'System32'}",
-                                      f"SystemRoot={system_root}", f"TEMP={self._folder}",
-                                      f"TMP={self._folder}", f"WINDIR={system_root}", "", ""))
+            # Windows derives the child's AC and Temp paths from the *host*
+            # LOCALAPPDATA. Passing the already-rerouted AC path nests a second
+            # Packages/<profile>/AC below it and makes staged files invisible.
+            # Use the OS-reported profile root; the parent test process may
+            # deliberately override LOCALAPPDATA to protect its own data.
+            local_appdata = self._folder.parents[2]
+            environment = "\0".join((f"LOCALAPPDATA={local_appdata}", f"PATH={Path(system_root) / 'System32'}",
+                                      f"SystemRoot={system_root}", f"TEMP={Path(local_appdata) / 'Temp'}",
+                                      f"TMP={Path(local_appdata) / 'Temp'}", f"WINDIR={system_root}", "", ""))
             env_buffer = create_unicode_buffer(environment)
             command = create_unicode_buffer(subprocess.list2cmdline((application, *arguments)))
             flags = _EXTENDED_STARTUPINFO_PRESENT | _CREATE_SUSPENDED | _CREATE_NO_WINDOW | _CREATE_UNICODE_ENVIRONMENT

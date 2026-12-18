@@ -5,11 +5,37 @@ import os
 import shutil
 import socket
 import subprocess
+import ctypes
+from ctypes import wintypes
 from pathlib import Path
 
 import pytest
 
 from omnix.windows_lpac_worker import LpacUnavailable, LpacWorker
+
+
+def _synthetic_dpapi_ciphertext() -> bytes:
+    """Protect one synthetic byte; return ciphertext, never a host credential."""
+    class Blob(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [ctypes.POINTER(Blob), wintypes.LPCWSTR,
+        ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    plain = (ctypes.c_ubyte * 1)(42)
+    source = Blob(1, plain)
+    encrypted = Blob()
+    if not crypt32.CryptProtectData(ctypes.byref(source), None, None, None, None, 1,
+                                    ctypes.byref(encrypted)):
+        raise OSError(ctypes.get_last_error(), "synthetic DPAPI fixture could not be protected")
+    try:
+        return ctypes.string_at(encrypted.data, encrypted.length)
+    finally:
+        kernel.LocalFree(encrypted.data)
 
 
 def test_lpac_launcher_rejects_non_windows_and_invalid_executable():
@@ -32,22 +58,26 @@ def test_lpac_launcher_verifies_policy_and_denies_file_network_process_and_child
     assert rustup_home.is_dir(), "the controlled Rust fixture needs the installed local toolchain"
     system_drive = Path(os.environ["SystemRoot"]).anchor
     program_files_x86 = Path(system_drive) / "Program Files (x86)"
-    msvc_roots = sorted((program_files_x86 / "Microsoft Visual Studio").glob("20*/*/VC/Tools/MSVC"))
-    assert msvc_roots, "the controlled Rust fixture needs Visual Studio Build Tools"
-    msvc_versions = sorted(msvc_roots[-1].iterdir())
-    sdk_versions = sorted((program_files_x86 / "Windows Kits" / "10" / "Lib").iterdir())
-    assert msvc_versions and sdk_versions
-    msvc = msvc_versions[-1]
-    sdk = sdk_versions[-1]
-    linker = msvc / "bin" / "Hostx64" / "x64" / "link.exe"
-    assert linker.is_file()
+    program_files = Path(system_drive) / "Program Files"
+    msvc_roots = sorted(root for base in (program_files_x86, program_files)
+                        for root in (base / "Microsoft Visual Studio").glob("20*/*/VC/Tools/MSVC"))
+    sdk_versions = sorted((program_files_x86 / "Windows Kits" / "10" / "Lib").glob("*"))
     compiler_environment = os.environ | {"RUSTUP_HOME": str(rustup_home), "RUSTUP_TOOLCHAIN": "stable",
                                          "USERPROFILE": str(rustup_home.parent), "HOME": str(rustup_home.parent),
-                                         "ProgramFiles": str(Path(system_drive) / "Program Files"),
-                                         "ProgramFiles(x86)": str(program_files_x86),
-                                         "LIB": ";".join(str(path) for path in (msvc / "lib" / "x64", sdk / "um" / "x64", sdk / "ucrt" / "x64"))}
-    compiled = subprocess.run(["rustc", "-O", "--edition=2021", "-C", f"linker={linker}",
-                               str(fixture_source), "-o", str(fixture)],
+                                         "ProgramFiles": str(program_files),
+                                         "ProgramFiles(x86)": str(program_files_x86)}
+    command = ["rustc", "-O", "--edition=2021"]
+    if msvc_roots and sdk_versions:
+        msvc_versions = sorted(msvc_roots[-1].glob("*"))
+        if msvc_versions:
+            msvc = msvc_versions[-1]
+            sdk = sdk_versions[-1]
+            linker = msvc / "bin" / "Hostx64" / "x64" / "link.exe"
+            if linker.is_file():
+                command.extend(["-C", f"linker={linker}"])
+                compiler_environment["LIB"] = ";".join(str(path) for path in
+                    (msvc / "lib" / "x64", sdk / "um" / "x64", sdk / "ucrt" / "x64"))
+    compiled = subprocess.run([*command, str(fixture_source), "-o", str(fixture)],
                               capture_output=True, text=True, timeout=90, env=compiler_environment)
     assert compiled.returncode == 0, compiled.stderr[-1200:]
     outside = tmp_path / "outside.txt"
@@ -62,11 +92,22 @@ def test_lpac_launcher_verifies_policy_and_denies_file_network_process_and_child
     internal = tmp_path / "_internal"
     internal.mkdir()
     (internal / "fixture-data.txt").write_text("synthetic packaged dependency", encoding="utf-8")
+    ciphertext = internal / "synthetic.dpapi"
+    ciphertext.write_bytes(_synthetic_dpapi_ciphertext())
+    host_dpapi = subprocess.run([str(fixture), "dpapi", str(ciphertext)], timeout=10, check=False)
+    assert host_dpapi.returncode == 0, "host could not decrypt the synthetic DPAPI control"
     with LpacWorker(fixture, ("child", "ignored"), stage_bundle=True) as worker:
         staged_data = worker._folder / "_internal" / "fixture-data.txt"
         assert staged_data.read_text(encoding="utf-8") == "synthetic packaged dependency"
         assert worker.wait(10_000) == 60
     assert not staged_data.exists()
+    with LpacWorker(fixture, ("read-bundle", "ignored"), stage_bundle=True) as worker:
+        assert worker.wait(10_000) == 0, "LPAC worker could not read its staged dependency"
+    assert run("dpapi-bundle", "ignored") == 51  # No staged ciphertext in binary-only mode.
+    with LpacWorker(fixture, ("dpapi-bundle", "ignored"), stage_bundle=True) as worker:
+        staged_ciphertext = worker._folder / "_internal" / "synthetic.dpapi"
+        assert staged_ciphertext.read_bytes() == ciphertext.read_bytes()
+        assert worker.wait(10_000) == 50  # Read succeeded; CurrentUser DPAPI unprotect was denied.
     os.link(outside, internal / "linked.txt")
     with pytest.raises(LpacUnavailable, match="safely staged"):
         LpacWorker(fixture, ("child", "ignored"), stage_bundle=True)

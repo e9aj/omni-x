@@ -44,6 +44,19 @@ fn local_loopback(port: u16) -> i32 {
     }
 }
 
+fn decrypt_dpapi(path: &str) -> i32 {
+    let Ok(mut ciphertext) = fs::read(path) else { return 51; };
+    let Ok(length) = u32::try_from(ciphertext.len()) else { return 52; };
+    let mut input = DataBlob { length, data: ciphertext.as_mut_ptr() };
+    let mut output = DataBlob { length: 0, data: ptr::null_mut() };
+    let decrypted = unsafe { CryptUnprotectData(&mut input, ptr::null_mut(), ptr::null_mut(),
+        ptr::null_mut(), ptr::null_mut(), 1, &mut output) }; // CRYPTPROTECT_UI_FORBIDDEN
+    if decrypted == 0 { return 50; }
+    let matched = output.length == 1 && !output.data.is_null() && unsafe { *output.data == 42 };
+    if !output.data.is_null() { unsafe { LocalFree(output.data.cast()); } }
+    if matched { 0 } else { 53 }
+}
+
 #[link(name = "crypt32")]
 extern "system" {
     fn CryptUnprotectData(input: *mut DataBlob, description: *mut *mut u16,
@@ -65,6 +78,16 @@ fn run() -> i32 {
     match args[1].as_str() {
         "write" => fs::write(&args[2], b"fixture-ran").map(|_| 0).unwrap_or(21),
         "read" => fs::read(&args[2]).map(|bytes| if bytes.is_empty() { 91 } else { 0 }).unwrap_or(20),
+        "read-bundle" => {
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            if !std::path::Path::new(&root).is_dir() { return 94; }
+            if !std::path::Path::new(&root).join("_internal").is_dir() { return 95; }
+            let path = std::path::Path::new(&root).join("_internal").join("fixture-data.txt");
+            fs::read(path).map(|bytes| if bytes.is_empty() { 91 } else { 0 })
+                .unwrap_or_else(|error| match error.raw_os_error() {
+                    Some(2) => 22, Some(3) => 23, Some(5) => 25, _ => 20,
+                })
+        }
         "loopback" => {
             let Ok(port) = args[2].parse::<u16>() else { return 92; };
             local_loopback(port)
@@ -85,17 +108,11 @@ fn run() -> i32 {
                 .status();
             if status.is_ok_and(|result| result.success()) { 0 } else { 60 }
         }
-        "dpapi" => {
-            let Ok(mut ciphertext) = fs::read(&args[2]) else { return 51; };
-            let Ok(length) = u32::try_from(ciphertext.len()) else { return 52; };
-            let mut input = DataBlob { length, data: ciphertext.as_mut_ptr() };
-            let mut output = DataBlob { length: 0, data: ptr::null_mut() };
-            let decrypted = unsafe { CryptUnprotectData(&mut input, ptr::null_mut(), ptr::null_mut(),
-                ptr::null_mut(), ptr::null_mut(), 1, &mut output) }; // CRYPTPROTECT_UI_FORBIDDEN
-            if decrypted == 0 { return 50; }
-            let matched = output.length == 1 && !output.data.is_null() && unsafe { *output.data == 42 };
-            if !output.data.is_null() { unsafe { LocalFree(output.data.cast()); } }
-            if matched { 0 } else { 53 }
+        "dpapi" => decrypt_dpapi(&args[2]),
+        "dpapi-bundle" => {
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let ciphertext = std::path::Path::new(&root).join("_internal").join("synthetic.dpapi");
+            decrypt_dpapi(&ciphertext.to_string_lossy())
         }
         _ => 92,
     }

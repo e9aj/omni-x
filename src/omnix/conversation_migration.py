@@ -82,7 +82,10 @@ def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
         nodes = reversed(chain)
     else:
         # Older exports without an active-node pointer retain the bounded
-        # timestamp ordering used by the original selective importer.
+        # timestamp ordering used by the original selective importer. A tree
+        # without its active pointer has no unambiguous visible conversation.
+        if any(isinstance(node, dict) and "parent" in node for node in mapping.values()):
+            return None
         nodes = mapping.values()
     candidates: list[tuple[float, int, str, str]] = []
     for order, node in enumerate(nodes):

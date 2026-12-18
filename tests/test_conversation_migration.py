@@ -74,12 +74,15 @@ def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):
     assert note.index("Review the proposal") < note.index("The proposal has two risks.") < note.index("Active follow-up")
 
 
-@pytest.mark.parametrize("broken", ["missing", "cycle"])
+@pytest.mark.parametrize("broken", ["missing", "cycle", "no_pointer"])
 def test_chatgpt_import_omits_broken_active_chains(tmp_path, broken):
     payload = export_payload()
     conversation = payload[0]
-    conversation["current_node"] = "a"
-    conversation["mapping"]["a"]["parent"] = "unknown" if broken == "missing" else "a"
+    if broken == "no_pointer":
+        conversation["mapping"]["a"]["parent"] = "u"
+    else:
+        conversation["current_node"] = "a"
+        conversation["mapping"]["a"]["parent"] = "unknown" if broken == "missing" else "a"
     (tmp_path / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
     assert inspect_export(DocumentExtractor(tmp_path), "conversations.json")["conversations"] == []
 

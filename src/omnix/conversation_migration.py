@@ -186,6 +186,69 @@ def import_conversation(extractor: DocumentExtractor, vault, path: str, conversa
             "source_path": path, "size": len(content.encode("utf-8"))}
 
 
+def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, expected_sha256: str,
+                              selections: list[dict]) -> dict:
+    """Import up to ten reviewed conversations from one unchanged export.
+
+    All selections and destinations are checked before the first create. Each
+    note is create-only. A later filesystem failure is reported with the exact
+    paths already created; it never triggers an overwrite or automatic retry.
+    """
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise ConversationImportError("export preview is invalid; inspect the file again")
+    if not isinstance(selections, list) or not 1 <= len(selections) <= 10:
+        raise ConversationImportError("select between one and ten conversations")
+    if any(not isinstance(item, dict) or set(item) != {"conversation_id", "destination"}
+           or not isinstance(item["conversation_id"], str) or not isinstance(item["destination"], str)
+           or not item["conversation_id"].strip() or len(item["conversation_id"]) > 220
+           or not item["destination"].strip() or len(item["destination"]) > 400 for item in selections):
+        raise ConversationImportError("batch selection is invalid")
+    identifiers = [item["conversation_id"] for item in selections]
+    if len(set(identifiers)) != len(identifiers):
+        raise ConversationImportError("batch selections and destinations must be unique")
+    payload, digest = _load_export(extractor, path)
+    if digest != expected_sha256:
+        raise ConversationImportError("export changed since preview; inspect it again before importing")
+    conversations = _conversations(payload)
+    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
+    source_note = f"\n\n---\nSource export: `{quoted_source}`\nSource SHA-256: `{digest}`\n"
+    prepared = []
+    resolved_destinations = set()
+    for item in selections:
+        ident, destination = item["conversation_id"], item["destination"]
+        match = re.fullmatch(r".+@(\d{1,3})", ident)
+        index = int(match.group(1)) if match else -1
+        selected = _parse_conversation(conversations[index], index) if 0 <= index < min(len(conversations), MAX_LISTED_CONVERSATIONS) else None
+        if selected is None or selected.id != ident:
+            raise ConversationImportError("selected conversation is unavailable; inspect the export again")
+        content = selected.content + source_note
+        if len(content.encode("utf-8")) > 5_000_000:
+            raise ConversationImportError("selected conversation exceeds the Brain note size limit")
+        # Use the vault's own path validation before the first write. The
+        # later create call still enforces containment and no-overwrite.
+        candidate = vault._path(destination, allow_missing=True)
+        normalised = str(candidate).casefold()
+        if normalised in resolved_destinations:
+            raise ConversationImportError("batch selections and destinations must be unique")
+        resolved_destinations.add(normalised)
+        if candidate.exists():
+            raise ConversationImportError("a selected Brain destination already exists")
+        prepared.append((selected, destination, content))
+    imported = []
+    for selected, destination, content in prepared:
+        try:
+            saved_path = vault.create(destination, content)
+        except (OSError, ValueError):
+            return {"source_sha256": digest, "selected_count": len(prepared), "imported": imported,
+                    "complete": False, "failed": {"conversation_id": selected.id, "destination": destination,
+                                                  "reason": "create_failed"}}
+        imported.append({"conversation_id": selected.id, "path": saved_path, "title": selected.title,
+                         "message_count": selected.message_count, "source_sha256": digest,
+                         "size": len(content.encode("utf-8"))})
+    return {"source_sha256": digest, "selected_count": len(prepared), "imported": imported,
+            "complete": True, "failed": None}
+
+
 def inspect_markdown_source(extractor: DocumentExtractor, path: str) -> dict:
     """Preview one user-selected Markdown file for a local Brain import."""
     if not isinstance(path, str) or Path(path).suffix.lower() != ".md":

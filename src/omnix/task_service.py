@@ -150,6 +150,44 @@ class TaskService:
         self._validated_goal_workforce(workforce_id, workforce_revision)
         return self.store.create_goal(objective, acceptance_criteria, priority, request_limit, token_limit, paid_authorized, workforce_id, workforce_revision)
 
+    @staticmethod
+    def suggest_goal_milestones(objective: str) -> dict:
+        """Draft bounded criteria locally; the owner must edit, save and start separately."""
+        if (not isinstance(objective, str) or not objective.strip() or len(objective) > 3000
+                or "\x00" in objective or _LEARNING_SECRET_MARKERS.search(objective)):
+            raise ValueError("goal objective is invalid or appears to contain a credential")
+        source = objective.strip()
+        clauses: list[str] = []
+        seen: set[str] = set()
+        for line in source.splitlines():
+            for fragment in re.split(r";(?=\s|$)", line):
+                item = re.sub(r"^(?:[-*•]\s+|\d{1,2}[.)]\s+)", "", fragment.strip()).strip()
+                if not item:
+                    continue
+                if len(item) > 500:
+                    if len(source.splitlines()) > 1 or ";" in source:
+                        raise ValueError("each suggested milestone must be 500 characters or fewer")
+                    clauses = []
+                    break
+                key = item.casefold()
+                if key not in seen:
+                    clauses.append(item)
+                    seen.add(key)
+            if len(clauses) > 10:
+                raise ValueError("goal draft must contain at most 10 distinct milestones")
+        if len(clauses) >= 2:
+            criteria = clauses
+            method = "explicit_clauses"
+        else:
+            criteria = [
+                "Define the deliverable, scope and verifiable evidence for this objective.",
+                "Complete the agreed deliverable within the current permissions and budget.",
+                "Check the delivered result against the objective and record evidence for owner review.",
+            ]
+            method = "review_template"
+        return {"source_objective": source, "acceptance_criteria": criteria, "method": method,
+                "disclosure": "Local deterministic suggestion only. Nothing was saved, executed or sent to a provider. Review and edit every criterion before creating a goal; starting the saved goal is a separate action."}
+
     def _queue_goal_step(self, goal: dict) -> str:
         index = int(goal["current_step"])
         if goal["state"] != "active" or not 0 <= index < len(goal["steps"]):

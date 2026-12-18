@@ -525,6 +525,15 @@ button:disabled { cursor: not-allowed; }
 .studio-editor textarea { box-sizing: border-box; width: 100%; min-height: 340px; resize: vertical; }
 .studio-preview { min-width: 0; max-height: 530px; overflow: auto; overflow-wrap: anywhere; }
 .studio-preview h3 { margin-top: 0; }
+.migration-batch { margin-top: 18px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.migration-batch > summary { cursor: pointer; font-weight: 600; }
+.migration-batch > label { display: grid; gap: 6px; margin: 12px 0; }
+.migration-batch > label input { width: 100%; }
+.migration-batch-list { display: grid; gap: 6px; max-height: 340px; overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: 6px; }
+.migration-batch-item { min-width: 0; padding: 8px; background: var(--surface-1); border-radius: 5px; }
+.migration-batch-item > label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.migration-batch-item .document-preview { margin: 8px 0 0; min-height: 72px; max-height: 110px; }
+.migration-batch .candidate ol { overflow-wrap: anywhere; }
 .appearance-settings input[type=range] { padding: 0; accent-color: var(--accent); }
 .workspace-profile-manager { display: grid; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 .workspace-profile-manager > h3, .workspace-profile-manager > p { margin: 0; }

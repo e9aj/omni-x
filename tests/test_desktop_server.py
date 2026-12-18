@@ -1165,6 +1165,53 @@ def test_selective_chatgpt_export_import_is_authenticated_and_local(monkeypatch,
         server.server_close()
 
 
+def test_reviewed_chatgpt_batch_import_is_authenticated_selective_and_local(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    workspace = tmp_path / "data" / "workspace"
+    workspace.mkdir(parents=True)
+    vault = tmp_path / "vault"
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
+    exported = [{"id": f"fixture-{index}", "title": f"Synthetic {index}", "mapping": {
+        "u": {"message": {"author": {"role": "user"}, "content": {"parts": [f"Public message {index}"]}, "create_time": 1, "metadata": {}}},
+        "analysis": {"message": {"author": {"role": "assistant"}, "content": {"parts": [f"Private analysis {index}"]}, "create_time": 2, "metadata": {"channel": "analysis"}}},
+    }} for index in range(3)]
+    (workspace / "conversations.json").write_text(json.dumps(exported), encoding="utf-8")
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/v1/brain/import/conversations?path=conversations.json", headers=headers), timeout=2) as response:
+            preview = json.loads(response.read())
+        selected = [preview["conversations"][0], preview["conversations"][2]]
+        body = json.dumps({"path": "conversations.json", "source_sha256": preview["source_sha256"], "selections": [
+            {"conversation_id": selected[0]["id"], "destination": "imports/conversation-001.md"},
+            {"conversation_id": selected[1]["id"], "destination": "imports/conversation-003.md"},
+        ]}).encode()
+        denied = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(denied, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            imported = json.loads(response.read())
+            assert response.status == 200
+        assert imported["complete"] and imported["selected_count"] == 2 and imported["failed"] is None
+        assert [entry["conversation_id"] for entry in imported["imported"]] == [entry["id"] for entry in selected]
+        assert not (vault / "imports" / "conversation-002.md").exists()
+        for entry in imported["imported"]:
+            note = (vault / entry["path"]).read_text(encoding="utf-8")
+            assert "Public message" in note and "Private analysis" not in note
+            assert preview["source_sha256"] in note
+        assert server.tasks.store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_task_learning_api_is_authenticated_scoped_and_reviewable(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

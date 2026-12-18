@@ -4,7 +4,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
-from omnix.conversation_migration import ConversationImportError, import_conversation, import_markdown_source, inspect_export, inspect_markdown_source
+from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_export, inspect_markdown_source
 from omnix.document_intelligence import DocumentExtractor
 
 
@@ -42,6 +42,87 @@ def test_chatgpt_export_selective_import_keeps_provenance_and_skips_private_mess
     assert preview["source_sha256"] in note and "conversations.json" in note
     with pytest.raises(VaultError, match="already exists"):
         import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json", item["id"], preview["source_sha256"], "projects/imported/fixture.md")
+
+
+def test_reviewed_batch_imports_only_selected_conversations_and_preserves_private_exclusion(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = export_payload()
+    for index in range(2, 4):
+        item = json.loads(json.dumps(payload[0]))
+        item["id"] = f"conversation-{index}"
+        item["title"] = f"Synthetic conversation {index}"
+        payload.append(item)
+    (workspace / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_export(extractor, "conversations.json")
+    selected = [preview["conversations"][0], preview["conversations"][2]]
+    result = import_conversation_batch(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json",
+                                       preview["source_sha256"], [
+                                           {"conversation_id": selected[0]["id"], "destination": "imports/conversation-001.md"},
+                                           {"conversation_id": selected[1]["id"], "destination": "imports/conversation-003.md"},
+                                       ])
+    assert result["complete"] and result["selected_count"] == 2 and result["failed"] is None
+    assert [item["conversation_id"] for item in result["imported"]] == [item["id"] for item in selected]
+    assert not (tmp_path / "vault" / "imports" / "conversation-002.md").exists()
+    for item in result["imported"]:
+        text = (tmp_path / "vault" / item["path"]).read_text(encoding="utf-8")
+        assert "Review the proposal" in text and "The proposal has two risks." in text
+        assert "private chain of thought" not in text and "hidden tool call" not in text
+        assert preview["source_sha256"] in text
+
+
+def test_batch_preflight_rejects_changed_export_collision_and_alias_without_writing(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "conversations.json"
+    source.write_text(json.dumps(export_payload() * 2), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_export(extractor, source.name)
+    chosen = [{"conversation_id": preview["conversations"][0]["id"], "destination": "imports/a.md"},
+              {"conversation_id": preview["conversations"][1]["id"], "destination": "imports/b.md"}]
+    vault = MarkdownVault(tmp_path / "vault")
+    with pytest.raises(ConversationImportError, match="unique"):
+        import_conversation_batch(extractor, vault, source.name, preview["source_sha256"],
+                                  [chosen[0], {**chosen[1], "destination": "imports//a.md"}])
+    assert not (tmp_path / "vault" / "imports" / "a.md").exists()
+    vault.create("imports/b.md", "Owner note")
+    with pytest.raises(ConversationImportError, match="already exists"):
+        import_conversation_batch(extractor, vault, source.name, preview["source_sha256"], chosen)
+    assert not (tmp_path / "vault" / "imports" / "a.md").exists()
+    assert (tmp_path / "vault" / "imports" / "b.md").read_text(encoding="utf-8") == "Owner note"
+    source.write_text("[]", encoding="utf-8")
+    with pytest.raises(ConversationImportError, match="changed since preview"):
+        import_conversation_batch(extractor, vault, source.name, preview["source_sha256"], chosen)
+
+
+def test_batch_reports_exact_created_notes_when_later_create_fails(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "conversations.json").write_text(json.dumps(export_payload() * 2), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_export(extractor, "conversations.json")
+
+    class FailingVault(MarkdownVault):
+        calls = 0
+
+        def create(self, relative, content):
+            self.calls += 1
+            if self.calls == 2:
+                raise OSError("synthetic local write failure")
+            return super().create(relative, content)
+
+    result = import_conversation_batch(extractor, FailingVault(tmp_path / "vault"), "conversations.json",
+                                       preview["source_sha256"], [
+                                           {"conversation_id": preview["conversations"][0]["id"], "destination": "imports/first.md"},
+                                           {"conversation_id": preview["conversations"][1]["id"], "destination": "imports/second.md"},
+                                       ])
+    assert result["complete"] is False and result["selected_count"] == 2
+    assert [item["path"] for item in result["imported"]] == ["imports/first.md"]
+    assert result["failed"] == {"conversation_id": preview["conversations"][1]["id"],
+                                "destination": "imports/second.md", "reason": "create_failed"}
+    assert (tmp_path / "vault" / "imports" / "first.md").is_file()
+    assert not (tmp_path / "vault" / "imports" / "second.md").exists()
 
 
 def test_chatgpt_export_requires_explicit_source_hash_and_rejects_changed_file(tmp_path):

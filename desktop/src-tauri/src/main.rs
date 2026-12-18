@@ -1619,6 +1619,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_conversation_batch(path: String, source_sha256: String, selections: Vec<Value>) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
+            selections.is_empty() || selections.len() > 10 || !selections.iter().all(|item| item.as_object().is_some_and(|fields| {
+                fields.len() == 2 && fields.get("conversation_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 220) &&
+                fields.get("destination").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 400)
+            })) {
+            return Err("conversation batch import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/batch", Some(json!({
+            "path": path, "source_sha256": source_sha256, "selections": selections
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_tasks() state {
         request(&state, "GET", "/v1/tasks", None)
     }
@@ -1768,6 +1784,15 @@ blocking_backend_command! {
     backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("goal input is invalid".into()); }
         request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})))
+    }
+}
+
+blocking_backend_command! {
+    backend_goal_suggest_milestones(objective: String) state {
+        if objective.trim().is_empty() || objective.len() > 3000 {
+            return Err("goal objective is invalid".into());
+        }
+        request(&state, "POST", "/v1/goals/suggest-milestones", Some(json!({"objective": objective})))
     }
 }
 
@@ -2598,6 +2623,7 @@ fn main() {
             backend_brain_document,
             backend_brain_import_conversations,
             backend_brain_import_conversation,
+            backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,
             backend_brain_import_markdown,
             backend_tasks,
@@ -2618,6 +2644,7 @@ fn main() {
             backend_workforce_proposal_decide,
             backend_goals,
             backend_goal_create,
+            backend_goal_suggest_milestones,
             backend_goal_action,
             backend_workforce_history,
             backend_workforce_preview,

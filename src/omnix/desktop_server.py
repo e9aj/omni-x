@@ -696,6 +696,16 @@ class Handler(BaseHTTPRequestHandler):
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/batch":
+                from .conversation_migration import import_conversation_batch
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "source_sha256", "selections"}:
+                    raise ValueError("conversation batch request is invalid")
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_conversation_batch(DocumentExtractor(workspace_dir()), vault, body["path"],
+                                                   body["source_sha256"], body["selections"])
+                self._json(200, result)
             elif self.path == "/v1/brain/import/markdown":
                 from .conversation_migration import import_markdown_source
                 from .document_intelligence import DocumentExtractor
@@ -1126,6 +1136,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != {"decision"}:
                     raise ValueError("improvement proposal decision is invalid")
                 self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(ident, body["decision"])})
+            elif self.path == "/v1/goals/suggest-milestones":
+                body = self._body()
+                if set(body) != {"objective"}:
+                    raise ValueError("goal milestone draft fields are invalid")
+                self._json(200, {"draft": self.server.tasks.suggest_goal_milestones(body["objective"])})
             elif self.path == "/v1/goals":
                 body = self._body()
                 if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:

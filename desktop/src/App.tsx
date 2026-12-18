@@ -716,6 +716,12 @@ export function App() {
   const [goals, setGoals] = useState<GoalItem[]>([]);
   const [goalObjective, setGoalObjective] = useState("");
   const [goalCriteriaText, setGoalCriteriaText] = useState("");
+  const goalObjectiveRef = useRef(goalObjective);
+  goalObjectiveRef.current = goalObjective;
+  const goalCriteriaRef = useRef(goalCriteriaText);
+  goalCriteriaRef.current = goalCriteriaText;
+  const [goalDraftBusy, setGoalDraftBusy] = useState(false);
+  const [goalDraftNotice, setGoalDraftNotice] = useState("");
   const [goalPriority, setGoalPriority] = useState<GoalItem["priority"]>("normal");
   const [goalRequestLimit, setGoalRequestLimit] = useState(20);
   const [goalTokenLimit, setGoalTokenLimit] = useState(100000);
@@ -836,6 +842,11 @@ export function App() {
   const [migrationStatus, setMigrationStatus] = useState("");
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [migrationConfirming, setMigrationConfirming] = useState(false);
+  const [migrationBatchSelected, setMigrationBatchSelected] = useState<string[]>([]);
+  const [migrationBatchFolder, setMigrationBatchFolder] = useState("imports/chatgpt-batch");
+  const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
+  const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
+  const [migrationBatchImportedPaths, setMigrationBatchImportedPaths] = useState<string[]>([]);
   const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
   const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
@@ -2439,6 +2450,10 @@ export function App() {
     setMigrationBusy(true);
     setMigrationStatus("");
     setMigrationImportedPath("");
+    setMigrationBatchSelected([]);
+    setMigrationBatchConfirming(false);
+    setMigrationBatchStatus("");
+    setMigrationBatchImportedPaths([]);
     try {
       const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; truncated: boolean }>("backend_brain_import_conversations", { path });
       if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1)) throw new Error("Conversation export preview was invalid.");
@@ -2449,6 +2464,37 @@ export function App() {
       setMigrationStatus(result.conversations.length ? `${result.conversations.length} conversations available${result.truncated ? " · showing first 200" : ""}. Select one to import.` : "No supported user/assistant text conversations were found.");
     } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
+  }
+  function plannedBatchConversations() {
+    const folder = migrationBatchFolder.trim().replaceAll("\\", "/");
+    if (!/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(folder) || folder.length > 360) return [];
+    return migrationItems.flatMap((item, index) => migrationBatchSelected.includes(item.id) ? [{
+      conversation_id: item.id, title: item.title, message_count: item.message_count,
+      destination: `${folder}/conversation-${String(index + 1).padStart(3, "0")}.md`,
+    }] : []);
+  }
+  async function importSelectedConversationBatch(confirm = false) {
+    const planned = plannedBatchConversations();
+    if (!status.connected || migrationBusy || !migrationSourceHash || planned.length < 1 || planned.length > 10) return;
+    if (!confirm) { setMigrationBatchConfirming(true); setMigrationBatchStatus(`Review the exact ${planned.length} local destination${planned.length === 1 ? "" : "s"} below. Only checked conversations will be imported; private analysis is excluded. Existing Brain notes cannot be overwritten. No provider request or agent-memory update will occur.`); return; }
+    setMigrationBatchConfirming(false);
+    setMigrationBusy(true);
+    setMigrationBatchStatus("Importing the reviewed selections from the unchanged export…");
+    try {
+      const result = await invoke<{ source_sha256: string; selected_count: number; imported: Array<{ conversation_id: string; path: string; title: string; message_count: number; source_sha256: string; size: number }>; complete: boolean; failed: { conversation_id: string; destination: string; reason: string } | null }>("backend_brain_import_conversation_batch", { path: migrationPath.trim(), sourceSha256: migrationSourceHash, selections: planned.map((item) => ({ conversation_id: item.conversation_id, destination: item.destination })) });
+      if (!result || result.source_sha256 !== migrationSourceHash || result.selected_count !== planned.length || !Array.isArray(result.imported) || result.imported.length > planned.length || typeof result.complete !== "boolean" || !result.imported.every((item, index) => item.conversation_id === planned[index].conversation_id && item.path === planned[index].destination && item.title === planned[index].title && item.message_count === planned[index].message_count && item.source_sha256 === migrationSourceHash && Number.isInteger(item.size) && item.size > 0 && item.size <= 5_000_000)) throw new Error("Batch import readback was invalid; inspect Brain before retrying.");
+      if (result.complete ? (result.imported.length !== planned.length || result.failed !== null) : (result.imported.length >= planned.length || result.failed?.conversation_id !== planned[result.imported.length].conversation_id || result.failed.destination !== planned[result.imported.length].destination || result.failed.reason !== "create_failed")) throw new Error("Batch completion state was invalid; inspect Brain before retrying.");
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => !result.imported.some((entry) => entry.path === item.path)), ...result.imported.map((entry) => ({ path: entry.path, size: entry.size, updated: Date.now() / 1000 }))]);
+      setMigrationBatchImportedPaths(result.imported.map((item) => item.path));
+      setMigrationBatchSelected((items) => items.filter((id) => !result.imported.some((entry) => entry.conversation_id === id)));
+      setMigrationBatchStatus(result.complete
+        ? `Imported ${result.imported.length} reviewed conversations as new local Brain notes. No provider was called.`
+        : `Imported ${result.imported.length} of ${result.selected_count} reviewed conversations, then stopped at ${result.failed!.destination}. Created notes remain; check Brain before retrying. No provider was called.`);
+      void refreshBrainGraph().catch(() => setMigrationBatchStatus("Imported notes were confirmed, but the Brain graph could not be refreshed."));
+    } catch (error) {
+      setMigrationBatchStatus(`The batch outcome could not be confirmed: ${String(error)} Check Brain for any created notes before retrying; existing notes are never overwritten.`);
+    } finally { setMigrationBusy(false); }
   }
   async function importSelectedConversation(confirmed = false) {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
@@ -2728,6 +2774,26 @@ export function App() {
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
+  }
+  async function suggestGoalMilestones() {
+    const objective = goalObjective.trim();
+    const originalCriteria = goalCriteriaText;
+    if (!status.connected || goalDraftBusy || !objective || objective.length > 3000) return;
+    if (originalCriteria.trim() && !window.confirm("Replace the current unsaved acceptance criteria with a local draft? Review and edit the suggestion before creating or starting a goal.")) return;
+    setGoalDraftBusy(true);
+    setGoalDraftNotice("Preparing an editable local milestone draft…");
+    try {
+      const result = await invoke<{ draft: { source_objective: string; acceptance_criteria: string[]; method: "explicit_clauses" | "review_template"; disclosure: string } }>("backend_goal_suggest_milestones", { objective });
+      const draft = result?.draft;
+      if (!draft || draft.source_objective !== objective || !Array.isArray(draft.acceptance_criteria) || draft.acceptance_criteria.length < 1 || draft.acceptance_criteria.length > 10 || !draft.acceptance_criteria.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 500) || !["explicit_clauses", "review_template"].includes(draft.method) || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Goal milestone suggestion was invalid.");
+      if (goalObjectiveRef.current.trim() !== objective || goalCriteriaRef.current !== originalCriteria) {
+        setGoalDraftNotice("The objective or criteria changed while drafting. Nothing was replaced; request a fresh draft if needed.");
+        return;
+      }
+      setGoalCriteriaText(draft.acceptance_criteria.join("\n"));
+      setGoalDraftNotice(`${draft.method === "explicit_clauses" ? "Split explicit clauses" : "Prepared a review template"}: ${draft.acceptance_criteria.length} editable milestone${draft.acceptance_criteria.length === 1 ? "" : "s"}. ${draft.disclosure} Nothing was saved, started or sent to a provider. Review each criterion before creating the goal plan.`);
+    } catch (error) { setGoalDraftNotice(`Could not prepare a milestone draft: ${String(error)}`); }
+    finally { setGoalDraftBusy(false); }
   }
   async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel" | "accept", stepIndex?: number) {
     if (goalBusy) return;
@@ -4467,7 +4533,7 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace, inspect its conversation list, then import one selected conversation into a new Brain note. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; imports are capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => setMigrationPath(event.target.value)} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationItems.length > 0 && <>
                 <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
@@ -4478,6 +4544,21 @@ export function App() {
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
+              {migrationItems.length > 0 && <details className="migration-batch">
+                <summary>Import several reviewed conversations (up to 10)</summary>
+                <p className="muted">Check each conversation after reading its preview. Generated filenames use only its export position, not its title, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>
+                <label>New Brain folder for this batch<input aria-label="Batch conversation destination folder" maxLength={360} value={migrationBatchFolder} onChange={(event) => { setMigrationBatchFolder(event.target.value); setMigrationBatchConfirming(false); }} placeholder="imports/chatgpt-batch" /></label>
+                {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
+                <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
+                  const checked = migrationBatchSelected.includes(item.id);
+                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />}</div>;
+                })}</div>
+                <p className="muted">{migrationBatchSelected.length} of 10 selected. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
+                {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
+                {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
+                {migrationBatchStatus && !migrationBatchConfirming && <p role="status" aria-live="polite">{migrationBatchStatus}</p>}
+                {migrationBatchImportedPaths.map((path) => <button type="button" key={path} disabled={!status.connected} onClick={() => void openNote(path)}>Open imported note {path}</button>)}
+              </details>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
               <h3>Import Markdown knowledge</h3>
@@ -4533,6 +4614,8 @@ export function App() {
               <p className="muted">Define an objective and acceptance criteria. OMNI-X turns each criterion into a bounded sequential task using the existing TaskService. Review the result and record evidence before the next milestone continues. No goal marks itself complete from an agent claim alone. Starting explicitly authorises this finite plan; normal security, provider and approval rules still apply.</p>
               <form className="council-form" onSubmit={createGoal}>
                 <label>Objective<textarea rows={2} maxLength={3000} value={goalObjective} onChange={(event) => setGoalObjective(event.target.value)} placeholder="What outcome do you want?" /></label>
+                <button type="button" disabled={!status.connected || goalDraftBusy || goalBusy || !goalObjective.trim()} onClick={() => void suggestGoalMilestones()}>{goalDraftBusy ? "Drafting locally…" : "Draft milestones from objective"}</button>
+                {goalDraftNotice && <p className="muted" role="status" aria-live="polite">{goalDraftNotice}</p>}
                 <label>Acceptance criteria · one per line<textarea rows={4} maxLength={5000} value={goalCriteriaText} onChange={(event) => setGoalCriteriaText(event.target.value)} placeholder="Each line becomes a reviewable milestone and acceptance criterion" /></label>
                 <label>Priority<select value={goalPriority} onChange={(event) => setGoalPriority(event.target.value as GoalItem["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
                 <label>Provider attempts across the goal<input type="number" min={1} max={100} value={goalRequestLimit} onChange={(event) => setGoalRequestLimit(Number(event.target.value))} /></label>
@@ -4541,7 +4624,7 @@ export function App() {
                 <small>A selected team is pinned to its saved revision and runs local native agents under the goal’s shared request and token allowances. External agents are not delegated from Goal Mode.</small>
                 <label><input type="checkbox" checked={goalPaidAuthorized} onChange={(event) => setGoalPaidAuthorized(event.target.checked)} /> Allow paid inference for this goal</label>
                 <small>Off by default. If enabled, paid inference still requires the existing provider policy to allow it. The token allowance is an estimate, not a billing cap; OMNI-X will not silently change this choice.</small>
-                <button type="submit" disabled={!status.connected || goalBusy || !goalObjective.trim() || !goalCriteriaText.trim() || goalCriteriaText.split(/\r?\n/).filter((item) => item.trim()).length > 10}>{goalBusy ? "Saving goal" : goalEditingId ? "Save goal plan" : "Create goal plan"}</button>
+                <button type="submit" disabled={!status.connected || goalBusy || goalDraftBusy || !goalObjective.trim() || !goalCriteriaText.trim() || goalCriteriaText.split(/\r?\n/).filter((item) => item.trim()).length > 10}>{goalBusy ? "Saving goal" : goalEditingId ? "Save goal plan" : "Create goal plan"}</button>
                 {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding(""); }}>Cancel plan edit</button>}
               </form>
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {

@@ -804,3 +804,64 @@ def test_goal_replan_api_requires_exact_fields_and_returns_revised_checkpoint(mo
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+def test_goal_milestone_suggestion_is_bounded_editable_and_inert(tmp_path):
+    store = Store(tmp_path / "goal-draft-suggestion.sqlite")
+    service = TaskService(Settings(), store=store,
+                          executor=lambda *_args: pytest.fail("goal draft must not execute a task"))
+    try:
+        explicit = service.suggest_goal_milestones(
+            "1. Inspect the local fixture\n2. Record the finding; Verify the saved result")
+        assert explicit["method"] == "explicit_clauses"
+        assert explicit["acceptance_criteria"] == [
+            "Inspect the local fixture", "Record the finding", "Verify the saved result"]
+        assert "Nothing was saved, executed or sent" in explicit["disclosure"]
+        assert store.goals() == [] and store.jobs(10) == []
+
+        template = service.suggest_goal_milestones("Produce a local evidence summary")
+        assert template["method"] == "review_template"
+        assert len(template["acceptance_criteria"]) == 3
+        assert all(0 < len(item) <= 500 for item in template["acceptance_criteria"])
+        assert template["source_objective"] == "Produce a local evidence summary"
+        with pytest.raises(ValueError, match="at most 10"):
+            service.suggest_goal_milestones("; ".join(f"Step {index}" for index in range(11)))
+        with pytest.raises(ValueError, match="500 characters"):
+            service.suggest_goal_milestones("First result\n" + "x" * 501)
+        with pytest.raises(ValueError, match="credential"):
+            service.suggest_goal_milestones("Check the local fixture; password=synthetic-secret")
+        assert store.goals() == [] and store.jobs(10) == []
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_goal_milestone_suggestion_api_requires_auth_and_never_creates_a_goal(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-draft-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    server.tasks._executor = lambda *_args: pytest.fail("draft suggestion must not invoke provider")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/goals/suggest-milestones"
+    headers = {"Authorization": "Bearer goal-draft-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        payload = json.dumps({"objective": "Inspect fixture; Record evidence"}).encode()
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=payload, method="POST"), timeout=2)
+        assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as malformed:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps({
+                "objective": "Inspect fixture", "start": True}).encode(), headers=headers,
+                method="POST"), timeout=2)
+        assert malformed.value.code == 400
+        with urllib.request.urlopen(urllib.request.Request(url, data=payload, headers=headers,
+                                                            method="POST"), timeout=2) as response:
+            draft = json.loads(response.read())["draft"]
+        assert draft["acceptance_criteria"] == ["Inspect fixture", "Record evidence"]
+        assert server.tasks.store.goals() == [] and server.tasks.store.jobs(10) == []
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

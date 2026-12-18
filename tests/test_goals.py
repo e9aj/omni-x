@@ -730,6 +730,13 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
         final_task = current_goal["steps"][1]["job_id"]
         assert final_task and wait_for(store, final_task)["state"] == "completed"
         assert "Verify the saved local result" in store.job(final_task)["prompt"]
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            current_goal = store.get_goal(goal["id"])
+            if all(step["state"] == "completed" for step in current_goal["steps"]):
+                break
+            time.sleep(0.01)
+        assert all(step["state"] == "completed" for step in current_goal["steps"])
         for index in range(2):
             current_goal = store.get_goal(goal["id"])
             service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",

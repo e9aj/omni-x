@@ -1701,7 +1701,7 @@ class Store:
                 if before_count < 3 or later_count < 3 or not isinstance(before, (int, float)) or not isinstance(later, (int, float)):
                     return None
                 return round(float(later) - float(before), 2)
-            proposal["comparison"] = {
+            comparison = {
                 "status": "observational" if enough else "insufficient_follow_up",
                 "baseline_settled_tasks": baseline.get("settled_tasks", 0),
                 "follow_up_settled_tasks": after["settled_tasks"] if after else 0,
@@ -1715,11 +1715,34 @@ class Store:
                 "baseline_token_tasks": baseline.get("provider_reported_token_samples", 0),
                 "follow_up_token_tasks": after["provider_reported_token_samples"] if after else 0,
             }
-            proposal["deterioration_signal"] = bool(after and after["settled_tasks"] >= 3 and (
-                after["failed"] / max(1, after["settled_tasks"]) > baseline["failed_rate"] + 0.25 or
-                (after["average_settled_attempts"] is not None and baseline["average_settled_attempts"] is not None and after["average_settled_attempts"] > baseline["average_settled_attempts"] + 0.75) or
-                (baseline.get("rating_count", 0) >= 3 and after["rating_count"] >= 3 and baseline.get("average_user_rating") is not None
-                 and after["average_user_rating"] is not None and after["average_user_rating"] <= baseline["average_user_rating"] - 1.0)))
+            reasons: list[str] = []
+            if proposal["state"] == "applied" and enough:
+                if after["failed"] / after["settled_tasks"] > baseline["failed_rate"] + 0.25:
+                    reasons.append("failure_rate")
+                if (after["average_settled_attempts"] is not None and baseline["average_settled_attempts"] is not None
+                        and after["average_settled_attempts"] > baseline["average_settled_attempts"] + 0.75):
+                    reasons.append("attempts")
+                if (comparison["average_rating_delta"] is not None and comparison["average_rating_delta"] <= -1.0):
+                    reasons.append("owner_rating")
+                # Both a three-task sample and relative plus absolute movement
+                # are required; task mix/provider variance still limit causality.
+                before_seconds = baseline.get("average_duration_seconds")
+                after_seconds = after.get("average_duration_seconds")
+                if (comparison["average_duration_seconds_delta"] is not None
+                        and isinstance(before_seconds, (int, float)) and before_seconds > 0
+                        and isinstance(after_seconds, (int, float)) and after_seconds >= before_seconds * 1.5
+                        and after_seconds - before_seconds >= 5.0):
+                    reasons.append("duration")
+                before_tokens = baseline.get("average_provider_reported_tokens")
+                after_tokens = after.get("average_provider_reported_tokens")
+                if (comparison["average_tokens_per_task_delta"] is not None
+                        and isinstance(before_tokens, (int, float)) and before_tokens > 0
+                        and isinstance(after_tokens, (int, float)) and after_tokens >= before_tokens * 1.5
+                        and after_tokens - before_tokens >= 100):
+                    reasons.append("provider_reported_tokens")
+            comparison["deterioration_reasons"] = reasons
+            proposal["comparison"] = comparison
+            proposal["deterioration_signal"] = bool(reasons)
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
                 "improvement_proposals": proposals,

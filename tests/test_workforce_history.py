@@ -342,6 +342,77 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     store.db.close()
 
 
+def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_rollback(tmp_path: Path):
+    store = Store(tmp_path / "efficiency-monitoring.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Measured local team", [{"role": "Reviewer", "prompt": "Original review instruction",
+        "model": None, "allowed_tools": []}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    agent_id = team["tasks"][0]["agent_id"]
+
+    def record_three(revision: str, *, attempts: int, duration: int, tokens: int) -> list[str]:
+        parent = store.create_job("synthetic parent")
+        children = []
+        for index in range(3):
+            child = store.create_job(f"private task {index}", parent_job_id=parent,
+                policy={"agent_id": agent_id, "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": revision},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, "completed", result=f"private result {index}")
+            store.db.execute("UPDATE jobs SET attempts=?,started=?,finished=? WHERE id=?",
+                             (attempts, 1000.0, 1000.0 + duration, child))
+            store.record_usage(child, "synthetic-provider", "synthetic-model", tokens // 2, tokens - tokens // 2)
+            children.append(child)
+        return children
+
+    try:
+        record_three(team["revision"], attempts=2, duration=5, tokens=100)
+        created = store.generate_workforce_improvement_proposals()
+        assert len(created) == 1
+        proposal = store.workforce_improvement_proposal(created[0])
+        assert proposal["signal"] == "retry_pressure"
+        store.decide_workforce_improvement_proposal(proposal["id"], "approved")
+        changed_tasks = [dict(team["tasks"][0], prompt=proposal["proposed_instruction"])]
+        service.update_workforce(team_id, team["name"], changed_tasks, team["shared_context"],
+                                 team["revision"], proposal["id"])
+        revised = next(item for item in store.workforce() if item["id"] == team_id)
+        follow_up_ids = record_three(revised["revision"], attempts=1, duration=20, tokens=300)
+
+        monitored = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                         if item["id"] == proposal["id"])
+        assert monitored["state"] == "applied"
+        assert monitored["comparison"]["status"] == "observational"
+        assert monitored["comparison"]["failed_rate_delta"] == 0
+        assert monitored["comparison"]["average_duration_seconds_delta"] == 15
+        assert monitored["comparison"]["average_tokens_per_task_delta"] == 200
+        assert monitored["comparison"]["baseline_token_tasks"] == 3
+        assert monitored["comparison"]["follow_up_token_tasks"] == 3
+        assert monitored["comparison"]["deterioration_reasons"] == ["duration", "provider_reported_tokens"]
+        assert monitored["deterioration_signal"] is True
+        assert "private task" not in json.dumps(monitored)
+        assert "private result" not in json.dumps(monitored)
+
+        store.db.execute("DELETE FROM usage WHERE task_id=?", (follow_up_ids[0],))
+        store.db.commit()
+        partial = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                       if item["id"] == proposal["id"])
+        assert partial["comparison"]["follow_up_token_tasks"] == 2
+        assert partial["comparison"]["average_tokens_per_task_delta"] is None
+        assert partial["comparison"]["deterioration_reasons"] == ["duration"]
+        assert partial["deterioration_signal"] is True
+
+        restored = service.restore_workforce(team_id, team["revision"], revised["revision"])
+        assert restored["revision"] != revised["revision"]
+        assert store.workforce_improvement_proposal(proposal["id"])["state"] == "rolled_back"
+        after_rollback = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                              if item["id"] == proposal["id"])
+        assert after_rollback["comparison"]["deterioration_reasons"] == []
+        assert after_rollback["deterioration_signal"] is False
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_settled_workforce_execution_generates_proposal_automatically(tmp_path: Path):
     store = Store(tmp_path / "automatic-improvement.sqlite3")
     service = TaskService(Settings(), store=store, executor=lambda prompt, _session: (_ for _ in ()).throw(RuntimeError("synthetic failure")) if "fail" in prompt else "synthetic success")

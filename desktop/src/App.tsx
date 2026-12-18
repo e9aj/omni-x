@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
+import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 
 type BackendStatus = {
   connected: boolean;
@@ -652,6 +653,13 @@ export function App() {
   const [studioSavedPath, setStudioSavedPath] = useState("");
   const [studioStatus, setStudioStatus] = useState("");
   const [studioSaving, setStudioSaving] = useState(false);
+  const [matrixTitle, setMatrixTitle] = useState("");
+  const [matrixPath, setMatrixPath] = useState("");
+  const [matrixOptions, setMatrixOptions] = useState(["", ""]);
+  const [matrixCriteria, setMatrixCriteria] = useState<StudioMatrixCriterion[]>([{ label: "", weight: 1, scores: [null, null], note: "" }]);
+  const [matrixSaving, setMatrixSaving] = useState(false);
+  const [matrixStatus, setMatrixStatus] = useState("");
+  const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
   const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
@@ -2481,6 +2489,41 @@ export function App() {
     } catch (error) {
       setStudioStatus(`The artefact was not confirmed as saved: ${String(error)}. The draft remains in Studio. Check Brain before retrying if the create request may have succeeded.`);
     } finally { setStudioSaving(false); }
+  }
+  function matrixDocument() {
+    return renderStudioMatrixMarkdown({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
+  }
+  function editMatrixOption(index: number, value: string) {
+    setMatrixOptions((items) => items.map((item, position) => position === index ? value : item));
+  }
+  function removeMatrixOption(index: number) {
+    setMatrixOptions((items) => items.filter((_, position) => position !== index));
+    setMatrixCriteria((items) => items.map((item) => ({ ...item, scores: item.scores.filter((_, position) => position !== index) })));
+  }
+  function editMatrixCriterion(index: number, changes: Partial<StudioMatrixCriterion>) {
+    setMatrixCriteria((items) => items.map((item, position) => position === index ? { ...item, ...changes } : item));
+  }
+  async function saveMatrixArtefact() {
+    const path = matrixPath.trim();
+    if (!status.connected || matrixSaving || !path || path === matrixSavedPath) return;
+    let content: string;
+    try { content = matrixDocument(); }
+    catch (error) { setMatrixStatus(String(error)); return; }
+    setMatrixSaving(true);
+    setMatrixStatus("Creating and verifying the local decision matrix note…");
+    try {
+      const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
+      if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
+      const readback = await invoke<{ content: string }>("backend_brain_note", { path });
+      if (!readback || readback.content !== content) throw new Error("The decision matrix could not be verified by readback.");
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: content.length, updated: Date.now() / 1000 }]);
+      setMatrixSavedPath(path);
+      setMatrixStatus(`Created and verified local Brain note: ${path}. Further edits need a new destination; this action never overwrites a note.`);
+      void refreshBrainGraph().catch(() => setMatrixStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
+    } catch (error) {
+      setMatrixStatus(`The matrix was not confirmed as saved: ${String(error)}. Check Brain before retrying if the create request may have succeeded.`);
+    } finally { setMatrixSaving(false); }
   }
   async function refreshBrainGraph() {
     const revision = ++brainGraphRevision.current;
@@ -4945,6 +4988,40 @@ export function App() {
             <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
             <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
+            <section className="studio-matrix" aria-label="Decision matrix artefact">
+              <p className="eyebrow">Interactive local artefact</p>
+              <h3>Decision matrix</h3>
+              <p className="muted">Compare options using your own criteria, weights and scores. Totals are arithmetic, not a recommendation or AI confidence. Nothing is sent to a provider. Save a snapshot to a new Brain note only when ready.</p>
+              <div className="studio-fields">
+                <label>Matrix title<input aria-label="Decision matrix title" maxLength={100} disabled={matrixSaving} value={matrixTitle} onChange={(event) => setMatrixTitle(event.target.value)} placeholder="Compare local options" /></label>
+                <label>New Brain note path<input aria-label="Decision matrix Brain note path" maxLength={400} disabled={matrixSaving} value={matrixPath} onChange={(event) => setMatrixPath(event.target.value)} placeholder="studio/decision-matrix.md" /></label>
+              </div>
+              <h4>Options</h4>
+              <div className="matrix-options">
+                {matrixOptions.map((option, index) => <label key={index}>Option {index + 1}<span><input aria-label={`Option ${index + 1} name`} maxLength={80} disabled={matrixSaving} value={option} onChange={(event) => editMatrixOption(index, event.target.value)} />{matrixOptions.length > 2 && <button type="button" disabled={matrixSaving} aria-label={`Remove option ${index + 1}`} onClick={() => removeMatrixOption(index)}>Remove</button>}</span></label>)}
+              </div>
+              <button type="button" disabled={matrixSaving || matrixOptions.length >= 5} onClick={() => { setMatrixOptions((items) => [...items, ""]); setMatrixCriteria((items) => items.map((item) => ({ ...item, scores: [...item.scores, null] }))); }}>Add option</button>
+              <h4>Criteria</h4>
+              {matrixCriteria.map((criterion, index) => <fieldset className="matrix-criterion" key={index} disabled={matrixSaving}>
+                <legend>Criterion {index + 1}</legend>
+                <div className="matrix-criterion-head">
+                  <label>Name<input aria-label={`Criterion ${index + 1} name`} maxLength={100} value={criterion.label} onChange={(event) => editMatrixCriterion(index, { label: event.target.value })} /></label>
+                  <label>Weight (1–5)<select aria-label={`Criterion ${index + 1} weight`} value={criterion.weight} onChange={(event) => editMatrixCriterion(index, { weight: Number(event.target.value) })}>{[1, 2, 3, 4, 5].map((weight) => <option key={weight} value={weight}>{weight}</option>)}</select></label>
+                  {matrixCriteria.length > 1 && <button type="button" aria-label={`Remove criterion ${index + 1}`} onClick={() => setMatrixCriteria((items) => items.filter((_, position) => position !== index))}>Remove criterion</button>}
+                </div>
+                <div className="matrix-scores">{matrixOptions.map((option, optionIndex) => <label key={optionIndex}>{option.trim() || `Option ${optionIndex + 1}`} score (0–5)<select aria-label={`Criterion ${index + 1} option ${optionIndex + 1} score`} value={criterion.scores[optionIndex] ?? ""} onChange={(event) => editMatrixCriterion(index, { scores: criterion.scores.map((score, position) => position === optionIndex ? (event.target.value === "" ? null : Number(event.target.value)) : score) })}><option value="">Not scored</option>{[0, 1, 2, 3, 4, 5].map((score) => <option key={score} value={score}>{score}</option>)}</select></label>)}</div>
+                <label>Optional note<input aria-label={`Criterion ${index + 1} note`} maxLength={400} value={criterion.note} onChange={(event) => editMatrixCriterion(index, { note: event.target.value })} /></label>
+              </fieldset>)}
+              <button type="button" disabled={matrixSaving || matrixCriteria.length >= 12} onClick={() => setMatrixCriteria((items) => [...items, { label: "", weight: 1, scores: matrixOptions.map(() => null), note: "" }])}>Add criterion</button>
+              {(() => {
+                try {
+                  const checked = validateStudioMatrix({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
+                  return <div className="candidate matrix-totals" aria-label="Calculated matrix totals"><h4>Weighted totals</h4><p className="muted">Each score is multiplied by its criterion weight. Equal totals remain tied; review the input before drawing a conclusion.</p><ul>{scoreStudioMatrix(checked).map((score) => <li key={score.option}>{score.option}: <strong>{score.weighted}/{score.maximum}</strong></li>)}</ul></div>;
+                } catch (error) { return <p className="muted" role="status">{String(error)}</p>; }
+              })()}
+              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || !matrixPath.trim() || matrixPath.trim() === matrixSavedPath} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
+              {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
+            </section>
           </section>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">

@@ -1905,6 +1905,56 @@ $studioTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Head
 if ($studioTaskCountAfter -ne $studioTaskCount) { throw 'Studio local artefact journey created an unexpected provider task' }
 Write-Host 'Packaged Studio local artefact, safe preview, create-only Brain save and reopen passed; no provider task created'
 
+# Exercise the interactive matrix as a local calculation and reviewed note,
+# with exact persisted source and no provider task.
+$matrixPath = 'studio/matrix-ui-fixture-' + [guid]::NewGuid().ToString('N') + '.md'
+$matrixTitle = 'Packaged decision fixture'
+$matrixDocument = @(
+  "# $matrixTitle", '',
+  'This local decision matrix contains user-entered scores and notes. Totals are deterministic arithmetic, not verified evidence or AI confidence. Review each input before relying on it. No provider was contacted to create this artefact.', '',
+  '## Options', '1. Local A', '2. Local B', '',
+  '## Criteria and scores', '', '### Fit', 'Weight: 1 (user-entered)',
+  '- Local A: 4/5', '- Local B: 2/5', '',
+  '## Weighted totals', '- Local A: 4/5', '- Local B: 2/5', ''
+) -join "`n"
+Invoke-DesktopButton 'Studio'
+Set-DesktopValueWithKeyboard 'Decision matrix title' $matrixTitle
+Set-DesktopValueWithKeyboard 'Decision matrix Brain note path' $matrixPath
+Set-DesktopValueWithKeyboard 'Option 1 name' 'Local A'
+Set-DesktopValueWithKeyboard 'Option 2 name' 'Local B'
+Set-DesktopValueWithKeyboard 'Criterion 1 name' 'Fit'
+Select-DesktopComboSelection 'Criterion 1 option 1 score' '4'
+Select-DesktopComboSelection 'Criterion 1 option 2 score' '2'
+[void](Find-DesktopTextContaining 'Local A: 4/5' 20)
+Invoke-DesktopButton 'Create matrix Brain note' -ForcePointer
+$matrixUrl = "$Base/v1/brain/note?path=$([uri]::EscapeDataString($matrixPath))"
+$matrixSaved = $false
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  try {
+    $matrixReadback = Invoke-RestMethod -Uri $matrixUrl -Headers $Headers -TimeoutSec 2
+    if ($matrixReadback.content -ceq $matrixDocument) { $matrixSaved = $true; break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $matrixSaved) { throw 'Studio decision matrix did not create the exact reviewed Brain note' }
+[void](Find-DesktopTextContaining "Created and verified local Brain note: $matrixPath" 30)
+Invoke-DesktopButton 'Open saved matrix' -ForcePointer
+$matrixOpened = $false
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  try {
+    $openedPath = Find-DesktopControlAfterRefresh 'Selected note path' ([System.Windows.Automation.ControlType]::Edit) 2
+    $openedSource = Find-DesktopControlAfterRefresh 'Note content' ([System.Windows.Automation.ControlType]::Edit) 2
+    if ($openedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $matrixPath -and
+        $openedSource.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $matrixDocument) { $matrixOpened = $true; break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $matrixOpened) { throw 'Studio decision matrix did not reopen with exact source in Brain' }
+if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $studioTaskCount) {
+  throw 'Studio decision matrix created an unexpected provider task'
+}
+Write-Host 'Packaged Studio decision matrix passed: user scores, deterministic totals, create-only Brain save and exact reopen; no provider task'
+
 # Import one selected conversation from a synthetic ChatGPT export. The source
 # stays under the installed app workspace and is removed after the no-inference
 # import journey; the Brain note itself remains inside the isolated test vault.

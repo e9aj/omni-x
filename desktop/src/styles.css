@@ -528,6 +528,18 @@ button:disabled { cursor: not-allowed; }
 .studio-editor textarea { box-sizing: border-box; width: 100%; min-height: 340px; resize: vertical; }
 .studio-preview { min-width: 0; max-height: 530px; overflow: auto; overflow-wrap: anywhere; }
 .studio-preview h3 { margin-top: 0; }
+.studio-matrix { display: grid; gap: 10px; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--hairline); }
+.studio-matrix h3, .studio-matrix h4, .studio-matrix p { margin-block: 0; }
+.studio-matrix > button { justify-self: start; }
+.matrix-options, .matrix-scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.matrix-options label, .matrix-scores label, .matrix-criterion label { display: grid; gap: 5px; min-width: 0; color: var(--text-secondary); font-size: 12px; }
+.matrix-options label span { display: flex; gap: 6px; min-width: 0; }
+.matrix-options input, .matrix-criterion input, .matrix-criterion select { min-width: 0; width: 100%; box-sizing: border-box; }
+.matrix-criterion { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: 6px; }
+.matrix-criterion legend { padding-inline: 4px; }
+.matrix-criterion-head { display: grid; grid-template-columns: minmax(150px, 2fr) minmax(100px, 1fr) auto; align-items: end; gap: 10px; }
+.matrix-totals ul { margin: 8px 0 0; padding-left: 18px; }
+@container workspace (max-width: 550px) { .matrix-criterion-head { grid-template-columns: minmax(0, 1fr); } }
 .migration-batch { margin-top: 18px; border-top: 1px solid var(--hairline); padding-top: 12px; }
 .migration-batch > summary { cursor: pointer; font-weight: 600; }
 .migration-batch > label { display: grid; gap: 6px; margin: 12px 0; }

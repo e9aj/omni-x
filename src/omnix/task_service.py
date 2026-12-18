@@ -334,7 +334,14 @@ class TaskService:
             if isinstance(step_index, bool) or not isinstance(step_index, int):
                 raise ValueError("milestone index is required for evidence review")
             goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
-            return {"goal": goal, "task_id": None, "continued": False}
+            try:
+                task_id = self._queue_goal_cursor_if_ready(goal)
+            except (ValueError, RuntimeError):
+                self.store.event(goal_id, "goal_continuation_blocked",
+                                 "Accepted evidence was saved, but the next milestone could not be queued under current runtime policy; review settings and resume the goal.")
+                return {"goal": self.store.get_goal(goal_id), "task_id": None,
+                        "continued": False, "continuation_blocked": True}
+            return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": bool(task_id)}
         if action == "replan":
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)

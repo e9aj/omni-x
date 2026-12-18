@@ -214,6 +214,42 @@ def test_workspace_python_review_is_bounded_skips_build_trees_and_never_stores_s
             review_python_directory(tmp_path, "linked")
 
 
+@pytest.mark.parametrize("method,reviewer,source", [
+    ("source_review", review_python_source, "result = eval(user_input)\n"),
+    ("secret_review", review_python_secret_candidates, 'api_key = "synthetic-candidate-value"\n'),
+])
+def test_identical_guardian_review_is_idempotent_without_resolving_old_findings(tmp_path, method, reviewer, source):
+    path = tmp_path / "fixture.py"
+    path.write_text(source, encoding="utf-8")
+    store = Store(tmp_path / "guardian-repeat.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=[method])))
+    first_review = reviewer(tmp_path, "fixture.py")
+    first = store.record_security_source_review(assessment["id"], first_review)
+    assert len(first["findings"]) == 1
+    finding_id = first["findings"][0]["id"]
+    store.transition_security_finding(assessment["id"], finding_id, "triaged", "open")
+    repeated = store.record_security_source_review(assessment["id"], first_review)
+    assert len(repeated["findings"]) == 1
+    assert repeated["findings"][0]["id"] == finding_id
+    assert repeated["findings"][0]["state"] == "triaged"
+    assert len([event for event in repeated["events"] if event["kind"] ==
+                ("secret_review_completed" if method == "secret_review" else "source_review_completed")]) == 1
+    with pytest.raises(ValueError, match="inconsistent review evidence"):
+        store.record_security_source_review(assessment["id"], first_review | {"bytes": first_review["bytes"] + 1})
+    path.write_text(source + "# changed fixture\n", encoding="utf-8")
+    changed = store.record_security_source_review(assessment["id"], reviewer(tmp_path, "fixture.py"))
+    assert len(changed["findings"]) == 2
+    assert next(item for item in changed["findings"] if item["id"] == finding_id)["state"] == "triaged"
+    assert changed["findings"][1]["state"] == "open"
+    assert source.strip() not in report_markdown(changed)
+    store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?",
+                     (time.time() - 1, assessment["id"]))
+    store.db.commit()
+    with pytest.raises(ValueError, match="authorised current-workspace review"):
+        store.record_security_source_review(assessment["id"], first_review)
+
+
 def test_workspace_python_review_caps_file_count_and_rejects_empty_tree(tmp_path):
     root = tmp_path / "src"
     root.mkdir()

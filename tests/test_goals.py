@@ -64,7 +64,7 @@ def test_invalid_goal_bound_child_claim_settles_its_delegation_record(tmp_path):
         store.db.close()
 
 
-def test_goal_automatically_executes_bounded_milestones_but_requires_owner_evidence_for_completion(tmp_path):
+def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_path):
     store = Store(tmp_path / "goals.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda prompt, _session: "Synthetic result with verifiable output")
     try:
@@ -78,26 +78,27 @@ def test_goal_automatically_executes_bounded_milestones_but_requires_owner_evide
         assert policy["allow_paid"] is False and goal["paid_authorized"] is False
         wait_for(store, first_id)
         current = store.get_goal(goal["id"])
-        cursor_deadline = time.monotonic() + 3
-        while time.monotonic() < cursor_deadline and current["current_step"] != 1:
+        settle_deadline = time.monotonic() + 3
+        while time.monotonic() < settle_deadline and current["steps"][0]["state"] != "completed":
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
-        assert current["current_step"] == 1
-        queue_deadline = time.monotonic() + 3
-        while time.monotonic() < queue_deadline and not current["steps"][1]["job_id"]:
-            time.sleep(0.01)
-            current = store.get_goal(goal["id"])
-        second_id = current["steps"][1]["job_id"]
-        assert second_id and second_id != first_id
-        wait_for(store, second_id)
-        current = store.get_goal(goal["id"])
-        assert current["state"] == "active" and all(step["task_state"] == "completed" for step in current["steps"])
+        assert current["current_step"] == 0 and current["steps"][1]["job_id"] is None
+        assert current["steps"][0]["state"] == "completed"
         with pytest.raises(ValueError, match="acceptance evidence"):
             store.accept_goal_step(goal["id"], 0, "", [current["acceptance_criteria"][0]["id"]])
         with pytest.raises(ValueError, match="every criterion"):
             store.accept_goal_step(goal["id"], 0, "Incomplete evidence", [])
         first_review = service.goal_action(goal["id"], "accept", "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]], step_index=0)
-        assert first_review["continued"] is False and first_review["goal"]["state"] == "active"
+        assert first_review["continued"] is True and first_review["goal"]["state"] == "active"
+        second_id = first_review["task_id"]
+        assert second_id and second_id != first_id
+        assert wait_for(store, second_id)["state"] == "completed"
+        current = store.get_goal(goal["id"])
+        settle_deadline = time.monotonic() + 3
+        while time.monotonic() < settle_deadline and current["steps"][1]["state"] != "completed":
+            time.sleep(0.01)
+            current = store.get_goal(goal["id"])
+        assert current["steps"][1]["state"] == "completed"
         final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]], step_index=1)
         assert final["goal"]["state"] == "completed" and final["task_id"] is None
         assert all(step["state"] == "accepted" and step["evidence"] for step in final["goal"]["steps"])
@@ -214,6 +215,10 @@ def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_pa
     store.set_goal_state(goal["id"], "active")
     first_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": goal["id"]})
     assert store.finish_job(first_id, "completed", result="Synthetic completed result")
+    assert store.advance_goal_after_completed_job(first_id)["current_step"] == 0
+    accepted = store.accept_goal_step(goal["id"], 0, "Owner verified the synthetic result.",
+                                      goal["steps"][0]["criterion_ids"])
+    assert accepted["current_step"] == 1 and accepted["steps"][1]["job_id"] is None
     store.db.close()
 
     recovered = Store(path)
@@ -225,7 +230,7 @@ def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_pa
         while time.monotonic() < deadline and (current["current_step"] != 1 or not current["steps"][1]["job_id"]):
             time.sleep(0.01)
             current = recovered.get_goal(goal["id"])
-        assert current["steps"][0]["state"] == "completed"
+        assert current["steps"][0]["state"] == "accepted"
         second_id = current["steps"][1]["job_id"]
         assert second_id and second_id != first_id
         wait_for(recovered, second_id)
@@ -233,6 +238,33 @@ def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_pa
     finally:
         service.close()
         recovered.db.close()
+
+
+def test_legacy_checkpoint_cannot_queue_or_claim_next_step_without_prior_owner_evidence(tmp_path):
+    store = Store(tmp_path / "legacy-goal-evidence-gate.sqlite")
+    try:
+        goal = store.create_goal("Synthetic older checkpoint", ["First result", "Second result"])
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"mode": "FREE"})
+        assert store.finish_job(first, "completed", result="Synthetic completed result")
+        settled = store.advance_goal_after_completed_job(first)
+        assert settled["steps"][0]["state"] == "completed"
+        # Simulate an older database snapshot whose cursor advanced before
+        # the owner had reviewed the preceding result.
+        store.db.execute("UPDATE goals SET current_step=1 WHERE id=?", (goal["id"],))
+        store.db.commit()
+        with pytest.raises(ValueError, match="owner evidence is required"):
+            store.queue_goal_step(goal["id"], 1, {"mode": "FREE"})
+        second = store.create_job("Synthetic stale queued milestone", policy={
+            "goal_id": goal["id"], "goal_step_id": settled["steps"][1]["id"]})
+        steps = store.get_goal(goal["id"])["steps"]
+        steps[1].update({"state": "running", "job_id": second})
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        store.db.commit()
+        assert store.claim_job(second) is False
+        assert store.job(second)["state"] == "cancelled"
+    finally:
+        store.db.close()
 
 
 def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_path):
@@ -251,13 +283,17 @@ def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_
         goal = service.create_goal("Policy retry", ["First bounded step", "Second bounded step"])
         started = service.goal_action(goal["id"], "start")
         wait_for(store, started["task_id"])
-        deadline = time.monotonic() + 3
         current = store.get_goal(goal["id"])
-        history = store.goal_history(goal["id"])
-        while time.monotonic() < deadline and not any(item["kind"] == "goal_continuation_blocked" for item in history):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and current["steps"][0]["state"] != "completed":
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
-            history = store.goal_history(goal["id"])
+        assert current["current_step"] == 0 and current["steps"][1]["job_id"] is None
+        accepted = service.goal_action(goal["id"], "accept", "Owner checked the first synthetic result.",
+                                       current["steps"][0]["criterion_ids"], step_index=0)
+        assert accepted["continuation_blocked"] is True and accepted["continued"] is False
+        current = store.get_goal(goal["id"])
+        history = store.goal_history(goal["id"])
         assert current["current_step"] == 1
         assert current["steps"][1]["state"] == "pending" and current["steps"][1]["job_id"] is None
         assert any(item["kind"] == "goal_continuation_blocked" for item in history)
@@ -291,11 +327,11 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
     wait_for(store, started["task_id"])
     deadline = time.monotonic() + 3
     current = store.get_goal(goal["id"])
-    while time.monotonic() < deadline and not current["steps"][1]["job_id"]:
+    while time.monotonic() < deadline and current["steps"][0]["state"] != "completed":
         time.sleep(0.01)
         current = store.get_goal(goal["id"])
-    assert current["steps"][1]["job_id"]
-    assert second_started.wait(2)
+    assert current["steps"][0]["state"] == "completed"
+    assert current["steps"][1]["job_id"] is None and not second_started.is_set()
     paused = service.goal_action(goal["id"], "pause")["goal"]
     assert paused["state"] == "paused"
     reviewed = service.goal_action(goal["id"], "accept", "Verified the first result while paused.",
@@ -313,14 +349,13 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
         still_paused = recovered.get_goal(goal["id"])
         assert still_paused["state"] == "paused"
         assert still_paused["steps"][1]["state"] == "pending"
-        assert still_paused["steps"][1]["job_id"] == current["steps"][1]["job_id"]
-        assert recovered.job(still_paused["steps"][1]["job_id"])["state"] == "cancelled"
-        assert len([row for row in recovered.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 2
+        assert still_paused["steps"][1]["job_id"] is None
+        assert len([row for row in recovered.jobs(100) if row["policy_json"] and json.loads(row["policy_json"]).get("goal_id") == goal["id"]]) == 1
 
         explicit = resumed_service.goal_action(goal["id"], "resume")
         assert explicit["continued"] is True and explicit["task_id"]
         recovery_ready = recovered.get_goal(goal["id"])
-        assert "Bounded recovery plan 1" in recovery_ready["steps"][1]["recovery_instruction"]
+        assert recovery_ready["steps"][1].get("recovery_instruction") is None
         assert "Work only on this milestone: Second result" in recovered.job(explicit["task_id"])["prompt"]
         wait_for(recovered, explicit["task_id"])
         finished = recovered.get_goal(goal["id"])
@@ -382,7 +417,10 @@ def test_goal_stop_atomically_cancels_continuation_queued_after_stale_read(tmp_p
     first_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0})
     assert store.finish_job(first_id, "completed", result="Synthetic success")
     advanced = store.advance_goal_after_completed_job(first_id)
-    assert advanced["current_step"] == 1 and advanced["steps"][1]["state"] == "pending"
+    assert advanced["current_step"] == 0 and advanced["steps"][1]["state"] == "pending"
+    accepted = store.accept_goal_step(goal["id"], 0, "Owner verified synthetic success.",
+                                      advanced["steps"][0]["criterion_ids"])
+    assert accepted["current_step"] == 1 and accepted["steps"][1]["job_id"] is None
 
     stale_read_done = threading.Event()
     continue_stop = threading.Event()
@@ -724,23 +762,24 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
         assert wait_for(store, resumed["task_id"])["state"] == "completed"
         deadline = time.monotonic() + 3
         current_goal = store.get_goal(goal["id"])
-        while time.monotonic() < deadline and not current_goal["steps"][1]["job_id"]:
+        while time.monotonic() < deadline and current_goal["steps"][0]["state"] != "completed":
             time.sleep(0.01)
             current_goal = store.get_goal(goal["id"])
-        final_task = current_goal["steps"][1]["job_id"]
+        assert current_goal["steps"][1]["job_id"] is None
+        first_review = service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
+            current_goal["steps"][0]["criterion_ids"], step_index=0)
+        final_task = first_review["task_id"]
         assert final_task and wait_for(store, final_task)["state"] == "completed"
         assert "Verify the saved local result" in store.job(final_task)["prompt"]
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             current_goal = store.get_goal(goal["id"])
-            if all(step["state"] == "completed" for step in current_goal["steps"]):
+            if current_goal["steps"][1]["state"] == "completed":
                 break
             time.sleep(0.01)
-        assert all(step["state"] == "completed" for step in current_goal["steps"])
-        for index in range(2):
-            current_goal = store.get_goal(goal["id"])
-            service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
-                                current_goal["steps"][index]["criterion_ids"], step_index=index)
+        assert current_goal["steps"][1]["state"] == "completed"
+        service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
+                            current_goal["steps"][1]["criterion_ids"], step_index=1)
         assert store.get_goal(goal["id"])["state"] == "completed"
         assert len(seen_prompts) == 3
     finally:

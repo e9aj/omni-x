@@ -463,12 +463,6 @@ class Store:
                     or "workspace://current" not in json.loads(assessment["targets_json"])
                     or required_method not in json.loads(assessment["methods_json"])):
                 raise ValueError("an authorised current-workspace review with the requested method is required")
-            prior_runs = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind=?", (assessment_id, event_kind)).fetchone()["count"]
-            if prior_runs >= 20:
-                raise ValueError("this assessment reached its limit of 20 source review runs")
-            finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
-            if finding_count + len(review["findings"]) > 1000:
-                raise ValueError("this assessment reached its 1,000 finding limit")
             for item in review["findings"]:
                 if (not isinstance(item, dict) or item.get("target") != "workspace://current"
                         or set(item) != ({"title", "severity", "target", "source", "summary", "recommendation", "rule_id", "line", "file"}
@@ -483,6 +477,27 @@ class Store:
                         or not isinstance(item.get("rule_id"), str) or len(item["rule_id"]) > 80
                         or isinstance(item.get("line"), bool) or not isinstance(item.get("line"), int) or not 1 <= item["line"] <= review["line_count"]):
                     raise ValueError("source review finding is invalid")
+            previous = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind=? ORDER BY id DESC LIMIT 20", (assessment_id, event_kind)).fetchall()
+            for event in previous:
+                try:
+                    earlier = json.loads(event["detail"])
+                except (TypeError, ValueError):
+                    continue
+                if (not isinstance(earlier, dict) or earlier.get("path") != details["path"]
+                        or earlier.get("sha256") != details["sha256"]
+                        or earlier.get("rule_set") != details["rule_set"]):
+                    continue
+                if earlier != details:
+                    raise ValueError("matching source digest has inconsistent review evidence")
+                # Exact repeats do not consume run/finding limits or reopen triaged
+                # findings. A changed digest creates a separate historical review.
+                return self.security_assessment(assessment_id)
+            if len(previous) >= 20:
+                raise ValueError("this assessment reached its limit of 20 source review runs")
+            finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if finding_count + len(review["findings"]) > 1000:
+                raise ValueError("this assessment reached its 1,000 finding limit")
+            for item in review["findings"]:
                 finding_id = str(uuid.uuid4())
                 self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
                                 (finding_id, assessment_id, item["title"], item["severity"], "workspace://current", item["source"], item["summary"], item["recommendation"], now, now))
@@ -737,6 +752,8 @@ class Store:
             if not row or row["state"] != "active" or row["current_step"] != step_index:
                 raise ValueError("goal is not ready to queue this milestone")
             steps = json.loads(row["steps_json"])
+            if any(prior.get("state") != "accepted" for prior in steps[:step_index]):
+                raise ValueError("owner evidence is required before the next goal milestone")
             step = steps[step_index]
             if expected_step_id is not None and step.get("id") != expected_step_id:
                 raise ValueError("goal milestone changed; reload before queueing")
@@ -782,9 +799,10 @@ class Store:
                 return None
             if step.get("state") == "running":
                 step["state"] = "completed"
-                cursor = min(index + 1, len(steps) - 1)
-                self.db.execute("UPDATE goals SET steps_json=?,current_step=?,updated=? WHERE id=? AND state='active'",
-                                (json.dumps(steps, ensure_ascii=False), cursor, time.time(), goal_id))
+                # A completed provider job is not acceptance evidence. Keep the
+                # cursor here until the owner reviews the result and criteria.
+                self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=? AND state='active'",
+                                (json.dumps(steps, ensure_ascii=False), time.time(), goal_id))
                 self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_settled',?,?)",
                                 (goal_id, f"Milestone {index + 1} task completed; owner evidence review remains required", time.time()))
             return self.get_goal(goal_id)
@@ -805,6 +823,8 @@ class Store:
             if not 0 <= step_index < len(steps):
                 raise ValueError("goal milestone index is invalid")
             step = steps[step_index]
+            if step_index != int(row["current_step"]):
+                raise ValueError("only the current milestone can be accepted")
             if step.get("state") != "completed":
                 raise ValueError("milestone must be completed and not already reviewed")
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
@@ -823,8 +843,9 @@ class Store:
             all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)
             finished = finished and all_runs_completed
             state = "completed" if finished else row["state"]
-            self.db.execute("UPDATE goals SET steps_json=?,state=?,updated=? WHERE id=?",
-                            (json.dumps(steps, ensure_ascii=False), state, time.time(), ident))
+            cursor = step_index if finished else step_index + 1
+            self.db.execute("UPDATE goals SET steps_json=?,state=?,current_step=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), state, cursor, time.time(), ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
         return self.get_goal(ident)
 
@@ -1914,6 +1935,7 @@ class Store:
                         steps = json.loads(goal["steps_json"]) if goal else []
                         index = int(goal["current_step"]) if goal else -1
                         valid = bool(goal and goal["state"] == "active" and 0 <= index < len(steps)
+                                     and all(prior.get("state") == "accepted" for prior in steps[:index])
                                      and steps[index].get("id") == step_id and steps[index].get("job_id") == job_id
                                      and steps[index].get("state") == "running")
                     except (TypeError, ValueError, KeyError):

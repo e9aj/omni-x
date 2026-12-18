@@ -3433,6 +3433,12 @@ if ($SkipChatGPT) {
   if ($promptComposer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $promptDraft) { throw 'Reusable prompt did not load into the composer exactly' }
   $messagesAfterPromptLoad = @(Invoke-RestMethod -Uri "$Base/v1/sessions/$($branchConversation.id)" -Headers $Headers -TimeoutSec 2 | Select-Object -ExpandProperty messages)
   if ($messagesAfterPromptLoad.Count -ne $branchMessages.Count) { throw 'Loading a reusable prompt submitted or changed conversation history' }
+  # Loading intentionally clears the selected prompt. Select the same saved
+  # item again before Delete; deletion must not target a stale selection.
+  $promptSelector = Find-DesktopControl 'Saved chat prompts' ([System.Windows.Automation.ControlType]::ComboBox)
+  $promptSelector.SetFocus()
+  Send-DesktopKeys($promptName)
+  Send-DesktopKeys('{ENTER}')
   Invoke-DesktopButton 'Delete'
   Confirm-DesktopDialog 'OK'
   $promptUiElements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)

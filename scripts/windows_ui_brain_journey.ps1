@@ -3312,8 +3312,12 @@ if ($SkipChatGPT) {
   Invoke-DesktopButton 'Chat'
   Assert-DesktopHeading 'New task'
   [void](Find-DesktopControl 'View recent conversations' ([System.Windows.Automation.ControlType]::Button))
-  $showMore = try { Find-DesktopControl 'Show more conversations' ([System.Windows.Automation.ControlType]::Button) 1 } catch { $null }
-  if ($showMore) {
+  $recentSessions = @((Invoke-RestMethod -Uri "$Base/v1/sessions" -Headers $Headers -TimeoutSec 5).sessions)
+  if (@($recentSessions | Where-Object { $_.title -like 'Return the fixture response*' }).Count -ne 1) {
+    throw 'The streamed fixture conversation was unavailable in persisted recent history'
+  }
+  if ($recentSessions.Count -gt 6) {
+    $showMore = Find-DesktopControl 'Show more conversations' ([System.Windows.Automation.ControlType]::Button) 10
     $showMore.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     [void](Find-DesktopControl 'Show fewer conversations' ([System.Windows.Automation.ControlType]::Button) 10)
   }

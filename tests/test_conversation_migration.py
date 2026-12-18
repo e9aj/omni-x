@@ -44,6 +44,42 @@ def test_chatgpt_export_selective_import_keeps_provenance_and_skips_private_mess
         import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json", item["id"], preview["source_sha256"], "projects/imported/fixture.md")
 
 
+def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):
+    payload = export_payload()
+    conversation = payload[0]
+    mapping = conversation["mapping"]
+    mapping["u"]["parent"] = None
+    mapping["a"]["parent"] = "u"
+    mapping["old"] = {"parent": "u", "message": {
+        "author": {"role": "assistant"}, "content": {"parts": ["Abandoned regenerated answer"]},
+        "create_time": 99, "metadata": {"channel": "final"}, "recipient": "all"}}
+    mapping["followup"] = {"parent": "a", "message": {
+        "author": {"role": "user"}, "content": {"parts": ["Active follow-up"]},
+        "create_time": 0, "metadata": {}, "recipient": "all"}}
+    conversation["current_node"] = "followup"
+    (tmp_path / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_export(extractor, "conversations.json")
+    selected = preview["conversations"][0]
+    assert selected["message_count"] == 3
+    assert "Abandoned" not in selected["preview"]
+    result = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json",
+                                 selected["id"], preview["source_sha256"], "active.md")
+    note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert "Abandoned regenerated answer" not in note
+    assert note.index("Review the proposal") < note.index("The proposal has two risks.") < note.index("Active follow-up")
+
+
+@pytest.mark.parametrize("broken", ["missing", "cycle"])
+def test_chatgpt_import_omits_broken_active_chains(tmp_path, broken):
+    payload = export_payload()
+    conversation = payload[0]
+    conversation["current_node"] = "a"
+    conversation["mapping"]["a"]["parent"] = "unknown" if broken == "missing" else "a"
+    (tmp_path / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert inspect_export(DocumentExtractor(tmp_path), "conversations.json")["conversations"] == []
+
+
 def test_reviewed_batch_imports_only_selected_conversations_and_preserves_private_exclusion(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

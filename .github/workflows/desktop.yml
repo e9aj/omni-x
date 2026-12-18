@@ -1242,6 +1242,13 @@ jobs:
           if (-not $journeyBackendStopped) { throw 'Fresh packaged UI journey left its owned backend running after shutdown' }
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
+      - name: Validate actual packaged worker LPAC boot with synthetic input
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_worker.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

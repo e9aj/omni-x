@@ -1,0 +1,449 @@
+"""Fail-closed Windows LPAC process launcher for future product workers.
+
+This module is deliberately not wired into provider or tool execution yet. A
+worker may be enabled only after its own filesystem, network, process and
+credential regression tests pass in the packaged product. See Microsoft's
+"Launch an AppContainer" and UpdateProcThreadAttribute documentation.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import os
+import stat
+import subprocess
+import uuid
+from ctypes import POINTER, Structure, byref, c_size_t, c_void_p, create_string_buffer, create_unicode_buffer, sizeof
+from ctypes import wintypes
+from pathlib import Path
+
+from .brain import _windows_open_pinned_regular_file
+from .native_browser import _windows_final_path
+from .process_isolation import _ExtendedLimitInformation
+
+
+class LpacUnavailable(RuntimeError):
+    """The requested Windows isolation could not be proved before execution."""
+
+
+_CREATE_SUSPENDED = 0x00000004
+_CREATE_UNICODE_ENVIRONMENT = 0x00000400
+_EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+_CREATE_NO_WINDOW = 0x08000000
+_SECURITY_CAPABILITIES = 0x00020009
+_HANDLE_LIST = 0x00020002
+_ALL_APPLICATION_PACKAGES_POLICY = 0x0002000F
+_KILL_ON_JOB_CLOSE = 0x00002000
+_ACTIVE_PROCESS_LIMIT = 0x00000008
+_TOKEN_QUERY = 0x0008
+_TOKEN_DUPLICATE = 0x0002
+_WAIT_OBJECT_0 = 0
+_WAIT_TIMEOUT = 0x102
+
+
+class _SecurityCapabilities(Structure):
+    _fields_ = [("AppContainerSid", c_void_p), ("Capabilities", c_void_p),
+                ("CapabilityCount", wintypes.DWORD), ("Reserved", wintypes.DWORD)]
+
+
+class _StartupInfo(Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("lpReserved", c_void_p), ("lpDesktop", c_void_p),
+                ("lpTitle", c_void_p), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
+                ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
+                ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                ("lpReserved2", c_void_p), ("hStdInput", c_void_p),
+                ("hStdOutput", c_void_p), ("hStdError", c_void_p)]
+
+
+class _StartupInfoEx(Structure):
+    _fields_ = [("StartupInfo", _StartupInfo), ("lpAttributeList", c_void_p)]
+
+
+class _ProcessInformation(Structure):
+    _fields_ = [("hProcess", c_void_p), ("hThread", c_void_p),
+                ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+
+class _GenericMapping(Structure):
+    _fields_ = [("GenericRead", wintypes.DWORD), ("GenericWrite", wintypes.DWORD),
+                ("GenericExecute", wintypes.DWORD), ("GenericAll", wintypes.DWORD)]
+
+
+def _native():
+    if os.name != "nt" or not hasattr(ctypes, "WinDLL"):
+        raise LpacUnavailable("Windows LPAC is unavailable on this platform")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    userenv = ctypes.WinDLL("userenv", use_last_error=True)
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+
+    def bind(dll, name, result, *arguments):
+        method = getattr(dll, name)
+        method.restype = result
+        method.argtypes = list(arguments)
+        return method
+
+    bind(userenv, "CreateAppContainerProfile", wintypes.LONG, wintypes.LPCWSTR, wintypes.LPCWSTR,
+         wintypes.LPCWSTR, c_void_p, wintypes.DWORD, POINTER(c_void_p))
+    bind(userenv, "DeleteAppContainerProfile", wintypes.LONG, wintypes.LPCWSTR)
+    bind(userenv, "GetAppContainerFolderPath", wintypes.LONG, wintypes.LPCWSTR, POINTER(c_void_p))
+    bind(advapi, "ConvertSidToStringSidW", wintypes.BOOL, c_void_p, POINTER(c_void_p))
+    bind(advapi, "FreeSid", c_void_p, c_void_p)
+    bind(advapi, "EqualSid", wintypes.BOOL, c_void_p, c_void_p)
+    bind(advapi, "OpenProcessToken", wintypes.BOOL, c_void_p, wintypes.DWORD, POINTER(c_void_p))
+    bind(advapi, "GetTokenInformation", wintypes.BOOL, c_void_p, wintypes.DWORD, c_void_p,
+         wintypes.DWORD, POINTER(wintypes.DWORD))
+    bind(advapi, "DuplicateToken", wintypes.BOOL, c_void_p, wintypes.DWORD, POINTER(c_void_p))
+    bind(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL,
+         wintypes.LPCWSTR, wintypes.DWORD, POINTER(c_void_p), POINTER(wintypes.DWORD))
+    bind(advapi, "AccessCheck", wintypes.BOOL, c_void_p, c_void_p, wintypes.DWORD,
+         POINTER(_GenericMapping), c_void_p, POINTER(wintypes.DWORD),
+         POINTER(wintypes.DWORD), POINTER(wintypes.BOOL))
+    bind(kernel, "LocalFree", c_void_p, c_void_p)
+    bind(ole32, "CoTaskMemFree", None, c_void_p)
+    bind(kernel, "CloseHandle", wintypes.BOOL, c_void_p)
+    bind(kernel, "GetHandleInformation", wintypes.BOOL, c_void_p, POINTER(wintypes.DWORD))
+    bind(kernel, "GetFileType", wintypes.DWORD, c_void_p)
+    bind(kernel, "InitializeProcThreadAttributeList", wintypes.BOOL, c_void_p,
+         wintypes.DWORD, wintypes.DWORD, POINTER(c_size_t))
+    bind(kernel, "UpdateProcThreadAttribute", wintypes.BOOL, c_void_p, wintypes.DWORD,
+         c_size_t, c_void_p, c_size_t, c_void_p, c_void_p)
+    bind(kernel, "DeleteProcThreadAttributeList", None, c_void_p)
+    bind(kernel, "CreateProcessW", wintypes.BOOL, wintypes.LPCWSTR, c_void_p, c_void_p,
+         c_void_p, wintypes.BOOL, wintypes.DWORD, c_void_p, wintypes.LPCWSTR,
+         POINTER(_StartupInfoEx), POINTER(_ProcessInformation))
+    bind(kernel, "CreateJobObjectW", c_void_p, c_void_p, wintypes.LPCWSTR)
+    bind(kernel, "SetInformationJobObject", wintypes.BOOL, c_void_p, wintypes.DWORD,
+         c_void_p, wintypes.DWORD)
+    bind(kernel, "AssignProcessToJobObject", wintypes.BOOL, c_void_p, c_void_p)
+    bind(kernel, "IsProcessInJob", wintypes.BOOL, c_void_p, c_void_p, POINTER(wintypes.BOOL))
+    bind(kernel, "ResumeThread", wintypes.DWORD, c_void_p)
+    bind(kernel, "TerminateProcess", wintypes.BOOL, c_void_p, wintypes.DWORD)
+    bind(kernel, "WaitForSingleObject", wintypes.DWORD, c_void_p, wintypes.DWORD)
+    bind(kernel, "GetExitCodeProcess", wintypes.BOOL, c_void_p, POINTER(wintypes.DWORD))
+    return kernel, advapi, userenv, ole32
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise LpacUnavailable(message)
+
+
+def _verified_lpac_token(kernel, advapi, process: int, expected_sid: int) -> None:
+    """Require exact AppContainer SID and denial by ALL APPLICATION PACKAGES.
+
+    The Win32 TokenIsLessPrivilegedAppContainer query has no documented output
+    contract across supported builds. AccessCheck against a synthetic DACL
+    tests the defining LPAC access-control distinction using documented APIs.
+    """
+    token = c_void_p()
+    _require(bool(advapi.OpenProcessToken(process, _TOKEN_QUERY | _TOKEN_DUPLICATE, byref(token))),
+             "suspended worker token could not be opened")
+    duplicate = c_void_p()
+    descriptor = c_void_p()
+    try:
+        is_container = wintypes.DWORD()
+        returned = wintypes.DWORD()
+        _require(bool(advapi.GetTokenInformation(token, 29, byref(is_container), sizeof(is_container), byref(returned)))
+                 and is_container.value == 1, "worker is not an AppContainer")
+        advapi.GetTokenInformation(token, 31, None, 0, byref(returned))
+        _require(sizeof(c_void_p) <= returned.value <= 4096, "worker AppContainer SID is unavailable")
+        sid_buffer = create_string_buffer(returned.value)
+        _require(bool(advapi.GetTokenInformation(token, 31, sid_buffer, len(sid_buffer), byref(returned))),
+                 "worker AppContainer SID could not be read")
+        actual_sid = c_void_p.from_buffer(sid_buffer).value
+        _require(bool(actual_sid) and bool(advapi.EqualSid(actual_sid, expected_sid)),
+                 "worker AppContainer SID differs from its owned profile")
+
+        _require(bool(advapi.DuplicateToken(token, 2, byref(duplicate))),
+                 "worker token could not be checked")
+        # S-1-15-2-1 is ALL APPLICATION PACKAGES. An ordinary AppContainer can
+        # use this sole grant; an LPAC cannot. No real filesystem ACL is touched.
+        _require(bool(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            "O:SYG:SYD:(A;;0x1;;;S-1-15-2-1)", 1, byref(descriptor), None)),
+            "synthetic LPAC access descriptor could not be built")
+        mapping = _GenericMapping(1, 2, 4, 7)
+        privileges = create_string_buffer(1024)
+        privilege_length = wintypes.DWORD(len(privileges))
+        granted = wintypes.DWORD()
+        access = wintypes.BOOL()
+        checked = advapi.AccessCheck(descriptor, duplicate, 1, byref(mapping), privileges,
+                                     byref(privilege_length), byref(granted), byref(access))
+        if not checked:
+            raise LpacUnavailable(f"worker LPAC access policy could not be checked (Windows error {ctypes.get_last_error()})")
+        _require(not access.value and not granted.value,
+                 "worker retained ALL APPLICATION PACKAGES access")
+    finally:
+        if descriptor:
+            kernel.LocalFree(descriptor)
+        if duplicate:
+            kernel.CloseHandle(duplicate)
+        kernel.CloseHandle(token)
+
+
+class LpacWorker:
+    """Own one suspended, verified LPAC worker and its disposable profile."""
+
+    def __init__(self, application: str | Path, arguments: tuple[str, ...] = (),
+                 *, ipc_handles: tuple[int, int, int] | None = None,
+                 stage_binary: bool = False, stage_bundle: bool = False):
+        if os.name != "nt":
+            raise LpacUnavailable("Windows LPAC is unavailable on this platform")
+        executable = Path(application)
+        if (not executable.is_absolute() or executable.suffix.lower() != ".exe"
+                or not executable.is_file() or executable.resolve(strict=True) != executable):
+            raise ValueError("LPAC worker executable must be an exact local EXE path")
+        if (not isinstance(arguments, tuple) or len(arguments) > 32
+                or any(not isinstance(arg, str) or len(arg) > 4096 or any(ch in arg for ch in "\x00\r\n")
+                       for arg in arguments)):
+            raise ValueError("LPAC worker arguments are invalid")
+        if ipc_handles is not None and (not isinstance(ipc_handles, tuple) or len(ipc_handles) != 3
+                                        or any(not isinstance(handle, int) or isinstance(handle, bool) or handle <= 0
+                                               for handle in ipc_handles)
+                                        or len(set(ipc_handles)) != 3):
+            raise ValueError("LPAC worker requires three distinct explicit IPC pipe handles")
+        if type(stage_binary) is not bool or type(stage_bundle) is not bool or stage_binary and stage_bundle:
+            raise ValueError("choose one LPAC staging mode")
+
+        self._kernel, self._advapi, self._userenv, self._ole32 = _native()
+        self._name = "OMNIX-Worker-" + uuid.uuid4().hex
+        self._sid = c_void_p()
+        self._job = c_void_p()
+        self._process = _ProcessInformation()
+        self._closed = False
+        self._profile_created = False
+        self._staged_executable: Path | None = None
+        self._staged_files: list[Path] = []
+        self._staged_directories: list[Path] = []
+        self.pid: int | None = None
+        try:
+            self._create_profile()
+            if stage_binary or stage_bundle:
+                self._staged_executable = self._folder / executable.name
+                self._stage_file(executable, self._staged_executable)
+            if stage_bundle:
+                self._stage_onedir(executable.parent / "_internal")
+            self._launch(str(self._staged_executable or executable), arguments, ipc_handles)
+        except BaseException as exc:
+            try:
+                self.close()
+            except LpacUnavailable as cleanup_error:
+                exc.add_note(f"LPAC launch cleanup was unverified: {cleanup_error}")
+            raise
+
+    def _create_profile(self) -> None:
+        hr = self._userenv.CreateAppContainerProfile(self._name, self._name,
+            "OMNI-X isolated worker", None, 0, byref(self._sid))
+        self._profile_created = hr == 0
+        _require(self._profile_created and bool(self._sid), "Windows LPAC profile could not be created")
+        sid_text = c_void_p()
+        folder_ptr = c_void_p()
+        try:
+            _require(bool(self._advapi.ConvertSidToStringSidW(self._sid, byref(sid_text))),
+                     "Windows LPAC profile SID could not be read")
+            sid = ctypes.wstring_at(sid_text)
+            _require(self._userenv.GetAppContainerFolderPath(sid, byref(folder_ptr)) == 0
+                     and bool(folder_ptr), "Windows LPAC profile folder is unavailable")
+            self._folder = Path(ctypes.wstring_at(folder_ptr))
+            _require(self._folder.is_dir(), "Windows LPAC profile folder is unavailable")
+        finally:
+            if sid_text:
+                self._kernel.LocalFree(sid_text)
+            if folder_ptr:
+                self._ole32.CoTaskMemFree(folder_ptr)
+
+    @staticmethod
+    def _safe_bundle_file(path: Path, *, directory: bool = False) -> os.stat_result:
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise LpacUnavailable("LPAC bundle entry is unavailable") from exc
+        expected = stat.S_ISDIR if directory else stat.S_ISREG
+        _require(expected(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+                 and not bool(getattr(info, "st_file_attributes", 0) & 0x400)
+                 and path.resolve(strict=True) == path,
+                 "LPAC bundle contains a redirected or unsupported entry")
+        return info
+
+    def _stage_file(self, source_path: Path, destination: Path) -> None:
+        info = self._safe_bundle_file(source_path)
+        _require(info.st_size <= 400_000_000, "LPAC bundle file exceeds its size limit")
+        try:
+            with os.fdopen(_windows_open_pinned_regular_file(source_path), "rb") as source, destination.open("xb") as staged:
+                _require(_windows_final_path(source) == source_path,
+                         "LPAC bundle file resolved outside its selected path")
+                self._staged_files.append(destination)
+                digest = hashlib.sha256()
+                copied = 0
+                while chunk := source.read(1024 * 1024):
+                    copied += len(chunk)
+                    _require(copied <= info.st_size and copied <= 400_000_000,
+                             "LPAC bundle file changed or exceeded its size limit")
+                    digest.update(chunk)
+                    staged.write(chunk)
+                _require(copied == info.st_size, "LPAC bundle file changed during staging")
+            with destination.open("rb") as staged:
+                _require(hashlib.file_digest(staged, "sha256").digest() == digest.digest(),
+                         "staged LPAC worker content differs from its selected source")
+        except (OSError, ValueError) as exc:
+            raise LpacUnavailable("LPAC bundle entry could not be safely staged") from exc
+        _require(self._safe_bundle_file(source_path).st_size == info.st_size,
+                 "LPAC bundle source changed during staging")
+
+    def _stage_onedir(self, source_root: Path) -> None:
+        self._safe_bundle_file(source_root, directory=True)
+        directories = [(source_root, Path("_internal"), 0)]
+        files: list[tuple[Path, Path]] = []
+        total_bytes = 0
+        while directories:
+            current, relative, depth = directories.pop()
+            _require(depth <= 12 and len(self._staged_directories) + len(directories) <= 500,
+                     "LPAC bundle directory limit exceeded")
+            self._safe_bundle_file(current, directory=True)
+            target_directory = self._folder / relative
+            target_directory.mkdir()
+            self._staged_directories.append(target_directory)
+            with os.scandir(current) as entries:
+                children = sorted(entries, key=lambda item: item.name)
+            _require(len(children) <= 2000, "LPAC bundle directory entry limit exceeded")
+            for entry in children:
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    self._safe_bundle_file(path, directory=True)
+                    directories.append((path, relative / entry.name, depth + 1))
+                else:
+                    info = self._safe_bundle_file(path)
+                    total_bytes += info.st_size
+                    _require(len(files) < 2000 and total_bytes <= 750_000_000,
+                             "LPAC bundle file count or total size limit exceeded")
+                    files.append((path, relative / entry.name))
+        for source_path, relative in files:
+            self._stage_file(source_path, self._folder / relative)
+
+    def _launch(self, application: str, arguments: tuple[str, ...], ipc_handles: tuple[int, int, int] | None) -> None:
+        kernel = self._kernel
+        if ipc_handles is not None:
+            for handle in ipc_handles:
+                flags = wintypes.DWORD()
+                _require(bool(kernel.GetHandleInformation(handle, byref(flags))) and bool(flags.value & 1)
+                         and kernel.GetFileType(handle) == 3,
+                         "LPAC IPC handles must be inheritable pipe handles")
+        attr_count = 3 if ipc_handles is not None else 2
+        attr_size = c_size_t()
+        kernel.InitializeProcThreadAttributeList(None, attr_count, 0, byref(attr_size))
+        _require(bool(attr_size.value), "Windows process attributes are unavailable")
+        attr_storage = create_string_buffer(attr_size.value)
+        _require(bool(kernel.InitializeProcThreadAttributeList(attr_storage, attr_count, 0, byref(attr_size))),
+                 "Windows process attributes could not be initialised")
+        try:
+            capabilities = _SecurityCapabilities(self._sid, None, 0, 0)
+            policy = wintypes.DWORD(1)  # PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+            _require(bool(kernel.UpdateProcThreadAttribute(attr_storage, 0, _SECURITY_CAPABILITIES,
+                byref(capabilities), sizeof(capabilities), None, None)), "AppContainer policy is unavailable")
+            _require(bool(kernel.UpdateProcThreadAttribute(attr_storage, 0, _ALL_APPLICATION_PACKAGES_POLICY,
+                byref(policy), sizeof(policy), None, None)), "LPAC opt-out policy is unavailable")
+            handle_list = None
+            if ipc_handles is not None:
+                handle_list = (c_void_p * 3)(*ipc_handles)
+                _require(bool(kernel.UpdateProcThreadAttribute(attr_storage, 0, _HANDLE_LIST,
+                    handle_list, sizeof(handle_list), None, None)), "explicit IPC handle list is unavailable")
+
+            startup = _StartupInfoEx()
+            startup.StartupInfo.cb = sizeof(startup)
+            startup.lpAttributeList = ctypes.cast(attr_storage, c_void_p)
+            if ipc_handles is not None:
+                startup.StartupInfo.dwFlags = 0x00000100  # STARTF_USESTDHANDLES
+                startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = ipc_handles
+            system_root = os.environ.get("SystemRoot")
+            _require(bool(system_root) and Path(system_root).is_dir(), "Windows system root is unavailable")
+            environment = "\0".join((f"LOCALAPPDATA={self._folder}", f"PATH={Path(system_root) / 'System32'}",
+                                      f"SystemRoot={system_root}", f"TEMP={self._folder}",
+                                      f"TMP={self._folder}", f"WINDIR={system_root}", "", ""))
+            env_buffer = create_unicode_buffer(environment)
+            command = create_unicode_buffer(subprocess.list2cmdline((application, *arguments)))
+            flags = _EXTENDED_STARTUPINFO_PRESENT | _CREATE_SUSPENDED | _CREATE_NO_WINDOW | _CREATE_UNICODE_ENVIRONMENT
+            _require(bool(kernel.CreateProcessW(application, command, None, None, ipc_handles is not None,
+                flags, env_buffer, str(self._folder), byref(startup), byref(self._process))),
+                "Windows LPAC worker could not be created")
+            self.pid = int(self._process.dwProcessId)
+            _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)
+            self._job = kernel.CreateJobObjectW(None, None)
+            _require(bool(self._job), "owned LPAC Job Object could not be created")
+            limits = _ExtendedLimitInformation()
+            limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT
+            limits.BasicLimitInformation.ActiveProcessLimit = 1
+            _require(bool(kernel.SetInformationJobObject(self._job, 9, byref(limits), sizeof(limits)))
+                     and bool(kernel.AssignProcessToJobObject(self._job, self._process.hProcess)),
+                     "LPAC worker could not be placed in its one-process Job Object")
+            in_job = wintypes.BOOL()
+            _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
+                     and bool(in_job.value), "LPAC worker Job Object membership is unverified")
+            _require(kernel.ResumeThread(self._process.hThread) != 0xFFFFFFFF,
+                     "verified LPAC worker could not be resumed")
+        finally:
+            kernel.DeleteProcThreadAttributeList(attr_storage)
+
+    def wait(self, timeout_ms: int) -> int:
+        if self._closed or not 1 <= timeout_ms <= 30_000:
+            raise ValueError("LPAC worker wait must be bounded")
+        result = self._kernel.WaitForSingleObject(self._process.hProcess, timeout_ms)
+        if result == _WAIT_TIMEOUT:
+            raise TimeoutError("LPAC worker exceeded its bounded deadline")
+        _require(result == _WAIT_OBJECT_0, "LPAC worker completion could not be verified")
+        code = wintypes.DWORD()
+        _require(bool(self._kernel.GetExitCodeProcess(self._process.hProcess, byref(code))),
+                 "LPAC worker exit status could not be read")
+        return ctypes.c_int32(code.value).value
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        kernel = getattr(self, "_kernel", None)
+        if kernel is None:
+            return
+        failures = []
+        if self._job:
+            if not kernel.CloseHandle(self._job):  # KILL_ON_JOB_CLOSE owns descendants.
+                failures.append("owned Job Object did not close")
+            self._job = c_void_p()
+        if self._process.hProcess:
+            if kernel.WaitForSingleObject(self._process.hProcess, 0) != _WAIT_OBJECT_0:
+                if not kernel.TerminateProcess(self._process.hProcess, 1):
+                    failures.append("worker termination was unverified")
+                if kernel.WaitForSingleObject(self._process.hProcess, 5000) != _WAIT_OBJECT_0:
+                    failures.append("worker exit was unverified")
+        if self._process.hThread:
+            if not kernel.CloseHandle(self._process.hThread):
+                failures.append("worker thread handle did not close")
+        if self._process.hProcess:
+            if not kernel.CloseHandle(self._process.hProcess):
+                failures.append("worker process handle did not close")
+        for staged in reversed(self._staged_files):
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError:
+                failures.append("staged worker file could not be removed")
+        for directory in reversed(self._staged_directories):
+            try:
+                directory.rmdir()
+            except OSError:
+                failures.append("staged worker directory could not be removed")
+        if self._sid:
+            if self._advapi.FreeSid(self._sid):
+                failures.append("AppContainer SID could not be released")
+            self._sid = c_void_p()
+        if self._profile_created:
+            if self._userenv.DeleteAppContainerProfile(self._name) != 0:
+                failures.append("disposable AppContainer profile could not be removed")
+            self._profile_created = False
+        if failures:
+            raise LpacUnavailable("; ".join(failures))
+
+    def __enter__(self) -> "LpacWorker":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()

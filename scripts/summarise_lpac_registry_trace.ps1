@@ -22,7 +22,12 @@ $keyHasher = [Security.Cryptography.HMACSHA256]::new([Security.Cryptography.Rand
 try {
   # Raw ETL and XML remain on the disposable runner. Only operation numbers,
   # NTSTATUS, hive class and a truncated hash of a key are reported publicly.
-  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | Select-Object -First $limit | ForEach-Object {
+  # The ETL contains hundreds of thousands of unrelated runner events before
+  # the worker starts. Filter by the exact recorded PIDs in the event reader,
+  # before applying the output cap, so the cap cannot hide worker activity.
+  $pidPredicate = (@($workerPids | ForEach-Object { '@ProcessID={0}' -f $_ }) -join ' or ')
+  $xpath = "*[System[Execution[$pidPredicate]]]"
+  Get-WinEvent -Path $TracePath -Oldest -FilterXPath $xpath -MaxEvents $limit -ErrorAction Stop | ForEach-Object {
     $eventsRead++
     if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
     $xml = [xml]$_.ToXml()

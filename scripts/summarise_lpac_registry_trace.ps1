@@ -1,0 +1,62 @@
+param([Parameter(Mandatory)][string]$TracePath,
+      [Parameter(Mandatory)][string]$PidFile)
+
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $TracePath -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $PidFile -PathType Leaf)) {
+  Write-Host 'LPAC registry trace or worker PID list unavailable; no registry cause is inferred.'
+  exit 0
+}
+$workerPids = [System.Collections.Generic.HashSet[int]]::new()
+foreach ($line in (Get-Content -LiteralPath $PidFile -TotalCount 4)) {
+  $pidValue = 0
+  if ([int]::TryParse($line, [ref]$pidValue) -and $pidValue -gt 0) { [void]$workerPids.Add($pidValue) }
+}
+if ($workerPids.Count -eq 0) { Write-Host 'LPAC registry trace has no valid worker PIDs.'; exit 0 }
+
+$limit = 300000
+$eventsRead = 0
+$registryEvents = 0
+$failures = @{}
+$keyHasher = [Security.Cryptography.HMACSHA256]::new([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+try {
+  # Raw ETL and XML remain on the disposable runner. Only operation numbers,
+  # NTSTATUS, hive class and a truncated hash of a key are reported publicly.
+  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | Select-Object -First $limit | ForEach-Object {
+    $eventsRead++
+    if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
+    $xml = [xml]$_.ToXml()
+    $fields = @{}
+    foreach ($field in $xml.SelectNodes("//*[local-name()='Data']")) {
+      $name = $field.GetAttribute('Name')
+      if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
+    }
+    if (-not $fields.ContainsKey('KeyName') -or -not $fields.ContainsKey('Status')) { return }
+    $registryEvents++
+    try {
+      $raw = [string]$fields['Status']
+      $status = if ($raw.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
+        [Convert]::ToUInt32($raw.Substring(2), 16)
+      } else { [uint32]([int64]::Parse($raw) -band [int64]0xffffffff) }
+    } catch { return }
+    if (($status -band [uint32]3221225472) -ne [uint32]3221225472) { return }
+    $key = [string]$fields['KeyName']
+    $scope = if ($key -match '^(?i)\\REGISTRY\\MACHINE\\') { 'HKLM' }
+             elseif ($key -match '^(?i)\\REGISTRY\\USER\\') { 'HKCU' }
+             else { 'other' }
+    $digest = [Convert]::ToHexString($keyHasher.ComputeHash(
+      [Text.Encoding]::UTF8.GetBytes($key.ToLowerInvariant()))).Substring(0, 12).ToLowerInvariant()
+    $label = 'op={0} status=0x{1:x8} scope={2} key_tag={3}' -f $_.Opcode, $status, $scope, $digest
+    $failures[$label] = 1 + [int]$failures[$label]
+  }
+} catch {
+  Write-Host 'LPAC registry trace could not be decoded on this runner; no registry cause is inferred.'
+  exit 0
+}
+
+Write-Host "LPAC registry trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_registry_events=$registryEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+$failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
+  Write-Host ('LPAC registry denial candidate: {0} count={1}' -f $_.Key, $_.Value)
+}
+$keyHasher.Dispose()
+Write-Host 'Registry denials may be harmless probes; a matching key hash alone does not identify the Python loader dependency.'

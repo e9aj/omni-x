@@ -22,8 +22,7 @@ $eventsRead = 0
 $workerEvents = 0
 $limit = 200000
 try {
-  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | ForEach-Object {
-    if ($eventsRead -ge $limit) { return }
+  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | Select-Object -First $limit | ForEach-Object {
     $eventsRead++
     # Microsoft's kernel FileIo manifest uses event IDs 100060/100073 and
     # opcodes 64/76. Older consumers may expose the opcode as the event ID.

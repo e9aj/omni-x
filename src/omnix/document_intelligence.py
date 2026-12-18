@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import io
 import os
+import base64
+import binascii
 import zipfile
 from contextlib import nullcontext
 from pathlib import Path
@@ -159,8 +161,9 @@ class DocumentExtractor:
         except Exception as exc:
             raise DocumentError("local OCR failed") from exc
         if self.audit:
-            self.audit("document_ocr", path.suffix.lower())
+            self.audit("document_ocr", "image")
         return text[:5_000_000]
+
 
     def _docx(self, raw: bytes) -> str:
         try:
@@ -181,3 +184,17 @@ class DocumentExtractor:
         for paragraph in root.iter(namespace + "p"):
             paragraphs.append("".join(node.text or "" for node in paragraph.iter(namespace + "t")))
         return "\n".join(item for item in paragraphs if item)
+
+
+def review_clipboard_png(encoded: object) -> dict[str, object]:
+    """OCR one explicitly supplied PNG locally, without writing or retaining it."""
+    if not isinstance(encoded, str) or not 1 <= len(encoded) <= 950_000:
+        raise DocumentError("clipboard image exceeds the local review limit")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise DocumentError("clipboard image data is invalid") from exc
+    if len(raw) > 700_000 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise DocumentError("clipboard review requires a PNG image up to 700 KB")
+    text = DocumentExtractor(Path.cwd(), allow_ocr=True)._ocr(raw)
+    return {"text": text[:20_000], "characters": len(text), "truncated": len(text) > 20_000}

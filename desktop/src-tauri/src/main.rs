@@ -1524,6 +1524,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_screen_clipboard_ocr(data: String) state {
+        if data.len() > 950_000 {
+            return Err("Clipboard image exceeds the local review limit".into());
+        }
+        request(&state, "POST", "/v1/screen/clipboard/ocr", Some(json!({"data": data})))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_history(
         path: String,
     ) state {
@@ -2617,6 +2626,7 @@ fn main() {
             backend_brain_save,
             backend_brain_create,
             backend_brain_attachments,
+            backend_screen_clipboard_ocr,
             backend_brain_history,
             backend_brain_history_version,
             backend_brain_from_session,

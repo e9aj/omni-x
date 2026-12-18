@@ -1,9 +1,12 @@
 from pathlib import Path
+import base64
+import sys
+from types import SimpleNamespace
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
-from omnix.document_intelligence import DocumentError, DocumentExtractor
+from omnix.document_intelligence import DocumentError, DocumentExtractor, review_clipboard_png
 
 
 def test_extracts_text_and_docx_without_leaving_workspace(tmp_path: Path):
@@ -75,6 +78,33 @@ def test_ocr_is_disabled_by_default_for_images(tmp_path: Path):
     (tmp_path / "scan.png").write_bytes(b"not-an-image")
     with pytest.raises(DocumentError, match="OCR is disabled"):
         DocumentExtractor(tmp_path).extract("scan.png")
+
+
+def test_explicit_clipboard_png_review_is_bounded_and_does_not_store_image(monkeypatch, tmp_path: Path):
+    synthetic_png = b"\x89PNG\r\n\x1a\nsynthetic-local-only-image"
+    observed = []
+    monkeypatch.setattr(DocumentExtractor, "_ocr", lambda self, raw: observed.append(raw) or "Synthetic visible text")
+    result = review_clipboard_png(base64.b64encode(synthetic_png).decode("ascii"))
+    assert result == {"text": "Synthetic visible text", "characters": 22, "truncated": False}
+    assert observed == [synthetic_png]
+    assert list(tmp_path.iterdir()) == []
+    with pytest.raises(DocumentError, match="PNG image"):
+        review_clipboard_png(base64.b64encode(b"not an image").decode("ascii"))
+    with pytest.raises(DocumentError, match="local review limit"):
+        review_clipboard_png("A" * 950_001)
+
+
+def test_local_ocr_audits_only_image_type(monkeypatch, tmp_path: Path):
+    class ImageFixture:
+        size = (10, 10)
+        def __enter__(self): return self
+        def __exit__(self, *_args): return None
+        def load(self): return None
+    monkeypatch.setitem(sys.modules, "PIL", SimpleNamespace(Image=SimpleNamespace(open=lambda _raw: ImageFixture())))
+    monkeypatch.setitem(sys.modules, "pytesseract", SimpleNamespace(image_to_string=lambda _image, timeout: "Synthetic words"))
+    events = []
+    assert DocumentExtractor(tmp_path, allow_ocr=True, audit=lambda *item: events.append(item))._ocr(b"synthetic") == "Synthetic words"
+    assert events == [("document_ocr", "image")]
 
 
 def test_document_reader_rejects_redirects_and_hardlinks(tmp_path: Path):

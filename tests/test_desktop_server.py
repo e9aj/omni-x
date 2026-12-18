@@ -1,4 +1,5 @@
 import json
+import base64
 import os
 import secrets
 import sqlite3
@@ -53,6 +54,33 @@ def test_desktop_server_requires_loopback_token(monkeypatch):
     finally:
         server.shutdown()
         thread.join(timeout=2)
+
+
+def test_clipboard_screenshot_ocr_requires_auth_and_returns_only_review_text(monkeypatch):
+    from omnix.document_intelligence import DocumentExtractor
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setattr(DocumentExtractor, "_ocr", lambda _self, _raw: "Synthetic visible text")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    image = base64.b64encode(b"\x89PNG\r\n\x1a\nsynthetic-screen").decode("ascii")
+    body = json.dumps({"data": image}).encode()
+    url = f"http://127.0.0.1:{server.server_port}/v1/screen/clipboard/ocr"
+    try:
+        denied = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(denied, timeout=5)
+        assert error.value.code == 401
+        allowed = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "Origin": "tauri://localhost", "Authorization": "Bearer unit-test-token"}, method="POST")
+        with urllib.request.urlopen(allowed, timeout=5) as response:
+            result = json.loads(response.read())
+        assert result == {"text": "Synthetic visible text", "characters": 22, "truncated": False}
+        assert image not in json.dumps(result)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 def test_recent_sessions_are_authenticated_bounded_and_do_not_expose_messages(monkeypatch, tmp_path):

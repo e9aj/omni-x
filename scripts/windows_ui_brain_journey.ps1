@@ -913,7 +913,12 @@ function Test-DesktopSettingsPersistence {
     Invoke-DesktopButton 'Save workspace profile'
     $capturedProfileSummary = Get-DesktopProfileCardSummary $workspaceProfileName
     foreach ($requiredProfilePart in @($teamName, "$workflowName copy", $notePath, 'reasoning high')) {
-      if ($capturedProfileSummary.IndexOf($requiredProfilePart, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+      $capturedPartPresent = if ($requiredProfilePart -eq 'reasoning high') {
+        $capturedProfileSummary -match '(?i)\breasoning\s+high\b'
+      } else {
+        $capturedProfileSummary.IndexOf($requiredProfilePart, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+      }
+      if (-not $capturedPartPresent) {
         if ($requiredProfilePart -eq 'reasoning high') {
           $cardReasoning = if ($capturedProfileSummary -match '(?i)\breasoning\s+(low|standard|high)\b') { $Matches[1] } else { 'not exposed' }
           Select-DesktopTab 'Profile'

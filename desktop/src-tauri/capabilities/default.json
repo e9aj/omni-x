@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal OMNI-X desktop permissions",
   "windows": ["main"],
-  "permissions": ["core:default", "clipboard-manager:allow-read-text"]
+  "permissions": ["core:default", "clipboard-manager:allow-read-text", "clipboard-manager:allow-read-image"]
 }

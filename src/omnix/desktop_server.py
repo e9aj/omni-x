@@ -689,6 +689,12 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.save_attachment(body.get("path", ""), body.get("data", ""))})
+            elif self.path == "/v1/screen/clipboard/ocr":
+                from .document_intelligence import review_clipboard_png
+                body = self._body()
+                if set(body) != {"data"}:
+                    raise ValueError("clipboard review request is invalid")
+                self._json(200, review_clipboard_png(body["data"]))
             elif self.path == "/v1/brain/import/conversations":
                 from .conversation_migration import import_conversation
                 from .document_intelligence import DocumentExtractor

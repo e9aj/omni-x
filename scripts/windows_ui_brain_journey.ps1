@@ -3818,7 +3818,8 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'FIFO continuation was enabled before the user explicitly opted in' }
     $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-    if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'FIFO continuation opt-in did not persist for the active conversation' }
+    Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::On)
+    [void](Find-DesktopControlAfterRefresh 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button) 10)
     [void](Find-DesktopTextContaining 'Strict Free mode only' 10)
     $batchBefore = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
     if ($batchBefore.queue.Count -ne 3 -or $batchBefore.queue[0].content -cne $queueAutoFirst -or $batchBefore.queue[1].content -cne $queueAutoSecond -or $batchBefore.queue[2].content -cne $queueAutoThird) { throw 'Strict Free batch did not start from the displayed FIFO order' }
@@ -3878,8 +3879,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
       Start-Sleep -Milliseconds 250
     }
     if (-not $stoppedBatch) { throw 'Stopping automatic continuation did not leave the fifth message pending' }
-    $queueAutoControlAfterStop = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
-    if ($queueAutoControlAfterStop.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stop automatic continuation did not revoke the batch opt-in' }
+    Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::Off)
     $queueAutoSixth = 'Synthetic queued follow-up six ' + [guid]::NewGuid().ToString('N')
     Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'add'; content = $queueAutoSixth } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
     $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
@@ -3894,6 +3894,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stopping the strict-free batch did not reset the per-item continuation option' }
     $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::On)
     Invoke-DesktopButton 'Send next queued message' -ForcePointer
     $manualQueueReady = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {

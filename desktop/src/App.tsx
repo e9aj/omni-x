@@ -4534,8 +4534,9 @@ export function App() {
               <p className="muted">Find only “Decision:” lines or bullets beneath a “Decisions:” heading. Edit the extracted text, then stage an unsaved Studio draft. No model is asked to infer a decision, and no note is created until you review and save it in Studio.</p>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingDecisions}>Find explicitly labelled decisions</button>
               {voiceDecisions.length > 0 && <>
-                <label>Review decisions, one per line<textarea aria-label="Review extracted meeting decisions" rows={Math.min(6, voiceDecisions.length)} maxLength={6000} value={voiceDecisions.join("\n")} onChange={(event) => { setVoiceDecisions(event.target.value.split(/\r?\n/).slice(0, 12).map((line) => line.slice(0, 500))); setVoiceDecisionStatus("Edited decisions remain untrusted transcript content. Review them before staging Studio."); }} /></label>
-                <button type="button" disabled={!voiceDecisions.some((item) => item.trim())} onClick={stageMeetingDecisionsInStudio}>Stage decisions in Studio</button>
+                <label>Review decisions, one per line<textarea aria-label="Review extracted meeting decisions" rows={Math.min(6, voiceDecisions.length)} maxLength={6000} value={voiceDecisions.join("\n")} onChange={(event) => { setVoiceDecisions(event.target.value.split(/\r?\n/)); setVoiceDecisionStatus("Edited decisions remain untrusted transcript content. Review them before staging Studio."); }} /></label>
+                {(voiceDecisions.length > 12 || voiceDecisions.some((item) => item.length > 500)) && <p role="alert">Review at most twelve decisions, each at most 500 characters. No text has been discarded.</p>}
+                <button type="button" disabled={!voiceDecisions.some((item) => item.trim()) || voiceDecisions.length > 12 || voiceDecisions.some((item) => item.length > 500)} onClick={stageMeetingDecisionsInStudio}>Stage decisions in Studio</button>
               </>}
               {voiceDecisionStatus && <p className="muted" role="status">{voiceDecisionStatus}</p>}
             </section>

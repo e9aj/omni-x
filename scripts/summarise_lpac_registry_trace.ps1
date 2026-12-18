@@ -17,6 +17,7 @@ if ($workerPids.Count -eq 0) { Write-Host 'LPAC registry trace has no valid work
 $limit = 300000
 $eventsRead = 0
 $registryEvents = 0
+$registryFieldEvents = 0
 $failures = @{}
 $keyHasher = [Security.Cryptography.HMACSHA256]::new([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 try {
@@ -36,7 +37,11 @@ try {
       $name = $field.GetAttribute('Name')
       if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
     }
-    if (-not $fields.ContainsKey('KeyName') -or -not $fields.ContainsKey('Status')) { return }
+    # Manifest registry OpenKey events can carry BaseName/RelativeName rather
+    # than KeyName. Count their shape without disclosing any raw value.
+    if (-not ($fields.ContainsKey('KeyName') -or $fields.ContainsKey('RelativeName') -or $fields.ContainsKey('BaseName'))) { return }
+    $registryFieldEvents++
+    if (-not $fields.ContainsKey('Status')) { return }
     $registryEvents++
     try {
       $raw = [string]$fields['Status']
@@ -45,7 +50,8 @@ try {
       } else { [uint32]([int64]::Parse($raw) -band [int64]0xffffffff) }
     } catch { return }
     if (($status -band [uint32]3221225472) -ne [uint32]3221225472) { return }
-    $key = [string]$fields['KeyName']
+    $key = if ($fields.ContainsKey('KeyName')) { [string]$fields['KeyName'] }
+           else { [string]$fields['BaseName'] + [string]$fields['RelativeName'] }
     $scope = if ($key -match '^(?i)\\REGISTRY\\MACHINE\\') { 'HKLM' }
              elseif ($key -match '^(?i)\\REGISTRY\\USER\\') { 'HKCU' }
              else { 'other' }
@@ -59,7 +65,7 @@ try {
   exit 0
 }
 
-Write-Host "LPAC registry trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_registry_events=$registryEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC registry trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_registry_fields=$registryFieldEvents worker_registry_events=$registryEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC registry denial candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

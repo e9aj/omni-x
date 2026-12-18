@@ -3318,20 +3318,20 @@ if ($SkipChatGPT) {
   }
   if ($recentSessions.Count -gt 6) {
     $showMore = Find-DesktopControl 'Show more conversations' ([System.Windows.Automation.ControlType]::Button) 10
-    $showMore.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-DesktopButton $showMore.Current.Name -ForcePointer
     [void](Find-DesktopControl 'Show fewer conversations' ([System.Windows.Automation.ControlType]::Button) 10)
   }
   $streamedConversation = Find-DesktopControlContaining 'Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 10
-  $streamedConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopButton $streamedConversation.Current.Name -ForcePointer
   [void](Find-DesktopTextContaining 'fixture response')
   Write-Host 'Packaged conversation history passed: opened the saved streamed fixture response through Recent'
   $pinConversation = Find-DesktopControlContaining 'Pin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 10
-  $pinConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopButton $pinConversation.Current.Name -ForcePointer
   if (-not (Find-DesktopControlContaining 'Unpin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5)) {
     throw 'Pinning a conversation did not move it into the persistent Pinned list'
   }
   $unpinConversation = Find-DesktopControlContaining 'Unpin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5
-  $unpinConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-DesktopButton $unpinConversation.Current.Name -ForcePointer
   if (-not (Find-DesktopControlContaining 'Pin conversation: Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 5)) {
     throw 'Unpinning a conversation did not return it to Recent'
   }

@@ -914,6 +914,12 @@ function Test-DesktopSettingsPersistence {
     $capturedProfileSummary = Get-DesktopProfileCardSummary $workspaceProfileName
     foreach ($requiredProfilePart in @($teamName, "$workflowName copy", $notePath, 'reasoning high')) {
       if ($capturedProfileSummary.IndexOf($requiredProfilePart, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        if ($requiredProfilePart -eq 'reasoning high') {
+          $cardReasoning = if ($capturedProfileSummary -match '(?i)\breasoning\s+(low|standard|high)\b') { $Matches[1] } else { 'not exposed' }
+          Select-DesktopTab 'Profile'
+          $currentReasoning = Get-DesktopSelectedValue (Find-DesktopControl 'Default reasoning effort' ([System.Windows.Automation.ControlType]::ComboBox))
+          throw "The complete packaged profile did not capture reasoning high: card=$cardReasoning current=$currentReasoning before_capture=$reasoningBeforeCapture"
+        }
         throw "The complete packaged profile did not capture its selected context: missing '$requiredProfilePart'"
       }
     }

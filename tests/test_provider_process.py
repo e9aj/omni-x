@@ -46,11 +46,14 @@ def test_worker_environment_excludes_unrelated_values(monkeypatch):
     monkeypatch.setenv("OMNIX_UNRELATED_FIXTURE", "not-sensitive")
     monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-fixture")
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-fixture")
+    monkeypatch.setenv("OMNIX_DATA_DIR", "synthetic-private-runtime-directory")
     environment = _worker_environment(Settings(provider="omniroute"))
     assert "OMNIX_UNRELATED_FIXTURE" not in environment
     assert "OMNIX_IPC_TOKEN" not in {key.upper() for key in environment}
     assert "NVIDIA_API_KEY" not in environment
     assert "OMNIX_MASTER_KEY" not in environment
+    assert "OMNIX_DATA_DIR" not in environment
+    assert _worker_environment(Settings(provider="chatgpt"))["OMNIX_DATA_DIR"] == "synthetic-private-runtime-directory"
     assert ("OMNIX_MASTER_KEY" in _worker_environment(Settings(provider="chatgpt"))) is (os.name != "nt")
 
 

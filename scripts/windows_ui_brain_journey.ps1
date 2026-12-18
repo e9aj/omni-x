@@ -46,6 +46,37 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassNameW(IntPtr handle, System.Text.StringBuilder name, int length);
+  [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(int processId, out int sessionId);
+  [StructLayout(LayoutKind.Sequential)] private struct NativeRect {
+    public int left, top, right, bottom;
+  }
+  [StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo {
+    public uint size; public uint flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+    public NativeRect caretRect;
+  }
+  [DllImport("user32.dll", SetLastError=true)] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+  public static string WindowFocusEvidence(IntPtr target, IntPtr foreground) {
+    int targetPid, foregroundPid, focusPid = 0;
+    uint targetThread = GetWindowThreadProcessId(target, out targetPid);
+    uint foregroundThread = GetWindowThreadProcessId(foreground, out foregroundPid);
+    var info = new GuiThreadInfo { size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+    bool hasInfo = foregroundThread != 0 && GetGUIThreadInfo(foregroundThread, ref info);
+    if (hasInfo && info.focus != IntPtr.Zero) GetWindowThreadProcessId(info.focus, out focusPid);
+    int targetSession, foregroundSession;
+    bool targetSessionKnown = ProcessIdToSessionId(targetPid, out targetSession);
+    bool foregroundSessionKnown = ProcessIdToSessionId(foregroundPid, out foregroundSession);
+    var targetClass = new System.Text.StringBuilder(128);
+    var foregroundClass = new System.Text.StringBuilder(128);
+    GetClassNameW(target, targetClass, targetClass.Capacity);
+    GetClassNameW(foreground, foregroundClass, foregroundClass.Capacity);
+    return "target_thread=" + targetThread + " foreground_thread=" + foregroundThread
+      + " target_session=" + (targetSessionKnown ? targetSession.ToString() : "unavailable")
+      + " foreground_session=" + (foregroundSessionKnown ? foregroundSession.ToString() : "unavailable")
+      + " target_class=" + targetClass + " foreground_class=" + foregroundClass
+      + " focus_pid=" + (hasInfo ? focusPid.ToString() : "unavailable")
+      + " active_matches_foreground=" + (hasInfo && info.active == foreground);
+  }
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachInput);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr handle);
@@ -221,7 +252,8 @@ function Assert-DesktopForeground([string]$action) {
         return
       }
     }
-    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName"
+    $focusEvidence = [OmnixUiNativeWindow]::WindowFocusEvidence($WindowHandle, $foregroundHandle)
+    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName $focusEvidence"
   }
 }
 
@@ -362,6 +394,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Workflows' { 'Workflow name' }
     'Models' { 'Inference provider' }
     'Connections' { 'Add another ChatGPT account' }
+    'Studio' { 'Studio Markdown draft' }
     default { $null }
   }
   $expectedHeading = switch ($name) {
@@ -374,6 +407,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     'Workflows' { 'Workflows' }
     'Models' { 'Models' }
     'Connections' { 'Connections' }
+    'Studio' { 'Studio' }
     # The breadcrumb can remain above the viewport after opening a long
     # conversation. Assert the page's interactive prompt instead of its
     # off-screen breadcrumb label.
@@ -388,7 +422,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     default { $null }
   }
   $expectedControlType = switch ($name) {
-    { $_ -in @('Brain', 'Chat', 'Council', 'Workforce', 'Swarms', 'Workflows') } { [System.Windows.Automation.ControlType]::Edit }
+    { $_ -in @('Brain', 'Chat', 'Council', 'Workforce', 'Swarms', 'Workflows', 'Studio') } { [System.Windows.Automation.ControlType]::Edit }
     'Models' { [System.Windows.Automation.ControlType]::ComboBox }
     'Connections' { [System.Windows.Automation.ControlType]::Button }
     default { $null }
@@ -1799,6 +1833,55 @@ Invoke-DesktopButton 'Edit note'
 $previewRoundTrip = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 if ($previewRoundTrip.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $fixture) { throw 'Safe Markdown preview changed the editable note source' }
 Write-Host 'Packaged Brain Markdown preview passed: headings/lists render and script-like content remains inert text'
+
+# Studio is a real local artefact journey: edit source, inspect the inert
+# preview, create a new Brain note, and reopen the exact persisted content.
+$studioPath = 'studio/ui-fixture-' + [guid]::NewGuid().ToString('N') + '.md'
+$studioTitle = 'Packaged Studio fixture'
+$studioDraft = "## Studio section`n- One reviewed item`n<script>window.omnixStudioExecuted = true</script>"
+$studioDocument = "# $studioTitle`n`nThis is a user-edited local artefact. Review its contents before reuse.`n`n$studioDraft`n"
+$studioTaskCount = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+Invoke-DesktopButton 'Studio'
+Set-DesktopValueWithKeyboard 'Studio artefact title' $studioTitle
+Set-DesktopValueWithKeyboard 'Studio Brain note path' $studioPath
+Set-DesktopValueWithKeyboard 'Studio Markdown draft' $studioDraft
+[void](Find-DesktopTextContaining 'Studio section' 30)
+[void](Find-DesktopTextContaining '<script>window.omnixStudioExecuted = true</script>' 30)
+$studioCreate = Find-DesktopControlAfterRefresh 'Create Brain note' ([System.Windows.Automation.ControlType]::Button) 20
+if (-not $studioCreate.Current.IsEnabled) { throw 'Studio create control did not accept the exact edited draft' }
+Invoke-DesktopButton 'Create Brain note'
+$studioUrl = "$Base/v1/brain/note?path=$([uri]::EscapeDataString($studioPath))"
+$studioSaved = $false
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+  try { $studioReadback = Invoke-RestMethod -Uri $studioUrl -Headers $Headers -TimeoutSec 2; if ($studioReadback.content -ceq $studioDocument) { $studioSaved = $true; break } } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $studioSaved) {
+  # The create-only backend refuses overwrite. One pointer activation is safe
+  # only after exact readback showed the requested note had not appeared.
+  Invoke-DesktopButton 'Create Brain note' -ForcePointer
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    try { $studioReadback = Invoke-RestMethod -Uri $studioUrl -Headers $Headers -TimeoutSec 2; if ($studioReadback.content -ceq $studioDocument) { $studioSaved = $true; break } } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+}
+if (-not $studioSaved) { throw 'Studio did not create and verify the exact Brain note' }
+[void](Find-DesktopTextContaining "Created and verified local Brain note: $studioPath" 30)
+Invoke-DesktopButton 'Open saved Brain note'
+$studioOpened = $false
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  try {
+    $openedPath = Find-DesktopControlAfterRefresh 'Selected note path' ([System.Windows.Automation.ControlType]::Edit) 2
+    $openedSource = Find-DesktopControlAfterRefresh 'Note content' ([System.Windows.Automation.ControlType]::Edit) 2
+    if ($openedPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $studioPath -and
+        $openedSource.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $studioDocument) { $studioOpened = $true; break }
+  } catch { }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $studioOpened) { throw 'Studio saved note did not reopen with exact content in Brain' }
+$studioTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+if ($studioTaskCountAfter -ne $studioTaskCount) { throw 'Studio local artefact journey created an unexpected provider task' }
+Write-Host 'Packaged Studio local artefact, safe preview, create-only Brain save and reopen passed; no provider task created'
 
 # Import one selected conversation from a synthetic ChatGPT export. The source
 # stays under the installed app workspace and is removed after the no-inference

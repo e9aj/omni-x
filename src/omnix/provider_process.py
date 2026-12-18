@@ -22,7 +22,7 @@ _ENV_KEYS = {
     "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
     "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
     "XDG_DATA_HOME", "XDG_CONFIG_HOME", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV",
-    "OMNIX_DATA_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 }
 
@@ -34,6 +34,7 @@ class ProviderCleanupError(ProviderError):
 def _worker_environment(settings: Settings) -> dict[str, str]:
     return {key: value for key, value in os.environ.items()
             if key.upper() in _ENV_KEYS
+            or (settings.provider == "chatgpt" and key.upper() == "OMNIX_DATA_DIR")
             or (settings.provider == "chatgpt" and os.name != "nt" and key.upper() == "OMNIX_MASTER_KEY")
             or (getattr(sys, "frozen", False) and key.startswith("_PYI_"))}
 

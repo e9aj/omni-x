@@ -80,6 +80,8 @@ class OwnedProcessJob:
             kernel32.SetInformationJobObject.restype = BOOL
             kernel32.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
             kernel32.AssignProcessToJobObject.restype = BOOL
+            kernel32.IsProcessInJob.argtypes = [HANDLE, HANDLE, POINTER(BOOL)]
+            kernel32.IsProcessInJob.restype = BOOL
             kernel32.CloseHandle.argtypes = [HANDLE]
             kernel32.CloseHandle.restype = BOOL
             handle = kernel32.CreateJobObjectW(None, None)
@@ -96,6 +98,10 @@ class OwnedProcessJob:
             if not kernel32.AssignProcessToJobObject(handle, HANDLE(process._handle)):
                 kernel32.CloseHandle(handle)
                 raise OSError("AssignProcessToJobObject failed")
+            in_job = BOOL()
+            if not kernel32.IsProcessInJob(HANDLE(process._handle), handle, byref(in_job)) or not in_job.value:
+                kernel32.CloseHandle(handle)
+                raise OSError("Windows worker job membership could not be verified")
             self._handle = int(handle)
             self._kernel32 = kernel32
         except Exception as exc:

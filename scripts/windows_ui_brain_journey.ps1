@@ -222,6 +222,10 @@ function Assert-DesktopForeground([string]$action) {
     [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($foregroundHandle, [ref]$foregroundProcessId)
     $foregroundProcess = try { Get-Process -Id $foregroundProcessId -ErrorAction Stop } catch { $null }
     $foregroundName = if ($foregroundProcess) { $foregroundProcess.ProcessName } else { 'unavailable' }
+    $foregroundPredatesApp = try {
+      $targetProcess = Get-Process -Id $targetProcessId -ErrorAction Stop
+      [bool]($foregroundProcess -and $foregroundProcess.StartTime -lt $targetProcess.StartTime)
+    } catch { $null }
     $foregroundPath = try { if ($foregroundProcess) { $foregroundProcess.Path } else { '' } } catch { '' }
     $windowsSystemApps = if ($env:WINDIR) { (Join-Path $env:WINDIR 'SystemApps') + [IO.Path]::DirectorySeparatorChar } else { '' }
     $verifiedSearchHost = $foregroundName -eq 'SearchHost' -and $windowsSystemApps -and $foregroundPath -and
@@ -253,8 +257,15 @@ function Assert-DesktopForeground([string]$action) {
       }
     }
     $focusEvidence = [OmnixUiNativeWindow]::WindowFocusEvidence($WindowHandle, $foregroundHandle)
-    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName $focusEvidence"
+    throw "Could not foreground the packaged desktop for $action; target_pid=$targetProcessId foreground_pid=$foregroundProcessId foreground_process=$foregroundName foreground_predates_app=$foregroundPredatesApp $focusEvidence"
   }
+}
+
+function Write-FocusCheckpoint([string]$stage) {
+  # Read-only evidence at journey boundaries. No activation or synthetic input.
+  $foreground = [OmnixUiNativeWindow]::GetForegroundWindow()
+  $evidence = [OmnixUiNativeWindow]::WindowFocusEvidence($WindowHandle, $foreground)
+  Write-Host "App focus checkpoint stage=$stage target_foreground=$($foreground -eq $WindowHandle) $evidence"
 }
 
 function Send-DesktopKeys([string]$sequence) {
@@ -2075,6 +2086,7 @@ Write-Host 'Packaged Markdown knowledge import passed: preview hash verified; pr
 
 Invoke-DesktopButton 'Chat'
 Invoke-DesktopButton 'Brain'
+Write-FocusCheckpoint 'after-markdown-import'
 Start-Sleep -Milliseconds 300
 $otherPath = 'ui-fixture/' + [guid]::NewGuid().ToString('N') + '.md'
 $pathInput = Find-DesktopControl 'New note path' ([System.Windows.Automation.ControlType]::Edit)
@@ -2124,9 +2136,12 @@ if ($LearningTaskId) {
   $taskSearchResult = Find-DesktopControl 'Open task: Task · completed' ([System.Windows.Automation.ControlType]::Button)
   if (-not $taskSearchResult) { throw 'Universal search did not return the completed synthetic task' }
   $taskSearchResult.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Write-FocusCheckpoint 'after-task-result-invoke'
   if (-not (Find-DesktopTextContaining $taskSearchQuery)) { throw 'Opening the task search result did not show the exact task prompt in the desktop detail preview' }
   Invoke-DesktopButton 'Brain'
+  Write-FocusCheckpoint 'after-brain-navigation'
   [void](Find-DesktopTextContaining 'Packaged task learning synthetic fixture')
+  Write-FocusCheckpoint 'before-task-evaluation'
   Invoke-DesktopButton "Evaluate task $LearningTaskId" -ForcePointer
   Set-DesktopValueWithKeyboard 'What should be remembered?' 'Prefer a concise final synthesis.'
   Set-DesktopValueWithKeyboard 'Proposed instruction change' 'Keep the final synthesis concise and identify uncertainty.'

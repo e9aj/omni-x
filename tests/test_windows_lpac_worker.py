@@ -60,23 +60,23 @@ def test_lpac_launcher_verifies_policy_and_denies_file_network_process_and_child
     program_files_x86 = Path(system_drive) / "Program Files (x86)"
     program_files = Path(system_drive) / "Program Files"
     msvc_roots = sorted(root for base in (program_files_x86, program_files)
-                        for root in (base / "Microsoft Visual Studio").glob("20*/*/VC/Tools/MSVC"))
-    sdk_versions = sorted((program_files_x86 / "Windows Kits" / "10" / "Lib").glob("*"))
+                        for root in (base / "Microsoft Visual Studio").glob("*/*/VC/Tools/MSVC"))
+    sdk_versions = sorted(path for kit in ("10", "11")
+                          for path in (program_files_x86 / "Windows Kits" / kit / "Lib").glob("*"))
+    assert msvc_roots and sdk_versions, "the controlled fixture requires installed MSVC and Windows SDK libraries"
+    msvc_versions = sorted(msvc_roots[-1].glob("*"))
+    assert msvc_versions, "the controlled fixture requires the installed MSVC toolset"
+    msvc = msvc_versions[-1]
+    sdk = sdk_versions[-1]
+    linker = msvc / "bin" / "Hostx64" / "x64" / "link.exe"
+    assert linker.is_file(), "the controlled fixture requires the MSVC linker"
     compiler_environment = os.environ | {"RUSTUP_HOME": str(rustup_home), "RUSTUP_TOOLCHAIN": "stable",
                                          "USERPROFILE": str(rustup_home.parent), "HOME": str(rustup_home.parent),
                                          "ProgramFiles": str(program_files),
                                          "ProgramFiles(x86)": str(program_files_x86)}
-    command = ["rustc", "-O", "--edition=2021"]
-    if msvc_roots and sdk_versions:
-        msvc_versions = sorted(msvc_roots[-1].glob("*"))
-        if msvc_versions:
-            msvc = msvc_versions[-1]
-            sdk = sdk_versions[-1]
-            linker = msvc / "bin" / "Hostx64" / "x64" / "link.exe"
-            if linker.is_file():
-                command.extend(["-C", f"linker={linker}"])
-                compiler_environment["LIB"] = ";".join(str(path) for path in
-                    (msvc / "lib" / "x64", sdk / "um" / "x64", sdk / "ucrt" / "x64"))
+    command = ["rustc", "-O", "--edition=2021", "-C", f"linker={linker}"]
+    compiler_environment["LIB"] = ";".join(str(path) for path in
+        (msvc / "lib" / "x64", sdk / "um" / "x64", sdk / "ucrt" / "x64"))
     compiled = subprocess.run([*command, str(fixture_source), "-o", str(fixture)],
                               capture_output=True, text=True, timeout=90, env=compiler_environment)
     assert compiled.returncode == 0, compiled.stderr[-1200:]

@@ -639,6 +639,7 @@ export function App() {
   const [pinnedStorageError, setPinnedStorageError] = useState(false);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [sessionsRefresh, setSessionsRefresh] = useState(0);
+  const [showMoreConversations, setShowMoreConversations] = useState(false);
   const [sessionLoadError, setSessionLoadError] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionRefresh, setSessionRefresh] = useState(0);
@@ -3789,6 +3790,7 @@ export function App() {
   const pinnedSessions = sessions
     .filter((item) => pinnedSessionIds.includes(item.id))
     .sort((a, b) => pinnedSessionIds.indexOf(a.id) - pinnedSessionIds.indexOf(b.id));
+  const unpinnedSessions = sessions.filter((item) => !pinnedSessionIds.includes(item.id));
   function togglePinnedConversation(id: string) {
     setPinnedSessionIds((items) => items.includes(id)
       ? items.filter((item) => item !== id)
@@ -3844,7 +3846,8 @@ export function App() {
             {pinnedStorageError && <p className="sidebar-note" role="status">Pinned conversations could not be saved in this WebView.</p>}
             {sessionsState === "loading" && <p className="sidebar-note">Loading conversations…</p>}
             {sessionsState === "error" && <button className="sidebar-retry" type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry conversation list</button>}
-            {sessions.filter((item) => !pinnedSessionIds.includes(item.id)).slice(0, 6).map(renderRecentSession)}
+            {unpinnedSessions.slice(0, showMoreConversations ? 50 : 6).map(renderRecentSession)}
+            {unpinnedSessions.length > 6 && <button type="button" className="sidebar-more-conversations" aria-expanded={showMoreConversations} onClick={() => setShowMoreConversations((value) => !value)}>{showMoreConversations ? "Show fewer conversations" : "Show more conversations"}</button>}
             {sessions.length === 0 && sessionsState === "ready" && <p className="sidebar-note">No conversations yet</p>}
           </section>}
         </div>

@@ -357,6 +357,8 @@ button:disabled { cursor: not-allowed; }
 .recent-session-pin { width: 28px; height: 28px; padding: 0; color: var(--text-secondary); background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 15px; }
 .recent-session-pin:hover, .recent-session-pin:focus-visible { color: var(--text-primary); background: var(--surface-2); }
 .sidebar-pinned { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid var(--hairline); }
+.sidebar-more-conversations { margin: 4px 8px; padding: 6px 8px; color: var(--text-secondary); background: transparent; border: 1px solid var(--hairline); border-radius: 5px; text-align: left; font-size: 11px; }
+.sidebar-more-conversations:hover, .sidebar-more-conversations:focus-visible { color: var(--text-primary); background: var(--surface-2); }
 .recent-session svg { flex: 0 0 15px; }
 .recent-session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-session:hover, .recent-session.active { color: #fff; background: #252525; }

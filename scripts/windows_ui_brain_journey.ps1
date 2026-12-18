@@ -3312,6 +3312,11 @@ if ($SkipChatGPT) {
   Invoke-DesktopButton 'Chat'
   Assert-DesktopHeading 'New task'
   [void](Find-DesktopControl 'View recent conversations' ([System.Windows.Automation.ControlType]::Button))
+  $showMore = try { Find-DesktopControl 'Show more conversations' ([System.Windows.Automation.ControlType]::Button) 1 } catch { $null }
+  if ($showMore) {
+    $showMore.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Find-DesktopControl 'Show fewer conversations' ([System.Windows.Automation.ControlType]::Button) 10)
+  }
   $streamedConversation = Find-DesktopControlContaining 'Return the fixture response' ([System.Windows.Automation.ControlType]::Button) 10
   $streamedConversation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   [void](Find-DesktopTextContaining 'fixture response')

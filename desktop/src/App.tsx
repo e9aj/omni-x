@@ -5,6 +5,7 @@ import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
+import { screenCropPixels } from "./screen-crop";
 import { renderReviewedScreenText } from "./screen-review";
 
 type BackendStatus = {
@@ -593,6 +594,9 @@ export function App() {
   const [clipboardStatus, setClipboardStatus] = useState("");
   const [clipboardImageUrl, setClipboardImageUrl] = useState("");
   const [clipboardImageStatus, setClipboardImageStatus] = useState("");
+  const [screenImageSize, setScreenImageSize] = useState<{ width: number; height: number }>();
+  const [screenCrop, setScreenCrop] = useState({ left: 0, top: 0, width: 100, height: 100 });
+  const [screenCropBusy, setScreenCropBusy] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenOcrBusy, setScreenOcrBusy] = useState(false);
   const [screenNotePath, setScreenNotePath] = useState("imports/reviewed-screenshot.md");
@@ -1025,6 +1029,9 @@ export function App() {
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
     setClipboardImageUrl("");
+    setScreenImageSize(undefined);
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenCropBusy(false);
     setScreenOcrText("");
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
@@ -1053,11 +1060,57 @@ export function App() {
       clipboardImageUrlRef.current = url;
       clipboardImageBlobRef.current = blob;
       setClipboardImageUrl(url);
+      setScreenImageSize({ width, height });
       setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot locally. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}`);
     } catch (error) {
       if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${String(error)}`);
     } finally {
       if (image) await image.close().catch(() => undefined);
+    }
+  }
+
+  async function cropReviewedScreenshot() {
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!original || !dimensions || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    let bounds: ReturnType<typeof screenCropPixels>;
+    try { bounds = screenCropPixels(dimensions.width, dimensions.height, screenCrop); }
+    catch (error) { setClipboardImageStatus(String(error)); return; }
+    if (bounds.left === 0 && bounds.top === 0 && bounds.width === dimensions.width && bounds.height === dimensions.height) {
+      setClipboardImageStatus("Choose a smaller region before cropping."); return;
+    }
+    if (screenOcrText.trim() && !window.confirm("Crop the image and clear the current unsaved screenshot text?")) return;
+    const revision = ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    setScreenCropBusy(true);
+    setClipboardImageStatus("Cropping the reviewed image locally…");
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(original);
+      if (revision !== clipboardImageRevisionRef.current) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = bounds.width; canvas.height = bounds.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Local image cropping is unavailable.");
+      context.drawImage(bitmap, bounds.left, bounds.top, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The cropped image could not be encoded.");
+      if (revision !== clipboardImageRevisionRef.current) return;
+      const url = URL.createObjectURL(blob);
+      if (clipboardImageUrlRef.current) URL.revokeObjectURL(clipboardImageUrlRef.current);
+      clipboardImageUrlRef.current = url;
+      clipboardImageBlobRef.current = blob;
+      setClipboardImageUrl(url);
+      setScreenImageSize({ width: bounds.width, height: bounds.height });
+      setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+      setScreenOcrText("");
+      setScreenNoteSavedPath("");
+      setClipboardImageStatus(`Cropped to ${bounds.width} × ${bounds.height} pixels in this window. The original preview was discarded. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
+    } catch (error) {
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The image was not cropped: ${String(error)}`);
+    } finally {
+      bitmap?.close();
+      if (revision === clipboardImageRevisionRef.current) setScreenCropBusy(false);
     }
   }
 
@@ -5082,13 +5135,19 @@ export function App() {
               {clipboardPreview && <pre aria-label={`Clipboard preview: ${clipboardPreview}`}>{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
               <h4>Review a copied screenshot</h4>
               <p className="muted">Copy a screenshot yourself, then read it here. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
-              <button type="button" disabled={screenNoteSaving} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
-              <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
-              <button type="button" disabled={!screenOcrText.trim()} onClick={addScreenshotTextToChat}>Add reviewed screenshot text to Chat draft</button>
+              <button type="button" disabled={screenNoteSaving || screenCropBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
+              {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenOcrBusy || screenNoteSaving}>
+                <legend>Crop before local OCR</legend>
+                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Cropping replaces the in-window image and clears its unsaved text. It does not change the OS clipboard.</p>
+                <div>{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) }))} /></label>)}</div>
+                <button type="button" onClick={() => void cropReviewedScreenshot()}>{screenCropBusy ? "Cropping…" : "Crop image locally"}</button>
+              </fieldset>}
+              <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
+              <button type="button" disabled={screenCropBusy || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>Add reviewed screenshot text to Chat draft</button>
               <button type="button" disabled={screenNoteSaving || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {clipboardImageUrl && <img className="clipboard-image-preview" src={clipboardImageUrl} alt="Reviewed clipboard screenshot; not sent to a provider" />}
-              {clipboardImageUrl && <><label>Review or transcribe screenshot text<textarea className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label><label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label><button type="button" disabled={!status.connected || screenOcrBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>{screenNoteSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}</>}
+              {clipboardImageUrl && <><label>Review or transcribe screenshot text<textarea className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label><label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label><button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>{screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}</>}
             </section>}
             <h3>Pending approvals</h3>
             {!status.connected || approvalsState !== "ready" ? (

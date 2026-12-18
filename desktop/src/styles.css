@@ -528,6 +528,12 @@ button:disabled { cursor: not-allowed; }
 .studio-editor textarea { box-sizing: border-box; width: 100%; min-height: 340px; resize: vertical; }
 .studio-preview { min-width: 0; max-height: 530px; overflow: auto; overflow-wrap: anywhere; }
 .studio-preview h3 { margin-top: 0; }
+.screen-crop-controls { display: grid; gap: 8px; min-width: 0; margin: 10px 0; padding: 12px; border: 1px solid var(--hairline); border-radius: 6px; }
+.screen-crop-controls p { margin: 0; }
+.screen-crop-controls > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.screen-crop-controls label { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.screen-crop-controls input { width: 100%; min-width: 0; box-sizing: border-box; }
+.screen-crop-controls > button { justify-self: start; }
 .studio-matrix { display: grid; gap: 10px; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--hairline); }
 .studio-matrix h3, .studio-matrix h4, .studio-matrix p { margin-block: 0; }
 .studio-matrix > button { justify-self: start; }

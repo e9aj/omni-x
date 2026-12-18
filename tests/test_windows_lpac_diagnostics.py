@@ -1,0 +1,20 @@
+from omnix.windows_lpac_diagnostics import classify_lpac_boot
+
+
+def test_lpac_boot_diagnostics_return_fixed_labels_only():
+    private = b"C:\\Users\\owner\\private\\token-example"
+    examples = [
+        (b"[PYI-4:ERROR] Failed to load Python DLL " + private, "python_runtime_load", "bootloader"),
+        (b"[PYI-4:ERROR] Failed to open archive " + private, "bundle_or_archive", "bootloader"),
+        (b"ModuleNotFoundError: no module named " + private, "python_import", "pre_protocol"),
+        (b"Access is denied " + private, "access_denied", "pre_protocol"),
+    ]
+    for stderr, category, stage in examples:
+        result = classify_lpac_boot(stderr, b"", -1, "exit")
+        assert result["stderr_category"] == category and result["stage"] == stage
+        assert result["exit_hex"] == "0xffffffff"
+        assert private.decode() not in str(result)
+        assert "path" not in result and "stderr" not in result
+    recognised = classify_lpac_boot(b"", b'{"type":"error","error":"fixed"}\r\n', 1, "response")
+    assert recognised["stage"] == "worker_protocol"
+    assert recognised["stdout_bytes"] > 0 and recognised["stderr_category"] == "unclassified"

@@ -336,8 +336,8 @@ def _secret_candidate_finding(line: int, file: str | None = None) -> dict:
 
 def review_python_secret_candidates(root, relative_path: object, *, max_bytes: int = 512_000) -> dict:
     """Inspect one Python file locally; return metadata only, never matched values."""
-    import ast
     from .document_intelligence import DocumentError, DocumentExtractor
+    from .guardian_isolated_worker import candidate_lines
 
     if (not isinstance(relative_path, str) or not relative_path.strip() or len(relative_path) > 400
             or any(ord(char) < 32 for char in relative_path) or SECRET.search(relative_path)
@@ -347,32 +347,7 @@ def review_python_secret_candidates(root, relative_path: object, *, max_bytes: i
         source = DocumentExtractor(root).read_source_text(relative_path, max_bytes=max_bytes)
     except DocumentError as exc:
         raise ValueError(str(exc)) from exc
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
-        raise ValueError("secret review requires a parseable Python file") from exc
-
-    candidate_names = re.compile(r"(?i)^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|private[_-]?key)$")
-    findings = []
-    seen = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            names, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign):
-            names, value = [node.target], node.value
-        else:
-            continue
-        if not isinstance(value, ast.Constant) or not isinstance(value.value, str) or len(value.value) < 8:
-            continue
-        if not any(isinstance(name, ast.Name) and candidate_names.fullmatch(name.id) for name in names):
-            continue
-        if node.lineno in seen:
-            continue
-        seen.add(node.lineno)
-        findings.append(_secret_candidate_finding(node.lineno))
-        if len(findings) >= 50:
-            break
-    findings.sort(key=lambda item: item["line"])
+    findings = [_secret_candidate_finding(line) for line in candidate_lines(source)]
     encoded = source.encode("utf-8")
     return {"path": relative_path.replace("\\", "/"), "sha256": hashlib.sha256(encoded).hexdigest(),
             "bytes": len(encoded), "line_count": len(source.splitlines()),

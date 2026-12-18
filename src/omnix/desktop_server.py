@@ -1084,8 +1084,11 @@ class Handler(BaseHTTPRequestHandler):
                             or assessment["authorization_expires"] <= time.time()):
                         raise ValueError("a current internal workspace secret-review authorisation is required")
                     from .security_assessments import review_python_secret_candidates, review_python_secret_directory
+                    from .guardian_isolated import isolated_guardian_ready, review_python_secret_candidates_isolated
+                    isolated = not directory_review and isolated_guardian_ready()
                     review = (review_python_secret_directory(self.server.tasks.workspace, body[field]) if directory_review
-                              else review_python_secret_candidates(self.server.tasks.workspace, body[field]))
+                              else review_python_secret_candidates_isolated(self.server.tasks.workspace, body[field])
+                              if isolated else review_python_secret_candidates(self.server.tasks.workspace, body[field]))
                     updated = self._store().record_security_source_review(assessment_id, review)
                     fields = ("path", "sha256", "bytes", "line_count", "rule_set")
                     if directory_review:
@@ -1094,7 +1097,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "review": {key: review[key] for key in fields},
                                      "finding_count": len(review["findings"]),
                                      "execution": ("bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
-                                                   if directory_review else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
+                                                   if directory_review else "verified_lpac_local_python_secret_candidate_review_no_network_or_credential_access"
+                                                   if isolated else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
                 elif len(parts) == 6 and parts[5] == "sarif-import":
                     body = self._body()
                     if set(body) != {"target", "sarif_base64"}:

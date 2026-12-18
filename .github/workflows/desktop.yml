@@ -1249,6 +1249,13 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_worker.py
+      - name: Validate packaged Guardian LPAC worker with synthetic source
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_guardian.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

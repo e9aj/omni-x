@@ -7,5 +7,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--provider-worker"]:
         from omnix.provider_worker import worker_main
         raise SystemExit(worker_main())
+    if sys.argv[1:] == ["--guardian-secret-worker"]:
+        from omnix.guardian_isolated_worker import worker_main
+        raise SystemExit(worker_main())
     from omnix.desktop_server import main
     raise SystemExit(main())

@@ -3793,7 +3793,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   $queueProviderFixture = $null
   $queueProviderPort = 20128
   try {
-    $queueProviderFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$queueProviderPort" -WindowStyle Hidden -PassThru
+    $queueProviderFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$queueProviderPort", '--mode', 'gate-first' -WindowStyle Hidden -PassThru
     $queueFixtureReady = $false
     for ($attempt = 0; $attempt -lt 50; $attempt++) {
       if ($queueProviderFixture.HasExited) { break }
@@ -3825,11 +3825,23 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     if ($batchBefore.queue.Count -ne 3 -or $batchBefore.queue[0].content -cne $queueAutoFirst -or $batchBefore.queue[1].content -cne $queueAutoSecond -or $batchBefore.queue[2].content -cne $queueAutoThird) { throw 'Strict Free batch did not start from the displayed FIFO order' }
     $secondQueueId = $batchBefore.queue[1].id
     Invoke-DesktopButton 'Send next queued message' -ForcePointer
-    # Change a later queued item while the first synthetic response is still
-    # streaming. The batch must stop when its fresh FIFO snapshot no longer
-    # matches the exact content the owner saw before authorising continuation.
+    # Wait for the actual first provider stream to pause, so a slow UI click
+    # cannot finish the five-second fixture response before this edit arrives.
+    $queueStreamWaiting = $false
+    for ($attempt = 0; $attempt -lt 150; $attempt++) {
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ($fixtureStatus.waiting_for_release -eq $true) { $queueStreamWaiting = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $queueStreamWaiting) { throw 'The first queued request did not reach the gated local provider stream' }
+    # Change a later queued item while the first response is still streaming.
+    # The batch must stop when its fresh FIFO snapshot no longer matches the
+    # exact content the owner saw before authorising continuation.
     $changedBody = @{ action = 'update'; id = $secondQueueId; content = $queueAutoSecondEdited } | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $changedBody -TimeoutSec 3 | Out-Null
+    $queueDuringStream = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    if ($queueDuringStream.queue.Count -ne 3 -or $queueDuringStream.queue[1].id -cne $secondQueueId -or $queueDuringStream.queue[1].content -cne $queueAutoSecondEdited -or $queueDuringStream.queue[1].dispatch_state -cne 'pending') { throw 'The edited queued item was not persisted while the first response was in flight' }
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$queueProviderPort/release" -TimeoutSec 3 | Out-Null
     $invalidated = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
@@ -3840,7 +3852,11 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
           $currentQueue.queue[0].dispatch_state -ceq 'pending' -and $currentTasks.Count -eq 1) { $invalidated = $true; break }
       Start-Sleep -Milliseconds 250
     }
-    if (-not $invalidated) { throw 'The changed second message was not left pending after invalidating the original batch authorisation' }
+    if (-not $invalidated) {
+      $firstState = if ($firstTask) { $firstTask.state } else { 'missing' }
+      $queueHeadState = if ($currentQueue.queue.Count -gt 0) { $currentQueue.queue[0].dispatch_state } else { 'missing' }
+      throw "The changed second message was not left pending after invalidating the original batch authorisation: first_state=$firstState; queue_count=$($currentQueue.queue.Count); queue_head_state=$queueHeadState; task_count=$($currentTasks.Count); edited_head=$($currentQueue.queue.Count -gt 0 -and $currentQueue.queue[0].id -ceq $secondQueueId -and $currentQueue.queue[0].content -ceq $queueAutoSecondEdited)"
+    }
     [void](Find-DesktopTextContaining 'The queue changed after batch authorisation' 10)
     $tasksAfterInvalidation = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
     if (@($tasksAfterInvalidation | Where-Object { $_.prompt -in @($queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) }).Count -ne 0) { throw 'An edited or later queue item was dispatched using stale batch authorisation' }

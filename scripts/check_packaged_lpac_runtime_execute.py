@@ -28,7 +28,7 @@ def check_runtime_execute(bundle: Path) -> str:
     source = Path(__file__).with_name("windows_isolation_fixture.rs").resolve(strict=True)
     try:
         compiler_env = {key: value for key in ("PATH", "SystemRoot", "WINDIR", "USERPROFILE",
-                                                "RUSTUP_HOME", "CARGO_HOME", "TEMP", "TMP")
+                                                "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "TEMP", "TMP")
                         if (value := os.environ.get(key))}
         subprocess.run([rustc, "-O", "--edition=2021", str(source), "-o", str(probe)], check=True, timeout=60,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=compiler_env)

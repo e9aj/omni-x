@@ -953,6 +953,7 @@ def test_goal_rejection_api_requires_exact_fields_and_pauses_without_dispatch(mo
             urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"extra": True}).encode(),
                                                      headers=headers, method="POST"), timeout=2)
         assert denied.value.code == 400
+        denied.value.close()
         with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
                                                            headers=headers, method="POST"), timeout=2) as response:
             result = json.loads(response.read())

@@ -328,6 +328,20 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
   throw "Packaged desktop control unavailable: $name"
 }
 
+function Assert-DesktopCheckboxState([string]$name, [System.Windows.Automation.ToggleState]$expected) {
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    try {
+      # React may replace the UIA element after change. Observe the current
+      # exact named control; never repeat a non-idempotent toggle action.
+      $current = Find-DesktopControlAfterRefresh $name ([System.Windows.Automation.ControlType]::CheckBox) 1
+      $state = $current.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+      if ($state -eq $expected) { return }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Packaged checkbox did not reach its required state: $name expected=$expected"
+}
+
 function Test-DesktopVisibleControl([string]$name, $type) {
   $condition = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name),
@@ -3695,9 +3709,12 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   $autoQueueToggle = $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
   if ($autoQueueToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Queued automatic continuation was enabled without an explicit choice' }
   $autoQueueToggle.Toggle()
-  if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged queue automatic-continuation control did not enable' }
+  Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::On)
+  [void](Find-DesktopControlAfterRefresh 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button) 10)
+  $autoQueueControl = Find-DesktopControlAfterRefresh 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox) 1
   $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-  if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Packaged queue automatic-continuation control did not disable' }
+  Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::Off)
+  if (Test-DesktopControlPresent 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button)) { throw 'Queue continuation remained active after disabling its exact checkbox' }
   [void](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button))
   Invoke-DesktopButton 'Move queued message 1 down' -ForcePointer
   $movedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3

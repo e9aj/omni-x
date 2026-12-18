@@ -57,6 +57,18 @@ def test_worker_environment_excludes_unrelated_values(monkeypatch):
     assert ("OMNIX_MASTER_KEY" in _worker_environment(Settings(provider="chatgpt"))) is (os.name != "nt")
 
 
+def test_frozen_worker_excludes_python_startup_overrides(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("PYTHONPATH", "synthetic-import-path")
+    monkeypatch.setenv("PYTHONHOME", "synthetic-python-home")
+    monkeypatch.setenv("VIRTUAL_ENV", "synthetic-virtual-env")
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "synthetic-pyinstaller-home")
+    environment = _worker_environment(Settings(provider="omniroute"))
+    assert all(key not in {name.upper() for name in environment} for key in
+               ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"))
+    assert environment["_PYI_APPLICATION_HOME_DIR"] == "synthetic-pyinstaller-home"
+
+
 def test_worker_rejects_invalid_parent_without_starting_watch():
     with pytest.raises(ProviderError, match="parent is unavailable"):
         _watch_parent(0, None)

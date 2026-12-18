@@ -27,11 +27,21 @@ def check_runtime_execute(bundle: Path) -> str:
         raise RuntimeError("disposable LPAC execute probe path is already occupied")
     source = Path(__file__).with_name("windows_isolation_fixture.rs").resolve(strict=True)
     try:
-        compiler_env = {key: value for key in ("PATH", "SystemRoot", "WINDIR", "USERPROFILE",
-                                                "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "TEMP", "TMP")
-                        if (value := os.environ.get(key))}
-        subprocess.run([rustc, "-O", "--edition=2021", str(source), "-o", str(probe)], check=True, timeout=60,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=compiler_env)
+        # This is the trusted CI compiler, not the isolated worker. Use the
+        # same runner toolchain environment as test_windows_lpac_boundary.ps1;
+        # rustc's MSVC linker needs host SDK variables that vary by runner.
+        # LpacWorker below still supplies its own narrow child environment.
+        compiled = subprocess.run([rustc, "-O", "--edition=2021", str(source), "-o", str(probe)],
+                                  timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if compiled.returncode != 0:
+            # Never publish raw compiler output: it can include absolute runner
+            # paths or environment details. Preserve only a fixed failure class.
+            detail = compiled.stderr.lower()
+            cause = ("linker" if b"linker" in detail or b"lnk" in detail else
+                     "toolchain" if b"rustup" in detail or b"toolchain" in detail else
+                     "filesystem" if b"access is denied" in detail or b"permission denied" in detail else
+                     "source" if b"couldn't read" in detail or b"cannot read" in detail else "other")
+            raise RuntimeError(f"trusted native LPAC diagnostic compilation failed: {cause}")
         system_root = os.environ.get("SystemRoot")
         if not system_root:
             raise RuntimeError("Windows system root is unavailable for the execute positive control")

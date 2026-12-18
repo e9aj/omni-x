@@ -1280,6 +1280,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: ./scripts/summarise_lpac_code_integrity.ps1 -StartUtc $env:OMNIX_LPAC_TRACE_START -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
+      - name: Diagnose staged Python DLL execute access inside LPAC
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_runtime_execute.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

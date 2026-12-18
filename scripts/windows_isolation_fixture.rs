@@ -2,7 +2,7 @@
 //! The binary has no agent runtime, provider, credentials or external target.
 
 use std::{env, ffi::c_void, fs,
-    os::windows::process::CommandExt, process::{self, Command}, ptr};
+    os::windows::{fs::OpenOptionsExt, process::CommandExt}, process::{self, Command}, ptr};
 
 #[repr(C)]
 struct DataBlob { length: u32, data: *mut u8 }
@@ -87,6 +87,19 @@ fn run() -> i32 {
                 .unwrap_or_else(|error| match error.raw_os_error() {
                     Some(2) => 22, Some(3) => 23, Some(5) => 25, _ => 20,
                 })
+        }
+        "runtime-execute-bundle" => {
+            // Diagnose the exact staged runtime DLL's file execute right.
+            // This does not load or run the DLL, alter its ACL, or grant access.
+            if args[2] != "python313.dll" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            if fs::File::open(&runtime).is_err() { return 20; }
+            match fs::OpenOptions::new().access_mode(0x20).open(&runtime) { // FILE_EXECUTE
+                Ok(_) => 0,
+                Err(error) if error.raw_os_error() == Some(5) => 25,
+                Err(_) => 26,
+            }
         }
         "loopback" => {
             let Ok(port) = args[2].parse::<u16>() else { return 92; };

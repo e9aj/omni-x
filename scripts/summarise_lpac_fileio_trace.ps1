@@ -1,0 +1,68 @@
+param([Parameter(Mandatory)][string]$TracePath,
+      [Parameter(Mandatory)][string]$PidFile)
+
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $TracePath -PathType Leaf)) { throw 'LPAC File I/O trace is unavailable' }
+if (-not (Test-Path -LiteralPath $PidFile -PathType Leaf)) {
+  Write-Host 'LPAC File I/O trace has no recorded worker PIDs; no loader cause is inferred.'
+  exit 0
+}
+$workerPids = [System.Collections.Generic.HashSet[int]]::new()
+foreach ($line in (Get-Content -LiteralPath $PidFile -TotalCount 4)) {
+  $pidValue = 0
+  if ([int]::TryParse($line, [ref]$pidValue) -and $pidValue -gt 0) { [void]$workerPids.Add($pidValue) }
+}
+if ($workerPids.Count -eq 0) { Write-Host 'LPAC File I/O trace has no valid worker PIDs; no loader cause is inferred.'; exit 0 }
+
+# The trace is short and remains on the disposable runner. Never print paths,
+# raw ETL events, command lines or source data to a public workflow log.
+$pending = @{}
+$failures = @{}
+$eventsRead = 0
+$workerEvents = 0
+$limit = 200000
+try {
+  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | ForEach-Object {
+    if ($eventsRead -ge $limit) { return }
+    $eventsRead++
+    if ($_.Id -notin @(64, 76)) { return }
+    if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
+    $workerEvents++
+    $record = [xml]$_.ToXml()
+    $fields = @{}
+    foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
+      $name = $field.GetAttribute('Name')
+      if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
+    }
+    $irp = $fields['IrpPtr']
+    if (-not $irp) { return }
+    if ($_.Id -eq 64) {
+      $candidate = [System.IO.Path]::GetFileName($fields['OpenPath'])
+      if ($candidate -and $candidate.Length -le 80 -and $candidate -match '^[A-Za-z0-9_.-]+\.(dll|pyd|exe)$') {
+        if ($pending.Count -lt 20000) { $pending[$irp] = $candidate.ToLowerInvariant() }
+      }
+      return
+    }
+    $candidate = $pending[$irp]
+    [void]$pending.Remove($irp)
+    if (-not $candidate -or -not $fields['NtStatus']) { return }
+    try {
+      $raw = $fields['NtStatus']
+      $status = if ($raw.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
+        [Convert]::ToUInt32($raw.Substring(2), 16)
+      } else { [uint32]([int64]::Parse($raw) -band [int64]0xffffffff) }
+    } catch { return }
+    if (($status -band [uint32]3221225472) -ne [uint32]3221225472) { return }
+    $key = '{0} status=0x{1:x8}' -f $candidate, $status
+    $failures[$key] = 1 + [int]$failures[$key]
+  }
+} catch {
+  Write-Host 'LPAC File I/O trace could not be decoded on this runner; no loader cause is inferred.'
+  exit 0
+}
+
+Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_file_events=$workerEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+$failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
+  Write-Host ('LPAC loader candidate: {0} count={1}' -f $_.Key, $_.Value)
+}
+Write-Host 'Candidate failures are limited to the recorded worker PIDs; missing or uncorrelated ETW events do not prove a capability is sufficient.'

@@ -1242,6 +1242,14 @@ jobs:
           if (-not $journeyBackendStopped) { throw 'Fresh packaged UI journey left its owned backend running after shutdown' }
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
+      - name: Start bounded LPAC loader File I/O trace
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Get-Command wpr.exe -ErrorAction SilentlyContinue)) { Write-Host 'LPAC File I/O trace unavailable: WPR is absent'; exit 0 }
+          & wpr.exe -start FileIO -filemode -recordtempto $env:RUNNER_TEMP *> $null
+          if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
+          else { Write-Host 'LPAC File I/O trace unavailable: WPR could not start on this disposable runner' }
       - name: Validate actual packaged worker LPAC boot with synthetic input
         if: always()
         shell: pwsh
@@ -1256,6 +1264,15 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_guardian.py
+      - name: Summarise bounded LPAC loader File I/O trace
+        if: always() && env.OMNIX_LPAC_TRACE_ACTIVE == '1'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-fileio.etl'
+          & wpr.exe -stop $trace *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC File I/O trace could not be stopped; no loader cause is inferred'; exit 0 }
+          ./scripts/summarise_lpac_fileio_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

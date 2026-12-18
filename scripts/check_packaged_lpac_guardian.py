@@ -46,6 +46,12 @@ def check_guardian_worker(bundle: Path) -> None:
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_stdin, child_stdout, child_stderr))
         with LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True) as worker:
             phase = "started"
+            if os.environ.get("OMNIX_LPAC_TRACE_ACTIVE") == "1" and worker.pid:
+                try:
+                    with (Path(os.environ["RUNNER_TEMP"]) / "omnix-lpac-worker-pids.txt").open("a", encoding="ascii") as trace_pids:
+                        trace_pids.write(f"{worker.pid}\n")
+                except (KeyError, OSError):
+                    pass  # Diagnostics must not change the exact worker assertion.
             for fd in (child_stdin, child_stdout, child_stderr):
                 close_fd(fd)
             try:

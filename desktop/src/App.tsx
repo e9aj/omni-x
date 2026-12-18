@@ -678,6 +678,9 @@ export function App() {
   const autoQueueRemainingRef = useRef(0);
   const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; items: Array<{ id: string; content: string }> } | null>(null);
   const queueStartLockRef = useRef(false);
+  const queueSubmitSequenceRef = useRef(0);
+  const queueSubmitRef = useRef<{ revision: number; sessionId: string; id: string; content: string; automatic: boolean } | null>(null);
+  const [queueSubmitRevision, setQueueSubmitRevision] = useState(0);
   const queuedDraftIdRef = useRef(queuedDraftId);
   queuedDraftIdRef.current = queuedDraftId;
   const sessionIdRef = useRef(sessionId);
@@ -1768,20 +1771,34 @@ export function App() {
   function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false) {
     if (queueStartLockRef.current || !sessionId) return;
     queueStartLockRef.current = true;
-    const expectedSession = sessionId;
+    const revision = ++queueSubmitSequenceRef.current;
+    queueSubmitRef.current = { revision, sessionId, id: item.id, content: item.content, automatic: automaticContinuation };
     setPrompt(item.content);
     setQueuedDraftId(item.id);
-    window.setTimeout(() => {
-      if (sessionIdRef.current !== expectedSession || queuedDraftIdRef.current !== item.id ||
-          (automaticContinuation && (!autoContinueQueueRef.current || autoQueueRemainingRef.current <= 0))) {
-        queueStartLockRef.current = false;
-        return;
-      }
-      const form = document.querySelector<HTMLFormElement>("form.composer");
-      if (form) form.requestSubmit();
-      else queueStartLockRef.current = false;
-    }, 0);
+    setQueueSubmitRevision(revision);
   }
+
+  useEffect(() => {
+    const staged = queueSubmitRef.current;
+    if (!staged || staged.revision !== queueSubmitRevision) return;
+    // React has committed both the exact draft and queue identity before the
+    // form reads them. Clear the one-shot marker before requestSubmit, since
+    // development StrictMode can replay effects.
+    queueSubmitRef.current = null;
+    if (sessionIdRef.current !== staged.sessionId || queuedDraftIdRef.current !== staged.id ||
+        prompt !== staged.content ||
+        (staged.automatic && (!autoContinueQueueRef.current || autoQueueRemainingRef.current <= 0))) {
+      queueStartLockRef.current = false;
+      return;
+    }
+    const form = document.querySelector<HTMLFormElement>("form.composer");
+    if (!form) {
+      queueStartLockRef.current = false;
+      setModelsError("The queued draft could not reach the Chat composer. Nothing was sent; review the queue and try again.");
+      return;
+    }
+    form.requestSubmit();
+  }, [queueSubmitRevision, queuedDraftId, prompt, sessionId]);
 
   async function startQueuedMessage(item: QueuedMessage) {
     if (runningRef.current || !sessionId || temporarySession || !status.connected) return;

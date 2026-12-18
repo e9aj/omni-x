@@ -3833,7 +3833,14 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
       if ($fixtureStatus.waiting_for_release -eq $true) { $queueStreamWaiting = $true; break }
       Start-Sleep -Milliseconds 100
     }
-    if (-not $queueStreamWaiting) { throw 'The first queued request did not reach the gated local provider stream' }
+    if (-not $queueStreamWaiting) {
+      $queueAfterStart = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $tasksAfterStart = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
+      $firstQueueState = if ($queueAfterStart.queue.Count -gt 0) { $queueAfterStart.queue[0].dispatch_state } else { 'missing' }
+      $firstTaskSeen = @($tasksAfterStart | Where-Object { $_.prompt -ceq $queueAutoFirst }).Count -gt 0
+      $startButtonStillVisible = [bool](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button) -Optional)
+      throw "The first queued request did not reach the gated local provider stream: fixture_accepted=$($fixtureStatus.accepted -eq $true); queue_count=$($queueAfterStart.queue.Count); first_queue_state=$firstQueueState; first_task_seen=$firstTaskSeen; start_button_visible=$startButtonStillVisible"
+    }
     # Change a later queued item while the first response is still streaming.
     # The batch must stop when its fresh FIFO snapshot no longer matches the
     # exact content the owner saw before authorising continuation.

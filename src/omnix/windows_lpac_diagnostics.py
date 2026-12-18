@@ -1,6 +1,8 @@
 """Fixed, non-content diagnostic categories for packaged LPAC worker failures."""
 from __future__ import annotations
 
+import re
+
 
 _MAX_CAPTURE = 4096
 
@@ -10,6 +12,20 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
     if not isinstance(stderr, bytes) or not isinstance(stdout, bytes):
         raise TypeError("LPAC diagnostics require bounded byte streams")
     sample = stderr[:_MAX_CAPTURE].decode("utf-8", errors="replace").casefold()
+    # PyInstaller includes a separate LoadLibrary failure after the private
+    # Python DLL path. Report only an exact, allowlisted Windows error phrase.
+    # The path and all other bootloader output remain private.
+    loadlibrary_cause = "unavailable"
+    match = re.search(r"(?m)^\s*loadlibrary:\s*([^\r\n]{1,120})", sample)
+    if match:
+        reason = match.group(1).strip().rstrip(".")
+        loadlibrary_cause = {
+            "access is denied": "access_denied",
+            "the specified module could not be found": "module_not_found",
+            "the system cannot find the file specified": "module_not_found",
+            "a dynamic link library (dll) initialization routine failed": "dll_initialisation_failed",
+            "%1 is not a valid win32 application": "bad_image_format",
+        }.get(reason, "unclassified")
     if "failed to load python" in sample or "python313.dll" in sample or "python3.dll" in sample:
         category = "python_runtime_load"
     elif "failed to extract" in sample or "failed to open archive" in sample or "pyimod" in sample:
@@ -34,6 +50,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
         stage = "pre_protocol"
     return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
+            "loadlibrary_cause": loadlibrary_cause,
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,
             "exit_hex": f"0x{exit_code & 0xFFFFFFFF:08x}"}

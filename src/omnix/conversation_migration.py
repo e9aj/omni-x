@@ -168,6 +168,7 @@ def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:
                 if len(entries) > 1000:
                     raise ConversationImportError("export ZIP contains too many entries")
                 candidates = []
+                shards: list[tuple[int, zipfile.ZipInfo]] = []
                 for entry in entries:
                     normalized = entry.filename.replace("\\", "/")
                     parts = PurePosixPath(normalized).parts
@@ -175,14 +176,36 @@ def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:
                     if ("\x00" in normalized or ".." in parts or normalized.startswith("/")
                             or re.match(r"^[A-Za-z]:", normalized) or mode & 0o170000 == 0o120000):
                         raise ConversationImportError("export ZIP contains an unsafe entry path")
-                    if PurePosixPath(normalized).name.casefold() == "conversations.json":
+                    basename = PurePosixPath(normalized).name.casefold()
+                    if basename == "conversations.json":
                         candidates.append(entry)
-                if len(candidates) != 1:
-                    raise ConversationImportError("export ZIP must contain one conversations.json file")
-                entry = candidates[0]
-                if entry.file_size > MAX_EXPORT_BYTES or entry.flag_bits & 1 or entry.file_size and (not entry.compress_size or entry.file_size > entry.compress_size * 100):
+                    shard = re.fullmatch(r"conversations-(\d{3,5})\.json", basename)
+                    if shard:
+                        shards.append((int(shard.group(1)), entry))
+                if len(candidates) > 1 or not candidates and not shards:
+                    raise ConversationImportError("export ZIP must contain one conversations.json file or complete numbered shards")
+                if candidates and shards:
+                    raise ConversationImportError("export ZIP contains ambiguous conversation files")
+                selected = candidates if candidates else [entry for _, entry in sorted(shards, key=lambda item: item[0])]
+                if shards and (len(shards) > 100 or sorted(index for index, _ in shards) != list(range(len(shards)))):
+                    raise ConversationImportError("export ZIP conversation shards are incomplete or duplicated")
+                if (sum(entry.file_size for entry in selected) > MAX_EXPORT_BYTES
+                        or any(entry.flag_bits & 1 or entry.file_size and
+                               (not entry.compress_size or entry.file_size > entry.compress_size * 100)
+                               for entry in selected)):
                     raise ConversationImportError("export JSON exceeds the safe ZIP extraction limits")
-                raw = archive.read(entry)
+                if shards:
+                    combined: list[dict] = []
+                    for entry in selected:
+                        try:
+                            part = json.loads(archive.read(entry))
+                        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+                            raise ConversationImportError("conversation export is invalid JSON") from exc
+                        combined.extend(_conversations(part))
+                        if len(combined) > MAX_CONVERSATIONS:
+                            raise ConversationImportError("export contains too many conversations")
+                    return combined, digest
+                raw = archive.read(selected[0])
         except ConversationImportError:
             raise
         except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:

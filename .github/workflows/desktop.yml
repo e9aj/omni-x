@@ -1246,6 +1246,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          "OMNIX_LPAC_TRACE_START=$([DateTime]::UtcNow.ToString('O'))" >> $env:GITHUB_ENV
           if (-not (Get-Command wpr.exe -ErrorAction SilentlyContinue)) { Write-Host 'LPAC File I/O trace unavailable: WPR is absent'; exit 0 }
           & wpr.exe -start FileIO -filemode -recordtempto $env:RUNNER_TEMP *> $null
           if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
@@ -1273,6 +1274,11 @@ jobs:
           & wpr.exe -stop $trace *> $null
           if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC File I/O trace could not be stopped; no loader cause is inferred'; exit 0 }
           ./scripts/summarise_lpac_fileio_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
+      - name: Summarise scoped LPAC Code Integrity events
+        if: always() && env.OMNIX_LPAC_TRACE_START != ''
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./scripts/summarise_lpac_code_integrity.ps1 -StartUtc $env:OMNIX_LPAC_TRACE_START -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

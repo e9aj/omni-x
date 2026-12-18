@@ -212,6 +212,41 @@ def test_chatgpt_export_zip_selects_one_bounded_conversations_file(tmp_path):
     assert (tmp_path / "vault" / result["path"]).is_file()
 
 
+def test_chatgpt_export_zip_previews_numbered_shards_in_order_and_imports_one(tmp_path):
+    export = tmp_path / "chatgpt-sharded.zip"
+    first = export_payload()
+    second = json.loads(json.dumps(first))
+    second[0]["id"] = "conversation-2"
+    second[0]["title"] = "Second shard"
+    second[0]["mapping"]["a"]["message"]["content"]["parts"] = ["Only the second shard answer"]
+    with ZipFile(export, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("export/conversations-001.json", json.dumps(second))
+        archive.writestr("export/conversations-000.json", json.dumps(first))
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_export(extractor, export.name)
+    assert [item["title"] for item in preview["conversations"]] == ["Synthetic migration fixture", "Second shard"]
+    selected = preview["conversations"][1]
+    result = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), export.name,
+                                 selected["id"], preview["source_sha256"], "sharded.md")
+    note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert "Only the second shard answer" in note
+    assert "The proposal has two risks." not in note
+
+
+@pytest.mark.parametrize("names", [
+    ("conversations.json", "conversations-000.json"),
+    ("conversations-000.json", "conversations-000.json"),
+    ("conversations-000.json", "conversations-002.json"),
+])
+def test_chatgpt_export_zip_rejects_ambiguous_or_missing_shards(tmp_path, names):
+    export = tmp_path / "ambiguous.zip"
+    with ZipFile(export, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("a/" + names[0], json.dumps(export_payload()))
+        archive.writestr("b/" + names[1], json.dumps(export_payload()))
+    with pytest.raises(ConversationImportError, match="ambiguous|incomplete|duplicated"):
+        inspect_export(DocumentExtractor(tmp_path), export.name)
+
+
 def test_chatgpt_export_zip_rejects_traversal_and_ambiguous_members(tmp_path):
     extractor = DocumentExtractor(tmp_path)
     traversal = tmp_path / "traversal.zip"

@@ -766,6 +766,8 @@ export function App() {
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
+  const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
+  const [skillCandidateStatus, setSkillCandidateStatus] = useState("");
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserResult, setBrowserResult] = useState("");
   const [browserSourceId, setBrowserSourceId] = useState("");
@@ -914,9 +916,14 @@ export function App() {
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
   useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
   useEffect(() => {
-    if (booting || !appearance.contextVisible || missionTab !== "Mission Control") return;
+    // Process-tree sampling crosses into native Windows telemetry. Keep it
+    // behind the first accessible Chat input marker so it cannot contend with
+    // the launch path while the default Mission Control rail is visible.
+    if (booting || !status.connected || !appearance.contextVisible || missionTab !== "Mission Control") return;
     let disposed = false;
     let inFlight = false;
+    let startTimer: number | undefined;
+    let sampleTimer: number | undefined;
     const sample = async () => {
       if (inFlight) return;
       inFlight = true;
@@ -926,10 +933,23 @@ export function App() {
       } catch { if (!disposed) setLocalResources(undefined); }
       finally { inFlight = false; }
     };
-    void sample();
-    const timer = window.setInterval(() => void sample(), 3000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [booting, appearance.contextVisible, missionTab]);
+    const beginSampling = () => {
+      if (disposed) return;
+      if (section === "Chat" && !chatReadyLogged.current) {
+        startTimer = window.setTimeout(beginSampling, 100);
+        return;
+      }
+      // Leave the input/foreground check a frame to settle before native
+      // process enumeration; subsequent samples retain the normal cadence.
+      startTimer = window.setTimeout(() => {
+        if (disposed) return;
+        void sample();
+        sampleTimer = window.setInterval(() => void sample(), 3000);
+      }, 250);
+    };
+    beginSampling();
+    return () => { disposed = true; window.clearTimeout(startTimer); window.clearInterval(sampleTimer); };
+  }, [booting, section, status.connected, appearance.contextVisible, missionTab]);
   useEffect(() => {
     // Each destination starts at its own heading. Reusing the previous
     // section's scroll position can strand new controls outside the viewport.
@@ -2962,6 +2982,24 @@ export function App() {
       navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
   }
+  async function stageWorkforceSkillCandidate(agent: WorkforceLearning["agents"][number]) {
+    if (!status.connected || skillCandidateBusy) return;
+    if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the current unsaved skill draft with this saved specialist candidate? No skill will be created or enabled by this review.")) return;
+    setSkillCandidateBusy(true);
+    setSkillCandidateStatus("Checking the exact saved specialist revision and settled task evidence…");
+    try {
+      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workforce_revision: string; workforce_id: string; agent_id: string; completed_runs: number; rated_runs: number; positive_ratings: number; disclosure: string } }>("backend_workforce_skill_candidate", { workforceId: agent.team_id, agentId: agent.agent_id, revision: agent.workforce_revision });
+      const draft = result?.draft;
+      if (!draft || draft.workforce_id !== agent.team_id || draft.agent_id !== agent.agent_id || draft.source_workforce_revision !== agent.workforce_revision || draft.completed_runs !== 3 || !Number.isInteger(draft.rated_runs) || draft.rated_runs < 0 || draft.rated_runs > 3 || !Number.isInteger(draft.positive_ratings) || draft.positive_ratings < 0 || draft.positive_ratings > draft.rated_runs || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(draft.name) || !draft.description.trim() || draft.description.length > 200 || !draft.instructions.trim() || draft.instructions.length > 15000 || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Saved specialist skill candidate is invalid.");
+      setSkillDraftName(draft.name);
+      setSkillDraftDescription(draft.description);
+      setSkillDraftInstructions(draft.instructions);
+      setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} This is an editable, unsaved candidate. Creating a disabled skill and enabling it each require separate review.`);
+      setSkillCandidateStatus("");
+      navigateTo("Tools & Skills", "Extensions");
+    } catch (error) { setSkillCandidateStatus(`No candidate was staged: ${String(error)}`); }
+    finally { setSkillCandidateBusy(false); }
+  }
   async function fetchPublicPage(event: FormEvent) {
     event.preventDefault();
     if (!status.connected || browserBusy || !browserUrl.trim()) return;
@@ -4631,12 +4669,15 @@ export function App() {
               </section>
               {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">
                 <h4>Agent experience by saved revision</h4>
+                <p className="muted">A saved native specialist can prepare an editable skill candidate only when its exact current revision has three consecutive completed attributed tasks and no low owner-rating signal. OMNI-X checks that evidence again when you request a candidate. No skill is created or enabled automatically.</p>
+                {skillCandidateStatus && <p role="status">{skillCandidateStatus}</p>}
                 {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>
                   <strong>{agent.team_name} · {agent.role} · agent {agent.agent_id.slice(0, 8)}</strong>
                   <textarea className="document-preview" aria-label={`Saved agent experience ${agent.agent_id.slice(0, 8)}`} readOnly value={`${agent.team_name} · ${agent.role} · agent ${agent.agent_id.slice(0, 8)} · revision ${agent.workforce_revision.slice(0, 12)} · ${agent.observed_tasks} observed task${agent.observed_tasks === 1 ? "" : "s"}`} />
                   <span>Team revision {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed · {agent.completed} completed · {agent.failed} failed · {agent.cancelled} cancelled</span>
                   <span>{agent.average_attempts == null ? "Attempt count unavailable" : `${agent.average_attempts} average provider attempts per observed task`} · {agent.average_duration_seconds == null ? "Duration unavailable" : `${agent.average_duration_seconds} s average across ${agent.duration_samples} timed task${agent.duration_samples === 1 ? "" : "s"}`}</span>
                   <span>{agent.average_user_rating == null ? "No user rating" : `${agent.average_user_rating}/5 across ${agent.rating_count} reviewed task${agent.rating_count === 1 ? "" : "s"}`} · {agent.provider_reported_token_samples ? `${agent.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${agent.provider_reported_token_samples} records · ${agent.average_provider_reported_tokens?.toLocaleString()} average per usage record` : "No provider-reported token usage"}</span>
+                  <button type="button" disabled={!status.connected || skillCandidateBusy} aria-label={`Review skill candidate from ${agent.role} at revision ${agent.workforce_revision.slice(0, 12)}`} onClick={() => void stageWorkforceSkillCandidate(agent)}>{skillCandidateBusy ? "Checking evidence…" : "Review skill candidate"}</button>
                 </article>)}
               </section> : null}
               {workforceLearning?.limitations.map((item) => <small className="muted" key={item}>{item}</small>)}

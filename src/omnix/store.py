@@ -1271,6 +1271,57 @@ class Store:
                 "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3}
 
     @_locked
+    def workforce_skill_candidate(self, workforce_id: str, agent_id: str, revision: str) -> dict:
+        """Return a current saved instruction with bounded, state-only outcome evidence.
+
+        The child policy provides attribution, not independent proof of quality.
+        No task prompt, result, error, feedback or credential is read here.
+        """
+        try:
+            if str(uuid.UUID(workforce_id)) != workforce_id or str(uuid.UUID(agent_id)) != agent_id:
+                raise ValueError
+        except (TypeError, AttributeError, ValueError) as exc:
+            raise ValueError("saved Workforce or agent identifier is invalid") from exc
+        if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
+            raise ValueError("saved Workforce revision is invalid")
+        row = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (workforce_id,)).fetchone()
+        if not row or self._workforce_revision(row["name"], row["definition_json"]) != revision:
+            raise ValueError("saved Workforce revision changed; reload before staging a skill")
+        definition = json.loads(row["definition_json"])
+        if not isinstance(definition, dict) or not isinstance(definition.get("tasks"), list):
+            raise ValueError("saved Workforce definition is invalid")
+        members = [item for item in definition["tasks"] if isinstance(item, dict) and item.get("agent_id") == agent_id]
+        if len(members) != 1:
+            raise ValueError("saved specialist is unavailable in this revision")
+        member = members[0]
+        if member.get("connection_id") or member.get("allowed_tools"):
+            raise ValueError("skill candidates require a native specialist with no tool or external-agent scope")
+        prompt = member.get("prompt")
+        if (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 1500
+                or "\x00" in prompt or _LEARNING_SECRET_MARKERS.search(prompt)
+                or re.search(r"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b", prompt)):
+            raise ValueError("saved specialist instruction is sensitive or too large for a skill candidate")
+        runs = self.db.execute(
+            """SELECT j.state,j.finished,l.rating FROM jobs j
+               JOIN delegations d ON d.child_job_id=j.id AND d.role=?
+               LEFT JOIN task_learning l ON l.task_id=j.id
+               WHERE j.parent_job_id IS NOT NULL
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END=?
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.agent_id') END=?
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_revision') END=?
+               ORDER BY j.created DESC,j.id DESC LIMIT 3""",
+            (member.get("role"), workforce_id, agent_id, revision)).fetchall()
+        if len(runs) != 3 or any(run["state"] != "completed" or run["finished"] is None for run in runs):
+            raise ValueError("skill candidate requires three consecutive completed specialist tasks on this revision")
+        if any(run["rating"] is not None and int(run["rating"]) <= 2 for run in runs):
+            raise ValueError("recent owner ratings do not support a reusable skill candidate")
+        ratings = [int(run["rating"]) for run in runs if run["rating"] is not None]
+        return {"team_name": row["name"], "role": member.get("role", "Specialist"),
+                "prompt": prompt.strip(), "workforce_id": workforce_id, "agent_id": agent_id,
+                "revision": revision, "completed_runs": 3, "rated_runs": len(ratings),
+                "positive_ratings": sum(rating >= 4 for rating in ratings)}
+
+    @_locked
     def start_workflow_run(self, workflow_id: str) -> str:
         ident, now = str(uuid.uuid4()), time.time()
         with self._lock:

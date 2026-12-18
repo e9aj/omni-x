@@ -691,6 +691,31 @@ class TaskService:
                 "completed_runs": source["completed_runs"],
                 "disclosure": "Local run states only; no independent quality validation. Draft remains disabled and requires separate creation and enable approvals."}
 
+    def skill_draft_from_workforce(self, workforce_id: str, agent_id: str, revision: str) -> dict:
+        """Stage, but never create or enable, a current saved specialist procedure."""
+        source = self.store.workforce_skill_candidate(workforce_id, agent_id, revision)
+        slug = re.sub(r"[^a-z0-9]+", "-", str(source["role"]).lower()).strip("-")[:30].strip("-") or "agent"
+        instructions = (
+            "# Candidate procedure\n\n"
+            "Review and adapt this owner-authored instruction for the new task. Prior task completion is not independent quality evidence or permission for new actions.\n\n"
+            "## Saved specialist instruction\n\n"
+            f"{source['prompt']}\n"
+        )
+        disclosure = (
+            f"The three most recent local child tasks attributed to this exact saved revision completed; "
+            f"{source['rated_runs']} had owner ratings and {source['positive_ratings']} were positive. "
+            "Attribution and ratings are observational, not independent verification. No historical task content, "
+            "result, error, feedback, tool scope, credential scope, model or permission scope was copied. "
+            "Inspect the saved instruction for sensitive content. Review and edit before requesting a disabled draft; "
+            "creation and enablement require separate approvals."
+        )
+        return {"name": f"{slug}-{agent_id[:8]}-{revision[:8]}",
+                "description": f"Candidate from saved Workforce agent {agent_id[:8]} revision {revision[:12]}",
+                "instructions": instructions, "source_workforce_revision": revision,
+                "workforce_id": workforce_id, "agent_id": agent_id,
+                "completed_runs": source["completed_runs"], "rated_runs": source["rated_runs"],
+                "positive_ratings": source["positive_ratings"], "disclosure": disclosure}
+
     def workflow_draft_from_task(self, job_id: str, transforms: list[str] | None = None) -> dict:
         """Prepare an editable draft; do not persist or replay the task."""
         if not isinstance(job_id, str) or not job_id or len(job_id) > 100:

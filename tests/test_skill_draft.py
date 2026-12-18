@@ -146,3 +146,115 @@ def test_skill_candidate_refuses_procedures_it_cannot_faithfully_represent(tmp_p
             service.skill_draft_from_workflow(workflow_id)
     finally:
         service.close(); store.db.close()
+
+
+def test_saved_workforce_outcomes_stage_only_reviewable_disabled_skill(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "workforce-skill-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    store = Store(tmp_path / "workforce-skill.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Local review team", [{"role": "Reviewer",
+        "prompt": "Summarise only the selected local evidence and state uncertainty.",
+        "model": None, "allowed_tools": []}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    agent_id = team["tasks"][0]["agent_id"]
+    parent = store.create_job("synthetic parent")
+
+    def outcome(state="completed"):
+        child = store.create_job("private synthetic task prompt", parent_job_id=parent,
+            policy={"workforce_id": team_id, "workforce_revision": team["revision"],
+                    "agent_id": agent_id}, delegation_role="Reviewer")
+        assert store.finish_job(child, state, result="private synthetic result")
+        return child
+
+    try:
+        with pytest.raises(ValueError, match="three consecutive"):
+            service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+        for _ in range(3):
+            outcome()
+        draft = service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+        assert draft["completed_runs"] == 3 and draft["rated_runs"] == 0
+        assert draft["positive_ratings"] == 0
+        assert draft["source_workforce_revision"] == team["revision"]
+        assert team["tasks"][0]["prompt"] in draft["instructions"]
+        assert "private synthetic task prompt" not in json.dumps(draft)
+        assert "private synthetic result" not in json.dumps(draft)
+        assert "not independent verification" in draft["disclosure"]
+        assert "separate approvals" in draft["disclosure"]
+        unattributed = store.create_job("unattributed synthetic child", parent_job_id=parent,
+            policy={"workforce_id": team_id, "workforce_revision": team["revision"],
+                    "agent_id": agent_id})
+        assert store.finish_job(unattributed, "completed", result="private unattributed result")
+        assert service.skill_draft_from_workforce(team_id, agent_id, team["revision"]) == draft
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.tasks = service
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/v1/workforce/skill-draft"
+        body = json.dumps({"workforce_id": team_id, "agent_id": agent_id,
+                           "revision": team["revision"]}).encode()
+        headers = {"Authorization": "Bearer workforce-skill-fixture-token",
+                   "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        try:
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST"), timeout=3)
+            assert denied.value.code == 401
+            with pytest.raises(urllib.error.HTTPError) as malformed:
+                urllib.request.urlopen(urllib.request.Request(url, data=json.dumps({
+                    "workforce_id": team_id, "agent_id": agent_id, "revision": team["revision"],
+                    "enable": True}).encode(), headers=headers, method="POST"), timeout=3)
+            assert malformed.value.code == 400
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers,
+                                                                method="POST"), timeout=3) as response:
+                assert json.load(response)["draft"] == draft
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=3)
+
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        manager = SkillsManager(workspace)
+        assert manager.browse() == []
+        created = manager.create_draft(draft["name"], draft["description"], draft["instructions"],
+                                       lambda _action: True)
+        assert created.installed and not created.enabled
+        assert manager.relevant_context(draft["name"])[1] == []
+
+        rejected = outcome("failed")
+        with pytest.raises(ValueError, match="three consecutive"):
+            service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+        for _ in range(3):
+            outcome()
+        low = store.evaluate_task_learning(store.db.execute(
+            "SELECT id FROM jobs WHERE parent_job_id=? ORDER BY created DESC,id DESC LIMIT 1", (parent,)).fetchone()[0], 1)
+        assert low["rating"] == 1
+        with pytest.raises(ValueError, match="owner ratings"):
+            service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+
+        current = next(item for item in store.workforce() if item["id"] == team_id)
+        service.update_workforce(team_id, current["name"], current["tasks"], "Changed context",
+                                 current["revision"])
+        with pytest.raises(ValueError, match="revision changed"):
+            service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+        assert store.job(rejected)["state"] == "failed"
+    finally:
+        service.close(); store.db.close()
+
+
+def test_workforce_skill_candidate_rejects_tool_scope_and_sensitive_instruction(tmp_path):
+    store = Store(tmp_path / "workforce-skill-boundary.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        tool_team = service.save_workforce("Tool team", [{"role": "Reader", "prompt": "Review the local file.",
+            "model": None, "allowed_tools": ["read_file"]}], "")
+        saved = next(item for item in store.workforce() if item["id"] == tool_team)
+        with pytest.raises(ValueError, match="no tool"):
+            service.skill_draft_from_workforce(tool_team, saved["tasks"][0]["agent_id"], saved["revision"])
+        sensitive_team = service.save_workforce("Sensitive team", [{"role": "Reviewer",
+            "prompt": "Contact owner@example.test for details.", "model": None, "allowed_tools": []}], "")
+        saved = next(item for item in store.workforce() if item["id"] == sensitive_team)
+        with pytest.raises(ValueError, match="sensitive"):
+            service.skill_draft_from_workforce(sensitive_team, saved["tasks"][0]["agent_id"], saved["revision"])
+    finally:
+        service.close(); store.db.close()

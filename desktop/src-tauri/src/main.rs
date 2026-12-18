@@ -1739,6 +1739,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_skill_candidate(workforce_id: String, agent_id: String, revision: String) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !valid_id(&workforce_id) || !valid_id(&agent_id) || revision.len() != 64 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("saved specialist identity or revision is invalid".into());
+        }
+        request(&state, "POST", "/v1/workforce/skill-draft", Some(json!({"workforce_id": workforce_id, "agent_id": agent_id, "revision": revision})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_learning_analyze() state request(&state, "POST", "/v1/workforce/learning/proposals/analyze", Some(json!({})))
 }
 
@@ -2603,6 +2613,7 @@ fn main() {
             backend_swarm_status,
             backend_workforce,
             backend_workforce_learning,
+            backend_workforce_skill_candidate,
             backend_workforce_learning_analyze,
             backend_workforce_proposal_decide,
             backend_goals,

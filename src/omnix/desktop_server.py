@@ -983,6 +983,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("proposal analysis does not accept input")
                 created = self.server.tasks.store.generate_workforce_improvement_proposals()
                 self._json(200, {"created": created, "learning": self.server.tasks.store.workforce_learning_overview()})
+            elif self.path == "/v1/workforce/skill-draft":
+                body = self._body()
+                if set(body) != {"workforce_id", "agent_id", "revision"}:
+                    raise ValueError("Workforce skill candidate fields are invalid")
+                self._json(200, {"draft": self.server.tasks.skill_draft_from_workforce(
+                    body["workforce_id"], body["agent_id"], body["revision"])})
             elif self.path == "/v1/security/assessments":
                 from .security_assessments import validate_create
                 self._json(201, {"assessment": self._store().create_security_assessment(validate_create(self._body()))})

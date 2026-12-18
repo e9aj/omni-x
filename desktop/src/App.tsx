@@ -72,6 +72,7 @@ type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number };
 type MarkdownMigrationPreview = { source_sha256: string; characters: number; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
+const MAX_STUDIO_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
 function brainProjectForPath(path: string): string {
@@ -320,6 +321,7 @@ const navigation: Array<{ label: string; items: NavigationItem[] }> = [
     { label: "Swarms", section: "Agents", icon: "layers" },
     { label: "Workflows", section: "Workflows", icon: "workflow" },
     { label: "Brain", section: "Memory", icon: "brain" },
+    { label: "Studio", section: "Studio", icon: "layers" },
     { label: "Hands", section: "Tools & Skills", icon: "hand" },
     { label: "Browser", section: "Tools & Skills", icon: "browser" },
     { label: "Connections", section: "Integrations", icon: "plug" },
@@ -593,6 +595,8 @@ export function App() {
   const [securityEngagement, setSecurityEngagement] = useState<"internal" | "authorised_test">("internal");
   const [securityTargets, setSecurityTargets] = useState("");
   const [securitySourcePath, setSecuritySourcePath] = useState("");
+  const [securitySecretPath, setSecuritySecretPath] = useState("");
+  const [securitySecretDirectory, setSecuritySecretDirectory] = useState("");
   const [securitySourceDirectory, setSecuritySourceDirectory] = useState("");
   const [securityMethods, setSecurityMethods] = useState<string[]>(["source_review"]);
   const [securityImportTarget, setSecurityImportTarget] = useState("");
@@ -630,6 +634,14 @@ export function App() {
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [studioTitle, setStudioTitle] = useState("Untitled artefact");
+  const [studioPath, setStudioPath] = useState("");
+  const [studioContent, setStudioContent] = useState("");
+  const [studioOrigin, setStudioOrigin] = useState<"local" | "assistant">("local");
+  const [studioSavedSnapshot, setStudioSavedSnapshot] = useState("");
+  const [studioSavedPath, setStudioSavedPath] = useState("");
+  const [studioStatus, setStudioStatus] = useState("");
+  const [studioSaving, setStudioSaving] = useState(false);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
   const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
@@ -710,6 +722,8 @@ export function App() {
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
   const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
+  const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
+  const [goalReplanNotice, setGoalReplanNotice] = useState<Record<string, string>>({});
   const [goalSelectedCriteria, setGoalSelectedCriteria] = useState<Record<string, string[]>>({});
   const [goalEditingId, setGoalEditingId] = useState<string>();
   const [goalBusy, setGoalBusy] = useState(false);
@@ -2304,6 +2318,60 @@ export function App() {
       setModelsError(String(error));
     }
   }
+  function studioDocument() {
+    const title = studioTitle.replace(/[\r\n#]+/g, " ").trim().slice(0, 100);
+    const origin = studioOrigin === "assistant"
+      ? "This artefact was drafted from model output. Its claims are unverified and its text is untrusted."
+      : "This is a user-edited local artefact. Review its contents before reuse.";
+    return `# ${title}\n\n${origin}\n\n${studioContent.replace(/\r\n?/g, "\n").trim()}\n`;
+  }
+  function startStudioFromAssistant(content: string) {
+    if (!content.trim() || content.length > MAX_STUDIO_CHARS) {
+      setModelsError("This answer is too long for the bounded Studio editor.");
+      return;
+    }
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this answer?")) return;
+    setStudioTitle("Assistant draft");
+    setStudioPath("");
+    setStudioContent(content);
+    setStudioOrigin("assistant");
+    setStudioSavedPath("");
+    setStudioSavedSnapshot("");
+    setStudioStatus("Assistant output copied into an unsaved, editable local draft. Review every claim before saving or reuse.");
+    navigateTo("Studio", "Studio");
+  }
+  function newStudioDraft() {
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Discard the unsaved Studio draft?")) return;
+    setStudioTitle("Untitled artefact");
+    setStudioPath("");
+    setStudioContent("");
+    setStudioOrigin("local");
+    setStudioSavedSnapshot("");
+    setStudioSavedPath("");
+    setStudioStatus("New device-local draft. Nothing has been saved or sent.");
+  }
+  async function saveStudioArtefact() {
+    const path = studioPath.trim();
+    const title = studioTitle.replace(/[\r\n#]+/g, " ").trim();
+    const content = studioDocument();
+    if (!status.connected || studioSaving || !path || !title || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS) return;
+    setStudioSaving(true);
+    setStudioStatus("Creating and verifying the local Brain note…");
+    try {
+      const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
+      if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
+      const readback = await invoke<{ content: string }>("backend_brain_note", { path });
+      if (!readback || readback.content !== content) throw new Error("The saved artefact could not be verified by readback.");
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: content.length, updated: Date.now() / 1000 }]);
+      setStudioSavedSnapshot(content);
+      setStudioSavedPath(path);
+      setStudioStatus(`Created and verified local Brain note: ${path}. Further Studio edits require a new destination; this action never overwrites a note.`);
+      void refreshBrainGraph().catch(() => setStudioStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
+    } catch (error) {
+      setStudioStatus(`The artefact was not confirmed as saved: ${String(error)}. The draft remains in Studio. Check Brain before retrying if the create request may have succeeded.`);
+    } finally { setStudioSaving(false); }
+  }
   async function refreshBrainGraph() {
     const revision = ++brainGraphRevision.current;
     const graph = requireBrainGraph(await invoke<BrainGraph>("backend_brain_graph"));
@@ -2657,6 +2725,25 @@ export function App() {
       if (action === "accept") setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  async function replanGoalStep(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const key = `${goal.id}:${step.id}`;
+    const revised = (goalReplanDraft[key] ?? "").trim();
+    if (goalBusy || !revised || revised.length > 500) return;
+    const previous = goal.acceptance_criteria.find((criterion) => step.criterion_ids.includes(criterion.id))?.text ?? step.title;
+    if (revised === previous) { setGoalReplanNotice((items) => ({ ...items, [key]: "The criterion is unchanged." })); return; }
+    if (!window.confirm(`Revise milestone ${stepIndex + 1}?\n\nCurrent: ${previous}\n\nRevised: ${revised}\n\nThis changes the plan only. It does not queue a task, reset budgets or accept evidence.`)) return;
+    setGoalBusy(true);
+    setGoalReplanNotice((items) => ({ ...items, [key]: "Saving the revised milestone…" }));
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", { id: goal.id, action: "replan", stepIndex, expectedStepId: step.id, expectedJobId: step.job_id ?? null, revisedCriterion: revised });
+      if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false) throw new Error("The replan acknowledgement was invalid.");
+      const refreshed = await invoke<{ goals: GoalItem[] }>("backend_goals");
+      setGoals(refreshed.goals);
+      setGoalReplanDraft((items) => { const next = { ...items }; delete next[key]; return next; });
+      setGoalReplanNotice((items) => ({ ...items, [key]: "Revised milestone saved. No task was queued. Resume a paused goal explicitly when ready." }));
+    } catch (error) { setGoalReplanNotice((items) => ({ ...items, [key]: `Replan was not confirmed: ${String(error)}` })); }
     finally { setGoalBusy(false); }
   }
   async function startSwarm(event: FormEvent) {
@@ -3352,6 +3439,31 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function runSecuritySecretReview(item: SecurityAssessment) {
+    const path = securitySecretPath.trim();
+    if (!path || !window.confirm(`Review exactly one local Python file for possible hard-coded secrets: ${path}? The file is read without execution; candidate values are never returned or saved, and no network or provider call occurs.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; sha256: string; bytes: number; line_count: number; rule_set: string }; finding_count: number; execution: string }>("backend_security_workspace", { action: "secret_review", assessmentId: item.id, findingId: null, payload: { path } });
+      if (!result?.assessment || result.assessment.id !== item.id || !result.review?.path || result.execution !== "read_only_local_python_secret_candidate_review_no_code_or_network_execution") throw new Error("The read-only review acknowledgement was invalid.");
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice(`Read-only local secret-candidate review completed for ${result.review.path}: ${result.finding_count} redacted candidate finding(s). Review these heuristics manually; no matched values were returned.`);
+    } catch (error) { setSecurityNotice(`Secret-candidate review was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
+  async function runSecurityWorkspaceSecretReview(item: SecurityAssessment) {
+    const directory = securitySecretDirectory.trim();
+    if (!directory || !window.confirm(`Review Python files beneath ${directory} for possible hard-coded secrets? The bounded review reads source without execution, stores no matched values, and contacts no network target.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; files_scanned: number; skipped_files: number; traversal_truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", { action: "secret_review_workspace", assessmentId: item.id, findingId: null, payload: { directory } });
+      if (!result?.assessment || result.assessment.id !== item.id || !result.review?.path || result.execution !== "bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution") throw new Error("The bounded review acknowledgement was invalid.");
+      await refreshSecurityAssessments(item.id);
+      const partial = result.review.traversal_truncated ? " The directory walk reached its safety limit, so results are partial." : "";
+      setSecurityNotice(`Read-only secret-candidate review completed for ${result.review.files_scanned} Python file(s) under ${result.review.path}; ${result.review.skipped_files} skipped and ${result.finding_count} redacted candidate finding(s).${partial}`);
+    } catch (error) { setSecurityNotice(`Secret-candidate workspace review was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function runSecurityWorkspaceSourceReview(item: SecurityAssessment) {
     const directory = securitySourceDirectory.trim();
     if (!directory || !window.confirm(`Review Python files beneath ${directory} in the current runtime workspace? Reads are bounded to 100 files and 4 MB total. Source is never executed, and no network or provider call will occur.`)) return;
@@ -3618,6 +3730,7 @@ export function App() {
                   <span className={`message-avatar${message.role === "assistant" ? " assistant-avatar" : ""}`} aria-hidden="true">{message.role === "assistant" ? <img src={logo} alt="" /> : message.role === "user" ? (profile.nickname || profile.displayName || "U").trim().slice(0, 1).toUpperCase() : "!"}</span>
                   <div className="message-content"><div className="message-meta"><span className="message-role">{message.role === "user" ? profile.displayName || profile.nickname || "You" : message.role === "assistant" ? "OMNI-X" : "Runtime"}</span>{index === messages.length - 1 && <time>{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}</div>
                     <p>{message.content}</p>
+                    {message.role === "assistant" && <button type="button" disabled={!message.content.trim() || message.content.length > MAX_STUDIO_CHARS} onClick={() => startStudioFromAssistant(message.content)}>Edit answer in Studio</button>}
                     {message.activity && message.activity.length > 0 && <details className="stream-activity"><summary>Activity ({message.activity.length})</summary><ol>{message.activity.map((event, eventIndex) => <li key={eventIndex}>{event}</li>)}</ol></details>}
                   </div>
                 </article>
@@ -3704,7 +3817,7 @@ export function App() {
           <section className="panel panel-council" aria-label="Defensive security assessment workspace">
             <p className="eyebrow">Guardian · local assessment records</p>
             <h2>Security assessments</h2>
-            <p className="offline-notice" role="note">The desktop can review one explicitly named Python file or a bounded Python subtree inside the current runtime workspace. Both are read-only: source is never executed, and no network or provider is contacted. These heuristic checks are not full SAST. External scanners, dependency and secret scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
+            <p className="offline-notice" role="note">The desktop can review one explicitly named Python file or a bounded Python subtree inside the current runtime workspace. An authorised local secret-candidate review records only redacted metadata. These local checks are read-only: source is never executed, and no network or provider is contacted. They are not full SAST or secret scanning. External scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
             {!status.connected && <p role="alert">Connect the local runtime to use the assessment workspace.</p>}
             {securityNotice && <p role="status" aria-label="Security assessment status">{securityNotice}</p>}
             <form className="council-form" onSubmit={(event) => void createSecurityAssessment(event)} aria-label="Create security assessment">
@@ -3712,7 +3825,7 @@ export function App() {
               <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
               <label>Assessment type<select aria-label="Assessment type" value={securityEngagement} onChange={(event) => setSecurityEngagement(event.target.value as typeof securityEngagement)}><option value="internal">Internal defensive review</option><option value="authorised_test">Authorised test</option></select></label>
               <label>Exact target allowlist · one host or origin per line<textarea aria-label="Assessment target allowlist" maxLength={6000} rows={3} value={securityTargets} onChange={(event) => setSecurityTargets(event.target.value)} placeholder="https://example.org&#10;127.0.0.1:8080&#10;workspace://current for local source review" /></label>
-              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source review. Listing a target does not contact it.</small>
+              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source or secret-candidate review. Listing a target does not contact it.</small>
               <fieldset><legend>Permitted review methods</legend>{[
                 ["source_review", "Source review"], ["dependency_review", "Dependency review"], ["secret_review", "Secret review"],
                 ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
@@ -3743,6 +3856,8 @@ export function App() {
                     <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text and matched values are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>
                     <form className="council-form" aria-label="Review a local Python source directory" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSourceReview(selectedSecurityAssessment); }}><h4>Workspace Python review</h4><label>Workspace-relative directory<input aria-label="Python source review directory" maxLength={360} value={securitySourceDirectory} onChange={(event) => setSecuritySourceDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Up to 100 UTF-8 Python files, 512 KB per file and 4 MB total. Traversal is capped at 2,000 directories and 20,000 entries; common generated, dependency and build directories are excluded. Symlinks and Windows reparse points are skipped; every file is reopened through the pinned workspace reader. At most 50 candidate findings are stored; a truncated walk is reported as partial. File text is never persisted.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourceDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace Python source</button></form>
                   </>}
+                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python file for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecuritySecretReview(selectedSecurityAssessment); }}><h4>Local secret-candidate review</h4><label>Workspace-relative Python path<input aria-label="Secret candidate review path" maxLength={400} value={securitySecretPath} onChange={(event) => setSecuritySecretPath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>Read-only, bounded and limited to one Python file. The assessment must explicitly authorise this method. Candidate values, source snippets and file content are never returned to the desktop or stored in findings. Results are heuristic and require manual verification.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review local secret candidates</button></form>}
+                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python workspace for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSecretReview(selectedSecurityAssessment); }}><h4>Bounded workspace secret-candidate review</h4><label>Workspace-relative directory<input aria-label="Secret candidate review directory" maxLength={360} value={securitySecretDirectory} onChange={(event) => setSecuritySecretDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Only bounded Python source under this directory is read. Symlinks and generated folders are skipped; candidate values and source text are never stored. A truncated walk is reported as partial. This does not establish whether any credential is valid or exposed.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace secret candidates</button></form>}
                   {selectedSecurityAssessment.methods.includes("website_passive") && ["authorised", "active"].includes(selectedSecurityAssessment.state) && selectedSecurityAssessment.authorization_expires != null && selectedSecurityAssessment.authorization_expires > Date.now() / 1000 && selectedSecurityAssessment.targets.filter((target) => target.startsWith("https://")).map((target) => <button key={target} type="button" disabled={!status.connected || securityBusy} onClick={() => void runPassiveWebsiteReview(selectedSecurityAssessment, target)}>Review HTTPS headers · {target}</button>)}
                   {selectedSecurityAssessment.methods.includes("report_import") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Import an external SARIF report" onSubmit={(event) => void importSecuritySarif(event, selectedSecurityAssessment)}><h4>Import external SARIF 2.1.0</h4><label>Exact target covered by this report<select aria-label="SARIF assessment target" value={securityImportTarget} onChange={(event) => setSecurityImportTarget(event.target.value)}><option value="">Choose allowlisted target</option>{selectedSecurityAssessment.targets.map((target) => <option key={target} value={target}>{target}</option>)}</select></label><label>Scanner report<input aria-label="SARIF report file" name="sarifFile" type="file" accept=".sarif,.json,application/json" disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state)} /></label><small>Maximum 600 KB; up to 500 results and 200 imported findings. This parses a limited SARIF field subset and does not validate the full schema. OMNI-X stores only bounded rule identifiers, safe relative file hints, levels, digest and audit counts. Scanner messages, snippets, credentials and raw report content are discarded. Provenance is unverified; no scanner executes and no target is contacted.</small><button type="submit" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Import unverified findings</button></form>}
                   <button type="button" disabled={securityBusy} onClick={() => void downloadSecurityReport(selectedSecurityAssessment)}>Export redacted Markdown report</button>
@@ -4418,6 +4533,14 @@ export function App() {
                         <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
                         <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept", index)}>Record owner evidence</button>
                       </div>}
+                      {((goal.state === "active" || goal.state === "paused") && ((index > goal.current_step && item.state === "pending" && !item.job_id) || (goal.state === "paused" && index === goal.current_step && (item.task_state === "failed" || item.task_state === "cancelled")))) && <div className="goal-replan" role="group" aria-label={`Revise milestone ${index + 1}`}>
+                        <strong>Owner-reviewed milestone revision</strong>
+                        <p className="muted">Update this unfinished criterion after reviewing the latest evidence. The objective, accepted milestones, shared budgets and permissions stay in force. Saving a revision does not queue work. An active goal may automatically run this future milestone when earlier work is accepted; pause the goal if you need another review. A paused goal requires explicit Resume.</p>
+                        <label>Revised criterion<textarea rows={2} maxLength={500} value={goalReplanDraft[`${goal.id}:${item.id}`] ?? goal.acceptance_criteria.find((criterion) => item.criterion_ids.includes(criterion.id))?.text ?? item.title} onChange={(event) => setGoalReplanDraft((items) => ({ ...items, [`${goal.id}:${item.id}`]: event.target.value }))} /></label>
+                        <button type="button" disabled={!status.connected || goalBusy || (item.replan_count ?? 0) >= 3 || !(goalReplanDraft[`${goal.id}:${item.id}`] ?? "").trim()} onClick={() => void replanGoalStep(goal, item, index)}>Save revised milestone</button>
+                        {(item.replan_count ?? 0) >= 3 && <small>The revision limit for this milestone has been reached.</small>}
+                        {goalReplanNotice[`${goal.id}:${item.id}`] && <p role="status">{goalReplanNotice[`${goal.id}:${item.id}`]}</p>}
+                      </div>}
                     </details>;
                   })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
@@ -4599,6 +4722,24 @@ export function App() {
               )}
               </div>
             </div>
+          </section>
+        ) : section === "Studio" ? (
+          <section className="panel panel-studio" aria-label="Studio artefact editor">
+            <p className="eyebrow">Local artefact workspace</p>
+            <h2>Studio</h2>
+            <p className="muted">Edit a bounded Markdown artefact and inspect a safe live preview. Model output is untrusted and may be inaccurate. Studio makes no provider request and saves nothing until you explicitly create a Brain note. Raw HTML, scripts, links and remote media are never executed in the preview.</p>
+            <div className="studio-actions"><button type="button" disabled={studioSaving} onClick={newStudioDraft}>New draft</button>{studioSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(studioSavedPath); }}>Open saved Brain note</button>}</div>
+            <div className="studio-fields">
+              <label>Artefact title<input aria-label="Studio artefact title" maxLength={100} disabled={studioSaving} value={studioTitle} onChange={(event) => setStudioTitle(event.target.value)} /></label>
+              <label>New Brain note path<input aria-label="Studio Brain note path" maxLength={400} disabled={studioSaving} value={studioPath} onChange={(event) => setStudioPath(event.target.value)} placeholder="studio/my-artefact.md" /></label>
+            </div>
+            <div className="studio-workbench">
+              <label className="studio-editor">Markdown draft<textarea aria-label="Studio Markdown draft" maxLength={MAX_STUDIO_CHARS} disabled={studioSaving} rows={18} value={studioContent} onChange={(event) => setStudioContent(event.target.value)} /></label>
+              <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? renderSafeMarkdown(studioDocument()) : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
+            </div>
+            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
+            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
+            {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
           </section>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">

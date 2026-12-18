@@ -258,6 +258,90 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def replan_goal_step(self, ident: str, step_index: int, expected_step_id: str,
+                         expected_job_id: str | None, revised_criterion: str) -> dict:
+        """Revise one unaccepted milestone after an owner reviews the live checkpoint.
+
+        Prior jobs remain in the audit ledger. Neither shared allowance nor
+        accepted evidence is reset, and this operation never dispatches work.
+        """
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("goal milestone index is invalid")
+        if not isinstance(expected_step_id, str) or len(expected_step_id) != 36:
+            raise ValueError("expected milestone identifier is invalid")
+        if expected_job_id is not None and (not isinstance(expected_job_id, str) or len(expected_job_id) != 36):
+            raise ValueError("expected task identifier is invalid")
+        if (not isinstance(revised_criterion, str) or not revised_criterion.strip()
+                or len(revised_criterion) > 500 or _LEARNING_SECRET_MARKERS.search(revised_criterion)):
+            raise ValueError("revised acceptance criterion is invalid or appears to contain a credential")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"active", "paused"}:
+                raise ValueError("only a started, unfinished goal can be replanned")
+            steps = json.loads(row["steps_json"])
+            criteria = json.loads(row["acceptance_json"])
+            cursor = int(row["current_step"])
+            if step_index < cursor or step_index >= len(steps):
+                raise ValueError("only the current or a future milestone can be replanned")
+            step = steps[step_index]
+            if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
+                raise ValueError("goal milestone changed; reload before replanning")
+            permitted_states = {"pending"} if step_index > cursor else {"pending", "running"}
+            if step.get("state") not in permitted_states or step.get("accepted_at") or step.get("evidence"):
+                raise ValueError("only an unaccepted, settled or future milestone can be replanned")
+            count = step.get("replan_count", 0)
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0 or count >= 3:
+                raise ValueError("milestone replan limit reached")
+            if step_index == cursor and row["state"] != "paused":
+                raise ValueError("pause the goal before revising its current milestone")
+            if step_index == cursor and step.get("state") == "running" and not expected_job_id:
+                raise ValueError("current milestone task binding is missing")
+            if expected_job_id:
+                job = self.db.execute("SELECT state FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
+                if not job or job["state"] not in {"failed", "cancelled"}:
+                    raise ValueError("current milestone task must settle before replanning")
+                active = self.db.execute(
+                    "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                    "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+                    (expected_job_id,)).fetchone()
+                if active:
+                    raise ValueError("specialist tasks must settle before replanning")
+            if int(step.get("attempts", 0)) >= 3:
+                raise ValueError("milestone retry limit reached")
+            if len(step.get("criterion_ids", [])) != 1:
+                raise ValueError("goal milestone criteria are invalid")
+            old_criterion_id = step["criterion_ids"][0]
+            if sum(item.get("id") == old_criterion_id for item in criteria) != 1:
+                raise ValueError("goal milestone criterion changed")
+            new_criterion_id = str(uuid.uuid4())
+            criteria = [{"id": new_criterion_id, "text": revised_criterion.strip()} if item["id"] == old_criterion_id else item for item in criteria]
+            prior_jobs = step.get("prior_job_ids", [])
+            if not isinstance(prior_jobs, list) or len(prior_jobs) > 3:
+                raise ValueError("goal milestone history is invalid")
+            if expected_job_id:
+                prior_jobs = [*prior_jobs, expected_job_id]
+            step.update({
+                "id": str(uuid.uuid4()), "title": revised_criterion.strip()[:100],
+                "prompt": (f"Objective: {row['objective']}\n\nWork only on this milestone: {revised_criterion.strip()}\n\n"
+                           "Use the existing OMNI-X permissions, provider and budget controls. Do not claim completion without describing verifiable evidence. "
+                           "Do not perform actions outside this milestone or weaken security policy."),
+                "criterion_ids": [new_criterion_id], "job_id": None, "state": "pending",
+                "replan_count": count + 1, "prior_job_ids": prior_jobs,
+            })
+            if expected_job_id:
+                step["recovery_instruction"] = (
+                    "The earlier execution failed or was cancelled. Check existing state and evidence before acting. "
+                    "Do not repeat possibly completed external or irreversible work; stop for owner review when effects are uncertain."
+                )
+            now = time.time()
+            self.db.execute("UPDATE goals SET acceptance_json=?,steps_json=?,updated=? WHERE id=?",
+                            (json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_replanned',?,?)",
+                            (ident, f"Owner revised milestone {step_index + 1}; execution remains pending", now))
+        return self.get_goal(ident)
+
+    @_locked
     def create_security_assessment(self, item: dict) -> dict:
         ident, now = str(uuid.uuid4()), time.time()
         with self.db:
@@ -333,7 +417,7 @@ class Store:
 
     @_locked
     def record_security_source_review(self, assessment_id: str, review: dict) -> dict:
-        if (not isinstance(review, dict) or review.get("rule_set") not in {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
+        if (not isinstance(review, dict) or review.get("rule_set") not in {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-secret-candidates-v1"}
                 or not isinstance(review.get("path"), str) or len(review["path"]) > 400
                 or not isinstance(review.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
                 or isinstance(review.get("bytes"), bool) or not isinstance(review.get("bytes"), int) or not 0 <= review["bytes"] <= 4_000_000
@@ -344,6 +428,26 @@ class Store:
                 or ("traversal_truncated" in review and not isinstance(review["traversal_truncated"], bool))
                 or not isinstance(review.get("findings"), list) or len(review["findings"]) > 50):
             raise ValueError("source review evidence is invalid")
+        secret_review = review["rule_set"] == "omnix-python-secret-candidates-v1"
+        required_method = "secret_review" if secret_review else "source_review"
+        event_kind = "secret_review_completed" if secret_review else "source_review_completed"
+        if secret_review:
+            from .security_assessments import EMAIL, SECRET, _secret_candidate_finding
+            directory_prefix = review["path"][:-len("/**/*.py")] if review["path"].endswith("/**/*.py") else None
+            def fixed_secret_metadata(item):
+                if not isinstance(item, dict):
+                    return False
+                file = item.get("file")
+                if file is not None and (directory_prefix is None or not isinstance(file, str)
+                        or not file.startswith(directory_prefix + "/") or len(file) > 400
+                        or any(part in {"", ".", ".."} for part in file.split("/"))
+                        or "\\" in file or ":" in file or not file.endswith(".py")
+                        or SECRET.search(file) or EMAIL.search(file)):
+                    return False
+                return item == _secret_candidate_finding(item.get("line"), file)
+            if (SECRET.search(review["path"]) or EMAIL.search(review["path"])
+                    or any(not fixed_secret_metadata(item) for item in review["findings"])):
+                raise ValueError("secret review evidence must contain only fixed candidate metadata")
         ident, now = str(uuid.uuid4()), time.time()
         details = {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")}
         details["finding_count"] = len(review["findings"])
@@ -357,9 +461,9 @@ class Store:
             if (assessment["state"] not in {"authorised", "active"}
                     or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= now
                     or "workspace://current" not in json.loads(assessment["targets_json"])
-                    or "source_review" not in json.loads(assessment["methods_json"])):
-                raise ValueError("an authorised current-workspace source review is required")
-            prior_runs = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='source_review_completed'", (assessment_id,)).fetchone()["count"]
+                    or required_method not in json.loads(assessment["methods_json"])):
+                raise ValueError("an authorised current-workspace review with the requested method is required")
+            prior_runs = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind=?", (assessment_id, event_kind)).fetchone()["count"]
             if prior_runs >= 20:
                 raise ValueError("this assessment reached its limit of 20 source review runs")
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
@@ -367,7 +471,9 @@ class Store:
                 raise ValueError("this assessment reached its 1,000 finding limit")
             for item in review["findings"]:
                 if (not isinstance(item, dict) or item.get("target") != "workspace://current"
-                        or set(item) != {"title", "severity", "target", "source", "summary", "recommendation", "rule_id", "line"}
+                        or set(item) != ({"title", "severity", "target", "source", "summary", "recommendation", "rule_id", "line", "file"}
+                                         if secret_review and "file" in item else
+                                         {"title", "severity", "target", "source", "summary", "recommendation", "rule_id", "line"})
                         or not isinstance(item.get("severity"), str)
                         or item.get("severity") not in {"critical", "high", "medium", "low", "informational"}
                         or not isinstance(item.get("title"), str) or len(item["title"]) > 160
@@ -381,8 +487,8 @@ class Store:
                 self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
                                 (finding_id, assessment_id, item["title"], item["severity"], "workspace://current", item["source"], item["summary"], item["recommendation"], now, now))
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
-            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'source_review_completed',?,?)",
-                            (assessment_id, json.dumps(details, separators=(",", ":")), now))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+                            (assessment_id, event_kind, json.dumps(details, separators=(",", ":")), now))
         return self.security_assessment(assessment_id)
 
     @_locked
@@ -619,7 +725,8 @@ class Store:
         return self.get_goal(ident), cancelled
 
     @_locked
-    def queue_goal_step(self, ident: str, step_index: int, policy: dict, prompt: str | None = None) -> str:
+    def queue_goal_step(self, ident: str, step_index: int, policy: dict, prompt: str | None = None,
+                        expected_step_id: str | None = None) -> str:
         """Atomically create the ordinary durable job and bind it to one goal step."""
         if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000 or _LEARNING_SECRET_MARKERS.search(prompt)):
             raise ValueError("goal milestone prompt is invalid or exceeds its bounded limit")
@@ -631,6 +738,8 @@ class Store:
                 raise ValueError("goal is not ready to queue this milestone")
             steps = json.loads(row["steps_json"])
             step = steps[step_index]
+            if expected_step_id is not None and step.get("id") != expected_step_id:
+                raise ValueError("goal milestone changed; reload before queueing")
             if step["state"] != "pending" or step["job_id"]:
                 raise ValueError("goal milestone was already queued")
             if int(step.get("attempts", 0)) >= 3:

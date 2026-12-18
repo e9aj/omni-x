@@ -324,6 +324,11 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
         assert "Work only on this milestone: Second result" in recovered.job(explicit["task_id"])["prompt"]
         wait_for(recovered, explicit["task_id"])
         finished = recovered.get_goal(goal["id"])
+        settle_deadline = time.monotonic() + 3
+        while time.monotonic() < settle_deadline and finished["steps"][1]["state"] != "completed":
+            time.sleep(0.01)
+            finished = recovered.get_goal(goal["id"])
+        assert finished["steps"][1]["state"] == "completed"
         second_review = resumed_service.goal_action(goal["id"], "accept", "Verified the resumed second result.",
             [finished["acceptance_criteria"][1]["id"]], step_index=1)["goal"]
         assert second_review["state"] == "completed"
@@ -484,10 +489,10 @@ def test_explicit_goal_start_reuses_step_queued_by_recovery_race(tmp_path, monke
         queue_step = store.queue_goal_step
         winning_job = None
 
-        def recovery_wins_queue(ident, step_index, policy, prompt=None):
+        def recovery_wins_queue(ident, step_index, policy, prompt=None, expected_step_id=None):
             nonlocal winning_job
-            winning_job = queue_step(ident, step_index, policy, prompt)
-            return queue_step(ident, step_index, policy, prompt)
+            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id)
+            return queue_step(ident, step_index, policy, prompt, expected_step_id)
 
         monkeypatch.setattr(store, "queue_goal_step", recovery_wins_queue)
         started = service.goal_action(goal["id"], "start")
@@ -661,6 +666,140 @@ def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journ
         with urllib.request.urlopen(request, timeout=2) as response:
             final = json.loads(response.read())
         assert final["goal"]["state"] == "completed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_evidence(tmp_path):
+    store = Store(tmp_path / "goal-owner-replan.sqlite")
+    seen_prompts = []
+
+    def executor(prompt, _session):
+        seen_prompts.append(prompt)
+        if len(seen_prompts) == 1:
+            raise RuntimeError("private synthetic failure detail")
+        return "Synthetic evidence-backed result"
+
+    service = TaskService(Settings(), store=store, executor=executor)
+    try:
+        goal = service.create_goal("Complete a local fixture", ["Check initial state", "Check final state"],
+                                   request_limit=6, token_limit=4000)
+        failed_id = service.goal_action(goal["id"], "start")["task_id"]
+        assert wait_for(store, failed_id)["state"] == "failed"
+        paused = service.goal_action(goal["id"], "pause")["goal"]
+        budget_before = (paused["request_budget"], paused["token_budget"])
+        current, future = paused["steps"]
+
+        with pytest.raises(ValueError, match="credential"):
+            service.goal_action(goal["id"], "replan", step_index=1, expected_step_id=future["id"],
+                                expected_job_id=None, revised_criterion="api_key=synthetic-secret")
+        revised_future = service.goal_action(goal["id"], "replan", step_index=1,
+            expected_step_id=future["id"], expected_job_id=None,
+            revised_criterion="Verify the saved local result")["goal"]
+        assert revised_future["steps"][0]["id"] == current["id"]
+        assert revised_future["steps"][1]["id"] != future["id"]
+        assert revised_future["steps"][1]["criterion_ids"] != future["criterion_ids"]
+        with pytest.raises(ValueError, match="changed; reload"):
+            service.goal_action(goal["id"], "replan", step_index=1,
+                expected_step_id=future["id"], expected_job_id=None,
+                revised_criterion="Stale overwrite")
+
+        revised = service.goal_action(goal["id"], "replan", step_index=0,
+            expected_step_id=current["id"], expected_job_id=failed_id,
+            revised_criterion="Check the local state without repeating work")["goal"]
+        assert revised["steps"][0]["prior_job_ids"] == [failed_id]
+        assert revised["steps"][0]["job_id"] is None
+        assert revised["request_budget"] == budget_before[0]
+        assert revised["token_budget"] == budget_before[1]
+        assert store.job(failed_id)["state"] == "failed"
+        assert all("private synthetic failure detail" not in event["detail"] for event in revised["history"])
+        assert all("Check the local state" not in event["detail"] for event in revised["history"])
+
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["continued"] and resumed["task_id"] != failed_id
+        assert "Check the local state without repeating work" in store.job(resumed["task_id"])["prompt"]
+        assert "Do not repeat possibly completed external or irreversible work" in store.job(resumed["task_id"])["prompt"]
+        assert wait_for(store, resumed["task_id"])["state"] == "completed"
+        deadline = time.monotonic() + 3
+        current_goal = store.get_goal(goal["id"])
+        while time.monotonic() < deadline and not current_goal["steps"][1]["job_id"]:
+            time.sleep(0.01)
+            current_goal = store.get_goal(goal["id"])
+        final_task = current_goal["steps"][1]["job_id"]
+        assert final_task and wait_for(store, final_task)["state"] == "completed"
+        assert "Verify the saved local result" in store.job(final_task)["prompt"]
+        for index in range(2):
+            current_goal = store.get_goal(goal["id"])
+            service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
+                                current_goal["steps"][index]["criterion_ids"], step_index=index)
+        assert store.get_goal(goal["id"])["state"] == "completed"
+        assert len(seen_prompts) == 3
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_goal_replan_waits_for_child_and_never_retries_exhausted_milestone(tmp_path):
+    store = Store(tmp_path / "goal-replan-children.sqlite")
+    try:
+        goal = store.create_goal("Local fixture", ["Check result"])
+        store.set_goal_state(goal["id"], "active")
+        with pytest.raises(ValueError, match="changed; reload before queueing"):
+            store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]},
+                                  prompt="Stale task instructions", expected_step_id=str(uuid.uuid4()))
+        assert store.get_goal(goal["id"])["steps"][0]["job_id"] is None
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        child = store.create_job("Synthetic specialist", parent_job_id=root)
+        assert store.finish_running_job(root, "failed", error="synthetic failure")
+        store.set_goal_state(goal["id"], "paused")
+        step = store.get_goal(goal["id"])["steps"][0]
+        with pytest.raises(ValueError, match="specialist tasks must settle"):
+            store.replan_goal_step(goal["id"], 0, step["id"], root, "New local criterion")
+        assert store.cancel_job(child)
+        revised = store.replan_goal_step(goal["id"], 0, step["id"], root, "New local criterion")
+        assert revised["steps"][0]["prior_job_ids"] == [root]
+        assert revised["steps"][0]["attempts"] == 1
+        assert revised["state"] == "paused" and revised["request_budget"]["used"] == 0
+    finally:
+        store.db.close()
+
+
+def test_goal_replan_api_requires_exact_fields_and_returns_revised_checkpoint(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-replan-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer goal-replan-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        goal = server.tasks.create_goal("Local API fixture", ["Inspect the local result"])
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        server.tasks.store.set_goal_state(goal["id"], "active")
+        task_id = server.tasks.store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert server.tasks.store.claim_job(task_id)
+        assert server.tasks.store.finish_running_job(task_id, "failed", error="fixture error")
+        server.tasks.store.set_goal_state(goal["id"], "paused")
+        step = server.tasks.store.get_goal(goal["id"])["steps"][0]
+        payload = {"action": "replan", "step_index": 0, "expected_step_id": step["id"],
+                   "expected_job_id": task_id, "revised_criterion": "Inspect saved local evidence"}
+        bad = urllib.request.Request(url, data=json.dumps(payload | {"unexpected": True}).encode(),
+                                     headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(bad, timeout=2)
+        assert denied.value.code == 400
+        request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            revised = json.loads(response.read())
+        assert response.status == 200
+        assert revised["continued"] is False and revised["task_id"] is None
+        assert revised["goal"]["state"] == "paused"
+        assert revised["goal"]["acceptance_criteria"][0]["text"] == "Inspect saved local evidence"
+        assert revised["goal"]["steps"][0]["prior_job_ids"] == [task_id]
+        assert server.tasks.store.job(task_id)["state"] == "failed"
     finally:
         server.shutdown()
         thread.join(timeout=2)

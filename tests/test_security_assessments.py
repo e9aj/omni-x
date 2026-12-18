@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, validate_create, validate_finding, validate_remediation
+from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation
 from omnix.store import Store
 
 
@@ -451,6 +451,49 @@ def test_source_review_evidence_and_candidates_are_persisted_without_source_text
     store.db.close()
 
 
+def test_local_secret_review_is_scope_bound_and_never_persists_candidate_values(tmp_path):
+    marker = "example-not-a-secret"
+    (tmp_path / "fixture.py").write_text(f'# password = "commented-out"\npassword = "{marker}"\n', encoding="utf-8")
+    review = review_python_secret_candidates(tmp_path, "fixture.py")
+    assert review["rule_set"] == "omnix-python-secret-candidates-v1"
+    assert len(review["findings"]) == 1 and review["findings"][0]["line"] == 2
+    assert marker not in json.dumps(review)
+    assert "commented-out" not in json.dumps(review)
+    with pytest.raises(ValueError, match="path is invalid"):
+        review_python_secret_candidates(tmp_path, "password=example-not-a-secret.py")
+    (tmp_path / "invalid.py").write_text("password = (", encoding="utf-8")
+    with pytest.raises(ValueError, match="parseable"):
+        review_python_secret_candidates(tmp_path, "invalid.py")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "module.py").write_text(f'password = "{marker}"\n', encoding="utf-8")
+    tree_review = review_python_secret_directory(tmp_path, "src")
+    assert tree_review["files_scanned"] == 1 and len(tree_review["findings"]) == 1
+    assert marker not in json.dumps(tree_review)
+
+    store = Store(tmp_path / "secret-review.sqlite3")
+    source_only = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    with pytest.raises(ValueError, match="requested method"):
+        store.record_security_source_review(source_only["id"], review)
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["secret_review"])))
+    updated = store.record_security_source_review(assessment["id"], review)
+    assert updated["events"][-1]["kind"] == "secret_review_completed"
+    assert updated["findings"][0]["state"] == "open"
+    report = report_markdown(updated)
+    assert "read-only local Python secret-candidate review" in report
+    assert marker not in report and review["sha256"] in report
+    forged = dict(review, findings=[review["findings"][0] | {"summary": marker}])
+    with pytest.raises(ValueError, match="fixed candidate metadata"):
+        store.record_security_source_review(assessment["id"], forged)
+    assert marker not in json.dumps(updated)
+    assert marker not in str(store.db.execute("SELECT detail FROM security_assessment_events").fetchall())
+    tree_updated = store.record_security_source_review(assessment["id"], tree_review)
+    assert tree_updated["events"][-1]["kind"] == "secret_review_completed"
+    assert marker not in report_markdown(tree_updated)
+    store.db.close()
+
+
 def test_source_review_export_redacts_sensitive_filename(tmp_path):
     source = tmp_path / "password=synthetic-secret.py"
     source.write_text("pass\n", encoding="utf-8")
@@ -552,6 +595,21 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert "tree-private-marker" not in json.dumps(tree)
         local_report = json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}/report").read())["markdown"]
         assert "bounded, read-only Python pattern review" in local_report and "1 files scanned" in local_report
+        secret_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["secret_review"])
+        secret_item = json.loads(call("POST", "/v1/security/assessments", secret_payload).read())["assessment"]
+        with pytest.raises(urllib.error.HTTPError) as wrong_method:
+            call("POST", f"/v1/security/assessments/{local_item['id']}/secret-review", {"path": "src/module.py"})
+        assert wrong_method.value.code == 400
+        secret_scan = json.loads(call("POST", f"/v1/security/assessments/{secret_item['id']}/secret-review", {"path": "src/module.py"}).read())
+        assert secret_scan["finding_count"] == 1
+        assert secret_scan["execution"] == "read_only_local_python_secret_candidate_review_no_code_or_network_execution"
+        assert "tree-private-marker" not in json.dumps(secret_scan)
+        secret_tree = json.loads(call("POST", f"/v1/security/assessments/{secret_item['id']}/secret-review-workspace", {"directory": "src"}).read())
+        assert secret_tree["review"]["files_scanned"] == 1 and secret_tree["finding_count"] == 1
+        assert secret_tree["execution"] == "bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
+        assert "tree-private-marker" not in json.dumps(secret_tree)
+        secret_report = json.loads(call("GET", f"/v1/security/assessments/{secret_item['id']}/report").read())["markdown"]
+        assert "tree-private-marker" not in secret_report
         import_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
         import_item = json.loads(call("POST", "/v1/security/assessments", import_payload).read())["assessment"]
         encoded, raw_sarif = sarif_b64()

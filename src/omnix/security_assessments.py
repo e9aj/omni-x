@@ -153,8 +153,8 @@ def validate_create(body: object) -> dict:
             raise ValueError("explicit current authorisation and expiry are required")
     elif expires is not None:
         raise ValueError("an expiry can only be saved with an explicit authorisation")
-    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method not in {"source_review", "report_import"} for method in methods)):
-        raise ValueError("the current workspace target is available only for internal source review or report import")
+    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method not in {"source_review", "secret_review", "report_import"} for method in methods)):
+        raise ValueError("the current workspace target is available only for internal source review, secret review or report import")
     return {"title": title.strip(), "engagement": engagement, "targets": clean_targets,
             "methods": methods, "authorization_expires": float(expires) if attested else None,
             "state": "authorised" if attested else "draft"}
@@ -319,6 +319,66 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
             "line_count": len(lines), "rule_set": "omnix-python-patterns-v2", "findings": matches}
 
 
+def _secret_candidate_finding(line: int, file: str | None = None) -> dict:
+    location = f"workspace-relative file {file}, line {line}" if file is not None else f"source line {line}"
+    finding = {
+        "title": "Potential literal credential assignment", "severity": "high",
+        "target": "workspace://current", "source": f"OMNI-X local Python secret review v1 · line {line}",
+        "summary": (f"Candidate rule `python.literal-secret-assignment` matched {location}. "
+                    "The matched value and source text were not retained. Check whether this is a real secret before triage."),
+        "recommendation": "Replace any real embedded credential with the approved OS-protected secret store and rotate it if exposed.",
+        "rule_id": "python.literal-secret-assignment", "line": line,
+    }
+    if file is not None:
+        finding["file"] = file
+    return finding
+
+
+def review_python_secret_candidates(root, relative_path: object, *, max_bytes: int = 512_000) -> dict:
+    """Inspect one Python file locally; return metadata only, never matched values."""
+    import ast
+    from .document_intelligence import DocumentError, DocumentExtractor
+
+    if (not isinstance(relative_path, str) or not relative_path.strip() or len(relative_path) > 400
+            or any(ord(char) < 32 for char in relative_path) or SECRET.search(relative_path)
+            or EMAIL.search(relative_path)):
+        raise ValueError("secret review path is invalid")
+    try:
+        source = DocumentExtractor(root).read_source_text(relative_path, max_bytes=max_bytes)
+    except DocumentError as exc:
+        raise ValueError(str(exc)) from exc
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+        raise ValueError("secret review requires a parseable Python file") from exc
+
+    candidate_names = re.compile(r"(?i)^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|private[_-]?key)$")
+    findings = []
+    seen = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            names, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            names, value = [node.target], node.value
+        else:
+            continue
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str) or len(value.value) < 8:
+            continue
+        if not any(isinstance(name, ast.Name) and candidate_names.fullmatch(name.id) for name in names):
+            continue
+        if node.lineno in seen:
+            continue
+        seen.add(node.lineno)
+        findings.append(_secret_candidate_finding(node.lineno))
+        if len(findings) >= 50:
+            break
+    findings.sort(key=lambda item: item["line"])
+    encoded = source.encode("utf-8")
+    return {"path": relative_path.replace("\\", "/"), "sha256": hashlib.sha256(encoded).hexdigest(),
+            "bytes": len(encoded), "line_count": len(source.splitlines()),
+            "rule_set": "omnix-python-secret-candidates-v1", "findings": findings}
+
+
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -329,7 +389,7 @@ def _is_link_or_reparse(path: Path) -> bool:
     return stat.S_ISLNK(info.st_mode)
 
 
-def review_python_directory(root, relative_directory: object) -> dict:
+def review_python_directory(root, relative_directory: object, *, secret_candidates: bool = False) -> dict:
     """Review a bounded Python subtree using handle-pinned, read-only file reads."""
     if (not isinstance(relative_directory, str) or not relative_directory.strip()
             or len(relative_directory) > 360 or any(ord(char) < 32 for char in relative_directory)
@@ -411,7 +471,8 @@ def review_python_directory(root, relative_directory: object) -> dict:
             skipped += 1
             continue
         try:
-            review = review_python_source(workspace, relative, max_bytes=min(per_file_limit, byte_limit - total_bytes))
+            reader = review_python_secret_candidates if secret_candidates else review_python_source
+            review = reader(workspace, relative, max_bytes=min(per_file_limit, byte_limit - total_bytes))
         except ValueError:
             skipped += 1
             continue
@@ -424,18 +485,26 @@ def review_python_directory(root, relative_directory: object) -> dict:
         tree_digest.update(relative.encode("utf-8")); tree_digest.update(b"\0")
         tree_digest.update(review["sha256"].encode("ascii")); tree_digest.update(b"\n")
         for finding in review["findings"]:
-            finding["summary"] = (f"Candidate rule `{finding['rule_id']}` matched workspace-relative file "
-                                  f"{relative}, line {finding['line']}. File text and matched values are not stored; "
-                                  "confirm the behaviour in code review before treating this as a vulnerability.")
+            if secret_candidates:
+                finding.update(_secret_candidate_finding(finding["line"], relative))
+            else:
+                finding["summary"] = (f"Candidate rule `{finding['rule_id']}` matched workspace-relative file "
+                                      f"{relative}, line {finding['line']}. File text and matched values are not stored; "
+                                      "confirm the behaviour in code review before treating this as a vulnerability.")
             findings.append(finding)
             if len(findings) >= finding_limit:
                 break
     if not scanned:
         raise ValueError("source review found no readable Python files within the bounded workspace subtree")
     return {"path": portable + "/**/*.py", "sha256": tree_digest.hexdigest(), "bytes": total_bytes,
-            "line_count": total_lines, "rule_set": "omnix-python-patterns-v2", "findings": findings,
+            "line_count": total_lines, "rule_set": "omnix-python-secret-candidates-v1" if secret_candidates else "omnix-python-patterns-v2", "findings": findings,
             "files_scanned": scanned, "skipped_files": skipped + omitted,
             "traversal_truncated": traversal_truncated or bool(walk_errors)}
+
+
+def review_python_secret_directory(root, relative_directory: object) -> dict:
+    """Review a bounded Python subtree without retaining matched values."""
+    return review_python_directory(root, relative_directory, secret_candidates=True)
 
 
 def validate_finding(body: object, assessment: dict) -> dict:
@@ -566,6 +635,7 @@ def report_markdown(assessment: dict) -> str:
         return html.escape(value, quote=False).replace("`", "&#96;").replace("\r", "").replace("\n", "")
 
     source_reviews = []
+    secret_reviews = []
     passive_reviews = []
     sarif_imports = []
     for event in assessment.get("events", []):
@@ -601,13 +671,14 @@ def report_markdown(assessment: dict) -> str:
                     and 0 <= review["findings_recorded"] <= 6):
                 passive_reviews.append(review)
             continue
-        if event.get("kind") != "source_review_completed":
+        if event.get("kind") not in {"source_review_completed", "secret_review_completed"}:
             continue
         try:
             review = json.loads(event.get("detail", "{}"))
         except (TypeError, ValueError):
             continue
-        if (isinstance(review, dict) and review.get("rule_set") in {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
+        allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
+        if (isinstance(review, dict) and review.get("rule_set") in allowed_rules
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
                 and isinstance(review.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
                 and isinstance(review.get("bytes"), int) and not isinstance(review["bytes"], bool) and 0 <= review["bytes"] <= 4_000_000
@@ -616,7 +687,7 @@ def report_markdown(assessment: dict) -> str:
                 and ("files_scanned" not in review or isinstance(review["files_scanned"], int) and not isinstance(review["files_scanned"], bool) and 1 <= review["files_scanned"] <= 100)
                 and ("skipped_files" not in review or isinstance(review["skipped_files"], int) and not isinstance(review["skipped_files"], bool) and 0 <= review["skipped_files"] <= 100000)
                 and ("traversal_truncated" not in review or isinstance(review["traversal_truncated"], bool))):
-            source_reviews.append(review)
+            (secret_reviews if event.get("kind") == "secret_review_completed" else source_reviews).append(review)
     lines = [f"# Security assessment: {redact(assessment['title'])}", "", f"- Record: `{assessment['id']}`",
              f"- Type: {assessment['engagement']}", f"- Status: {assessment['state']}",
              f"- Created: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(assessment['created']))}",
@@ -631,12 +702,16 @@ def report_markdown(assessment: dict) -> str:
             if review.get("traversal_truncated"):
                 files_text += " · traversal truncated at the configured limit"
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{files_text} · {review['finding_count']} candidate findings · `{review['rule_set']}`")
+    if secret_reviews:
+        lines.extend(["OMNI-X performed a bounded, read-only local Python secret-candidate review. It parsed the selected file or subtree without executing source or contacting a provider/network. Only fixed rule identifiers, line numbers, workspace-relative file hints, digests and counts were retained; matched values and source text were discarded. These are heuristic candidates, not confirmation that a credential exists or was exposed.", ""])
+        for review in secret_reviews:
+            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     if passive_reviews:
         lines.extend(["OMNI-X did not run a scanner or active test for these requests. It sent one unauthenticated HTTPS HEAD request per recorded origin, did not follow redirects, and did not read or retain a response body or header values. The result checks only fixed header presence on one root response; it is not a website/API security assessment.", ""])
         for review in passive_reviews:
             present = sum(review["header_presence"].values())
             lines.append(f"- `{code(review['target'])}` · HTTPS HEAD status {review['status']} · {present}/6 selected headers present · {review['findings_recorded']} informational signals · response body not retained")
-    if not source_reviews and not passive_reviews:
+    if not source_reviews and not secret_reviews and not passive_reviews:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])

@@ -183,7 +183,8 @@ class TaskService:
             self._validate_specialists(specialists, "")
             policy["swarm_tasks"] = specialists
         try:
-            task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt)
+            task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt,
+                                                 expected_step_id=step["id"])
         except ValueError as error:
             if str(error) != "goal milestone was already queued":
                 raise
@@ -241,7 +242,9 @@ class TaskService:
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
                     priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,
                     paid_authorized: bool = False, workforce_id: str | None = None,
-                    workforce_revision: str | None = None, step_index: int | None = None) -> dict:
+                    workforce_revision: str | None = None, step_index: int | None = None,
+                    expected_step_id: str | None = None, expected_job_id: str | None = None,
+                    revised_criterion: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -294,7 +297,11 @@ class TaskService:
                 raise ValueError("milestone index is required for evidence review")
             goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel or accept")
+        if action == "replan":
+            goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
+                                               expected_job_id, revised_criterion)
+            return {"goal": goal, "task_id": None, "continued": False}
+        raise ValueError("goal action must be start, resume, pause, cancel, accept or replan")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

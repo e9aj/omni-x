@@ -1051,6 +1051,34 @@ class Handler(BaseHTTPRequestHandler):
                     fields = ("path", "sha256", "bytes", "line_count", "rule_set", "files_scanned", "skipped_files", "traversal_truncated")
                     self._json(200, {"assessment": updated, "review": {key: review[key] for key in fields},
                                      "finding_count": len(review["findings"]), "execution": "bounded_read_only_local_python_workspace_review_no_code_or_network_execution"})
+                elif len(parts) == 6 and parts[5] in {"secret-review", "secret-review-workspace"}:
+                    body = self._body()
+                    directory_review = parts[5] == "secret-review-workspace"
+                    field = "directory" if directory_review else "path"
+                    if set(body) != {field}:
+                        raise ValueError("secret review accepts one workspace-relative Python path or directory")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    if (assessment["engagement"] != "internal" or assessment["targets"] != ["workspace://current"]
+                            or "secret_review" not in assessment["methods"]
+                            or assessment["state"] not in {"authorised", "active"}
+                            or assessment["authorization_expires"] is None
+                            or assessment["authorization_expires"] <= time.time()):
+                        raise ValueError("a current internal workspace secret-review authorisation is required")
+                    from .security_assessments import review_python_secret_candidates, review_python_secret_directory
+                    review = (review_python_secret_directory(self.server.tasks.workspace, body[field]) if directory_review
+                              else review_python_secret_candidates(self.server.tasks.workspace, body[field]))
+                    updated = self._store().record_security_source_review(assessment_id, review)
+                    fields = ("path", "sha256", "bytes", "line_count", "rule_set")
+                    if directory_review:
+                        fields += ("files_scanned", "skipped_files", "traversal_truncated")
+                    self._json(200, {"assessment": updated,
+                                     "review": {key: review[key] for key in fields},
+                                     "finding_count": len(review["findings"]),
+                                     "execution": ("bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
+                                                   if directory_review else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
                 elif len(parts) == 6 and parts[5] == "sarif-import":
                     body = self._body()
                     if set(body) != {"target", "sarif_base64"}:
@@ -1111,6 +1139,12 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body) != {"action", "evidence", "accepted_criteria", "step_index"}:
                         raise ValueError("goal evidence fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"], step_index=body["step_index"])
+                elif action == "replan":
+                    if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "revised_criterion"}:
+                        raise ValueError("goal replan fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
+                        revised_criterion=body["revised_criterion"])
                 elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
                     result = self.server.tasks.goal_action(ident, action)
                 else:

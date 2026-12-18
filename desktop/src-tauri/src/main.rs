@@ -1677,6 +1677,8 @@ blocking_backend_command! {
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
             "add_finding" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/source-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "secret_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("path").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 400))) => ("POST", format!("/v1/security/assessments/{}/secret-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "secret_review_workspace" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("directory").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 360))) => ("POST", format!("/v1/security/assessments/{}/secret-review-workspace", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review_workspace"
                 if assessment_id.as_deref().is_some_and(valid_id)
                     && finding_id.is_none()
@@ -1760,10 +1762,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>) state {
+    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "modify") { return Err("invalid goal action".into()); }
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "modify" | "replan") { return Err("invalid goal action".into()); }
         let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?}) }
+        else if action == "replan" {
+            let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
+            let criterion = revised_criterion.ok_or("revised milestone criterion is required")?;
+            let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+            if !valid_id(&step_id) || expected_job_id.as_deref().is_some_and(|job_id| !valid_id(job_id)) || criterion.trim().is_empty() || criterion.len() > 500 { return Err("revised milestone is invalid".into()); }
+            json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": expected_job_id, "revised_criterion": criterion})
+        }
         else if action == "modify" {
             let objective = objective.ok_or("modified objective is required")?;
             let acceptance_criteria = acceptance_criteria.ok_or("modified criteria are required")?;
@@ -2513,6 +2522,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                // Correlate native focus changes with the packaged UI's
+                // foreground HWND evidence. This records no window title,
+                // focused control, user input or external process details.
+                let state = window.app_handle().state::<BackendState>();
+                supervisor_log(&format!(
+                    "main window focused={} elapsed_ms={}",
+                    focused,
+                    state.launched_at.elapsed().as_millis()
+                ));
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 supervisor_log("native CloseRequested event received");
                 let state = window.app_handle().state::<BackendState>();

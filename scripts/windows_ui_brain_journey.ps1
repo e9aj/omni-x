@@ -844,8 +844,14 @@ function Test-DesktopSettingsPersistence {
     $profileWorkflow = @($profileWorkflowResponse.workflows | Where-Object { $_.name -ceq "$workflowName copy" } | Select-Object -First 1)[0]
     if (-not $profileWorkflow -or $profileWorkflow.id -cne $workflowCopy.id) { throw 'The exact packaged profile workflow copy was unavailable before profile capture' }
     Invoke-DesktopScopedButton "Saved workflow $($profileWorkflow.id): $($profileWorkflow.name)" "Edit workflow $($profileWorkflow.id)"
-    $profileWorkflowNameControl = Find-DesktopControlAfterRefresh 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
-    if ($profileWorkflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $profileWorkflow.name) { throw 'The selected profile workflow did not load its exact saved name' }
+    $selectedProfileWorkflowName = $null
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      $profileWorkflowNameControl = Find-DesktopControlAfterRefresh 'Workflow name' ([System.Windows.Automation.ControlType]::Edit)
+      $selectedProfileWorkflowName = $profileWorkflowNameControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+      if ($selectedProfileWorkflowName -ceq $profileWorkflow.name) { break }
+      Start-Sleep -Milliseconds 100
+    }
+    if ($selectedProfileWorkflowName -cne $profileWorkflow.name) { throw 'The selected profile workflow did not load its exact saved name' }
     Invoke-DesktopButton 'Brain'
     Invoke-DesktopButton $notePath
     $profileNoteControl = Find-DesktopControlAfterRefresh 'Selected note path' ([System.Windows.Automation.ControlType]::Edit)

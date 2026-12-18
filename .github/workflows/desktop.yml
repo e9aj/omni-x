@@ -1202,6 +1202,12 @@ jobs:
             ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $journeyWindowHandle -Base $base -Headers $headers -WorkspaceRoot $journeyWorkspaceRoot -SkipChatGPT -WorkspaceProfileName $workspaceProfileFixtureName -LearningTaskId $learningFixtureTaskId -FailedLearningTaskId $failedLearningFixtureTaskId -QueueSessionId ([string]$queueFixture.session_id) -QueueTitle ([string]$queueFixture.title) -QueueFirst ([string]$queueFixture.first) -QueueSecond ([string]$queueFixture.second)
             if ($chatGPTJourneyError) { throw "Packaged ChatGPT account journey failed: $chatGPTJourneyError" }
           } finally {
+            # Preserve only fixed native focus state/timing for the exact
+            # journey process. No window title, control text or prompt is read.
+            if (Test-Path -LiteralPath $supervisorLog) {
+              $focusMarkers = @(Select-String -LiteralPath $supervisorLog -SimpleMatch "pid=$($journeyDesktop.Id) main window focused=" -ErrorAction SilentlyContinue | Select-Object -Last 80)
+              $focusMarkers | ForEach-Object { Write-Host "Journey focus marker: $($_.Line)" }
+            }
             # A failing UI assertion must not strand the just-launched desktop
             # and its sidecar until the GitHub runner's global orphan cleanup.
             $journeyDesktop.Refresh()

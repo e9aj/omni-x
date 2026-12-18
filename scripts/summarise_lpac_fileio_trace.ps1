@@ -25,7 +25,12 @@ try {
   Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | ForEach-Object {
     if ($eventsRead -ge $limit) { return }
     $eventsRead++
-    if ($_.Id -notin @(64, 76)) { return }
+    # Microsoft's kernel FileIo manifest uses event IDs 100060/100073 and
+    # opcodes 64/76. Older consumers may expose the opcode as the event ID.
+    $kind = if ($_.Id -in @(64, 100060) -or $_.Opcode -eq 64) { 64 }
+            elseif ($_.Id -in @(76, 100073) -or $_.Opcode -eq 76) { 76 }
+            else { 0 }
+    if (-not $kind) { return }
     if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
     $workerEvents++
     $record = [xml]$_.ToXml()
@@ -36,7 +41,7 @@ try {
     }
     $irp = $fields['IrpPtr']
     if (-not $irp) { return }
-    if ($_.Id -eq 64) {
+    if ($kind -eq 64) {
       $candidate = [System.IO.Path]::GetFileName($fields['OpenPath'])
       if ($candidate -and $candidate.Length -le 80 -and $candidate -match '^[A-Za-z0-9_.-]+\.(dll|pyd|exe)$') {
         if ($pending.Count -lt 20000) { $pending[$irp] = $candidate.ToLowerInvariant() }

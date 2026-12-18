@@ -96,8 +96,10 @@ def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
         metadata = message.get("metadata")
         channel = metadata.get("channel") if isinstance(metadata, dict) else None
         message_type = metadata.get("message_type") if isinstance(metadata, dict) else None
+        visually_hidden = metadata.get("is_visually_hidden_from_conversation") if isinstance(metadata, dict) else None
         recipient = message.get("recipient")
-        if ((isinstance(channel, str) and channel in _PRIVATE_CHANNELS)
+        if (visually_hidden is True
+                or (isinstance(channel, str) and channel in _PRIVATE_CHANNELS)
                 or (isinstance(message_type, str) and message_type in {"analysis", "code", "execution_output"})):
             continue
         if isinstance(recipient, str) and recipient not in {"all", ""}:

@@ -53,7 +53,10 @@ def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):
     mapping["old"] = {"parent": "u", "message": {
         "author": {"role": "assistant"}, "content": {"parts": ["Abandoned regenerated answer"]},
         "create_time": 99, "metadata": {"channel": "final"}, "recipient": "all"}}
-    mapping["followup"] = {"parent": "a", "message": {
+    mapping["hidden"] = {"parent": "a", "message": {
+        "author": {"role": "assistant"}, "content": {"parts": ["Visually hidden internal text"]},
+        "create_time": 50, "metadata": {"is_visually_hidden_from_conversation": True}, "recipient": "all"}}
+    mapping["followup"] = {"parent": "hidden", "message": {
         "author": {"role": "user"}, "content": {"parts": ["Active follow-up"]},
         "create_time": 0, "metadata": {}, "recipient": "all"}}
     conversation["current_node"] = "followup"
@@ -67,6 +70,7 @@ def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):
                                  selected["id"], preview["source_sha256"], "active.md")
     note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
     assert "Abandoned regenerated answer" not in note
+    assert "Visually hidden internal text" not in note
     assert note.index("Review the proposal") < note.index("The proposal has two risks.") < note.index("Active follow-up")
 
 

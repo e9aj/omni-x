@@ -5,6 +5,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import date
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -446,6 +447,40 @@ def test_remediation_is_bounded_scoped_revisioned_and_persistent(tmp_path):
     assert persisted["remediation"]["plan"] == "Update the local fixture"
     assert "Update the local fixture" in report_markdown(reopened.security_assessment(assessment["id"]))
     reopened.db.close()
+
+
+def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
+    store = Store(tmp_path / "guardian-report.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    overdue = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic high finding", severity="high"), assessment))
+    store.transition_security_finding(assessment["id"], overdue["id"], "triaged", "open")
+    approved = store.transition_security_finding(assessment["id"], overdue["id"], "remediation_approved", "triaged")
+    store.record_security_remediation(assessment["id"], overdue["id"], {
+        "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
+        "verification_note": "", "expected_updated": approved["updated"],
+    })
+    accepted = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic accepted finding", severity="low"), assessment))
+    store.transition_security_finding(assessment["id"], accepted["id"], "accepted", "open")
+    fixed = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic fixed finding", severity="medium"), assessment))
+    store.transition_security_finding(assessment["id"], fixed["id"], "triaged", "open")
+    approved_fixed = store.transition_security_finding(assessment["id"], fixed["id"], "remediation_approved", "triaged")
+    store.record_security_remediation(assessment["id"], fixed["id"], {
+        "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
+        "verification_note": "Owner rechecked the synthetic fixture", "expected_updated": approved_fixed["updated"],
+    })
+    store.transition_security_finding(assessment["id"], fixed["id"], "fixed", "remediation_approved")
+    report = report_markdown(store.security_assessment(assessment["id"]), as_of=date(2026, 12, 17))
+    assert "Open or under remediation: 1 (critical: 0, high: 1)" in report
+    assert "Owner-marked fixed: 1" in report and "Accepted risk: 1" in report
+    assert "Overdue unresolved plans as of 2026-12-17 UTC: 1" in report
+    assert f"Finding ID: `{overdue['id']}`" in report
+    assert f"Finding ID: `{accepted['id']}`" in report
+    assert "not independently verified security outcomes" in report
+    assert "fixture approval" not in report
+    store.db.close()
 
 
 def test_security_report_keeps_user_markdown_inert(tmp_path):

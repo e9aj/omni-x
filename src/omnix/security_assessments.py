@@ -12,7 +12,7 @@ import time
 import os
 import stat
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
@@ -593,7 +593,10 @@ def import_sarif_base64(encoded: object, target: object) -> dict:
     return {"sha256": hashlib.sha256(raw).hexdigest(), "target": clean_target, "results_seen": results_seen, "findings": findings}
 
 
-def report_markdown(assessment: dict) -> str:
+def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
+    report_date = as_of if as_of is not None else datetime.now(timezone.utc).date()
+    if type(report_date) is not date:
+        raise ValueError("report date must be a date")
     def redact(value: object) -> str:
         # Report text is user-entered evidence. Keep it as inert Markdown text so
         # it cannot forge headings, links or additional findings on export.
@@ -692,13 +695,29 @@ def report_markdown(assessment: dict) -> str:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])
         for imported in sarif_imports:
             lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['findings_imported']} findings imported · provenance unverified")
-    lines.extend(["", "## Findings", ""])
     findings = assessment.get("findings", [])
+    unresolved = [item for item in findings if item.get("state") in {"open", "triaged", "remediation_approved"}]
+    overdue = 0
+    for item in unresolved:
+        remediation = item.get("remediation")
+        due = remediation.get("due_date") if isinstance(remediation, dict) else None
+        if isinstance(due, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+            try:
+                overdue += date.fromisoformat(due) < report_date
+            except ValueError:
+                pass
+    lines.extend(["", "## Finding and remediation status", "",
+                  "Counts reflect saved assessor states and plans, not independently verified security outcomes.", "",
+                  f"- Open or under remediation: {len(unresolved)} (critical: {sum(item.get('severity') == 'critical' for item in unresolved)}, high: {sum(item.get('severity') == 'high' for item in unresolved)})",
+                  f"- Owner-marked fixed: {sum(item.get('state') == 'fixed' for item in findings)}",
+                  f"- Accepted risk: {sum(item.get('state') == 'accepted' for item in findings)}",
+                  f"- Overdue unresolved plans as of {report_date.isoformat()} UTC: {overdue}",
+                  "", "## Findings", ""])
     if not findings:
         lines.append("No findings have been recorded.")
     for finding in findings:
         reported = "REPORTED " if str(finding.get("source", "")).startswith("Imported SARIF;") else ""
-        lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Target: `{code(finding['target'])}`",
+        lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Finding ID: `{code(finding['id'])}`", f"- Target: `{code(finding['target'])}`",
                       f"- Source: {redact(finding['source'])}", f"- State: {finding['state']}", "", redact(finding["summary"]),
                       "", f"Recommended action: {redact(finding['recommendation'])}", ""])
         remediation = finding.get("remediation")

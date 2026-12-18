@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socket import socket
 from types import SimpleNamespace
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from omnix.desktop_server import DesktopServer, DesktopState, Handler
 from omnix.config import Settings, save_settings
@@ -1233,6 +1234,79 @@ def test_reviewed_chatgpt_batch_import_is_authenticated_selective_and_local(monk
             note = (vault / entry["path"]).read_text(encoding="utf-8")
             assert "Public message" in note and "Private analysis" not in note
             assert preview["source_sha256"] in note
+        assert server.tasks.store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_numbered_chatgpt_zip_shards_preview_select_and_create_only_over_api(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    workspace = tmp_path / "data" / "workspace"
+    workspace.mkdir(parents=True)
+    vault = tmp_path / "vault"
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
+
+    def conversation(index):
+        def message(role, text, timestamp, *, channel="final"):
+            return {"message": {"author": {"role": role}, "content": {"parts": [text]},
+                                "create_time": timestamp, "metadata": {"channel": channel}}}
+        return {"id": f"synthetic-{index}", "title": f"Synthetic {index}", "mapping": {
+            "user": message("user", f"Visible question {index}", 1),
+            "private": message("assistant", f"Private analysis {index}", 2, channel="analysis"),
+            "answer": message("assistant", f"Visible answer {index}", 3),
+        }}
+
+    export = workspace / "sharded.zip"
+    def write_zip(extra=False):
+        with ZipFile(export, "w", ZIP_DEFLATED) as archive:
+            # Physical archive order must not determine the preview order.
+            archive.writestr("export/conversations-001.json", json.dumps([conversation(2), conversation(3)]))
+            archive.writestr("export/conversations-000.json", json.dumps([conversation(0), conversation(1)]))
+            if extra:
+                archive.writestr("export/readme.txt", "changed after preview")
+    write_zip()
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+        preview_request = urllib.request.Request(f"{base}/v1/brain/import/conversations?path=sharded.zip", headers=headers)
+        with urllib.request.urlopen(preview_request, timeout=2) as response:
+            preview = json.loads(response.read())
+        assert [item["title"] for item in preview["conversations"]] == [f"Synthetic {i}" for i in range(4)]
+        assert all("Private analysis" not in item["preview"] for item in preview["conversations"])
+        selected = [preview["conversations"][0], preview["conversations"][3]]
+        selections = [{"conversation_id": selected[0]["id"], "destination": "imports/first.md"},
+                      {"conversation_id": selected[1]["id"], "destination": "imports/last.md"}]
+        body = json.dumps({"path": "sharded.zip", "source_sha256": preview["source_sha256"], "selections": selections}).encode()
+        write_zip(extra=True)
+        stale_request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            urllib.request.urlopen(stale_request, timeout=2)
+        assert stale.value.code == 400
+        assert not vault.exists() or not list(vault.rglob("*.md"))
+
+        with urllib.request.urlopen(preview_request, timeout=2) as response:
+            refreshed = json.loads(response.read())
+        assert refreshed["source_sha256"] != preview["source_sha256"]
+        body = json.dumps({"path": "sharded.zip", "source_sha256": refreshed["source_sha256"], "selections": selections}).encode()
+        request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            imported = json.loads(response.read())
+        assert imported["complete"] and imported["selected_count"] == 2
+        assert [item["path"] for item in imported["imported"]] == ["imports/first.md", "imports/last.md"]
+        assert sorted(path.relative_to(vault).as_posix() for path in vault.rglob("*.md")) == ["imports/first.md", "imports/last.md"]
+        for index, path in [(0, "first.md"), (3, "last.md")]:
+            note = (vault / "imports" / path).read_text(encoding="utf-8")
+            assert f"Visible question {index}" in note and f"Visible answer {index}" in note
+            assert "Private analysis" not in note and refreshed["source_sha256"] in note
+        with pytest.raises(urllib.error.HTTPError) as duplicate:
+            urllib.request.urlopen(request, timeout=2)
+        assert duplicate.value.code == 400
         assert server.tasks.store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     finally:
         server.shutdown()

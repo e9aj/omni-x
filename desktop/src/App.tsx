@@ -796,6 +796,7 @@ export function App() {
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
+  const [skillRevisionSource, setSkillRevisionSource] = useState<{ name: string; sha256: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
@@ -3235,13 +3236,28 @@ export function App() {
     if (skillDraftSaving) return;
     setSkillDraftSaving(true);
     try {
-      const result = await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions });
+      const result = skillRevisionSource
+        ? await invoke<{ skill: SkillItem }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
+        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
-      setSkillDraftSourceNotice("");
+      setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined);
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
+  }
+  function stageSkillRevision(review: NonNullable<typeof skillReview> | undefined = skillReview) {
+    if (!review || !skills.some((item) => item.name === review.name && item.source === "omnix-custom" && item.installed)) return;
+    const match = /^---\nname: ([a-z0-9]+(?:-[a-z0-9]+)*)\ndescription: ([^\n]+)\n---\n\n([\s\S]*)\n$/.exec(review.content);
+    if (!match || match[1] !== review.name || !match[3].trim() || review.manifest.files.length !== 1 || review.manifest.files[0].path !== "SKILL.md") {
+      setModelsError("This skill is not a single-file local draft. Review its package separately."); return;
+    }
+    if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with this exact local revision source?")) return;
+    setSkillRevisionSource({ name: review.name, sha256: review.sha256 });
+    setSkillDraftName(`${review.name.slice(0, 61).replace(/-+$/, "")}-v2`);
+    setSkillDraftDescription(match[2]); setSkillDraftInstructions(match[3].trim());
+    setSkillDraftSourceNotice(`Revision of ${review.name} · exact source SHA-256 ${review.sha256}. Edit and request approval to create a separate disabled draft. The source stays available for a future restore.`);
+    setSkillReview(undefined); setModelsError(undefined);
   }
   async function stageWorkflowSkillDraft(workflowId: string) {
     try {
@@ -3249,6 +3265,7 @@ export function App() {
       const draft = result?.draft;
       if (!draft || typeof draft.name !== "string" || typeof draft.description !== "string" || typeof draft.instructions !== "string" || !/^[a-f0-9]{64}$/.test(draft.source_workflow_sha256) || draft.completed_runs !== 3) throw new Error("Workflow skill candidate is invalid.");
       setSkillDraftName(draft.name); setSkillDraftDescription(draft.description); setSkillDraftInstructions(draft.instructions);
+      setSkillRevisionSource(undefined);
       setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Review and edit the content before requesting a disabled draft.`);
       navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
@@ -3263,6 +3280,7 @@ export function App() {
       const draft = result?.draft;
       if (!draft || draft.workforce_id !== agent.team_id || draft.agent_id !== agent.agent_id || draft.source_workforce_revision !== agent.workforce_revision || draft.completed_runs !== 3 || !Number.isInteger(draft.rated_runs) || draft.rated_runs < 0 || draft.rated_runs > 3 || !Number.isInteger(draft.positive_ratings) || draft.positive_ratings < 0 || draft.positive_ratings > draft.rated_runs || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(draft.name) || !draft.description.trim() || draft.description.length > 200 || !draft.instructions.trim() || draft.instructions.length > 15000 || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Saved specialist skill candidate is invalid.");
       setSkillDraftName(draft.name);
+      setSkillRevisionSource(undefined);
       setSkillDraftDescription(draft.description);
       setSkillDraftInstructions(draft.instructions);
       setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} This is an editable, unsaved candidate. Creating a disabled skill and enabling it each require separate review.`);
@@ -4739,7 +4757,7 @@ export function App() {
             <h3>Document import and OCR</h3><p className="muted">Documents are read locally from the backend workspace. OCR is opt-in and requires reviewed local OCR engines.</p><label>Document path<input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="relative/path/to/document.pdf" /></label><label><input type="checkbox" checked={ocrEnabled} onChange={(event) => setOcrEnabled(event.target.checked)} /> Enable local OCR</label><button disabled={!status.connected} onClick={() => void inspectDocument()}>Inspect document</button>{documentResult && <pre className="document-preview">{documentResult}</pre>}
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
-              <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace, inspect its conversation list, then import one selected conversation into a new Brain note. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; imports are capped at 100 messages and 100,000 characters.</p>
+              <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
               <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationItems.length > 0 && <>
@@ -5175,7 +5193,7 @@ export function App() {
             )}
             <h3>Skills catalogue</h3>
             <details open={Boolean(skillDraftSourceNotice)}>
-              <summary>Create a local skill draft</summary>
+              <summary>{skillRevisionSource ? "Stage a local skill revision" : "Create a local skill draft"}</summary>
               <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>
               {skillDraftSourceNotice && <p className="muted" role="status">{skillDraftSourceNotice}</p>}
               <form className="council-form" onSubmit={createSkillDraft}>
@@ -5183,13 +5201,14 @@ export function App() {
                 <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>
                 <label>Instructions<textarea rows={6} maxLength={15000} value={skillDraftInstructions} onChange={(event) => setSkillDraftInstructions(event.target.value)} /></label>
                 <button type="submit" disabled={!status.connected || skillDraftSaving || !skillDraftName.trim() || !skillDraftDescription.trim() || !skillDraftInstructions.trim()}>{skillDraftSaving ? "Waiting for approval…" : "Request draft creation"}</button>
+                {skillRevisionSource && <button type="button" onClick={() => { setSkillRevisionSource(undefined); setSkillDraftSourceNotice(""); }}>Clear revision source</button>}
               </form>
             </details>
             <p className="muted">
               Skills are disabled by default. Review and install skills before
               enabling them here. Previously enabled or changed instructions require a fresh review.
             </p>
-            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><p className="skill-manifest-digest" role="status" aria-label={`Package manifest SHA-256 ${skillReview.sha256}`}>Package manifest SHA-256 <code>{skillReview.sha256}</code></p><p className="muted">The manifest hashes every regular file in this package. Binary, large and excess text files are listed but not displayed. Packages that declare external dependencies or link to sibling/remote skills are blocked. Skill scripts are not executed. Instructions are untrusted, and this review does not provide runtime isolation; natural-language references cannot be exhaustively checked.</p>{Boolean(skillReview.external_skill_references?.length) && <p className="muted">Blocked external skill references: {skillReview.external_skill_references?.join(", ")}</p>}<pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details><button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
+            {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><p className="skill-manifest-digest" role="status" aria-label={`Package manifest SHA-256 ${skillReview.sha256}`}>Package manifest SHA-256 <code>{skillReview.sha256}</code></p><p className="muted">The manifest hashes every regular file in this package. Binary, large and excess text files are listed but not displayed. Packages that declare external dependencies or link to sibling/remote skills are blocked. Skill scripts are not executed. Instructions are untrusted, and this review does not provide runtime isolation; natural-language references cannot be exhaustively checked.</p>{Boolean(skillReview.external_skill_references?.length) && <p className="muted">Blocked external skill references: {skillReview.external_skill_references?.join(", ")}</p>}<pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details>{skills.some((item) => item.name === skillReview.name && item.source === "omnix-custom" && item.installed) && <button type="button" onClick={() => stageSkillRevision()}>Stage separate revision</button>}<button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (
               <p className="muted">
@@ -5215,6 +5234,7 @@ export function App() {
                   >
                     {skill.enabled ? "Disable" : "Review"}
                   </button>
+                  {skill.source === "omnix-custom" && skill.installed && <button type="button" disabled={!status.connected} onClick={() => void invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name: skill.name }).then(stageSkillRevision).catch((error) => setModelsError(String(error)))}>Stage revision</button>}
                 </article>
               ))
             )}

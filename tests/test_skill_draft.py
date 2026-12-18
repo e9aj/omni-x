@@ -35,6 +35,68 @@ def test_draft_requires_approval_and_stays_disabled(tmp_path, monkeypatch):
     assert (workspace / ".omnix" / "skills" / "summarise-notes" / "SKILL.md").read_bytes() == content
 
 
+def test_revision_is_source_bound_separate_and_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    source = manager.create_draft("notes-v1", "Summarise notes", "Read a selected note.", lambda _: True)
+    before = (workspace / ".omnix" / "skills" / source.name / "SKILL.md").read_bytes()
+    source_hash = manager.inspect(source.name)["sha256"]
+    manager.set_enabled(source.name, True, source_hash)
+    approvals = []
+    revision = manager.stage_revision(source.name, source_hash, "notes-v2", "Summarise notes", "Read a selected note and cite it.", lambda action: approvals.append(action) or True)
+    assert source_hash in approvals[0] and "notes-v2" in approvals[0]
+    assert revision.name == "notes-v2" and not revision.enabled
+    assert manager.inspect(source.name)["sha256"] == source_hash
+    assert (workspace / ".omnix" / "skills" / source.name / "SKILL.md").read_bytes() == before
+    assert [item.name for item in manager.active()] == [source.name]
+    # The earlier copy can stage a restore, but never enables it automatically.
+    restored = manager.stage_revision(source.name, source_hash, "notes-restore", "Summarise notes", "Read a selected note.", lambda _: True)
+    assert not restored.enabled and manager.inspect(restored.name)["sha256"] != source_hash
+
+
+def test_revision_rejects_stale_source_and_unreviewed_package(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    source = manager.create_draft("notes-v1", "Notes", "Read a note.", lambda _: True)
+    digest = manager.inspect(source.name)["sha256"]
+    marker = workspace / ".omnix" / "skills" / source.name / "SKILL.md"
+    marker.write_text(marker.read_text() + "Changed\n")
+    with pytest.raises(PermissionError, match="source changed"):
+        manager.stage_revision(source.name, digest, "notes-v2", "Notes", "Read a note.", lambda _: pytest.fail("stale revision requested approval"))
+    fresh = manager.inspect(source.name)["sha256"]
+    (marker.parent / "script.py").write_text("print('untrusted')\n")
+    with pytest.raises(PermissionError, match="source changed"):
+        manager.stage_revision(source.name, fresh, "notes-v2", "Notes", "Read a note.", lambda _: pytest.fail("package revision requested approval"))
+    with pytest.raises(PermissionError, match="only SKILL.md"):
+        manager.stage_revision(source.name, manager.inspect(source.name)["sha256"], "notes-v2", "Notes", "Read a note.", lambda _: pytest.fail("package revision requested approval"))
+    assert not (workspace / ".omnix" / "skills" / "notes-v2").exists()
+
+
+def test_revision_rechecks_source_after_owner_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    manager.create_draft("notes-v1", "Notes", "Read a note.", lambda _: True)
+    digest = manager.inspect("notes-v1")["sha256"]
+    marker = workspace / ".omnix" / "skills" / "notes-v1" / "SKILL.md"
+
+    def change_during_approval(_: str) -> bool:
+        marker.write_text(marker.read_text() + "Changed after review\n")
+        return True
+
+    with pytest.raises(PermissionError, match="source changed"):
+        manager.stage_revision("notes-v1", digest, "notes-v2", "Notes", "Read a note.", change_during_approval)
+    assert not (workspace / ".omnix" / "skills" / "notes-v2").exists()
+
+
 @pytest.mark.parametrize("name", ["../escape", "UPPER", "a/b", "", "a--b"])
 def test_invalid_draft_name_never_requests_approval(tmp_path, monkeypatch, name):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
@@ -77,6 +139,41 @@ def test_authenticated_draft_endpoint_creates_disabled_skill(tmp_path, monkeypat
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
             result = json.load(response)["skill"]
         assert result["name"] == "note-helper" and result["enabled"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_authenticated_revision_endpoint_keeps_original_and_requires_current_digest(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-revision-token")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    manager.create_draft("original", "Notes", "Read a note.", lambda _: True)
+    digest = manager.inspect("original")["sha256"]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.skills = manager
+    server.approvals = SimpleNamespace(request=lambda _: True)
+    server.skill_payload = DesktopServer.skill_payload
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/skills/draft-revision"
+    payload = {"source_name": "original", "source_sha256": digest, "name": "updated", "description": "Notes", "instructions": "Read a note and cite it."}
+    headers = {"Authorization": "Bearer synthetic-revision-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers), timeout=5) as response:
+            result = json.load(response)
+        assert result["skill"]["name"] == "updated" and result["skill"]["enabled"] is False
+        assert result["source_sha256"] == digest
+        assert manager.inspect("original")["sha256"] == digest
+        payload.update(name="stale", source_sha256="0" * 64)
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers), timeout=5)
+        assert denied.value.code == 400
+        assert not (workspace / ".omnix" / "skills" / "stale").exists()
     finally:
         server.shutdown()
         server.server_close()

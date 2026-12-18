@@ -1911,6 +1911,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_draft_revision(source_name: String, source_sha256: String, name: String, description: String, instructions: String) state {
+        request(&state, "POST", "/v1/skills/draft-revision", Some(json!({"source_name": source_name, "source_sha256": source_sha256, "name": name, "description": description, "instructions": instructions})))
+    }
+}
+
+blocking_backend_command! {
     backend_skill_inspect(name: String) state {
         if name.trim().is_empty() || name.len() > 120 { return Err("skill name is invalid".into()); }
         request(&state, "GET", &format!("/v1/skills/{}/inspect", encode_query(&name)), None)
@@ -2665,6 +2671,7 @@ fn main() {
             backend_task_action,
             backend_skills,
             backend_skill_draft,
+            backend_skill_draft_revision,
             backend_skill_action,
             backend_skill_inspect,
             backend_integrations,

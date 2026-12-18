@@ -1247,6 +1247,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("skill draft fields are invalid")
                 record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"], self.server.approvals.request)
                 self._json(200, {"skill": self.server.skill_payload(record)})
+            elif self.path == "/v1/skills/draft-revision":
+                body = self._body()
+                if set(body) != {"source_name", "source_sha256", "name", "description", "instructions"}:
+                    raise ValueError("skill revision fields are invalid")
+                record = self.server.skills.stage_revision(
+                    body["source_name"], body["source_sha256"], body["name"],
+                    body["description"], body["instructions"], self.server.approvals.request,
+                )
+                self._json(200, {"skill": self.server.skill_payload(record),
+                                 "source_name": body["source_name"], "source_sha256": body["source_sha256"]})
             elif self.path.startswith("/v1/skills/"):
                 from urllib.parse import unquote
                 name = unquote(self.path.rsplit("/", 1)[-1])

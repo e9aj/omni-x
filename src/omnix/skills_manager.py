@@ -307,6 +307,48 @@ class SkillsManager:
             file.write(content)
         return next(item for item in self.browse() if item.name == name)
 
+    def stage_revision(self, source_name: str, source_sha256: str, name: str,
+                       description: str, instructions: str, approve) -> SkillRecord:
+        """Keep an exact local source while staging a separate disabled revision.
+
+        A previous copy remains available for an owner-reviewed restore. No
+        enablement, dependency, credential or permission state is inherited.
+        """
+        if (not isinstance(source_name, str)
+                or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", source_name)
+                or len(source_name) > 64):
+            raise ValueError("revision source name is invalid")
+        if (not isinstance(source_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", source_sha256)):
+            raise ValueError("revision source digest is invalid")
+        if name == source_name:
+            raise ValueError("revision must use a new skill name")
+
+        def checked_source() -> None:
+            record = next((item for item in self.browse() if item.name == source_name), None)
+            if record is None or Path(record.path) != self.install_root / source_name / "SKILL.md":
+                raise ValueError("revision source must be a local workspace skill")
+            snapshot = self.inspect(source_name)
+            if snapshot["sha256"] != source_sha256:
+                raise PermissionError("revision source changed; review it again")
+            # This route revises instruction-only drafts. Package scripts and
+            # other files require full package inspection and are not copied.
+            files = snapshot["manifest"]["files"]
+            if len(files) != 1 or files[0]["path"] != "SKILL.md" or files[0]["type"] != "file":
+                raise PermissionError("revision source must contain only SKILL.md")
+            if not snapshot["content"].startswith(f"---\nname: {source_name}\ndescription: "):
+                raise PermissionError("revision source is not a local instruction draft")
+
+        checked_source()
+
+        def approved(action: str) -> bool:
+            if not approve(f"Revise local skill {source_name}, source SHA-256 {source_sha256}; {action}"):
+                return False
+            checked_source()
+            return True
+
+        return self.create_draft(name, description, instructions, approved)
+
     def inspect(self, name: str) -> dict[str, Any]:
         record = next((item for item in self.browse() if item.name == name), None)
         if record is None:

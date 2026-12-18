@@ -1923,8 +1923,8 @@ Set-DesktopValueWithKeyboard 'Decision matrix Brain note path' $matrixPath
 Set-DesktopValueWithKeyboard 'Option 1 name' 'Local A'
 Set-DesktopValueWithKeyboard 'Option 2 name' 'Local B'
 Set-DesktopValueWithKeyboard 'Criterion 1 name' 'Fit'
-Select-DesktopComboSelection 'Criterion 1 option 1 score' '4'
-Select-DesktopComboSelection 'Criterion 1 option 2 score' '2'
+Set-DesktopComboSelection 'Criterion 1 option 1 score' '4'
+Set-DesktopComboSelection 'Criterion 1 option 2 score' '2'
 [void](Find-DesktopTextContaining 'Local A: 4/5' 20)
 Invoke-DesktopButton 'Create matrix Brain note' -ForcePointer
 $matrixUrl = "$Base/v1/brain/note?path=$([uri]::EscapeDataString($matrixPath))"

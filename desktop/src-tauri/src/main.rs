@@ -1923,6 +1923,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_proactive_assistance(request_body: Value) state {
+        let valid = request_body.as_object().is_some_and(|body| {
+            match body.get("action").and_then(Value::as_str) {
+                Some("list") => body.len() == 1,
+                Some("consent") => body.len() == 2 && body.get("enabled").and_then(Value::as_bool).is_some(),
+                Some("review" | "dismiss") => body.len() == 2 && body.get("event_id").and_then(Value::as_u64)
+                    .is_some_and(|id| (1..=9_007_199_254_740_991).contains(&id)),
+                _ => false,
+            }
+        });
+        if !valid { return Err("local assistance request is invalid".into()); }
+        request(&state, "POST", "/v1/proactive-assistance", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_allowance_review(request_body: Value) state {
         if !request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
@@ -3403,6 +3419,7 @@ fn main() {
             backend_brain_import_conversation_excerpt,
             backend_custom_instructions,
             backend_goal_allowance_review,
+            backend_proactive_assistance,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,
             backend_brain_inspect_markdown_page,

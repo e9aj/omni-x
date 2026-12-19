@@ -650,7 +650,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/custom-instructions":
+            if self.path == "/v1/proactive-assistance":
+                from .proactive_assistance import proactive_request
+                self._json(200, proactive_request(self._store(), self._body()))
+            elif self.path == "/v1/custom-instructions":
                 from .custom_instructions import instruction_request
                 self._json(200, instruction_request(self._store(), self._body()))
             elif self.path == "/v1/goal-allowance-review":

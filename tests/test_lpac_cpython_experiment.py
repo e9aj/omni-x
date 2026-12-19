@@ -115,3 +115,12 @@ def test_protected_experiment_timeout_is_inconclusive(tmp_path, monkeypatch):
         raise experiment.subprocess.TimeoutExpired("synthetic", 180)
     monkeypatch.setattr(experiment.subprocess, "run", timeout)
     assert experiment.check_protected_workers(tmp_path, {}) == "timeout"
+
+
+def test_protected_summary_accepts_only_fixed_worker_categories():
+    from scripts.check_lpac_experimental_core import protected_worker_summary
+    output = (b"private path and data\n"
+              b"Immutable LPAC actual worker: kind=provider result=failed category=worker_boot\n"
+              b"Immutable LPAC actual worker: kind=guardian result=passed\n"
+              b"Immutable LPAC actual worker: kind=private result=failed category=secret\n")
+    assert protected_worker_summary(output) == [("provider", "failed", "worker_boot"), ("guardian", "passed", "none")]

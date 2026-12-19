@@ -130,8 +130,24 @@ def check_protected_workers(destination: Path, environment: dict[str, str]) -> s
                                 env=env, capture_output=True, timeout=180, check=False)
     except subprocess.TimeoutExpired:
         return "timeout"
-    # Never forward worker output, including on success.
+    # Report only exact, fixed-format check outcomes. Never forward raw output.
+    for name, state, category in protected_worker_summary(result.stdout):
+        print(f"Experimental protected worker check: kind={name} result={state} category={category}")
     return "passed" if result.returncode == 0 else "failed"
+
+
+def protected_worker_summary(output: bytes) -> list[tuple[str, str, str]]:
+    """Extract only allowlisted categories from the bounded diagnostic output."""
+    pattern = re.compile(rb"Immutable LPAC actual worker: kind=(native-access|provider|guardian|protocol) "
+                         rb"result=(passed|failed)(?: category=(profile|directory|staging|launch|access|cleanup|"
+                         rb"worker_boot|native_compile|host_control|native_boundary))?")
+    result = []
+    for line in output[:16384].splitlines():
+        match = pattern.fullmatch(line)
+        if match and len(result) < 4:
+            name, state, category = match.groups()
+            result.append((name.decode("ascii"), state.decode("ascii"), (category or b"none").decode("ascii")))
+    return result
 
 
 def main() -> None:

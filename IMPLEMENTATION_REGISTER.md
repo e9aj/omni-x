@@ -861,3 +861,11 @@ The gated Guardian and provider launch paths now require the shared protected-ru
 ### Guardian timeline security validation
 
 Exact e6c52b3 Security failed the complete Bandit gate on B608 in the timeline query. The query now binds the server-owned category list through SQLite json_each, with constant SQL for every category. The full local Bandit gate scanned 23,862 lines without medium/high findings. Nine focused tests passed. Hosted validation remains required.
+
+### 19 December 2026 — protected worker comparison and reviewed journeys
+
+The exact 40773494 Security run passed. CI failed a Goal replan test on Windows 3.11 and Windows Desktop failed packaged smoke and actual worker boot. Later local validation at 0d0b76b passed 1,483 Python tests with 56 skipped; Bandit scanned 23,862 source lines without medium/high findings. This does not establish hosted acceptance.
+
+Exact e6c52b3 protected staging passed the native access probe and failed both actual workers at Python runtime loading with access denied. The redacted trace mapped and unloaded python313.dll. Resource 2 activation was denied in LPAC; removing the manifest in a disposable copy permitted DLL loading, while removing Common Controls alone did not. The precise underlying OS permission is still unknown. A pinned source-build comparison now runs the actual workers with protected staging as well as the ordinary checks. Its hosted result is pending.
+
+Recent local journeys add reviewed skill rollback, Studio checklist round trips, screenshot text revision review, Guardian dependency evidence, Goal failed-check review and local Nemotron catalogue admission. Each retains its existing permission boundaries. Packaged acceptance remains outstanding.

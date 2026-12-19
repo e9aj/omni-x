@@ -441,3 +441,7 @@ Startup performance follow-up — Medium, open. Deferred workflow validation and
 RISK-079 product routing follow-up — High, open. Guardian and provider product launchers now explicitly require protected runtime staging. The shared release gate remains false, and the hosted experiment has not proved actual worker boundaries. No capabilities or permissions were enabled.
 
 Guardian timeline SQL follow-up — Medium. The hosted B608 finding was addressed by replacing SQL construction with a bound JSON parameter. Existing category, cursor and revision checks remain. Local complete Bandit and focused tests passed.
+
+### RISK-079 follow-up — High, open
+
+Exact e6c52b3 passed the protected native access probe and failed the actual provider and Guardian workers with access denied during Python loading. The mapped DLL was unloaded. Resource 2 activation was denied inside LPAC; a manifest-free disposable copy loaded the DLL, but removing Common Controls alone did not. This does not identify the exact OS permission or prove production isolation. The hosted source-build experiment uses a separate disposable bundle and leaves the product runtime and restricted execution gates unchanged. Actual filesystem, network, process and credential boundary tests remain mandatory.

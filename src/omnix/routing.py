@@ -10,6 +10,7 @@ from .config import Settings
 from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort, supports_tool_calling
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
+from .model_ranking import evidence_rank
 
 
 @dataclass(frozen=True)
@@ -69,14 +70,8 @@ class Router:
         return [requested, *fallbacks]
 
     @staticmethod
-    def _model_rank(model: str, health: dict[str, dict[str, object]]) -> tuple[int, int, float]:
-        row = health.get(model, {})
-        tested = int(row.get("tested", 0) or 0)
-        available = int(row.get("available", 0) or 0)
-        tool_verified = int(row.get("tool_verified", 0) or 0)
-        failures = int(row.get("auth_failures", 0) or 0) + int(row.get("timeouts", 0) or 0) + int(row.get("provider_errors", 0) or 0)
-        latency = float(row.get("p95_latency_ms", 999999) or 999999)
-        return (tool_verified * 100 + available * 20 + tested * 5 - min(failures, 20) * 10, int(row.get("successes", 0) or 0), -latency)
+    def _model_rank(model: str, health: dict[str, dict[str, object]]) -> tuple[int, float, float]:
+        return evidence_rank(health.get(model) or {})
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  record=None, requires_tools: bool = False,

@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
-import math
 from time import perf_counter
 from typing import Any, Callable, Literal
 
 from .config import Settings
 from .routing import Route, Router
 from .providers import PROVIDERS
+from .model_ranking import evidence_rank
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
 
@@ -97,14 +97,7 @@ class CouncilService:
                 continue
             if row.get("free") == 0 or row.get("tested") and not row.get("available"):
                 continue
-            def number(key, default=0.0):
-                value = row.get(key)
-                return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else default
-            tested = bool(row.get("tested") and row.get("available"))
-            successes = number("successes")
-            failures = sum(number(key) for key in ("timeouts", "auth_failures", "rate_limits", "provider_errors"))
-            ratio = successes / (successes + failures) if successes + failures else 0
-            eligible.append((model, (int(tested), ratio, -number("p95_latency_ms", float("inf")) if tested else 0)))
+            eligible.append((model, evidence_rank(row)))
         # Stable sort preserves the owner's selected model and discovery order
         # among equal evidence. Health is availability evidence, not answer quality.
         return [model for model, _ in sorted(eligible, key=lambda entry: entry[1], reverse=True)]

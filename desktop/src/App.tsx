@@ -22,11 +22,10 @@ import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordD
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
-import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
-import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
-import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
+import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
+import type { SecuritySarifPreview } from "./security-sarif-preview";
+import type { SecurityClosureReview } from "./security-closure-review";
 import { SECURITY_NEXT_ACTIONS, type SecurityFinding, type SecurityAssessment, type SecurityNextAction, type SecurityRemediationWorklist } from "./security-types";
-import { reviewedSecurityWorklistCsv } from "./security-worklist-export";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
 import { queuedNoteDraft, verifyQueuedNoteAttachment, type QueuedNoteAttachment } from "./queued-note-attachment";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
@@ -5990,6 +5989,7 @@ export function App() {
     setSecurityBusy(true); setSecurityNotice(""); setSecurityComparison(null);
     try {
       const response: unknown = await invoke("backend_security_workspace", { action: "review_compare", assessmentId: item.id, findingId: null, payload: { path, kind } });
+      const { parseSecurityReviewComparison } = await import("./security-review-compare");
       const data = parseSecurityReviewComparison(response, path, kind);
       setSecurityComparison({ assessmentId: item.id, updated: item.updated, kind, data });
       setSecurityNotice(data.status === "unchanged"
@@ -6004,6 +6004,7 @@ export function App() {
     setSecurityBusy(true); setSecurityNotice(""); setSecurityDirectoryComparison(null);
     try {
       const response: unknown = await invoke("backend_security_workspace", { action: "review_compare_workspace", assessmentId: item.id, findingId: null, payload: { directory, kind } });
+      const { parseSecurityDirectoryReviewComparison } = await import("./security-review-compare");
       const data = parseSecurityDirectoryReviewComparison(response, directory, kind);
       setSecurityDirectoryComparison({ assessmentId: item.id, updated: item.updated, kind, data });
       setSecurityNotice(data.status === "unchanged"
@@ -6062,6 +6063,7 @@ export function App() {
         action: "sarif_preview", assessmentId: item.id, findingId: null,
         payload: { target: securityImportTarget, sarif_base64: encoded },
       });
+      const { parseSecuritySarifPreview } = await import("./security-sarif-preview");
       const data = parseSecuritySarifPreview(response, securityImportTarget);
       setSecuritySarifPreview({ assessmentId: item.id, updated: item.updated, target: securityImportTarget, data });
       setSecurityNotice("Report metadata reviewed locally; no findings were saved. Check the counts and target before importing.");
@@ -6082,6 +6084,7 @@ export function App() {
         action: "sarif_preview", assessmentId: item.id, findingId: null,
         payload: { target: reviewed.target, sarif_base64: encoded },
       });
+      const { parseSecuritySarifPreview } = await import("./security-sarif-preview");
       const current = parseSecuritySarifPreview(response, reviewed.target);
       if (current.sha256 !== reviewed.data.sha256 || current.results_seen !== reviewed.data.results_seen
           || current.findings_imported !== reviewed.data.findings_imported) {
@@ -6116,6 +6119,7 @@ export function App() {
         action: "sarif_compare", assessmentId: item.id, findingId: null,
         payload: { target: securityImportTarget, sarif_base64: encoded },
       });
+      const { parseSecuritySarifComparison } = await import("./security-sarif-preview");
       const data = parseSecuritySarifComparison(response, securityImportTarget);
       setSecurityNotice(data.status === "unchanged"
         ? `The selected report exactly matches the last saved import for this target (SHA-256 ${data.current_sha256}; ${data.current_results_seen} results). No findings changed.`
@@ -6144,6 +6148,7 @@ export function App() {
       const response: unknown = await invoke("backend_security_workspace", {
         action: "closure_review", assessmentId: item.id, findingId: null, payload: null,
       });
+      const { parseSecurityClosureReview } = await import("./security-closure-review");
       const review = parseSecurityClosureReview(response, item.id, item.state, item.updated);
       setSecurityClosureReview(review);
       setSecurityNotice("Review the saved finding counts before closing. This preview does not change the assessment.");
@@ -6299,6 +6304,7 @@ export function App() {
     setSecurityBusy(true); setSecurityNotice("");
     try {
       const current = await invoke<SecurityRemediationWorklist>("backend_security_workspace", { action: "remediation_worklist", assessmentId: item.id, findingId: null, payload: null });
+      const { reviewedSecurityWorklistCsv } = await import("./security-worklist-export");
       const csv = reviewedSecurityWorklistCsv(preview.data, current);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);

@@ -1,3 +1,5 @@
+import { requireAppliedMonitor, type AppliedMonitor } from "./workforce-applied-monitor";
+
 export type OutcomeEntry = { task_id: string; state: "completed" | "failed" | "cancelled"; attempts: number;
   duration_seconds: number | null; owner_rating: number | null; provider_reported_tokens: number | null };
 export type OutcomeCohort = { sample_count: number; sample_sha256: string; review_sha256: string; sample_truncated: boolean;
@@ -17,7 +19,7 @@ export type CandidateComparison = {
 };
 export type WorkforceOutcomeReview = { baseline: OutcomeCohort | null; follow_up: OutcomeCohort | null;
   proposal_id: string; baseline_expected_sha256: string | null; applied_revision: string | null; provenance: string;
-  candidate_comparison: CandidateComparison };
+  candidate_comparison: CandidateComparison; applied_monitor: AppliedMonitor };
 
 function validCandidateComparison(value: unknown): value is CandidateComparison {
   if (!value || typeof value !== "object") return false;
@@ -72,6 +74,7 @@ export function requireWorkforceOutcomeReview(value: unknown, appliedRevision: s
   }
   if (!value || typeof value !== "object") throw new Error("Outcome review is unavailable.");
   const r = value as WorkforceOutcomeReview;
+  requireAppliedMonitor(r.applied_monitor, appliedRevision);
   if (!/^[a-f0-9-]{36}$/.test(proposalId) || r.proposal_id !== proposalId ||
       r.provenance !== "bounded_local_outcome_metadata_no_task_content_or_execution" || r.applied_revision !== appliedRevision ||
       !validCandidateComparison(r.candidate_comparison) ||

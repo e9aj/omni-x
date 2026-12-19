@@ -69,7 +69,9 @@ def proposal_outcome_review(db, proposal: dict, baseline_current: bool, entry_li
               "provenance": "bounded_local_outcome_metadata_no_task_content_or_execution"}
     if include_candidate:
         from .workforce_candidate_comparison import historical_candidate_comparison
+        from .workforce_applied_monitor import applied_monitor_comparison
         result["candidate_comparison"] = historical_candidate_comparison(db, proposal, baseline_current)
+        result["applied_monitor"] = applied_monitor_comparison(db, proposal, baseline_current)
     return result
 
 

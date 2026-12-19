@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { requireOutcomePage, type CandidateComparison, type OutcomeCohort, type OutcomePage, type WorkforceOutcomeReview } from "./workforce-outcome-review";
+import { WorkforceAppliedMonitor } from "./WorkforceAppliedMonitor";
 
 function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateComparison }) {
   const explanations: Record<Exclude<CandidateComparison["status"], "observational">, string> = {
@@ -77,6 +78,7 @@ export function WorkforceOutcomeReviewView({ review }: { review: WorkforceOutcom
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
     <HistoricalCandidateReview comparison={review.candidate_comparison} />
+    {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} />}
     <OutcomeCohortView key={`${review.proposal_id}:baseline:${review.baseline?.review_sha256}`} title="Saved baseline cohort" cohort="baseline" sample={review.baseline} review={review} />
     <OutcomeCohortView key={`${review.proposal_id}:follow_up:${review.follow_up?.review_sha256}`} title="Applied revision follow-up" cohort="follow_up" sample={review.follow_up} review={review} />
   </div>;

@@ -46,3 +46,27 @@ export function migrationDifferenceExcerpt(text: string, start: number, end: num
   const excerpt = lines.slice(start, end).join("\n");
   return { text: excerpt.slice(0, 4000), truncated: excerpt.length > 4000 };
 }
+
+/** Page the complete changed range without splitting UTF-16 surrogate pairs. */
+export function migrationDifferencePage(text: string, start: number, end: number, page: number): {
+  text: string; page: number; pages: number; start: number; end: number; characters: number;
+} {
+  if (typeof text !== "string" || text.length > 500_000 || !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) || start < 0 || end < start || !Number.isSafeInteger(page) || page < 0) {
+    throw new Error("Invalid comparison page.");
+  }
+  const lines = text.split("\n");
+  if (end > lines.length) throw new Error("Invalid comparison range.");
+  const excerpt = lines.slice(start, end).join("\n");
+  const offsets = [0];
+  for (let offset = 0; offset < excerpt.length;) {
+    let next = Math.min(offset + 4000, excerpt.length);
+    if (next < excerpt.length && /[\uD800-\uDBFF]/u.test(excerpt[next - 1]) && /[\uDC00-\uDFFF]/u.test(excerpt[next])) next--;
+    offsets.push(next);
+    offset = next;
+  }
+  const pages = Math.max(1, offsets.length - 1);
+  if (page >= pages) throw new Error("Invalid comparison page.");
+  const from = offsets[page] ?? 0, to = offsets[page + 1] ?? 0;
+  return { text: excerpt.slice(from, to), page, pages, start: from, end: to, characters: excerpt.length };
+}

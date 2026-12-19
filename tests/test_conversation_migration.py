@@ -18,6 +18,24 @@ def _review_digest(extractor, path, conversation_id, source_sha256):
     return hashlib.sha256(reviewed["content"].encode("utf-8")).hexdigest()
 
 
+def test_review_and_import_preserve_visible_message_indentation(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = export_payload()
+    source_text = "    def example():\n        return 1  \n"
+    payload[0]["mapping"]["a"]["message"]["content"]["parts"] = [source_text]
+    (workspace / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    page = inspect_export(extractor, "conversations.json")
+    ident = page["conversations"][0]["id"]
+    review = inspect_conversation(extractor, "conversations.json", ident, page["source_sha256"])
+    assert source_text in review["content"]
+    vault = MarkdownVault(tmp_path / "vault")
+    _import_conversation(extractor, vault, "conversations.json", ident, page["source_sha256"],
+                         "indentation.md", hashlib.sha256(review["content"].encode()).hexdigest())
+    assert source_text in vault.read("indentation.md")
+
+
 def import_conversation(extractor, vault, path, conversation_id, source_sha256, destination):
     return _import_conversation(extractor, vault, path, conversation_id, source_sha256, destination,
                                 _review_digest(extractor, path, conversation_id, source_sha256))

@@ -42,7 +42,9 @@ def _message_text(message: dict) -> tuple[str, bool]:
     parts = content.get("parts") if isinstance(content, dict) else None
     if not isinstance(parts, list):
         return "", False
-    text = "\n".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
+    # Preserve indentation and trailing whitespace in visible source text.
+    # Whitespace-only parts carry no visible conversation content.
+    text = "\n".join(part for part in parts if isinstance(part, str) and part.strip())
     return text[:20_000], len(text) > 20_000
 
 

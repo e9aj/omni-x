@@ -2511,10 +2511,14 @@ $markdownConfirmation = [string]::Join(' ', $markdownConfirmationParts)
 $markdownConfirmedBytes = if ($markdownConfirmation -match 'Complete note:\s*([\d,.\s]+)\s+bytes') {
   [long]($Matches[1] -replace '[^\d]', '')
 } else { -1 }
+$markdownConfirmedCharacters = if ($markdownConfirmation -match 'bytes\s*·\s*([\d,.\s]+)\s+source characters') {
+  [long]($Matches[1] -replace '[^\d]', '')
+} else { -1 }
 if ($markdownConfirmation -notmatch [regex]::Escape($markdownSourceName) -or
     $markdownConfirmation -notmatch [regex]::Escape($markdownDestination) -or
     $markdownConfirmation -notmatch [regex]::Escape($markdownHash) -or
     $markdownConfirmedBytes -ne [long]$markdownPreview.note_bytes -or
+    $markdownConfirmedCharacters -ne [long]$markdownPreview.characters -or
     $markdownConfirmation -notmatch 'including any pages not viewed') {
   throw 'Packaged Markdown complete-file confirmation did not expose exact source, destination, hash, size and unviewed-page disclosure'
 }

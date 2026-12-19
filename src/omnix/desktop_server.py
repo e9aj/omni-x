@@ -1239,9 +1239,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/v1/workforce/learning/proposals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
-                if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != {"decision"}:
+                decision = body.get("decision")
+                fields = {"decision", "expected_evidence_sha256"} if decision in {"approved", "refresh"} else {"decision"}
+                if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != fields:
                     raise ValueError("improvement proposal decision is invalid")
-                self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(ident, body["decision"])})
+                self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(
+                    ident, decision, body.get("expected_evidence_sha256"))})
             elif self.path == "/v1/goals/suggest-milestones":
                 body = self._body()
                 if set(body) != {"objective"}:

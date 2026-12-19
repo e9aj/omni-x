@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/migration-batch.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { updateMigrationBatchSelection, planMigrationBatch } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { updateMigrationBatchSelection, planMigrationBatch, markMigrationConversationReviewed, reviewedMigrationSelectionCount } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 const hash = 'a'.repeat(64);
 const item = (position) => ({ id: `conversation-${position}@${position}`, title: `Conversation ${position}`, preview: `Preview ${position}`, message_count: 2, preview_truncated: false, import_truncated: false });
 
@@ -31,4 +31,17 @@ test('rejects stale source, duplicate destination positions, unsafe folders and 
   assert.throws(() => updateMigrationBatchSelection(selected, item(1), 'b'.repeat(64), true), /Export changed/);
   const ten = Array.from({ length: 10 }, (_, index) => ({ ...item(index), source_sha256: hash }));
   assert.throws(() => updateMigrationBatchSelection(ten, item(10), hash, true), /at most 10/);
+});
+
+test('full-note review receipts bind each batch selection to exact source and imported metadata without retaining content', () => {
+  const selected = [0, 200].map((position) => ({ ...item(position), source_sha256: hash }));
+  const first = markMigrationConversationReviewed([], selected[0], { conversation_id: selected[0].id, source_sha256: hash, message_count: 2, import_truncated: false, content: '# Exact note\n' });
+  assert.deepEqual(first, [{ conversation_id: selected[0].id, source_sha256: hash, message_count: 2, import_truncated: false }]);
+  assert.equal(reviewedMigrationSelectionCount(selected, first, hash), 1);
+  assert.equal(reviewedMigrationSelectionCount(selected, first, 'b'.repeat(64)), 0);
+  assert.equal(reviewedMigrationSelectionCount(selected.slice(1), first, hash), 0);
+  const both = markMigrationConversationReviewed(first, selected[1], { conversation_id: selected[1].id, source_sha256: hash, message_count: 2, import_truncated: false, content: '# Other exact note\n' });
+  assert.equal(reviewedMigrationSelectionCount(selected, both, hash), 2);
+  assert.throws(() => markMigrationConversationReviewed(first, selected[1], { conversation_id: selected[1].id, source_sha256: hash, message_count: 1, import_truncated: false, content: 'wrong count' }), /does not match/);
+  assert.throws(() => markMigrationConversationReviewed(first, selected[1], { conversation_id: selected[1].id, source_sha256: 'b'.repeat(64), message_count: 2, import_truncated: false, content: 'wrong source' }), /does not match/);
 });

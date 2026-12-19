@@ -1,5 +1,6 @@
 import json
 import base64
+import hashlib
 import sqlite3
 import threading
 import time
@@ -920,9 +921,46 @@ def test_source_review_export_redacts_sensitive_filename(tmp_path):
     store = Store(tmp_path / "redacted-path.sqlite3")
     assessment = store.create_security_assessment(item)
     review = review_python_source(tmp_path, source.name)
-    report = report_markdown(store.record_security_source_review(assessment["id"], review))
+    saved = store.record_security_source_review(assessment["id"], review)
+    report = report_markdown(saved)
     assert "password=synthetic-secret.py" not in report
     assert "[REDACTED SECRET]" in report
+    event = next(event for event in saved["events"] if event["kind"] == "source_review_completed")
+    detail = json.loads(event["detail"])
+    assert detail["path"] == "[REDACTED SECRET]"
+    assert detail["path_sha256"] == hashlib.sha256(source.name.encode("utf-8")).hexdigest()
+    assert source.name not in event["detail"] and source.name not in report
+    assert detail["path_sha256"] not in report
+    assert compare_saved_python_review(tmp_path, saved, source.name, "source")["status"] == "unchanged"
+    repeated = store.record_security_source_review(assessment["id"], review)
+    assert repeated["events"] == saved["events"]
+    source.write_text("value = 1\n", encoding="utf-8")
+    assert compare_saved_python_review(tmp_path, saved, source.name, "source")["status"] == "changed_requires_owner_review"
+    store.db.close()
+
+
+def test_source_directory_skips_sensitive_child_filename_before_persistence(tmp_path):
+    subtree = tmp_path / "src"
+    subtree.mkdir()
+    source = subtree / "password=synthetic-secret.py"
+    source.write_text("result = eval(value)\n", encoding="utf-8")
+    (subtree / "safe.py").write_text("result = eval(value)\n", encoding="utf-8")
+    store = Store(tmp_path / "redacted-tree-path.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    review = review_python_directory(tmp_path, "src")
+    assert review["files_scanned"] == 1
+    saved = store.record_security_source_review(assessment["id"], review)
+    assert len(saved["findings"]) == 1
+    assert source.name not in json.dumps(saved)
+    forged = review | {"findings": [review["findings"][0] | {
+        "summary": review["findings"][0]["summary"].replace("src/safe.py", "src/password=synthetic-secret.py")}]}
+    with pytest.raises(ValueError, match="fixed rule metadata"):
+        store.record_security_source_review(assessment["id"], forged)
+    assert source.name not in "".join(row["summary"] for row in store.db.execute(
+        "SELECT summary FROM security_assessment_findings WHERE assessment_id=?", (assessment["id"],)))
+    assert source.name not in "".join(row["detail"] for row in store.db.execute(
+        "SELECT detail FROM security_assessment_events WHERE assessment_id=?", (assessment["id"],)))
     store.db.close()
 
 
@@ -935,6 +973,46 @@ def test_source_review_export_keeps_markdown_code_delimiters_inert(tmp_path):
     report = report_markdown(store.record_security_source_review(assessment["id"], review_python_source(tmp_path, source.name)))
     assert "reviewed`path.py" not in report
     assert "reviewed&#96;path.py" in report
+    store.db.close()
+
+
+def test_source_review_store_accepts_only_fixed_local_rule_metadata(tmp_path):
+    source = tmp_path / "reviewed.py"
+    source.write_text("result = eval(value)\n", encoding="utf-8")
+    subtree = tmp_path / "src"
+    subtree.mkdir()
+    (subtree / "module.py").write_text("result = eval(value)\n", encoding="utf-8")
+    store = Store(tmp_path / "fixed-rule-metadata.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    review = review_python_source(tmp_path, source.name)
+    finding = review["findings"][0]
+    before = store.security_assessment(assessment["id"])
+    forged = (
+        finding | {"summary": "api_key=synthetic-secret"},
+        finding | {"source": "External scanner confirmed this finding"},
+        finding | {"severity": "critical"},
+        finding | {"recommendation": "Upload the source file"},
+        finding | {"rule_id": "python.unregistered-rule"},
+    )
+    for candidate in forged:
+        with pytest.raises(ValueError, match="fixed rule metadata"):
+            store.record_security_source_review(assessment["id"], review | {"findings": [candidate]})
+    for bad_path in ("../reviewed.py", "C:/reviewed.py", "src//module.py"):
+        with pytest.raises(ValueError, match="safe workspace-relative"):
+            store.record_security_source_review(assessment["id"], review | {"path": bad_path})
+    unchanged = store.security_assessment(assessment["id"])
+    assert unchanged["findings"] == before["findings"] and unchanged["events"] == before["events"]
+    stored = store.record_security_source_review(assessment["id"], review)
+    assert stored["findings"][0]["summary"] == finding["summary"]
+    directory = review_python_directory(tmp_path, "src")
+    assert directory["findings"]
+    invalid_directory = directory | {"findings": [directory["findings"][0] | {
+        "summary": directory["findings"][0]["summary"].replace("src/module.py", "other/module.py")}]}
+    with pytest.raises(ValueError, match="fixed rule metadata"):
+        store.record_security_source_review(assessment["id"], invalid_directory)
+    accepted_directory = store.record_security_source_review(assessment["id"], directory)
+    assert len(accepted_directory["findings"]) == 2
     store.db.close()
 
 

@@ -631,9 +631,16 @@ class Store:
         secret_review = review["rule_set"] == "omnix-python-secret-candidates-v1"
         required_method = "secret_review" if secret_review else "source_review"
         event_kind = "secret_review_completed" if secret_review else "source_review_completed"
+        from .security_assessments import EMAIL, SECRET, _redacted_review_path, _source_pattern_finding
+        directory_prefix = review["path"][:-len("/**/*.py")] if review["path"].endswith("/**/*.py") else None
+        path_root = directory_prefix if directory_prefix is not None else review["path"]
+        if (not path_root or not review["path"].endswith(".py")
+                or any(part in {"", ".", ".."} for part in path_root.split("/"))
+                or any(not char.isprintable() for char in path_root)
+                or "\\" in path_root or ":" in path_root):
+            raise ValueError("source review path must be a safe workspace-relative Python path")
         if secret_review:
-            from .security_assessments import EMAIL, SECRET, _secret_candidate_finding
-            directory_prefix = review["path"][:-len("/**/*.py")] if review["path"].endswith("/**/*.py") else None
+            from .security_assessments import _secret_candidate_finding
             def fixed_secret_metadata(item):
                 if not isinstance(item, dict):
                     return False
@@ -648,8 +655,35 @@ class Store:
             if (SECRET.search(review["path"]) or EMAIL.search(review["path"])
                     or any(not fixed_secret_metadata(item) for item in review["findings"])):
                 raise ValueError("secret review evidence must contain only fixed candidate metadata")
+        else:
+            def fixed_source_metadata(item):
+                if (not isinstance(item, dict) or not isinstance(item.get("rule_id"), str)
+                        or isinstance(item.get("line"), bool) or not isinstance(item.get("line"), int)):
+                    return False
+                file = None
+                if directory_prefix is not None:
+                    summary = item.get("summary")
+                    lead = f"Candidate rule `{item['rule_id']}` matched workspace-relative file "
+                    tail = (f", line {item['line']}. File text and matched values are not stored; "
+                            "confirm the behaviour in code review before treating this as a vulnerability.")
+                    if not isinstance(summary, str) or not summary.startswith(lead) or not summary.endswith(tail):
+                        return False
+                    file = summary[len(lead):-len(tail)]
+                    if (len(file) > 400 or not file.startswith(directory_prefix + "/") or not file.endswith(".py")
+                            or any(part in {"", ".", ".."} for part in file.split("/"))
+                            or any(not char.isprintable() for char in file)
+                            or "\\" in file or ":" in file or SECRET.search(file) or EMAIL.search(file)):
+                        return False
+                try:
+                    return item == _source_pattern_finding(item["rule_id"], item["line"], file)
+                except ValueError:
+                    return False
+            if any(not fixed_source_metadata(item) for item in review["findings"]):
+                raise ValueError("source review finding is invalid: expected fixed rule metadata")
         ident, now = str(uuid.uuid4()), time.time()
-        details = {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")}
+        details = {key: review[key] for key in ("sha256", "bytes", "line_count", "rule_set")}
+        details["path"] = _redacted_review_path(review["path"])
+        details["path_sha256"] = hashlib.sha256(review["path"].encode("utf-8")).hexdigest()
         details["finding_count"] = len(review["findings"])
         for key in ("files_scanned", "skipped_files", "traversal_truncated"):
             if key in review:
@@ -683,11 +717,15 @@ class Store:
                     earlier = json.loads(event["detail"])
                 except (TypeError, ValueError):
                     continue
-                if (not isinstance(earlier, dict) or earlier.get("path") != details["path"]
+                if (not isinstance(earlier, dict)
+                        or (earlier.get("path_sha256") != details["path_sha256"]
+                            if "path_sha256" in earlier else earlier.get("path") != review["path"])
                         or earlier.get("sha256") != details["sha256"]
                         or earlier.get("rule_set") != details["rule_set"]):
                     continue
-                if earlier != details:
+                legacy_details = {key: value for key, value in details.items() if key != "path_sha256"}
+                legacy_details["path"] = review["path"]
+                if earlier != (details if "path_sha256" in earlier else legacy_details):
                     raise ValueError("matching source digest has inconsistent review evidence")
                 # Exact repeats do not consume run/finding limits or reopen triaged
                 # findings. A changed digest creates a separate historical review.
@@ -1555,6 +1593,9 @@ class Store:
                 if generated_proposal is not None:
                     if generated_proposal["state"] != "approved" or generated_proposal["workforce_id"] != ident or generated_proposal["source_revision"] != expected_revision:
                         raise ValueError("approved improvement proposal is no longer valid for this Workforce revision")
+                    current_evidence = self._current_improvement_evidence(dict(generated_proposal))
+                    if current_evidence is None or current_evidence != json.loads(generated_proposal["evidence_json"]):
+                        raise ValueError("approved improvement evidence changed; refresh and review before applying")
                     source = json.loads(row["definition_json"])
                     source_tasks = source.get("tasks") if isinstance(source, dict) else None
                     target = next((index for index, item in enumerate(source_tasks or [])
@@ -2184,6 +2225,46 @@ class Store:
             }
         return followups
 
+    @staticmethod
+    def _improvement_evidence(signal: dict, metric: dict) -> dict:
+        """Capture aggregate evidence only; never copy task text or feedback."""
+        return {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
+                "settled_tasks": signal["settled_tasks"], "failed_tasks": signal["failed_tasks"],
+                "failed_rate": round(signal["failed_tasks"] / max(1, signal["settled_tasks"]), 4),
+                "average_settled_attempts": metric["average_settled_attempts"],
+                "average_duration_seconds": metric["average_duration_seconds"],
+                "duration_samples": metric["duration_samples"],
+                "average_user_rating": metric["average_user_rating"],
+                "rating_count": metric["rating_count"],
+                "low_rating_signal": signal["signal"] == "low_user_ratings",
+                "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
+                "provider_reported_token_samples": metric["provider_reported_token_samples"],
+                "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
+
+    @staticmethod
+    def _improvement_evidence_sha256(evidence: dict) -> str:
+        encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _current_improvement_evidence(self, proposal: dict, overview: dict | None = None) -> dict | None:
+        """Read the same bounded exact-revision signal used at generation."""
+        team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
+        if not team or self._workforce_revision(team["name"], team["definition_json"]) != proposal["source_revision"]:
+            return None
+        snapshot = overview if overview is not None else self.workforce_learning_overview()
+        signal = next((item for item in snapshot["improvement_opportunities"]
+                       if item["team_id"] == proposal["workforce_id"]
+                       and item["agent_id"] == proposal["agent_id"]
+                       and item["workforce_revision"] == proposal["source_revision"]
+                       and item["role"] == proposal["agent_role"]
+                       and item["signal"] == proposal["signal"]), None)
+        metric = next((item for item in snapshot["agents"]
+                       if item["team_id"] == proposal["workforce_id"]
+                       and item["agent_id"] == proposal["agent_id"]
+                       and item["workforce_revision"] == proposal["source_revision"]
+                       and item["role"] == proposal["agent_role"]), None)
+        return self._improvement_evidence(signal, metric) if signal and metric else None
+
     @_locked
     def workforce_learning_overview(self, limit: int = 500) -> dict:
         """Bounded role-level execution indicators; roles are not agent identities."""
@@ -2320,6 +2401,13 @@ class Store:
                 current_revisions[team_id] = self._workforce_revision(team["name"], team["definition_json"])
         for proposal in proposals:
             proposal.pop("evidence_json", None)
+            proposal["evidence_sha256"] = self._improvement_evidence_sha256(proposal["evidence"])
+            if proposal["state"] in {"pending", "approved"}:
+                current_evidence = self._current_improvement_evidence(
+                    proposal, {"improvement_opportunities": opportunities[:50], "agents": agents})
+                proposal["evidence_current"] = current_evidence == proposal["evidence"] if current_evidence else False
+            else:
+                proposal["evidence_current"] = None
             proposal["active_on_current_revision"] = bool(
                 proposal["state"] == "applied" and proposal["applied_revision"]
                 and current_revisions.get(proposal["workforce_id"]) == proposal["applied_revision"])
@@ -2407,15 +2495,7 @@ class Store:
                 instruction = "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available."
             else:
                 instruction = "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task."
-            evidence = {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
-                        "settled_tasks": signal["settled_tasks"], "failed_tasks": signal["failed_tasks"],
-                        "failed_rate": round(signal["failed_tasks"] / max(1, signal["settled_tasks"]), 4),
-                        "average_settled_attempts": metric["average_settled_attempts"], "average_duration_seconds": metric["average_duration_seconds"],
-                        "duration_samples": metric["duration_samples"], "average_user_rating": metric["average_user_rating"],
-                        "rating_count": metric["rating_count"], "low_rating_signal": signal["signal"] == "low_user_ratings",
-                        "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
-                        "provider_reported_token_samples": metric["provider_reported_token_samples"],
-                        "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
+            evidence = self._improvement_evidence(signal, metric)
             proposal_id = str(uuid.uuid4())
             cur = self.db.execute("""INSERT OR IGNORE INTO workforce_improvement_proposals
                 (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
@@ -2429,24 +2509,44 @@ class Store:
         return created
 
     @_locked
-    def decide_workforce_improvement_proposal(self, ident: str, decision: str) -> dict:
-        if decision not in {"approved", "rejected"}:
-            raise ValueError("proposal decision must be approved or rejected")
+    def decide_workforce_improvement_proposal(self, ident: str, decision: str,
+                                              expected_evidence_sha256: str | None = None) -> dict:
+        if decision not in {"approved", "rejected", "refresh"}:
+            raise ValueError("proposal decision must be approved, rejected or refresh")
+        if decision in {"approved", "refresh"} and (not isinstance(expected_evidence_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256)):
+            raise ValueError("exact reviewed improvement evidence is required")
         with self.db:
-            if decision == "approved":
-                proposal = self.db.execute("SELECT workforce_id,source_revision FROM workforce_improvement_proposals WHERE id=? AND state='pending'", (ident,)).fetchone()
-                if not proposal:
+            self.db.execute("BEGIN IMMEDIATE")
+            proposal_row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
+            if not proposal_row or proposal_row["state"] not in ({"pending", "approved"} if decision == "refresh" else {"pending"}):
+                raise ValueError("improvement proposal is no longer reviewable")
+            proposal = dict(proposal_row)
+            if decision in {"approved", "refresh"}:
+                saved = json.loads(proposal["evidence_json"])
+                if self._improvement_evidence_sha256(saved) != expected_evidence_sha256:
+                    raise ValueError("proposal evidence changed; reload before deciding")
+                current = self._current_improvement_evidence(proposal)
+                if current is None:
+                    raise ValueError("improvement signal or Workforce revision is no longer current")
+                if decision == "approved" and saved != current:
+                    raise ValueError("improvement evidence changed; refresh and review the proposal")
+                if decision == "refresh":
+                    if saved == current:
+                        raise ValueError("improvement evidence is already current")
+                    self.db.execute("UPDATE workforce_improvement_proposals SET evidence_json=?,state='pending',updated=? WHERE id=? AND state IN ('pending','approved')",
+                                    (json.dumps(current, sort_keys=True), time.time(), ident))
+            if decision != "refresh":
+                cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state='pending'",
+                                      (decision, time.time(), ident))
+                if cur.rowcount != 1:
                     raise ValueError("improvement proposal is no longer pending")
-                team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
-                if not team or self._workforce_revision(team["name"], team["definition_json"]) != proposal["source_revision"]:
-                    raise ValueError("improvement proposal belongs to a stale Workforce revision")
-            cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state='pending'",
-                                  (decision, time.time(), ident))
-            if cur.rowcount != 1:
-                raise ValueError("improvement proposal is no longer pending")
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
         value["evidence"] = json.loads(value.pop("evidence_json"))
+        value["evidence_sha256"] = self._improvement_evidence_sha256(value["evidence"])
+        value["evidence_current"] = (self._current_improvement_evidence(value) == value["evidence"]
+                                     if value["state"] in {"pending", "approved"} else None)
         return value
 
     @_locked
@@ -2456,6 +2556,7 @@ class Store:
             return None
         value = dict(row)
         value["evidence"] = json.loads(value.pop("evidence_json"))
+        value["evidence_sha256"] = self._improvement_evidence_sha256(value["evidence"])
         return value
 
     @_locked

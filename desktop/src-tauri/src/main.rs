@@ -1814,10 +1814,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_workforce_proposal_decide(id: String, decision: String) state {
+    backend_workforce_proposal_decide(id: String, decision: String, expected_evidence_sha256: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid improvement proposal identifier".into()); }
-        if !matches!(decision.as_str(), "approved" | "rejected") { return Err("invalid improvement proposal decision".into()); }
-        request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}"), Some(json!({"decision": decision})))
+        if !matches!(decision.as_str(), "approved" | "rejected" | "refresh") { return Err("invalid improvement proposal decision".into()); }
+        let body = if decision == "rejected" { json!({"decision": decision}) } else {
+            let digest = expected_evidence_sha256.ok_or("improvement evidence digest is required")?;
+            if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("improvement evidence digest is invalid".into()); }
+            json!({"decision": decision, "expected_evidence_sha256": digest})
+        };
+        request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}"), Some(body))
     }
 }
 

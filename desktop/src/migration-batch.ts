@@ -15,6 +15,13 @@ export type MigrationBatchPlan = {
   destination: string;
 };
 
+export type MigrationReviewReceipt = {
+  conversation_id: string;
+  source_sha256: string;
+  message_count: number;
+  import_truncated: boolean;
+};
+
 const sourceHash = /^[a-f0-9]{64}$/;
 const folderPath = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
@@ -62,4 +69,28 @@ export function planMigrationBatch(folderInput: string, inspectedSourceHash: str
     message_count: item.message_count,
     destination: `${folder}/conversation-${String(exportPosition(item.id) + 1).padStart(3, "0")}.md`,
   }));
+}
+
+export function markMigrationConversationReviewed(
+  receipts: MigrationReviewReceipt[],
+  selected: MigrationBatchItem,
+  review: MigrationReviewReceipt & { content: string },
+): MigrationReviewReceipt[] {
+  if (!sourceHash.test(selected.source_sha256) || review.conversation_id !== selected.id || review.source_sha256 !== selected.source_sha256 || review.message_count !== selected.message_count || review.import_truncated !== selected.import_truncated || !review.content || review.content.length > 500_000) {
+    throw new Error("The full note review does not match this selected conversation.");
+  }
+  const receipt: MigrationReviewReceipt = {
+    conversation_id: selected.id,
+    source_sha256: selected.source_sha256,
+    message_count: selected.message_count,
+    import_truncated: selected.import_truncated,
+  };
+  return [...receipts.filter((item) => item.conversation_id !== selected.id), receipt];
+}
+
+export function reviewedMigrationSelectionCount(selected: MigrationBatchItem[], receipts: MigrationReviewReceipt[], inspectedSourceHash: string): number {
+  if (!sourceHash.test(inspectedSourceHash)) return 0;
+  return selected.filter((item) => item.source_sha256 === inspectedSourceHash && receipts.some((receipt) =>
+    receipt.conversation_id === item.id && receipt.source_sha256 === inspectedSourceHash && receipt.message_count === item.message_count && receipt.import_truncated === item.import_truncated,
+  )).length;
 }

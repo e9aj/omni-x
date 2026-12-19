@@ -253,6 +253,25 @@ def review_passive_https_headers(target: object) -> dict:
             "findings": findings}
 
 
+def _redacted_review_path(path: str) -> str:
+    """Keep a display hint without retaining credential-shaped path segments."""
+    return EMAIL.sub("[REDACTED EMAIL]", SECRET.sub("[REDACTED SECRET]", path))
+
+
+def _source_pattern_finding(rule_id: str, line: int, file: str | None = None) -> dict:
+    details = next(((severity, recommendation) for ident, severity, _pattern, recommendation in PYTHON_RULES
+                    if ident == rule_id), None)
+    if details is None or isinstance(line, bool) or not isinstance(line, int) or line < 1:
+        raise ValueError("source review rule metadata is invalid")
+    severity, recommendation = details
+    summary = (f"Candidate rule `{rule_id}` matched source line {line}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability."
+               if file is None else
+               f"Candidate rule `{rule_id}` matched workspace-relative file {file}, line {line}. File text and matched values are not stored; confirm the behaviour in code review before treating this as a vulnerability.")
+    return {"title": f"Potential {rule_id} pattern", "severity": severity, "target": "workspace://current",
+            "source": f"OMNI-X Python pattern review v1 · line {line}", "summary": summary,
+            "recommendation": recommendation, "rule_id": rule_id, "line": line}
+
+
 def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_000) -> dict:
     """Run a bounded, read-only pattern review over one Python file in the local workspace."""
     import ast
@@ -269,16 +288,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
     for line_number, line in enumerate(lines, 1):
         for rule_id, severity, pattern, recommendation in PYTHON_RULES:
             if pattern.search(line):
-                matches.append({
-                    "title": f"Potential {rule_id} pattern",
-                    "severity": severity,
-                    "target": "workspace://current",
-                    "source": f"OMNI-X Python pattern review v1 · line {line_number}",
-                    "summary": f"Candidate rule `{rule_id}` matched source line {line_number}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability.",
-                    "recommendation": recommendation,
-                    "rule_id": rule_id,
-                    "line": line_number,
-                })
+                matches.append(_source_pattern_finding(rule_id, line_number))
                 if len(matches) >= 50:
                     break
         if len(matches) >= 50:
@@ -292,7 +302,6 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
             tree = None
         if tree is not None:
             seen = {(finding["rule_id"], finding["line"]) for finding in matches}
-            rule_details = {rule_id: (severity, recommendation) for rule_id, severity, _pattern, recommendation in PYTHON_RULES}
             for node in ast.walk(tree):
                 rule_ids: set[str] = set()
                 if isinstance(node, ast.Call):
@@ -331,15 +340,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                         for finding in matches
                     ):
                         continue
-                    severity, recommendation = rule_details[rule_id]
-                    matches.append({
-                        "title": f"Potential {rule_id} pattern", "severity": severity,
-                        "target": "workspace://current",
-                        "source": f"OMNI-X Python pattern review v1 · line {node.lineno}",
-                        "summary": f"Candidate rule `{rule_id}` matched source line {node.lineno}. The file text and matched value are not stored; confirm the behaviour in code review before treating this as a vulnerability.",
-                        "recommendation": recommendation,
-                        "rule_id": rule_id, "line": node.lineno,
-                    })
+                    matches.append(_source_pattern_finding(rule_id, node.lineno))
                     seen.add(key)
                     if len(matches) >= 50:
                         break
@@ -409,7 +410,10 @@ def compare_saved_python_review(root, assessment: dict, relative_path: object, k
             candidate = json.loads(event.get("detail", ""))
         except (TypeError, ValueError):
             continue
-        if (isinstance(candidate, dict) and candidate.get("path") == current["path"]
+        path_matches = (candidate.get("path_sha256") == hashlib.sha256(current["path"].encode("utf-8")).hexdigest()
+                        if isinstance(candidate, dict) and "path_sha256" in candidate else
+                        isinstance(candidate, dict) and candidate.get("path") == current["path"])
+        if (isinstance(candidate, dict) and path_matches
                 and candidate.get("rule_set") == current["rule_set"]
                 and isinstance(candidate.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", candidate["sha256"])
                 and isinstance(candidate.get("finding_count"), int) and not isinstance(candidate["finding_count"], bool)
@@ -536,9 +540,7 @@ def review_python_directory(root, relative_directory: object, *, secret_candidat
             if secret_candidates:
                 finding.update(_secret_candidate_finding(finding["line"], relative))
             else:
-                finding["summary"] = (f"Candidate rule `{finding['rule_id']}` matched workspace-relative file "
-                                      f"{relative}, line {finding['line']}. File text and matched values are not stored; "
-                                      "confirm the behaviour in code review before treating this as a vulnerability.")
+                finding.update(_source_pattern_finding(finding["rule_id"], finding["line"], relative))
             findings.append(finding)
             if len(findings) >= finding_limit:
                 break
@@ -761,6 +763,8 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
         if (isinstance(review, dict) and review.get("rule_set") in allowed_rules
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
+                and ("path_sha256" not in review or isinstance(review["path_sha256"], str)
+                     and re.fullmatch(r"[a-f0-9]{64}", review["path_sha256"]))
                 and isinstance(review.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
                 and isinstance(review.get("bytes"), int) and not isinstance(review["bytes"], bool) and 0 <= review["bytes"] <= 4_000_000
                 and isinstance(review.get("line_count"), int) and not isinstance(review["line_count"], bool) and 0 <= review["line_count"] <= 1_000_000

@@ -707,3 +707,7 @@ Release remains blocked. Exact 9bc1e12 passed the local Python suite (1,553 pass
 ### 19 December 2026 - packaged evidence
 
 Exact 00bd98c passed CI and Security and failed Windows Desktop. Actual LPAC workers remain unavailable and the separate WebView control failed. Fresh-profile input was 876-1,094 ms on that runner, with uncontrolled OS caches. The latest local work needs exact-head packaged validation. Release remains blocked.
+
+### 19 December 2026 - local implementation checkpoint
+
+The isolated Python suite passed at 3d113a3 with 1,585 passed and 47 skipped. Routing and Council focused tests passed at the later 08eb894 checkpoint. This evidence does not establish packaged acceptance or production LPAC isolation. Release remains blocked pending exact-head hosted Windows validation and the outstanding security boundaries.

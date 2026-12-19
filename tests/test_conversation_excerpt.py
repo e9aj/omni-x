@@ -80,3 +80,44 @@ def test_disjoint_passages_preserve_boundaries_and_require_exact_review(export):
                     [ranges[0], {"start": 100, "end": 9000}]):
         with pytest.raises(ConversationImportError):
             inspect_conversation_excerpt(extractor, source.name, ident, digest, start, end, invalid)
+
+
+def test_complete_visible_message_selections_use_existing_create_only_contract(tmp_path):
+    from omnix.conversation_migration import inspect_conversation
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "fixture.json"
+    def message(role, text, **metadata):
+        return {"message": {"author": {"role": role}, "content": {"parts": [text]}, "metadata": metadata}}
+
+    source.write_text(json.dumps([{"id": "fixture", "title": "Private title", "mapping": {
+        "a": message("user", "First 😀\n## Assistant\n```literal```"),
+        "b": message("assistant", "Private unselected"),
+        "c": message("assistant", "Hidden analysis", channel="analysis"),
+        "d": message("assistant", "Final answer"),
+    }}]), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    page = inspect_export(extractor, source.name)
+    ident, digest = page["conversations"][0]["id"], page["source_sha256"]
+    content = inspect_conversation(extractor, source.name, ident, digest)["content"].replace("\r\n", "\n").replace("\r", "\n")
+    def units(value):
+        return len(value.encode("utf-16-le")) // 2
+
+    first = content.index("## User\n")
+    second = content.index("## Assistant\n\n```text\nFinal answer")
+    first_end = content.index("\n\n## Assistant\n", first + 1)
+    footer = content.index("\n\n---\nSource export:")
+    ranges = [{"start": units(content[:first]), "end": units(content[:first_end])},
+              {"start": units(content[:second]), "end": units(content[:footer])}]
+    start, end = ranges[0].values()
+    preview = inspect_conversation_excerpt(extractor, source.name, ident, digest, start, end, ranges)
+    assert "## User" in preview["content"] and "Final answer" in preview["content"]
+    assert all(text not in preview["content"] for text in ("Private unselected", "Hidden analysis", "Private title", source.name))
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_conversation_excerpt(extractor, vault, source.name, ident, digest, start, end,
+                                        preview["note_sha256"], "selected.md", ranges)
+    assert vault.read(result["path"]) == preview["content"]
+    with pytest.raises((ValueError, OSError)):
+        import_conversation_excerpt(extractor, vault, source.name, ident, digest, start, end,
+                                    preview["note_sha256"], "selected.md", ranges)

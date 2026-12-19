@@ -893,3 +893,9 @@ The same run recorded fresh-profile accessible input at 923/1,094/876 ms and reu
 The agent runtime is now imported only for actual task execution. An alternating source-import benchmark, run under concurrent local testing, measured medians of 787 ms before and 748 ms after. It excludes service initialisation, packaged execution, WebView2 and OS-cold startup. The new keyboard helper handles explicit multiline controls with Return and preserves UTF-16 pairs. Synthetic compilation and planning tests passed; packaged verification remains outstanding.
 
 Exact c54ed8a passed 1,554 local Python tests with 47 skipped and passed hosted Security. CI and Windows were running at review. Goal recovery now fences live cancelled workers, and Guardian can compare a selected Bandit report against its saved baseline without importing or scanning.
+
+### 19 December 2026 - reviewed execution and model selection
+
+Goal recovery supports a reviewed prerequisite while preserving the failed attempt and checking worker ownership. Natural-language workflow drafts support bounded local text operations and explicit dependencies. Screen transcription can retain opt-in grouped undo history in memory. Router fallbacks and Council discovery now rank local availability evidence by reliability and latency. Explicit route choices and existing Free and tool gates remain in force.
+
+The isolated Python suite at 3d113a3 passed 1,585 tests with 47 skipped. The later routing batch passed 51 focused tests. The synthetic accounting benchmark measured 0.296 ms for full re-encoding and 0.031 ms for cached deltas, with equal estimates. This measures accounting only, without provider calls or billing. Run scripts/benchmark_governor_accounting.py to repeat it.

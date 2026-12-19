@@ -467,3 +467,9 @@ Local Guardian coverage comparison uses saved activity counts and does not indep
 High - Exact 00bd98c failed actual provider and Guardian LPAC boot. The native socket probe returned 126 inside LPAC and the actual Python bootstrap reported access denied. A fixed hosted-only preload comparison is pending. Product gates remain disabled and all required boundaries remain unproved.
 
 Medium - Exact 00bd98c failed strict keyboard readback and separate control accessibility. New diagnostics and bounded multiline handling preserve exact readback and foreground checks. Hosted acceptance is pending. Source-import timings are not OS-cold or packaged startup evidence.
+
+### 19 December 2026 - local review and isolation evidence
+
+Production LPAC worker isolation remains high risk and restricted execution remains disabled. The hosted diagnostic at de99091 was still running at this review. The successful native fixture cannot establish the actual worker boundaries. Fresh-profile input measurements were below three seconds in the earlier hosted sample, with uncontrolled operating-system caches. The original 29.4-second delay remains unexplained.
+
+Goal prerequisite review retains worker ownership and retry checks. Local model ranking uses existing probe evidence and grants no provider or spending permissions. Screen edit history is opt-in and cleared on image changes or explicit clear. No new external calls or credentials are involved.

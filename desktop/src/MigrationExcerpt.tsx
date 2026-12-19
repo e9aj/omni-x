@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { migrationExcerptMatches, previewMigrationExcerptRanges, type MigrationExcerpt, type MigrationExcerptRange, type MigrationExcerptSource } from "./migration-excerpt";
 import MigrationRedactedDraft from "./MigrationRedactedDraft";
+import MigrationMessageSelection from "./MigrationMessageSelection";
 
 export default function MigrationExcerpt({ source: rawSource, disabled, onStage, onImport }: {
   source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
@@ -40,6 +41,7 @@ export default function MigrationExcerpt({ source: rawSource, disabled, onStage,
     void onImport(current, destination.trim());
   }
   return <>
+  <MigrationMessageSelection key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImport} />
   <MigrationRedactedDraft key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} />
   <details className="candidate">
     <summary>Prepare a smaller conversation excerpt</summary>

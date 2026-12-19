@@ -1,6 +1,6 @@
 import type { MigrationExcerptSource } from "./migration-excerpt";
 
-type Message = { role: "User" | "Assistant"; text: string };
+type Message = { role: "User" | "Assistant"; text: string; start: number; end: number };
 export type RedactedMigrationDraft = { source: MigrationExcerptSource; phrases: string[]; note: string; title: string; matches: number[] };
 
 function literal(text: string): string {
@@ -14,7 +14,7 @@ function literal(text: string): string {
 }
 
 /** Parse only the literal visible-message format emitted by the local importer. */
-function messagesFrom(source: MigrationExcerptSource): { messages: Message[]; truncated: boolean; position: number } {
+export function parseMigrationVisibleMessages(source: MigrationExcerptSource): { messages: Message[]; truncated: boolean; position: number } {
   const position = /^.+@(0|[1-9]\d*)$/.exec(source.conversation_id)?.[1];
   if (position === undefined || Number(position) >= 10_000 || !/^[a-f0-9]{64}$/.test(source.source_sha256) ||
       typeof source.content !== "string" || source.content.length > 500_000) throw new Error("Inspect a supported conversation first.");
@@ -37,7 +37,7 @@ function messagesFrom(source: MigrationExcerptSource): { messages: Message[]; tr
     if (end < start) throw new Error("The conversation message boundary is invalid.");
     const text = body.slice(start, end);
     if (literal(text) !== fence + "text\n" + text + "\n" + fence) throw new Error("The conversation message boundary is invalid.");
-    messages.push({ role: heading[1] as Message["role"], text });
+    messages.push({ role: heading[1] as Message["role"], text, start: cursor + 2, end: end + 1 + fence.length });
     cursor = end + 1 + fence.length;
   }
   const truncated = body.slice(cursor) === truncation;
@@ -47,7 +47,7 @@ function messagesFrom(source: MigrationExcerptSource): { messages: Message[]; tr
 
 /** Redact exact phrases in message bodies only, keeping role boundaries literal. */
 export function previewRedactedMigrationDraft(source: MigrationExcerptSource, phrases: string[]): RedactedMigrationDraft {
-  const { messages, truncated, position } = messagesFrom(source);
+  const { messages, truncated, position } = parseMigrationVisibleMessages(source);
   if (!Array.isArray(phrases) || phrases.length < 1 || phrases.length > 20 ||
       phrases.some((phrase) => typeof phrase !== "string" || !phrase.trim() || phrase.length > 1000 || /[\u0000-\u001f\u007f]/u.test(phrase)) ||
       new Set(phrases).size !== phrases.length) throw new Error("Enter one to twenty distinct, single-line phrases.");

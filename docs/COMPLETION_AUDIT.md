@@ -60,3 +60,7 @@ P0-05 remains blocked for production isolation. P0-06 remains unproved for OS-co
 The classifications above remain open. [Protected staging](../src/omnix/windows_lpac_worker.py) now gates both product worker launchers. [Actual worker checks](../scripts/check_packaged_lpac_immutable.py) still require hosted proof of every boundary. P0-05 remains Blocked. [Shared input observation](../scripts/windows_accessible_input.ps1) and [asset measurements](../desktop/scripts/measure-startup-assets.mjs) improve measurement and initial assets. P0-06 remains Blocked for OS-cold performance.
 
 [Matched evidence review](../src/omnix/workforce_matched_review.py), [Goal dependency review](../src/omnix/goal_dependency_add.py), [migration difference review](../desktop/src/migration-recovery-differences.ts) and [Guardian decision review](../desktop/src/SecurityRiskReview.tsx) extend local governed journeys. INTEL-01, INTEL-02 and the related product requirements remain Partially implemented pending packaged acceptance. No release is approved.
+
+### 19 December 2026 - implementation checkpoint
+
+P1-03 and P1-07 remain partially implemented despite additional workflow drafting and Goal prerequisite recovery coverage. PRODUCT-01 remains partially implemented with opt-in temporary edit history. Model selection remains subject to provider eligibility and packaged acceptance. P0-05 and P0-06 remain blocked pending actual packaged isolation and comparable operating-system-cold evidence. No release readiness claim is made.

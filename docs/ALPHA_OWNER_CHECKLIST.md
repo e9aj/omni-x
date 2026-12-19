@@ -92,3 +92,10 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - Review an interrupted Goal without dispatching it, then check a changed checkpoint cannot queue stale work.
 - Verify imported skill revision staging and AI Migration skipped-row explanations.
 - Recheck strict packaged input, Brain and profile journeys, shutdown and restart. Record fresh/reused profile timings and actual worker isolation results. Restricted execution remains off until every boundary passes.
+
+### 19 December 2026 - additional checks
+
+- Review a failed Goal milestone and its proposed prerequisite before retrying. Confirm earlier attempts remain visible.
+- Draft a local text workflow, review its operations and dependencies, then simulate before execution.
+- Enable temporary Screen edit history, undo and redo a grouped edit, then clear the image and confirm history is gone.
+- Review model selection with existing local probe evidence. Confirm Strict Free and tool restrictions remain enforced.

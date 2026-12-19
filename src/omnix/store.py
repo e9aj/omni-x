@@ -3228,7 +3228,8 @@ class Store:
             "eligible_tasks": [{"id": row["id"], "preview": row["prompt"][:180], "agent_role": row["agent_role"], "state": row["state"],
                                 "created": row["created"], "duration_seconds": max(0, row["finished"] - row["started"]) if row["finished"] and row["started"] else None}
                                for row in pending],
-            "reviews": [{**dict(row), "evidence": json.loads(row["evidence_json"])} for row in reviews],
+            "reviews": [{**dict(row), "evidence": json.loads(row["evidence_json"]),
+                         "rating_corrections": self._task_rating_corrections(row["id"])} for row in reviews],
         }
 
     def _exact_proposal_followups(self, proposals: list[dict]) -> dict[tuple[str, str, str], dict]:
@@ -3332,7 +3333,7 @@ class Store:
     @staticmethod
     def _improvement_evidence(signal: dict, metric: dict) -> dict:
         """Capture aggregate evidence only; never copy task text or feedback."""
-        return {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
+        evidence = {"signal": signal["signal"], "source_revision": signal["workforce_revision"],
                 "settled_tasks": signal["settled_tasks"], "failed_tasks": signal["failed_tasks"],
                 "failed_rate": round(signal["failed_tasks"] / max(1, signal["settled_tasks"]), 4),
                 "average_settled_attempts": metric["average_settled_attempts"],
@@ -3346,6 +3347,9 @@ class Store:
                 "provider_model_fingerprint": metric["provider_model_fingerprint"],
                 "sampled_task_ids_sha256": metric["sampled_task_ids_sha256"],
                 "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
+        if metric.get("rating_corrections_sha256"):
+            evidence["rating_corrections_sha256"] = metric["rating_corrections_sha256"]
+        return evidence
 
     @staticmethod
     def _improvement_evidence_sha256(evidence: dict) -> str:
@@ -3417,6 +3421,13 @@ class Store:
                   # results, feedback or even the task IDs themselves.
                   "sampled_task_ids_sha256": hashlib.sha256(json.dumps(
                       ids, separators=(",", ":")).encode()).hexdigest()}
+        corrections = self.db.execute(
+            """SELECT e.id FROM events e JOIN task_learning l ON l.id=e.task_id
+               WHERE e.kind='task_learning_rating_corrected' AND l.task_id IN (SELECT value FROM json_each(?))
+               ORDER BY e.id""", (json.dumps(ids),)).fetchall()
+        if corrections:
+            metric["rating_corrections_sha256"] = hashlib.sha256(json.dumps(
+                [row["id"] for row in corrections], separators=(",", ":")).encode()).hexdigest()
         return self._improvement_evidence({"signal": signal, "workforce_revision": proposal["source_revision"],
                                            "settled_tasks": count, "failed_tasks": failed}, metric)
 
@@ -3922,7 +3933,7 @@ class Store:
                           "average_settled_attempts", "average_duration_seconds", "duration_samples",
                           "average_user_rating", "rating_count", "low_rating_signal",
                           "average_provider_reported_tokens", "provider_reported_token_samples", "comparison_note"}
-                optional_fields = {"provider_model_fingerprint", "sampled_task_ids_sha256"}
+                optional_fields = {"provider_model_fingerprint", "sampled_task_ids_sha256", "rating_corrections_sha256"}
                 if (not isinstance(evidence, dict) or not fields <= set(evidence)
                         or not set(evidence) <= fields | optional_fields
                         or ("provider_model_fingerprint" in evidence
@@ -3932,6 +3943,9 @@ class Store:
                         or ("sampled_task_ids_sha256" in evidence
                             and (not isinstance(evidence["sampled_task_ids_sha256"], str)
                                  or not re.fullmatch(r"[0-9a-f]{64}", evidence["sampled_task_ids_sha256"])))
+                        or ("rating_corrections_sha256" in evidence
+                            and (not isinstance(evidence["rating_corrections_sha256"], str)
+                                 or not re.fullmatch(r"[0-9a-f]{64}", evidence["rating_corrections_sha256"])))
                         or evidence["signal"] not in {"repeated_failures", "retry_pressure", "low_user_ratings"}
                         or not isinstance(evidence["source_revision"], str)
                         or not re.fullmatch(r"[0-9a-f]{64}", evidence["source_revision"])
@@ -4007,7 +4021,42 @@ class Store:
     @_locked
     def task_learning(self, ident: str) -> dict | None:
         row = self.db.execute("SELECT * FROM task_learning WHERE id=?", (ident,)).fetchone()
-        return {**dict(row), "evidence": json.loads(row["evidence_json"])} if row else None
+        return {**dict(row), "evidence": json.loads(row["evidence_json"]),
+                "rating_corrections": self._task_rating_corrections(ident)} if row else None
+
+    def _task_rating_corrections(self, ident: str) -> dict:
+        rows = self.db.execute("SELECT detail,created FROM events WHERE task_id=? AND kind='task_learning_rating_corrected' "
+                               "ORDER BY id DESC LIMIT 11", (ident,)).fetchall()
+        return {"entries": [{**json.loads(row["detail"]), "created": row["created"]} for row in rows[:10]],
+                "truncated": len(rows) > 10}
+
+    @_locked
+    def correct_task_learning_rating(self, ident: str, rating: int, expected_updated: float, reason: str) -> dict:
+        """Correct an owner rating without replacing its feedback or audit history."""
+        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident)
+                or isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5
+                or isinstance(expected_updated, bool) or not isinstance(expected_updated, (float, int))
+                or not math.isfinite(expected_updated) or expected_updated <= 0
+                or not isinstance(reason, str) or reason not in {"entry_error", "new_evidence", "criterion_misread"}):
+            raise ValueError("rating correction is invalid")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT rating,state,updated FROM task_learning WHERE id=?", (ident,)).fetchone()
+            if not row or row["updated"] != expected_updated or row["rating"] == rating:
+                raise ValueError("learning review changed or rating is unchanged; reload before correcting")
+            now = max(time.time(), row["updated"] + 0.000001)
+            revoked = row["state"] == "approved"
+            self.db.execute("UPDATE task_learning SET rating=?,state=?,updated=? WHERE id=?",
+                            (rating, "pending" if revoked else row["state"], now, ident))
+            detail = {"previous_rating": row["rating"], "rating": rating, "reason": reason,
+                      "manual_approval_revoked": revoked}
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'task_learning_rating_corrected',?,?)",
+                            (ident, json.dumps(detail, sort_keys=True), now))
+        try:
+            self.generate_workforce_improvement_proposals()
+        except Exception:
+            pass  # Advisory analysis cannot undo the saved owner correction.
+        return self.task_learning(ident)
 
     @_locked
     def decide_task_learning(self, ident: str, state: str) -> dict:

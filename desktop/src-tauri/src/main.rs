@@ -1957,6 +1957,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_learning_correct_rating(id: String, rating: u8, expected_updated: f64, reason: String) backend {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+            || !(1..=5).contains(&rating) || !expected_updated.is_finite() || expected_updated <= 0.0
+            || !matches!(reason.as_str(), "entry_error" | "new_evidence" | "criterion_misread") {
+            return Err("learning rating correction is invalid".into());
+        }
+        request(&backend, "POST", &format!("/v1/learning/{id}"),
+                Some(json!({"rating": rating, "expected_updated": expected_updated, "reason": reason})))
+    }
+}
+
+blocking_backend_command! {
     backend_security_workspace(action: String, assessment_id: Option<String>, finding_id: Option<String>, payload: Option<Value>) state {
         let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
         let (method, path, body) = match action.as_str() {
@@ -3219,6 +3231,7 @@ fn main() {
             backend_learning,
             backend_learning_evaluate,
             backend_learning_decide,
+            backend_learning_correct_rating,
             backend_security_workspace,
             backend_schedules,
             backend_schedule_action,

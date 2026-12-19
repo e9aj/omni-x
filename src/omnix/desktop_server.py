@@ -1626,6 +1626,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/v1/learning/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
+                if set(body) == {"rating", "expected_updated", "reason"}:
+                    if len(ident) != 36 or any(char not in "0123456789abcdef-" for char in ident):
+                        raise ValueError("learning review identifier is invalid")
+                    self._json(200, {"review": self._store().correct_task_learning_rating(
+                        ident, body["rating"], body["expected_updated"], body["reason"])})
+                    return
                 if set(body) != {"state"} or not isinstance(ident, str) or len(ident) != 36 or any(char not in "0123456789abcdef-" for char in ident) or body["state"] not in {"approved", "rejected", "deleted"}:
                     raise ValueError("learning review decision is invalid")
                 self._json(200, {"review": self._store().decide_task_learning(ident, body["state"])})

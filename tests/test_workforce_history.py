@@ -84,6 +84,63 @@ def test_improvement_comparison_binds_exact_source_and_rejects_tampered_changes(
         store.db.close()
 
 
+def test_rating_correction_preserves_history_and_invalidates_exact_proposal(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "rating-correction-fixture-token")
+    store = Store(tmp_path / "rating-correction.sqlite3")
+    try:
+        team_id = store.save_workforce("Local team", [{"role": "Reviewer", "prompt": "Review local evidence"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("Synthetic parent")
+        reviews = []
+        for rating in (1, 2, 2):
+            child = store.create_job("Private synthetic task", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]}, delegation_role="Reviewer")
+            assert store.finish_job(child, "completed", result="Private synthetic result")
+            reviews.append(store.evaluate_task_learning(child, rating, "Private feedback", "Manual proposal"))
+        store.generate_workforce_improvement_proposals()
+        proposal = store.workforce_learning_overview()["improvement_proposals"][0]
+        approved = approve_current_improvement(store, proposal["id"])
+        review = store.decide_task_learning(reviews[0]["id"], "approved")
+        service = TaskService(Settings(), store=store)
+        class FixtureHandler(Handler):
+            def _store(self):
+                return store
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+        server.tasks = service
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/v1/learning/{review['id']}"
+            payload = json.dumps({"rating": 2, "expected_updated": review["updated"], "reason": "entry_error"}).encode()
+            headers = {"Authorization": "Bearer rating-correction-fixture-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(urllib.request.Request(url, data=payload, method="POST"), timeout=5)
+            assert denied.value.code == 401
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, data=payload, headers=headers, method="POST"), timeout=5) as response:
+                    corrected = json.load(response)["review"]
+            except urllib.error.HTTPError as exc:
+                pytest.fail(f"Correction endpoint returned {exc.code}: {exc.read().decode()}")
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=5); service.close()
+        assert corrected["state"] == "pending" and corrected["feedback"] == "Private feedback"
+        assert corrected["rating_corrections"]["entries"][0]["manual_approval_revoked"] is True
+        with pytest.raises(ValueError, match="changed"):
+            store.correct_task_learning_rating(review["id"], 3, review["updated"], "entry_error")
+        restored = store.correct_task_learning_rating(review["id"], 1, corrected["updated"], "new_evidence")
+        assert len(restored["rating_corrections"]["entries"]) == 2
+        current = store.workforce_improvement_proposal(approved["id"])
+        assert store._current_improvement_evidence(current) != current["evidence"]
+        refreshed = store.decide_workforce_improvement_proposal(approved["id"], "refresh", approved["evidence_sha256"])
+        assert refreshed["state"] == "pending"
+        assert refreshed["evidence"]["rating_corrections_sha256"]
+        assert store.workforce_improvement_history(approved["id"])["events"][-1]["approval_revoked"] is True
+        assert "Private feedback" not in json.dumps(restored["rating_corrections"])
+    finally:
+        store.db.close()
+
+
 def test_workforce_versions_migrate_with_backup_and_backfill(tmp_path: Path):
     path = tmp_path / "history.sqlite3"
     store = Store(path)

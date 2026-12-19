@@ -366,17 +366,29 @@ jobs:
             Write-Host "Startup host context: logical_processors=$([Environment]::ProcessorCount) physical_memory_bytes=$([int64]$hostSystem.TotalPhysicalMemory) windows_version=$([Environment]::OSVersion.Version) (sampled after cold input probe)"
           } catch { Write-Host "Startup host resource context unavailable ($($_.Exception.GetType().Name))" }
           $webviewStartOffsets = @()
+          $webviewRoleOffsets = @()
           $webviewVersion = 'unavailable'
           foreach ($id in $treeEnd.Keys) {
             if ($treeEnd[$id].name -ne 'msedgewebview2') { continue }
             if ($treeEnd.ContainsKey($desktop.Id)) {
-              $webviewStartOffsets += [math]::Round(($treeEnd[$id].started - $treeEnd[$desktop.Id].started) / 10000)
+              $offset = [math]::Round(($treeEnd[$id].started - $treeEnd[$desktop.Id].started) / 10000)
+              $webviewStartOffsets += $offset
+              # Read the owned WebView command line only to classify its fixed
+              # process role. Never emit the command line, UDF path or flags.
+              try {
+                $webviewProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -ErrorAction Stop
+                $role = 'browser'
+                if ($webviewProcess.CommandLine -match '(?:^|\s)--type=(renderer|gpu-process|utility|crashpad-handler)(?:\s|$)') { $role = $Matches[1] }
+                elseif ($webviewProcess.CommandLine -match '(?:^|\s)--type=') { $role = 'other-child' }
+                $webviewRoleOffsets += "$role=$offset"
+              } catch { $webviewRoleOffsets += "unavailable=$offset" }
             }
             if ($webviewVersion -eq 'unavailable') {
               try { $webviewVersion = (Get-Process -Id $id -ErrorAction Stop).MainModule.FileVersionInfo.ProductVersion } catch { }
             }
           }
           Write-Host "WebView process start offsets from desktop process (ms): $((@($webviewStartOffsets | Sort-Object)) -join ','); runtime_version=$webviewVersion (observed after cold probe, no path or command line logged)"
+          Write-Host "WebView process roles and start offsets (ms): $((@($webviewRoleOffsets | Sort-Object)) -join ',') (fixed role labels only; observed after the unchanged cold input probe)"
           foreach ($kind in @('desktop', 'backend', 'webview', 'other')) {
             $members = @($treeEnd.Keys | Where-Object {
               $name = [string]$treeEnd[$_].name

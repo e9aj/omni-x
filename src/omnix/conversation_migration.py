@@ -75,14 +75,21 @@ def _literal_message(text: str) -> str:
     return f"{fence}text\n{text}\n{fence}"
 
 
-def _parse_conversation(item: object, index: int, *, contains_visible: str | None = None) -> ImportedConversation | None:
-    if not isinstance(item, dict):
+def _parse_conversation(item: object, index: int, *, contains_visible: str | None = None,
+                        exclusions: list[str] | None = None) -> ImportedConversation | None:
+    def excluded(reason: str) -> None:
+        # Optional fixed categories for the read-only coverage view. Never include source text.
+        if exclusions is not None:
+            exclusions.append(reason)
         return None
+
+    if not isinstance(item, dict):
+        return excluded("invalid_row")
     source_name = "ChatGPT"
     if "chat_messages" in item:
         item = claude_conversation(item)
         if item is None:
-            return None
+            return excluded("unsupported_structure")
         source_name = "Claude"
     title = _conversation_title(item, index)
     raw_id = item.get("id")
@@ -90,25 +97,25 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
     ident = f"{base_id}@{index}"
     mapping = item.get("mapping")
     if not isinstance(mapping, dict) or len(mapping) > 100_000:
-        return None
+        return excluded("unsupported_structure")
     active_branch = "current_node" in item
     if active_branch:
         cursor = item["current_node"]
         if not isinstance(cursor, str) or not cursor or cursor not in mapping:
-            return None
+            return excluded("ambiguous_branch")
         chain = []
         visited = set()
         while cursor is not None:
             if cursor in visited or cursor not in mapping:
-                return None
+                return excluded("ambiguous_branch")
             visited.add(cursor)
             node = mapping[cursor]
             if not isinstance(node, dict):
-                return None
+                return excluded("ambiguous_branch")
             chain.append(node)
             parent = node.get("parent")
             if parent is not None and (not isinstance(parent, str) or not parent):
-                return None
+                return excluded("ambiguous_branch")
             cursor = parent
         nodes = reversed(chain)
     else:
@@ -116,7 +123,7 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
         # timestamp ordering used by the original selective importer. A tree
         # without its active pointer has no unambiguous visible conversation.
         if any(isinstance(node, dict) and "parent" in node for node in mapping.values()):
-            return None
+            return excluded("ambiguous_branch")
         nodes = mapping.values()
     candidates: list[tuple[float, int, str, str, bool]] = []
     for order, node in enumerate(nodes):
@@ -182,7 +189,7 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
     if len(content.encode("utf-8")) > 5_000_000:
         raise ConversationImportError("selected conversation exceeds the Brain note size limit")
     if not messages:
-        return None
+        return excluded("no_visible_text")
     preview_source = re.sub(r"\s+", " ", " ".join(entry[3] for entry in messages)).strip()
     return ImportedConversation(ident, title, preview_source[:400], len(messages), content,
                                 len(preview_source) > 400, truncated, visible_match)

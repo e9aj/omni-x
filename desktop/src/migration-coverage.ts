@@ -1,6 +1,15 @@
+export const MIGRATION_EXCLUSION_LABELS = {
+  invalid_row: "Invalid export row",
+  unsupported_structure: "Unsupported or invalid conversation structure",
+  ambiguous_branch: "Missing or ambiguous active branch",
+  no_visible_text: "No supported visible user or assistant text",
+} as const;
+export type MigrationExclusion = keyof typeof MIGRATION_EXCLUSION_LABELS;
+export type MigrationExclusions = Record<MigrationExclusion, number>;
+
 export type MigrationCoverage = {
   source_sha256: string; rows: number; supported: number; skipped: number; truncated: number;
-  pages: Array<{ offset: number; rows: number; supported: number; truncated: number }>;
+  pages: Array<{ offset: number; rows: number; supported: number; truncated: number; exclusions: MigrationExclusions }>;
 };
 
 /** Reject inconsistent or unexpected local coverage responses. */
@@ -20,9 +29,15 @@ export function parseMigrationCoverage(value: unknown, source: string): Migratio
     const raw: unknown = result.pages[index];
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
     const page = raw as Record<string, unknown>;
-    if (!keys(page, ["offset", "rows", "supported", "truncated"]) || page.offset !== index * 200 ||
+    if (!keys(page, ["offset", "rows", "supported", "truncated", "exclusions"]) || page.offset !== index * 200 ||
         page.rows !== Math.min(200, result.rows - index * 200) || !count(page.supported) ||
         !count(page.truncated) || page.supported > (page.rows as number) || page.truncated > page.supported) return invalid();
+    const reasons = page.exclusions;
+    if (!reasons || typeof reasons !== "object" || Array.isArray(reasons)) return invalid();
+    const exclusionCounts = reasons as Record<string, unknown>;
+    const reasonKeys = Object.keys(MIGRATION_EXCLUSION_LABELS);
+    if (!keys(exclusionCounts, reasonKeys) || !reasonKeys.every((key) => count(exclusionCounts[key])) ||
+        reasonKeys.reduce((sum, key) => sum + (exclusionCounts[key] as number), 0) !== (page.rows as number) - page.supported) return invalid();
     supported += page.supported;
     truncated += page.truncated;
   }

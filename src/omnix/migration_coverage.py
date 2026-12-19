@@ -8,6 +8,8 @@ from .conversation_migration import (
     _parse_conversation,
 )
 
+EXCLUSION_REASONS = ("invalid_row", "unsupported_structure", "ambiguous_branch", "no_visible_text")
+
 
 def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
@@ -20,15 +22,19 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
     supported = truncated = 0
     for offset in range(0, len(rows), MAX_LISTED_CONVERSATIONS):
         page_supported = page_truncated = 0
+        reasons = dict.fromkeys(EXCLUSION_REASONS, 0)
         page = rows[offset:offset + MAX_LISTED_CONVERSATIONS]
         for index, row in enumerate(page, offset):
-            parsed = _parse_conversation(row, index)
+            exclusions: list[str] = []
+            parsed = _parse_conversation(row, index, exclusions=exclusions)
             if parsed:
                 page_supported += 1
                 page_truncated += int(parsed.import_truncated)
+            else:
+                reasons[exclusions[0]] += 1
         supported += page_supported
         truncated += page_truncated
         pages.append({"offset": offset, "rows": len(page), "supported": page_supported,
-                      "truncated": page_truncated})
+                      "truncated": page_truncated, "exclusions": reasons})
     return {"source_sha256": digest, "rows": len(rows), "supported": supported,
             "skipped": len(rows) - supported, "truncated": truncated, "pages": pages}

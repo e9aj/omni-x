@@ -27,11 +27,26 @@ def test_coverage_counts_supported_skipped_and_truncated_without_content(tmp_pat
     result = inspect_export_coverage(extractor, "export.zip", digest)
     assert result == {
         "source_sha256": digest, "rows": 202, "supported": 2, "skipped": 200, "truncated": 1,
-        "pages": [{"offset": 0, "rows": 200, "supported": 1, "truncated": 0},
-                  {"offset": 200, "rows": 2, "supported": 1, "truncated": 1}],
+        "pages": [{"offset": 0, "rows": 200, "supported": 1, "truncated": 0,
+                   "exclusions": {"invalid_row": 198, "unsupported_structure": 1, "ambiguous_branch": 0, "no_visible_text": 0}},
+                  {"offset": 200, "rows": 2, "supported": 1, "truncated": 1,
+                   "exclusions": {"invalid_row": 0, "unsupported_structure": 0, "ambiguous_branch": 1, "no_visible_text": 0}}],
     }
     assert "Private synthetic" not in json.dumps(result)
     assert len(inspect_export(extractor, "export.zip", 200)["conversations"]) == 1
+
+
+def test_coverage_classifies_visible_text_and_ambiguous_branches_without_disclosing_content(tmp_path):
+    hidden = {"mapping": {"a": {"message": {"author": {"role": "assistant"},
+              "metadata": {"channel": "analysis"}, "content": {"parts": ["Private hidden text"]}}}}}
+    cycle = {"current_node": "a", "mapping": {"a": {"parent": "a"}}}
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps([hidden, cycle, {"mapping": None}, None, conversation("Visible")]), encoding="utf-8")
+    result = inspect_export_coverage(DocumentExtractor(tmp_path), source.name, hashlib.sha256(source.read_bytes()).hexdigest())
+    assert result["pages"][0]["exclusions"] == {"invalid_row": 1, "unsupported_structure": 1,
+                                                "ambiguous_branch": 1, "no_visible_text": 1}
+    assert result["supported"] == 1
+    assert "Private" not in json.dumps(result)
 
 
 def test_coverage_rejects_changed_source_invalid_digest_and_outside_workspace(tmp_path):

@@ -770,6 +770,9 @@ export function App() {
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [booting, setBooting] = useState(true);
   const [chatStartupReady, setChatStartupReady] = useState(false);
+  // Defer read-only conversation hydration until the existing accessible-input
+  // frame. Other sections can still request their data immediately.
+  const chatHydrationReady = chatStartupReady || section !== "Chat";
   const [usage, setUsage] = useState<string>();
   const [lastUsage, setLastUsage] = useState<NonNullable<ChatResult["usage"]>>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -2022,9 +2025,11 @@ export function App() {
     if (temporarySession) { setSessionLoading(false); setSessionLoadError(false); return; }
     if (!sessionId || !status.connected) { setSessionLoading(false); return; }
     if (running) return;
-    let current = true;
     setSessionLoadError(false);
     setSessionLoading(true);
+    // Keep Send blocked while the selected conversation has yet to be read.
+    if (!chatHydrationReady) return;
+    let current = true;
     void invoke<{ messages: Array<{ role: string; content: string }> }>(
       "backend_session",
       { sessionId },
@@ -2039,7 +2044,7 @@ export function App() {
       .catch(() => { if (current) setSessionLoadError(true); })
       .finally(() => { if (current) setSessionLoading(false); });
     return () => { current = false; };
-  }, [sessionId, status.connected, sessionRefresh, temporarySession]);
+  }, [sessionId, status.connected, sessionRefresh, temporarySession, chatHydrationReady]);
   useEffect(() => {
     const revision = ++queueReadRevisionRef.current;
     if (!sessionId || temporarySession) {
@@ -2054,7 +2059,7 @@ export function App() {
       queueShownSessionRef.current = sessionId;
       setQueuedMessages([]);
     }
-    if (!status.connected) return;
+    if (!status.connected || !chatHydrationReady) return;
     let current = true;
     void invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "list", itemId: null, content: null, position: null })
       .then((result) => {
@@ -2068,10 +2073,10 @@ export function App() {
         }
       });
     return () => { current = false; };
-  }, [sessionId, status.connected, sessionRefresh, temporarySession]);
+  }, [sessionId, status.connected, sessionRefresh, temporarySession, chatHydrationReady]);
   useEffect(() => { setQueuedDraftId(undefined); setQueuedNoteReview(null); setQueuedNotePath(""); setQueueRefreshStatus(""); }, [sessionId]);
   useEffect(() => {
-    if (section !== "Chat" || !status.connected || running) return;
+    if (section !== "Chat" || !status.connected || running || !chatStartupReady) return;
     let current = true;
     setSessionsState("loading");
     void invoke<{ sessions: ChatSession[] }>("backend_sessions")
@@ -2082,7 +2087,7 @@ export function App() {
       })
       .catch(() => { if (current) setSessionsState("error"); });
     return () => { current = false; };
-  }, [section, status.connected, sessionId, running, sessionsRefresh]);
+  }, [section, status.connected, sessionId, running, sessionsRefresh, chatStartupReady]);
   useEffect(() => {
     try {
       localStorage.setItem("omnix-pinned-conversations", JSON.stringify(pinnedSessionIds));
@@ -2785,7 +2790,7 @@ export function App() {
     // before React's change event. Ordinary drafts retain trim behaviour.
     const visibleDraft = event.currentTarget.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
     const text = queuedDraftId ? visibleDraft : visibleDraft.trim();
-    if (!text.trim() || sessionLoading || sessionLoadError) { if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false; return; }
+    if (!text.trim() || sessionLoading || sessionLoadError || (Boolean(sessionId) && !temporarySession && !chatHydrationReady)) { if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false; return; }
     if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false;
     if (queuedDraftId) {
       try {
@@ -6624,7 +6629,7 @@ export function App() {
                 {writingStyleEnabled && learnedWritingStyle && <small className="composer-style-status" role="status">Reviewed writing style included with this request</small>}
                 {running && !temporarySession && <button type="submit" className="queue-submit" disabled={queueRevisionSaving || !prompt.trim() || queuedMessages.length >= 50} aria-label="Queue follow-up">Queue follow-up</button>}
                 {running && !temporarySession && <button type="button" className="queue-submit" disabled={queueRevisionSaving || !prompt.trim() || queuedMessages.length >= 50 || Boolean(queuedDraftId) || !status.connected} onClick={() => void stopAndQueueRevisedRequest()}>{queueRevisionSaving ? "Saving revision…" : "Stop and queue revision"}</button>}
-                <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
+                <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || (Boolean(sessionId) && !temporarySession && !chatHydrationReady) || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>
             <details className="saved-prompt-library" onToggle={(event) => { if (event.currentTarget.open && !savedPromptsLoaded) loadPromptLibrary(); }}>

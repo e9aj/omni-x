@@ -103,4 +103,3 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
           </section>
   );
 }
-

@@ -22,21 +22,27 @@ def _consent(db):
     raise ValueError("Local assistance consent is unreadable. Review the local event ledger.")
 
 
-def _suggestions(db, after_event, event_id=None, *, dismissed=False):
-    sql = """SELECT e.id,e.task_id,g.current_step FROM events e
+def _suggestions(db, after_event, event_id=None, *, dismissed=False, before=None, limit=20):
+    sql = """WITH latest_decisions AS (
+          SELECT detail,MAX(id) AS id FROM events WHERE task_id=?
+            AND kind IN ('proactive_dismissed','proactive_restored') GROUP BY detail
+        ) SELECT e.id,e.task_id,g.current_step FROM events e
         JOIN goals g ON g.id=e.task_id
         JOIN request_budgets r ON r.id=g.id JOIN token_budgets t ON t.id=g.id
+        LEFT JOIN latest_decisions l ON l.detail=CAST(e.id AS TEXT)
+        LEFT JOIN events decision ON decision.id=l.id
         WHERE e.kind='goal_allowance_exhausted' AND e.id>? AND g.state='paused'
           AND g.updated<=e.created AND (r.used>=r.limit_count OR t.reserved>=t.limit_count)
-          AND COALESCE((SELECT d.kind FROM events d WHERE d.task_id=?
-            AND d.kind IN ('proactive_dismissed','proactive_restored')
-            AND d.detail=CAST(e.id AS TEXT) ORDER BY d.id DESC LIMIT 1),'') """
-    args = [after_event, _LEDGER]
+          AND COALESCE(decision.kind,'') """
+    args = [_LEDGER, after_event]
     sql += "= 'proactive_dismissed'" if dismissed else "!= 'proactive_dismissed'"
     if event_id is not None:
         sql += " AND e.id=?"
         args.append(event_id)
-    rows = db.execute(sql + " ORDER BY e.id DESC LIMIT 20", args).fetchall()
+    if before is not None:
+        sql += " AND e.id<?"
+        args.append(before)
+    rows = db.execute(sql + " ORDER BY e.id DESC LIMIT ?", [*args, limit]).fetchall()
     return [{"event_id": row["id"], "goal_id": row["task_id"], "milestone": row["current_step"] + 1,
              "draft": (f"Review paused Goal {row['task_id']} at milestone {row['current_step'] + 1}. "
                        "Its shared allowance was exhausted. Help me identify what evidence to review and "
@@ -50,8 +56,13 @@ def proactive_request(store, body):
         raise ValueError("Invalid local assistance request.")
     action = body["action"]
     expected = {"action"} | ({"enabled"} if action == "consent" else {"event_id"} if action in {"review", "dismiss", "restore"} else set())
+    if action in {"list", "dismissed"} and "before" in body:
+        expected.add("before")
     if set(body) != expected or (action == "consent" and type(body["enabled"]) is not bool):
         raise ValueError("Invalid local assistance request.")
+    if action in {"list", "dismissed"} and body.get("before") is not None and (
+            type(body["before"]) is not int or not 1 <= body["before"] <= 9007199254740991):
+        raise ValueError("Invalid local assistance cursor.")
     if action in {"review", "dismiss", "restore"} and (type(body["event_id"]) is not int or not 1 <= body["event_id"] <= 9007199254740991):
         raise ValueError("Invalid local assistance event.")
     with store._lock:
@@ -75,8 +86,13 @@ def proactive_request(store, body):
                     kind = "proactive_restored" if action == "restore" else "proactive_dismissed"
                     db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                                (_LEDGER, kind, str(body["event_id"]), time.time()))
-            if action != "review":
-                result = {"enabled": enabled, "suggestions": _suggestions(db, watermark, dismissed=action == "dismissed") if enabled else []}
+            if action == "dismissed" or (action == "list" and "before" in body):
+                rows = _suggestions(db, watermark, dismissed=action == "dismissed",
+                                    before=body.get("before"), limit=21) if enabled else []
+                result = {"enabled": enabled, "suggestions": rows[:20],
+                          "next_before": rows[19]["event_id"] if len(rows) > 20 else None}
+            elif action != "review":
+                result = {"enabled": enabled, "suggestions": _suggestions(db, watermark) if enabled else []}
             db.commit()
             return result
         except Exception:

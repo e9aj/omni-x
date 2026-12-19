@@ -94,6 +94,38 @@ def test_stale_dismissed_suggestion_cannot_be_restored(store):
         proactive_request(store, {"action": "restore", "event_id": event})
 
 
+def test_dismissed_pagination_reaches_older_events_and_validates_cursor(store):
+    proactive_request(store, {"action": "consent", "enabled": True})
+    events = []
+    for _ in range(23):
+        exhaust(store)
+        event = proactive_request(store, {"action": "list"})["suggestions"][0]["event_id"]
+        events.append(event)
+        proactive_request(store, {"action": "dismiss", "event_id": event})
+    first = proactive_request(store, {"action": "dismissed", "before": None})
+    assert [item["event_id"] for item in first["suggestions"]] == events[::-1][:20]
+    assert first["next_before"] == events[::-1][19]
+    second = proactive_request(store, {"action": "dismissed", "before": first["next_before"]})
+    assert [item["event_id"] for item in second["suggestions"]] == events[::-1][20:]
+    assert second["next_before"] is None
+    for invalid in (True, -1, 0, "1", 9007199254740992):
+        with pytest.raises(ValueError, match="cursor"):
+            proactive_request(store, {"action": "dismissed", "before": invalid})
+
+
+def test_active_pagination_reaches_all_events_without_repeating(store):
+    proactive_request(store, {"action": "consent", "enabled": True})
+    for _ in range(22):
+        exhaust(store)
+    first = proactive_request(store, {"action": "list", "before": None})
+    second = proactive_request(store, {"action": "list", "before": first["next_before"]})
+    ids = [item["event_id"] for item in first["suggestions"] + second["suggestions"]]
+    assert len(ids) == len(set(ids)) == 22 and ids == sorted(ids, reverse=True)
+    assert second["next_before"] is None
+    with pytest.raises(ValueError, match="cursor"):
+        proactive_request(store, {"action": "list", "before": False})
+
+
 @pytest.mark.parametrize("body", [None, {}, {"action": "consent", "enabled": 1},
     {"action": "review", "event_id": True}, {"action": "dismiss", "event_id": -1},
     {"action": "list", "extra": True}])

@@ -938,6 +938,7 @@ def compare_saved_requirements_review(root, assessment: dict, relative_path: obj
                  and baseline["truncated"] == current["truncated"]
                  and ("declaration_count" not in current or baseline.get("declaration_count") == current["declaration_count"]))
     return {"path": current["path"], "rule_set": current["rule_set"],
+            "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
             "baseline_candidate_count": baseline["candidate_count"],
             "current_candidate_count": current["candidate_count"],
             "baseline_truncated": baseline["truncated"], "current_truncated": current["truncated"],
@@ -980,6 +981,7 @@ def compare_saved_npm_lockfile(root, assessment: dict, manifest_path: object) ->
             "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
             "baseline_lock_sha256": baseline["lock_sha256"], "current_lock_sha256": current["lock_sha256"],
             "baseline_candidate_count": baseline["candidate_count"], "current_candidate_count": current["candidate_count"],
+            "baseline_truncated": baseline["truncated"], "current_truncated": current["truncated"],
             "status": "unchanged" if unchanged else "changed_requires_owner_review",
             "finding_states_changed": False,
             "provenance": "bounded_read_only_local_lockfile_comparison_not_integrity_or_fix_verification"}

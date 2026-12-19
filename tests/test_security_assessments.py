@@ -282,6 +282,7 @@ def test_requirements_comparison_uses_complete_saved_evidence_without_mutation(t
     before = store.security_assessment(assessment["id"])
     same = compare_saved_requirements_review(tmp_path, saved, source.name)
     assert same["status"] == "unchanged" and same["current_candidate_count"] == 1
+    assert same["baseline_sha256"] == same["current_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     altered_events = [dict(event) for event in saved["report_events"]]
     altered_detail = json.loads(altered_events[-1]["detail"])
     altered_detail["candidate_count"] = 0
@@ -291,6 +292,7 @@ def test_requirements_comparison_uses_complete_saved_evidence_without_mutation(t
     source.write_bytes(b"synthetic-package==2.0\n")
     changed = compare_saved_requirements_review(tmp_path, saved, source.name)
     assert changed["status"] == "changed_requires_owner_review"
+    assert changed["baseline_sha256"] != changed["current_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert changed["baseline_candidate_count"] == 1 and changed["current_candidate_count"] == 0
     assert changed["finding_states_changed"] is False
     assert "synthetic-package" not in json.dumps(changed)
@@ -496,10 +498,12 @@ def test_package_lock_saved_provenance_comparison_and_report(tmp_path):
     assert "private-package" not in report
     same = compare_saved_npm_lockfile(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)
     assert same["status"] == "unchanged"
+    assert same["baseline_lock_sha256"] == same["current_lock_sha256"] == hashlib.sha256(lockfile.read_bytes()).hexdigest()
     assert compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)["status"] == "unchanged"
     lockfile.write_text(json.dumps({"lockfileVersion": 3, "packages": {"": {"dependencies": {"private-package": "^2.0.0"}}}}), encoding="utf-8")
     changed = compare_saved_npm_lockfile(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)
     assert changed["status"] == "changed_requires_owner_review" and changed["finding_states_changed"] is False
+    assert changed["baseline_lock_sha256"] != changed["current_lock_sha256"] == hashlib.sha256(lockfile.read_bytes()).hexdigest()
     assert store.security_assessment(assessment["id"]) == saved
     with store.db:
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
@@ -2335,7 +2339,16 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         same_dependency = json.loads(call("POST", dependency_path, comparison_body).read())
         assert same_dependency["execution"] == "bounded_read_only_local_requirements_comparison_no_write_or_network_execution"
         assert same_dependency["comparison"]["status"] == "unchanged"
-        assert "sha256" not in json.dumps(same_dependency)
+        assert set(same_dependency["comparison"]) == {
+            "path", "rule_set", "baseline_sha256", "current_sha256", "baseline_candidate_count",
+            "current_candidate_count", "baseline_truncated", "current_truncated", "status",
+            "finding_states_changed", "provenance",
+        }
+        expected_digest = hashlib.sha256((workspace / "requirements.txt").read_bytes()).hexdigest()
+        assert same_dependency["comparison"]["baseline_sha256"] == expected_digest
+        assert same_dependency["comparison"]["current_sha256"] == expected_digest
+        assert "synthetic-private-package" not in json.dumps(same_dependency)
+        assert "synthetic-private-user" not in json.dumps(same_dependency)
         (workspace / "requirements.txt").write_bytes(b"synthetic-private-package==2.0\n")
         changed_dependency = json.loads(call("POST", dependency_path, comparison_body).read())
         assert changed_dependency["comparison"]["status"] == "changed_requires_owner_review"

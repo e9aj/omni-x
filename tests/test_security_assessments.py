@@ -1154,6 +1154,30 @@ def test_sarif_rejects_malformed_baseline_and_suppression_metadata(field, value)
         import_sarif_base64(encoded, "workspace://current")
 
 
+def test_sarif_import_never_silently_omits_results_beyond_finding_limit(tmp_path):
+    result = {"ruleId": "python.test-rule", "level": "warning"}
+    encoded, _ = sarif_b64([result] * 200)
+    parsed = import_sarif_base64(encoded, "workspace://current")
+    assert parsed["results_seen"] == len(parsed["findings"]) == 200
+
+    store = Store(tmp_path / "sarif-no-truncation.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["report_import"])))
+    store.record_security_sarif_import(assessment["id"], parsed)
+    saved = store.security_assessment(assessment["id"])
+    assert len(saved["findings"]) == 200
+    assert len([event for event in saved["events"] if event["kind"] == "sarif_imported"]) == 1
+
+    oversized, _ = sarif_b64([result] * 201)
+    with pytest.raises(ValueError, match="exceeds 200 findings; split the report"):
+        import_sarif_base64(oversized, "workspace://current")
+    across_runs = {"version": "2.1.0", "runs": [{"results": [result] * 199}, {"results": [result] * 2}]}
+    with pytest.raises(ValueError, match="exceeds 200 findings; split the report"):
+        import_sarif_base64(base64.b64encode(json.dumps(across_runs).encode()).decode(), "workspace://current")
+    assert len(store.security_assessment(assessment["id"])["findings"]) == 200
+    store.db.close()
+
+
 def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp_path):
     payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
     store = Store(tmp_path / "sarif-import.sqlite3")

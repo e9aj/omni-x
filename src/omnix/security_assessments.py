@@ -1313,8 +1313,8 @@ def import_sarif_base64(encoded: object, target: object) -> dict:
         rules = driver.get("rules", [])
         if not isinstance(rules, list) or len(rules) > 1000:
             raise ValueError("SARIF rule table exceeds its limit")
-        if len(run.get("results", [])) > 500 or results_seen + len(run.get("results", [])) > 500:
-            raise ValueError("SARIF report exceeds 500 results")
+        if results_seen + len(run.get("results", [])) > 200:
+            raise ValueError("SARIF report exceeds 200 findings; split the report before import so no results are omitted")
         results_seen += len(run.get("results", []))
         for result in run.get("results", []):
             if not isinstance(result, dict):
@@ -1385,10 +1385,6 @@ def import_sarif_base64(encoded: object, target: object) -> dict:
                 "summary": f"An external SARIF report labelled rule `{rule_id}` at level `{level}`.{location_hint}{review_flags} Scanner claims and file hints are unverified; inspect the original tool output and validate the issue independently. No scanner message, source snippet, suppression justification or evidence payload was imported.",
                 "recommendation": "Review the original report and affected code or configuration manually; rerun the named scanner in its approved environment before confirming or closing this finding.",
             })
-            if len(findings) >= 200:
-                break
-        if len(findings) >= 200:
-            break
     return {"sha256": hashlib.sha256(raw).hexdigest(), "target": clean_target, "results_seen": results_seen, "findings": findings}
 
 

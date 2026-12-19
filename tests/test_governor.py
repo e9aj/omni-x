@@ -66,3 +66,21 @@ def test_governor_rejects_unusable_budgets():
         UsageGovernor(context_token_budget=255)
     with pytest.raises(ValueError):
         UsageGovernor(output_token_budget=0)
+
+
+def test_unchanged_context_is_encoded_once(monkeypatch):
+    import omnix.governor as module
+    original_dumps = module.json.dumps
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original_dumps(*args, **kwargs)
+
+    messages = [{"role": "user", "content": "Unicode café"}, {"role": "system", "content": "Policy"}]
+    monkeypatch.setattr(module.json, "dumps", counted)
+    decision = UsageGovernor().prepare(messages, additional_context=[{"name": "example"}])
+    assert len(calls) == 1
+    assert decision.messages == messages
+    assert decision.original_prompt_tokens == decision.estimated_prompt_tokens
+    assert decision.estimated_tokens_saved == 0

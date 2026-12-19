@@ -69,7 +69,10 @@ class UsageGovernor:
                     else:
                         seen.setdefault(key, []).append((content, str(item.get("tool_call_id", "unknown"))[:128]))
             prepared.append(item)
-        used = estimate_tokens(json.dumps({"messages": prepared, "additional_context": additional_context}, ensure_ascii=False, separators=(",", ":")))
+        # With no replacements the serialised request is unchanged. Avoid a
+        # second full JSON encoding on the common path, including tool schemas.
+        used = (estimate_tokens(json.dumps({"messages": prepared, "additional_context": additional_context}, ensure_ascii=False, separators=(",", ":")))
+                if duplicates else original)
         if used > self.context_token_budget:
             raise ValueError("context exceeds the configured budget; start a new task or increase the budget")
         return GovernorDecision(prepared, used, self.output_token_budget, original, max(0, original - used), duplicates)

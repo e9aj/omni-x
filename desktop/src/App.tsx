@@ -143,6 +143,7 @@ const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
 const ScreenHandoffReview = lazy(() => import("./ScreenHandoffReview"));
 const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview"));
+const ScreenTextCheckpoint = lazy(() => import("./ScreenTextCheckpoint"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
@@ -8122,6 +8123,7 @@ export function App() {
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               {screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText) && <button type="button" disabled={running || !!queuedDraftId} onClick={() => { if (!window.confirm("Discard the entire unsent Chat draft, including any other text in it? This does not affect saved notes or an already submitted request.")) return; setPrompt(""); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setClipboardImageStatus("The entire unsent Chat draft was discarded. No provider was called."); navigateTo("Chat"); }}>Discard entire unsent Chat draft</button>}
+              <FeatureLoadBoundary feature="Screenshot text checkpoint"><Suspense fallback={<p role="status">Loading text checkpoint review…</p>}><ScreenTextCheckpoint text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
               <FeatureLoadBoundary feature="Screenshot text comparison"><Suspense fallback={<p role="status">Loading local comparison…</p>}><ScreenTextComparison key={screenComparisonEpoch} text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { setScreenComparisonEpoch((value) => value + 1); clearClipboardImage(); }}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}

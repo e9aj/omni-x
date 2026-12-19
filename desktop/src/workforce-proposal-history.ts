@@ -1,0 +1,99 @@
+export type WorkforceProposalHistory = {
+  proposal_id: string;
+  truncated: boolean;
+  historical_baseline_recorded: boolean;
+  events: Array<{
+    kind: "generated" | "refreshed" | "approved" | "rejected" | "applied" | "rolled_back";
+    created: number;
+    evidence_sha256?: string;
+    previous_evidence_sha256?: string;
+    approval_revoked?: boolean;
+    applied_revision?: string;
+    evidence?: {
+      settled_tasks: number; failed_tasks: number; rating_count: number;
+      average_user_rating: number | null; duration_samples: number;
+      average_duration_seconds: number | null; provider_reported_token_samples: number;
+      average_provider_reported_tokens: number | null;
+    };
+  }>;
+};
+
+const digest = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const count = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 500;
+const measurement = (value: unknown): value is number | null => value === null ||
+  (typeof value === "number" && Number.isFinite(value) && value >= 0);
+const exactKeys = (value: Record<string, unknown>, keys: string[]) =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+export function parseWorkforceProposalHistory(value: unknown, expectedId: string): WorkforceProposalHistory {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Proposal history is invalid.");
+  const history = value as Record<string, unknown>;
+  if (!exactKeys(history, ["proposal_id", "events", "truncated", "historical_baseline_recorded"]) ||
+      history.proposal_id !== expectedId || !Array.isArray(history.events) || history.events.length > 100 ||
+      typeof history.truncated !== "boolean" || typeof history.historical_baseline_recorded !== "boolean") {
+    throw new Error("Proposal history is invalid.");
+  }
+  const events: WorkforceProposalHistory["events"] = history.events.map((item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Proposal history event is invalid.");
+    const row = item as Record<string, unknown>;
+    const kind = row.kind;
+    const base = ["kind", "created"];
+    const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
+      kind === "refreshed" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
+      kind === "approved" || kind === "rejected" ? [...base, "evidence_sha256"] :
+      kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
+      kind === "rolled_back" ? [...base, "applied_revision"] : [];
+    if (!expected.length || !exactKeys(row, expected) || typeof row.created !== "number" ||
+        !Number.isFinite(row.created) || row.created < 0 ||
+        ("evidence_sha256" in row && !digest(row.evidence_sha256)) ||
+        ("previous_evidence_sha256" in row && !digest(row.previous_evidence_sha256)) ||
+        ("applied_revision" in row && !digest(row.applied_revision)) ||
+        (kind === "refreshed" && typeof row.approval_revoked !== "boolean")) {
+      throw new Error("Proposal history event is invalid.");
+    }
+    let evidence: WorkforceProposalHistory["events"][number]["evidence"];
+    if (kind === "generated" || kind === "refreshed") {
+      if (!row.evidence || typeof row.evidence !== "object" || Array.isArray(row.evidence)) {
+        throw new Error("Proposal history aggregate is invalid.");
+      }
+      const source = row.evidence as Record<string, unknown>;
+      if (!exactKeys(source, ["signal", "source_revision", "settled_tasks", "failed_tasks", "failed_rate",
+          "average_settled_attempts", "average_duration_seconds", "duration_samples", "average_user_rating",
+          "rating_count", "low_rating_signal", "average_provider_reported_tokens",
+          "provider_reported_token_samples", "comparison_note"]) ||
+          !["repeated_failures", "retry_pressure", "low_user_ratings"].includes(String(source.signal)) ||
+          !digest(source.source_revision) || source.comparison_note !==
+            "Observational baseline; task mix and provider conditions are uncontrolled." ||
+          typeof source.low_rating_signal !== "boolean" ||
+          !count(source.settled_tasks) || !count(source.failed_tasks) || !count(source.duration_samples) ||
+          !count(source.rating_count) || !count(source.provider_reported_token_samples) ||
+          Number(source.failed_tasks) > Number(source.settled_tasks) ||
+          !measurement(source.failed_rate) || !measurement(source.average_settled_attempts) ||
+          !measurement(source.average_duration_seconds) || !measurement(source.average_user_rating) ||
+          !measurement(source.average_provider_reported_tokens)) {
+        throw new Error("Proposal history aggregate is invalid.");
+      }
+      evidence = {
+        settled_tasks: source.settled_tasks as number,
+        failed_tasks: source.failed_tasks as number,
+        rating_count: source.rating_count as number,
+        average_user_rating: source.average_user_rating as number | null,
+        duration_samples: source.duration_samples as number,
+        average_duration_seconds: source.average_duration_seconds as number | null,
+        provider_reported_token_samples: source.provider_reported_token_samples as number,
+        average_provider_reported_tokens: source.average_provider_reported_tokens as number | null,
+      };
+    }
+    return {
+      kind: kind as WorkforceProposalHistory["events"][number]["kind"],
+      created: row.created as number,
+      ...(digest(row.evidence_sha256) ? { evidence_sha256: row.evidence_sha256 } : {}),
+      ...(digest(row.previous_evidence_sha256) ? { previous_evidence_sha256: row.previous_evidence_sha256 } : {}),
+      ...(typeof row.approval_revoked === "boolean" ? { approval_revoked: row.approval_revoked } : {}),
+      ...(digest(row.applied_revision) ? { applied_revision: row.applied_revision } : {}),
+      ...(evidence ? { evidence } : {}),
+    };
+  });
+  return { proposal_id: expectedId, truncated: history.truncated as boolean,
+           historical_baseline_recorded: history.historical_baseline_recorded as boolean, events };
+}

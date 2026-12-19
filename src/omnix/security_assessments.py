@@ -61,14 +61,19 @@ def validate_risk_review(body: object) -> dict:
 
 
 def validate_remediation(body: object) -> dict:
-    if not isinstance(body, dict) or set(body) != {"owner", "due_date", "plan", "verification_note", "expected_updated"}:
+    fields = {"owner", "due_date", "plan", "verification_note", "expected_updated"}
+    if not isinstance(body, dict) or set(body) not in (fields, fields | {"due_change_reason"}):
         raise ValueError("remediation fields are invalid")
     owner, due_date, plan, note = (body[key] for key in ("owner", "due_date", "plan", "verification_note"))
+    reason = body.get("due_change_reason", "")
     for label, value, limit, required in (("owner", owner, 80, True), ("plan", plan, 1000, True), ("verification note", note, 1000, False)):
         if (not isinstance(value, str) or len(value) > limit or (required and not value.strip())
                 or SECRET.search(value) or EMAIL.search(value)
                 or any((unicodedata.category(char) in {"Cc", "Cf"} and char not in ("\n", "\t") or label == "owner" and char in ("\n", "\t")) for char in value)):
             raise ValueError(f"remediation {label} is invalid, too long or contains sensitive data")
+    if (not isinstance(reason, str) or len(reason) > 300 or SECRET.search(reason) or EMAIL.search(reason)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} and char not in ("\n", "\t") for char in reason)):
+        raise ValueError("remediation due-date change reason is invalid or sensitive")
     if due_date is not None:
         if not isinstance(due_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
             raise ValueError("remediation due date must be an ISO date or empty")
@@ -80,7 +85,8 @@ def validate_remediation(body: object) -> dict:
     if isinstance(revision, bool) or not isinstance(revision, (int, float)) or not math.isfinite(revision) or revision <= 0:
         raise ValueError("remediation revision is invalid")
     return {"owner": owner.strip(), "due_date": due_date, "plan": plan.strip(),
-            "verification_note": note.strip(), "expected_updated": float(revision)}
+            "verification_note": note.strip(), "due_change_reason": reason.strip(),
+            "expected_updated": float(revision)}
 PYTHON_RULES = (
     ("python.dynamic-evaluation", "high", re.compile(r"\b(?:eval|exec)\s*\("), "Review dynamic evaluation of input."),
     ("python.pickle-deserialization", "high", re.compile(r"\bpickle\.(?:load|loads)\s*\("), "Avoid deserialising untrusted pickle data."),
@@ -851,7 +857,8 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             lines.extend([f"Remediation owner reference: {redact(remediation.get('owner', ''))}",
                           f"Due date: {code(remediation.get('due_date') or 'not set')}",
                           f"Remediation plan: {redact(remediation.get('plan', ''))}",
-                          f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}", ""])
+                          f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}",
+                          f"Due-date change reason: {'recorded in the local assessment' if remediation.get('due_change_reason') else 'not recorded'}", ""])
             history = finding.get("remediation_history", [])
             if isinstance(history, list) and history:
                 lines.extend([f"Saved remediation revisions: {len(history)}",

@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const source = await readFile(fileURLToPath(new URL('../src/workforce-proposal-history.ts', import.meta.url)), 'utf8');
+const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { parseWorkforceProposalHistory } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const id = '11111111-1111-4111-8111-111111111111';
+const digest = 'a'.repeat(64);
+const evidence = { signal: 'repeated_failures', source_revision: digest, settled_tasks: 3, failed_tasks: 2,
+  failed_rate: 0.6667, average_settled_attempts: 1, average_duration_seconds: 4,
+  duration_samples: 3, average_user_rating: null, rating_count: 0, low_rating_signal: false,
+  average_provider_reported_tokens: 120, provider_reported_token_samples: 2,
+  comparison_note: 'Observational baseline; task mix and provider conditions are uncontrolled.' };
+
+test('projects only saved aggregate proposal evidence and decisions', () => {
+  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: false,
+    historical_baseline_recorded: true, events: [
+      { kind: 'generated', created: 10, evidence_sha256: digest, evidence },
+      { kind: 'refreshed', created: 20, evidence_sha256: digest, previous_evidence_sha256: digest,
+        approval_revoked: true, evidence },
+      { kind: 'approved', created: 30, evidence_sha256: digest },
+      { kind: 'applied', created: 40, evidence_sha256: digest, applied_revision: digest },
+      { kind: 'rolled_back', created: 50, applied_revision: digest },
+    ] }, id);
+  assert.deepEqual(result.events.map((event) => event.kind), ['generated', 'refreshed', 'approved', 'applied', 'rolled_back']);
+  assert.equal(result.events[0].evidence.settled_tasks, 3);
+  assert.equal('source_revision' in result.events[0].evidence, false);
+  assert.equal('comparison_note' in result.events[0].evidence, false);
+  assert.equal(result.events[1].approval_revoked, true);
+});
+
+test('rejects raw task fields, wrong proposal identity and unrecognised events', () => {
+  const base = { proposal_id: id, truncated: false, historical_baseline_recorded: true,
+    events: [{ kind: 'generated', created: 10, evidence_sha256: digest, evidence }] };
+  assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
+    { ...base.events[0], private_prompt: 'private task' }] }, id), /event is invalid/);
+  assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
+    { ...base.events[0], evidence: { ...evidence, private_result: 'private output' } }] }, id), /aggregate is invalid/);
+  assert.throws(() => parseWorkforceProposalHistory(base, '22222222-2222-4222-8222-222222222222'), /history is invalid/);
+  assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
+    { kind: 'executed', created: 10 }] }, id), /event is invalid/);
+});
+
+test('retains an honest legacy and truncated-history disclosure', () => {
+  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: true,
+    historical_baseline_recorded: false, events: [] }, id);
+  assert.equal(result.truncated, true);
+  assert.equal(result.historical_baseline_recorded, false);
+});

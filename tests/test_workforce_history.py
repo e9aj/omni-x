@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -343,12 +344,15 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     original = next(item for item in history["versions"] if item["revision"] == team["revision"])
     service.restore_workforce(team_id, original["revision"], applied["revision"])
     assert store.workforce_improvement_proposal(proposal["id"])["state"] == "rolled_back"
+    assert [item["kind"] for item in store.workforce_improvement_history(proposal["id"])["events"]] == [
+        "generated", "approved", "applied", "rolled_back"]
     service.close()
     store.db.close()
 
 
 def test_generated_improvement_apply_requires_fresh_exact_outcome_evidence(tmp_path: Path):
-    store = Store(tmp_path / "fresh-improvement.sqlite3")
+    path = tmp_path / "fresh-improvement.sqlite3"
+    store = Store(path)
     service = TaskService(Settings(), store=store)
     try:
         team_id = service.save_workforce("Measured local team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
@@ -396,9 +400,38 @@ def test_generated_improvement_apply_requires_fresh_exact_outcome_evidence(tmp_p
         applied = store.workforce_improvement_proposal(proposal_id)
         assert applied["state"] == "applied" and applied["applied_revision"]
         assert next(item for item in store.workforce() if item["id"] == team_id)["revision"] == applied["applied_revision"]
+        history = store.workforce_improvement_history(proposal_id)
+        assert [item["kind"] for item in history["events"]] == [
+            "generated", "refreshed", "approved", "refreshed", "approved", "applied"]
+        assert [item["evidence"]["settled_tasks"] for item in history["events"] if "evidence" in item] == [3, 4, 4]
+        assert history["events"][3]["approval_revoked"] is True
+        assert history["events"][-1]["applied_revision"] == applied["applied_revision"]
+        assert history["truncated"] is False and history["historical_baseline_recorded"] is True
+        assert "private synthetic" not in json.dumps(history)
     finally:
         service.close()
         store.db.close()
+    reopened = Store(path)
+    try:
+        assert reopened.workforce_improvement_history(proposal_id) == history
+        with reopened.db:
+            reopened.db.executemany("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                [(proposal_id, "workforce_improvement_approved",
+                  json.dumps({"evidence_sha256": applied["evidence_sha256"]}), time.time()) for _ in range(101)])
+        bounded = reopened.workforce_improvement_history(proposal_id)
+        assert len(bounded["events"]) == 100 and bounded["truncated"] is True
+        assert bounded["historical_baseline_recorded"] is True
+        assert all(item["kind"] != "generated" for item in bounded["events"])
+        with reopened.db:
+            reopened.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                (proposal_id, "workforce_improvement_refreshed",
+                 json.dumps({"evidence": {"private_prompt": "private synthetic task"}, "evidence_sha256": "0" * 64,
+                             "previous_evidence_sha256": "0" * 64, "approval_revoked": False}), time.time()))
+        with pytest.raises(ValueError, match="invalid aggregate evidence") as invalid:
+            reopened.workforce_improvement_history(proposal_id)
+        assert "private synthetic task" not in str(invalid.value)
+    finally:
+        reopened.db.close()
 
 
 @pytest.mark.parametrize("extra_edit", ["name", "context", "other_prompt", "target_model", "target_tools", "target_extra", "reorder"])
@@ -852,6 +885,17 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
         with urllib.request.urlopen(decide, timeout=3) as response:
             decision = json.load(response)
         assert decision["proposal"]["id"] == proposal["id"] and decision["proposal"]["state"] == "approved"
+        history_url = f"{base}/v1/workforce/learning/proposals/{proposal['id']}/history"
+        with pytest.raises(urllib.error.HTTPError) as history_denied:
+            urllib.request.urlopen(history_url, timeout=3)
+        assert history_denied.value.code == 401
+        history_denied.value.close()
+        with urllib.request.urlopen(urllib.request.Request(history_url, headers=headers), timeout=3) as response:
+            history = json.load(response)
+        assert history["proposal_id"] == proposal["id"]
+        assert [item["kind"] for item in history["events"]] == ["generated", "refreshed", "approved"]
+        assert [item["evidence"]["settled_tasks"] for item in history["events"] if "evidence" in item] == [3, 4]
+        assert "private API fixture" not in json.dumps(history)
     finally:
         server.shutdown()
         server.server_close()

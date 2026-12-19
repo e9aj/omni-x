@@ -1,4 +1,4 @@
-import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,7 +7,7 @@ import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
-import { screenCropPixels, screenCropReviewMatches } from "./screen-crop";
+import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
@@ -21,6 +21,7 @@ import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
+import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 
 type BackendStatus = {
   connected: boolean;
@@ -331,7 +332,7 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
-type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number; reviewed_at?: number; review_count?: number } | null; created: number; updated: number };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; due_change_reason?: string | null; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean; due_change_reason_recorded?: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number; reviewed_at?: number; review_count?: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming" }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
@@ -596,6 +597,7 @@ export function App() {
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
   const screenCropReviewRef = useRef<typeof screenCropReview>(null);
+  const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
   useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
@@ -811,6 +813,9 @@ export function App() {
   const [workforce, setWorkforce] = useState<Workforce[]>([]);
   const [workforceLearning, setWorkforceLearning] = useState<WorkforceLearning>();
   const [workforceLearningStatus, setWorkforceLearningStatus] = useState("");
+  const [workforceProposalHistory, setWorkforceProposalHistory] = useState<Record<string, WorkforceProposalHistory>>({});
+  const [workforceProposalHistoryBusy, setWorkforceProposalHistoryBusy] = useState<string>();
+  const [workforceProposalHistoryError, setWorkforceProposalHistoryError] = useState<Record<string, string>>({});
   const [workforceHistory, setWorkforceHistory] = useState<WorkforceHistory>();
   const [workforceVersionSelected, setWorkforceVersionSelected] = useState<string>();
   const [workforceRestoring, setWorkforceRestoring] = useState(false);
@@ -1059,6 +1064,7 @@ export function App() {
   function clearClipboardImage() {
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
+    screenCropDragRef.current = null;
     clearScreenCropReview();
     screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
@@ -1078,6 +1084,49 @@ export function App() {
     if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url);
     screenCropReviewRef.current = null;
     setScreenCropReview(null);
+  }
+
+  function screenCropOutlineStyle(): CSSProperties | undefined {
+    if (!screenImageSize) return undefined;
+    try {
+      const outline = screenCropOverlay(screenImageSize.width, screenImageSize.height, screenCrop);
+      return { left: `${outline.left}%`, top: `${outline.top}%`, width: `${outline.width}%`, height: `${outline.height}%` };
+    } catch { return undefined; }
+  }
+
+  function beginScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
+    if (event.button !== 0 || screenCropBusy || screenOcrBusy || screenNoteSaving || !screenImageSize) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    screenCropDragRef.current = { pointerId: event.pointerId, startX: event.clientX - rect.left, startY: event.clientY - rect.top, previous: screenCrop, last: screenCrop, changed: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function updateScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
+    const drag = screenCropDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const selected = screenCropFromDrag(drag.startX, drag.startY, event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height);
+    if (!selected) return;
+    if (selected.left === drag.last.left && selected.top === drag.last.top && selected.width === drag.last.width && selected.height === drag.last.height) return;
+    if (!drag.changed) clearScreenCropReview();
+    drag.changed = true;
+    drag.last = selected;
+    setScreenCrop(selected);
+  }
+
+  function endScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
+    if (screenCropDragRef.current?.pointerId !== event.pointerId) return;
+    updateScreenCropDrag(event);
+    screenCropDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function cancelScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
+    const drag = screenCropDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    screenCropDragRef.current = null;
+    if (drag.changed) setScreenCrop(drag.previous);
   }
 
   async function reviewClipboardImage() {
@@ -1170,6 +1219,7 @@ export function App() {
     if (screenOcrText.trim() && !window.confirm("Apply this reviewed crop and clear the current screenshot text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
+    screenCropDragRef.current = null;
     screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
     screenCropReviewRef.current = null;
     setScreenCropReview(null);
@@ -1190,6 +1240,7 @@ export function App() {
     clearScreenCropReview();
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
+    screenCropDragRef.current = null;
     const original = screenImageHistoryRef.current.restore(clipboardImageUrlRef.current);
     if (!original) return;
     clipboardImageUrlRef.current = original.url;
@@ -3666,8 +3717,21 @@ export function App() {
     try {
       const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: decision === "rejected" ? undefined : proposal.evidence_sha256 });
       if (result?.proposal?.id !== proposal.id || result.proposal.state !== (decision === "refresh" ? "pending" : decision)) throw new Error("Proposal review result did not match the selected proposal.");
+      setWorkforceProposalHistory((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
       await refreshWorkforceLearning();
     } catch { setWorkforceLearningStatus("The proposal evidence or team changed. Refresh the learning history before deciding again."); }
+  }
+  async function loadWorkforceProposalHistory(proposalId: string) {
+    if (!status.connected || workforceProposalHistoryBusy) return;
+    setWorkforceProposalHistoryBusy(proposalId);
+    setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "" }));
+    try {
+      const result = await invoke<unknown>("backend_workforce_proposal_history", { id: proposalId });
+      const history = parseWorkforceProposalHistory(result, proposalId);
+      setWorkforceProposalHistory((items) => ({ ...items, [proposalId]: history }));
+    } catch {
+      setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "Saved proposal history could not be loaded or verified." }));
+    } finally { setWorkforceProposalHistoryBusy(undefined); }
   }
   function stageWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number]) {
     if (proposal.evidence_current !== true) { setModelsError("The proposal evidence changed. Refresh it and approve the new evidence before staging an instruction."); return; }
@@ -4459,11 +4523,21 @@ export function App() {
     finally { setSecurityBusy(false); }
   }
   async function saveSecurityRemediation(event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) {
-    event.preventDefault(); setSecurityBusy(true); setSecurityNotice("");
+    event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const dueDate = String(form.get("due_date") ?? "") || null;
+    const dueChangeReason = String(form.get("due_change_reason") ?? "").trim();
+    const dueChanged = !!finding.remediation && finding.remediation.due_date !== dueDate;
+    if (dueChanged && dueChangeReason.length < 20) {
+      setSecurityNotice("Changing the saved due date requires an owner reason of at least 20 characters."); return;
+    }
+    if (!dueChanged && dueChangeReason) {
+      setSecurityNotice("Enter a due-date change reason only when the saved due date changes."); return;
+    }
+    setSecurityBusy(true); setSecurityNotice("");
     try {
       await invoke("backend_security_workspace", { action: "finding_remediation", assessmentId: item.id, findingId: finding.id, payload: {
-        owner: String(form.get("owner") ?? ""), due_date: String(form.get("due_date") ?? "") || null,
+        owner: String(form.get("owner") ?? ""), due_date: dueDate, due_change_reason: dueChangeReason,
         plan: String(form.get("plan") ?? ""), verification_note: String(form.get("verification_note") ?? ""), expected_updated: finding.updated,
       } });
       await refreshSecurityAssessments(item.id); setSecurityNotice("Remediation record saved locally. Verification remains user attested.");
@@ -4594,6 +4668,7 @@ export function App() {
       <button type="button" className="recent-session-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
     </div>;
   };
+  const screenCropOutline = screenCropOutlineStyle();
   return (
     <div className={`app-shell theme-${appearance.theme} density-${appearance.density} accent-${appearance.accent}${appearance.reducedMotion ? " reduced-motion" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}${appearance.contextVisible ? "" : " context-collapsed"}`} style={{ "--sidebar-width": `${sidebarCollapsed ? 68 : appearance.sidebarWidth}px`, "--context-width": `${appearance.contextVisible ? appearance.contextWidth : 48}px`, "--ui-font-size": `${appearance.fontSize}px` } as CSSProperties}>
       {booting && (
@@ -4903,10 +4978,12 @@ export function App() {
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
-                  {!!finding.remediation_history?.length && <details><summary>Remediation changes · {finding.remediation_history.length} saved revision(s)</summary><p className="muted">Local owner edits only. A recorded note is user attested, not independent proof of a fix. The current plan is shown above; previous free text is omitted from this timeline.</p><ol>{finding.remediation_history.map((entry) => <li key={entry.revision}>Revision {entry.revision} · {new Date(entry.updated * 1000).toLocaleString()} · due {entry.due_date || "not set"} · {entry.changes.map((change) => change.replaceAll("_", " ")).join(", ") || "no field change"} · user-attested note {entry.user_attested_note_recorded ? "recorded" : "absent"}</li>)}</ol></details>}
+                  {finding.remediation?.due_change_reason && <p className="muted">Current due-date change reason: {finding.remediation.due_change_reason}</p>}
+                  {!!finding.remediation_history?.length && <details><summary>Remediation changes · {finding.remediation_history.length} saved revision(s)</summary><p className="muted">Local owner edits only. A recorded note is user attested, not independent proof of a fix. The current plan is shown above; previous free text is omitted from this timeline.</p><ol>{finding.remediation_history.map((entry) => <li key={entry.revision}>Revision {entry.revision} · {new Date(entry.updated * 1000).toLocaleString()} · due {entry.due_date || "not set"} · {entry.changes.map((change) => change.replaceAll("_", " ")).join(", ") || "no field change"} · user-attested note {entry.user_attested_note_recorded ? "recorded" : "absent"}{entry.due_change_reason_recorded ? " · due-date change reason recorded" : ""}</li>)}</ol></details>}
                   {["triaged", "remediation_approved", "fixed"].includes(finding.state) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`${finding.id}-${finding.updated}`} aria-label={`Remediation for ${finding.title}`} onSubmit={(event) => void saveSecurityRemediation(event, selectedSecurityAssessment, finding)}>
                     <label>Owner reference<input name="owner" aria-label="Remediation owner reference" maxLength={80} required defaultValue={finding.remediation?.owner ?? ""} placeholder="Team, role or ticket ID" /></label>
                     <label>Due date<input name="due_date" aria-label="Remediation due date" type="date" defaultValue={finding.remediation?.due_date ?? ""} /></label>
+                    <label>Reason for changing saved due date<textarea name="due_change_reason" aria-label="Remediation due-date change reason" minLength={20} maxLength={300} rows={2} placeholder="Required only when changing a saved due date" /></label>
                     <label>Remediation plan<textarea name="plan" aria-label="Remediation plan" maxLength={1000} required defaultValue={finding.remediation?.plan ?? ""} /></label>
                     <label>User-attested verification note<textarea name="verification_note" aria-label="Verification note" maxLength={1000} defaultValue={finding.remediation?.verification_note ?? ""} /></label>
                     <small>Use a team or ticket reference; do not enter names, email addresses, credentials or raw logs. A verification note is required before a finding can be marked fixed.</small>
@@ -5756,6 +5833,24 @@ export function App() {
                   {proposal.state === "pending" && <div><button type="button" aria-label={`Approve improvement proposal ${proposal.id}`} disabled={!status.connected || proposal.evidence_current !== true} onClick={() => void decideWorkforceImprovement(proposal, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "rejected")}>Reject</button></div>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected || proposal.evidence_current !== true} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
                   {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. {proposal.active_on_current_revision ? "Monitor later outcomes; use Workforce version history to restore if needed." : "This revision is no longer current. Follow-up measurements are historical; review the current team in version history before making another change."}</small>}
+                  <details aria-label={`Saved improvement history ${proposal.id}`}>
+                    <summary>Saved evidence and decisions</summary>
+                    <p className="muted">Local aggregate snapshots and owner decisions only. Task prompts, results and feedback are excluded. A snapshot records observations, not proof that an instruction caused an outcome.</p>
+                    <button type="button" disabled={!status.connected || Boolean(workforceProposalHistoryBusy)} onClick={() => void loadWorkforceProposalHistory(proposal.id)}>{workforceProposalHistoryBusy === proposal.id ? "Loading saved history…" : workforceProposalHistory[proposal.id] ? "Reload saved history" : "Load saved history"}</button>
+                    {workforceProposalHistoryError[proposal.id] && <p role="alert">{workforceProposalHistoryError[proposal.id]}</p>}
+                    {workforceProposalHistory[proposal.id] && <>
+                      {!workforceProposalHistory[proposal.id].historical_baseline_recorded && <p role="note">This proposal predates the local history ledger; earlier evidence and decisions may be unavailable.</p>}
+                      {workforceProposalHistory[proposal.id].truncated && <p role="note">Showing the latest 100 saved events. Earlier events remain outside this view.</p>}
+                      {!workforceProposalHistory[proposal.id].events.length && <p className="muted">No saved proposal events are available.</p>}
+                      <ol>{workforceProposalHistory[proposal.id].events.map((event, index) => <li key={`${event.created}:${event.kind}:${index}`}>
+                        <strong>{event.kind.replaceAll("_", " ")}</strong> · {new Date(event.created * 1000).toLocaleString()}
+                        {event.evidence && <span> · {event.evidence.failed_tasks}/{event.evidence.settled_tasks} failed; {event.evidence.rating_count} owner ratings ({event.evidence.average_user_rating ?? "n/a"}/5); {event.evidence.duration_samples} duration samples ({event.evidence.average_duration_seconds ?? "n/a"} s average); {event.evidence.provider_reported_token_samples} provider usage samples ({event.evidence.average_provider_reported_tokens ?? "n/a"} tokens per task with usage)</span>}
+                        {event.evidence_sha256 && <span> · evidence {event.evidence_sha256.slice(0, 12)}</span>}
+                        {event.approval_revoked && <span> · earlier approval revoked for fresh review</span>}
+                        {event.applied_revision && <span> · team revision {event.applied_revision.slice(0, 12)}</span>}
+                      </li>)}</ol>
+                    </>}
+                  </details>
                 </article>)}
                 {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
               </section>
@@ -5941,8 +6036,9 @@ export function App() {
               <button type="button" disabled={screenNoteSaving || screenCropBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Crop before local OCR</legend>
-                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Preview the exact local crop before applying it. Previewing leaves the image and reviewed text unchanged; applying clears the text after confirmation. The OS clipboard is unchanged.</p>
-                <div>{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => { clearScreenCropReview(); setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) })); }} /></label>)}</div>
+                <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. The outline follows the exact pixels that will be cropped. Preview the local result before applying it. Previewing leaves the image and reviewed text unchanged; applying clears the text after confirmation. The OS clipboard is unchanged.</p>
+                <div className="screen-crop-image" role="group" aria-label="Reviewed screenshot with selected crop region"><img className="clipboard-image-preview" src={clipboardImageUrl} alt="Local screenshot preview; drag to choose a crop or use the percentage fields" draggable={false} onPointerDown={beginScreenCropDrag} onPointerMove={updateScreenCropDrag} onPointerUp={endScreenCropDrag} onPointerCancel={cancelScreenCropDrag} onLostPointerCapture={cancelScreenCropDrag} />{screenCropOutline && <span className="screen-crop-outline" style={screenCropOutline} aria-hidden="true" />}</div>
+                <div className="screen-crop-fields">{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => { clearScreenCropReview(); setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) })); }} /></label>)}</div>
                 <button type="button" onClick={() => void previewReviewedScreenshotCrop()}>{screenCropBusy ? "Preparing preview…" : "Preview selected crop"}</button>
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
@@ -5954,7 +6050,6 @@ export function App() {
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               <button type="button" disabled={screenNoteSaving || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
-              {clipboardImageUrl && <img className="clipboard-image-preview" src={clipboardImageUrl} alt="Reviewed clipboard screenshot; not sent to a provider" />}
               {clipboardImageUrl && <><label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label><button type="button" disabled={screenOcrBusy || screenCropBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button><p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p><label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label><button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>{screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}</>}
             </section>}
             <h3>Pending approvals</h3>

@@ -586,14 +586,27 @@ def test_remediation_change_timeline_is_scoped_metadata_only_and_reported(tmp_pa
         "owner": "Fixture team", "due_date": "2027-01-15", "plan": "Initial synthetic plan",
         "verification_note": "", "expected_updated": finding["updated"],
     })
+    before_change = store.security_assessment(assessment["id"])["events"]
+    for invalid_reason in ("", "short", "api_key=synthetic-secret", "Contact person@example.org for this fixture",
+                           "x" * 301, "Owner changed the review\u202edate for this fixture"):
+        with pytest.raises(ValueError, match="reason|sensitive"):
+            store.record_security_remediation(assessment["id"], finding["id"], {
+                "owner": "Fixture team", "due_date": "2027-02-01", "plan": "Revised synthetic plan",
+                "verification_note": "", "due_change_reason": invalid_reason,
+                "expected_updated": first["updated"],
+            })
+    assert store.security_assessment(assessment["id"])["events"] == before_change
     second = store.record_security_remediation(assessment["id"], finding["id"], {
         "owner": "Fixture team", "due_date": "2027-02-01", "plan": "Revised synthetic plan",
-        "verification_note": "Owner reran a local fixture", "expected_updated": first["updated"],
+        "verification_note": "Owner reran a local fixture", "due_change_reason": "Owner moved the fixture review to the next sprint.",
+        "expected_updated": first["updated"],
     })
     assert second["remediation"]["plan"] == "Revised synthetic plan"
     assert [entry["revision"] for entry in second["remediation_history"]] == [1, 2]
     assert second["remediation_history"][1]["changes"] == ["due_date", "plan", "verification_note"]
     assert second["remediation_history"][1]["user_attested_note_recorded"] is True
+    assert second["remediation_history"][1]["due_change_reason_recorded"] is True
+    assert second["remediation"]["due_change_reason"] == "Owner moved the fixture review to the next sprint."
     assert second["remediation_history"][0]["due_date"] == "2027-01-15"
     assert "Initial synthetic plan" not in json.dumps(second["remediation_history"])
     assert "Owner reran" not in json.dumps(second["remediation_history"])
@@ -603,6 +616,20 @@ def test_remediation_change_timeline_is_scoped_metadata_only_and_reported(tmp_pa
     assert "Saved remediation revisions: 2" in report
     assert "Initial synthetic plan" not in report
     assert "Revised synthetic plan" in report
+    assert "Due-date change reason: recorded in the local assessment" in report
+    assert "Owner moved the fixture review" not in report
+    with pytest.raises(ValueError, match="only when the saved due date changes"):
+        store.record_security_remediation(assessment["id"], finding["id"], {
+            "owner": "Fixture team", "due_date": "2027-02-01", "plan": "Unchanged date",
+            "verification_note": "", "due_change_reason": "Owner changed the next review date again.",
+            "expected_updated": second["updated"],
+        })
+    latest = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": "2027-02-01", "plan": "Final synthetic plan",
+        "verification_note": "Owner reran a local fixture", "expected_updated": second["updated"],
+    })
+    assert latest["remediation"]["due_change_reason"] == "Owner moved the fixture review to the next sprint."
+    assert latest["remediation_history"][-1]["due_change_reason_recorded"] is False
     store.db.close()
 
 
@@ -1096,6 +1123,18 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert worklist["assessment_id"] == item["id"] and worklist["unresolved_count"] == 1
         assert worklist["items"] == [{"finding_id": finding["id"], "severity": "medium", "state": "triaged", "due_date": None, "timing": "unscheduled"}]
         assert "Fix fixture" not in json.dumps(worklist) and "Team" not in json.dumps(worklist)
+        reschedule_path = f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation"
+        next_due = (date.today() + timedelta(days=30)).isoformat()
+        with pytest.raises(urllib.error.HTTPError) as unexplained_due:
+            call("POST", reschedule_path, {"owner": "Team", "due_date": next_due,
+                "plan": "Fix fixture", "verification_note": "", "expected_updated": remediation["updated"]})
+        assert unexplained_due.value.code == 400
+        remediation = json.loads(call("POST", reschedule_path, {"owner": "Team", "due_date": next_due,
+            "plan": "Fix fixture", "verification_note": "",
+            "due_change_reason": "Owner scheduled the synthetic fixture review for next month.",
+            "expected_updated": remediation["updated"]}).read())["finding"]
+        assert remediation["remediation"]["due_date"] == next_due
+        assert remediation["remediation_history"][-1]["due_change_reason_recorded"] is True
         risk_path = f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/risk-acceptance"
         with pytest.raises(urllib.error.HTTPError) as denied_risk:
             call("POST", risk_path, {"rationale": "Owner accepts synthetic fixture risk for review.",
@@ -1135,6 +1174,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         report = json.loads(call("GET", f"/v1/security/assessments/{item['id']}/report").read())["markdown"]
         assert finding["state"] == "triaged" and "did not run scanners" in report and "Fix fixture" in report
         assert "Owner-attested risk rationale" in report
+        assert "Owner scheduled the synthetic fixture" not in report
         local_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["source_review"])
         local_item = json.loads(call("POST", "/v1/security/assessments", local_payload).read())["assessment"]
         scan = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review", {"path": "sample.py"}).read())

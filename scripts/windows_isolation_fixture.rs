@@ -75,6 +75,13 @@ extern "system" {
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
 }
 
+#[link(name = "ntdll")]
+extern "system" {
+    // Diagnostic only. This thread-local value can distinguish loader NTSTATUS
+    // values collapsed into the same Win32 error; it is not a permission grant.
+    fn RtlGetLastNtStatus() -> i32;
+}
+
 fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
@@ -160,6 +167,22 @@ fn run() -> i32 {
                 FreeLibrary(module);
             }
             0
+        }
+        "runtime-last-status" => {
+            // Re-run the exact staged Python DLL load once and capture the
+            // native status immediately. No path, module data or worker output
+            // is returned to the parent; the process exit code carries only
+            // a numeric NTSTATUS. A zero status after failure is inconclusive.
+            if args[2] != "python313.dll" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                if !module.is_null() { FreeLibrary(module); return 0; }
+                let status = RtlGetLastNtStatus();
+                if status < 0 { status } else { 96 }
+            }
         }
         "runtime-search-bundle" => {
             // Test two documented per-call loader strategies on the exact

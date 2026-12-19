@@ -492,6 +492,7 @@ class Store:
         latest_remediation = {}
         remediation_history = {}
         previous_remediation = {}
+        latest_due_change_reason = {}
         for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_remediation_updated' ORDER BY id", (ident,)):
             detail = json.loads(event["detail"])
             finding_id = event["finding_id"]
@@ -502,9 +503,12 @@ class Store:
             history = remediation_history.setdefault(finding_id, [])
             history.append({"revision": len(history) + 1, "updated": event["created"],
                             "due_date": detail.get("due_date"), "changes": changes,
-                            "user_attested_note_recorded": bool(detail.get("verification_note"))})
+                            "user_attested_note_recorded": bool(detail.get("verification_note")),
+                            "due_change_reason_recorded": bool(detail.get("due_change_reason"))})
+            if detail.get("due_change_reason"):
+                latest_due_change_reason[finding_id] = detail["due_change_reason"]
             previous_remediation[finding_id] = detail
-            latest_remediation[finding_id] = dict(detail, updated=event["created"],
+            latest_remediation[finding_id] = dict(detail, due_change_reason=latest_due_change_reason.get(finding_id), updated=event["created"],
                                                   verification_current=event["id"] > latest_triage.get(finding_id, 0))
         latest_acceptance = {}
         for event in self.db.execute("SELECT finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind IN ('finding_risk_accepted','finding_risk_reviewed') ORDER BY id", (ident,)):
@@ -847,11 +851,18 @@ class Store:
             count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated'", (assessment_id, finding_id)).fetchone()["count"]
             if count >= 20:
                 raise ValueError("finding reached its 20 remediation update limit")
+            prior = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+            due_changed = prior is not None and json.loads(prior["detail"]).get("due_date") != clean["due_date"]
+            if due_changed and len(clean["due_change_reason"]) < 20:
+                raise ValueError("changing a remediation due date requires an owner reason of at least 20 characters")
+            if not due_changed and clean["due_change_reason"]:
+                raise ValueError("a due-date change reason is valid only when the saved due date changes")
             if finding["state"] == "fixed" and not clean["verification_note"]:
                 raise ValueError("a fixed finding requires a verification note")
             self.db.execute("UPDATE security_assessment_findings SET updated=? WHERE id=? AND assessment_id=?", (now, finding_id, assessment_id))
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
-            detail = json.dumps({key: clean[key] for key in ("owner", "due_date", "plan", "verification_note")}, separators=(",", ":"))
+            detail_fields = ("owner", "due_date", "plan", "verification_note", "due_change_reason") if due_changed else ("owner", "due_date", "plan", "verification_note")
+            detail = json.dumps({key: clean[key] for key in detail_fields}, separators=(",", ":"))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_remediation_updated',?,?)", (assessment_id, finding_id, detail, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
@@ -1658,11 +1669,22 @@ class Store:
             self._insert_workforce_version(ident, name, definition, learning_proposal_id=learning_proposal_id)
             if generated_proposal is not None:
                 applied_revision = self._workforce_revision(name, definition)
+                now = time.time()
                 self.db.execute("UPDATE workforce_improvement_proposals SET state='applied',applied_revision=?,updated=? WHERE id=? AND state='approved'",
-                                (applied_revision, time.time(), learning_proposal_id))
+                                (applied_revision, now, learning_proposal_id))
+                self._record_improvement_event(learning_proposal_id, "applied",
+                    {"applied_revision": applied_revision,
+                     "evidence_sha256": self._improvement_evidence_sha256(json.loads(generated_proposal["evidence_json"]))}, now)
             elif rollback_applied_proposals:
+                rolled_back = self.db.execute("SELECT id,applied_revision FROM workforce_improvement_proposals "
+                                              "WHERE workforce_id=? AND applied_revision=? AND state='applied'",
+                                              (ident, expected_revision)).fetchall()
+                now = time.time()
                 self.db.execute("UPDATE workforce_improvement_proposals SET state='rolled_back',updated=? WHERE workforce_id=? AND applied_revision=? AND state='applied'",
-                                (time.time(), ident, expected_revision))
+                                (now, ident, expected_revision))
+                for proposal in rolled_back:
+                    self._record_improvement_event(proposal["id"], "rolled_back",
+                                                   {"applied_revision": proposal["applied_revision"]}, now)
             self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50) AND revision NOT IN (SELECT workforce_revision FROM goals WHERE workforce_id=? AND workforce_revision IS NOT NULL)", (ident, ident, ident))
 
     @_locked
@@ -2246,6 +2268,13 @@ class Store:
         encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
+    def _record_improvement_event(self, ident: str, kind: str, detail: dict, created: float) -> None:
+        """Write a fixed local audit event in the caller's proposal transaction."""
+        if kind not in {"generated", "refreshed", "approved", "rejected", "applied", "rolled_back"}:
+            raise ValueError("improvement audit event is invalid")
+        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                        (ident, f"workforce_improvement_{kind}", json.dumps(detail, sort_keys=True), created))
+
     def _current_improvement_evidence(self, proposal: dict, overview: dict | None = None) -> dict | None:
         """Read the same bounded exact-revision signal used at generation."""
         team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
@@ -2497,15 +2526,16 @@ class Store:
                 instruction = "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task."
             evidence = self._improvement_evidence(signal, metric)
             proposal_id = str(uuid.uuid4())
-            cur = self.db.execute("""INSERT OR IGNORE INTO workforce_improvement_proposals
-                (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
-                VALUES (?,?,?,?,?,?,?,?,'pending',?,?)""",
-                (proposal_id, signal["team_id"], signal["agent_id"], signal["workforce_revision"], signal["role"],
-                 signal["signal"], instruction, json.dumps(evidence, sort_keys=True), now, now))
-            self.db.commit()
-            if cur.rowcount:
-                created.append(proposal_id)
-        self.db.commit()
+            with self.db:
+                cur = self.db.execute("""INSERT OR IGNORE INTO workforce_improvement_proposals
+                    (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,evidence_json,state,created,updated)
+                    VALUES (?,?,?,?,?,?,?,?,'pending',?,?)""",
+                    (proposal_id, signal["team_id"], signal["agent_id"], signal["workforce_revision"], signal["role"],
+                     signal["signal"], instruction, json.dumps(evidence, sort_keys=True), now, now))
+                if cur.rowcount:
+                    self._record_improvement_event(proposal_id, "generated",
+                                                   {"evidence": evidence, "evidence_sha256": self._improvement_evidence_sha256(evidence)}, now)
+                    created.append(proposal_id)
         return created
 
     @_locked
@@ -2534,13 +2564,21 @@ class Store:
                 if decision == "refresh":
                     if saved == current:
                         raise ValueError("improvement evidence is already current")
+                    now = time.time()
                     self.db.execute("UPDATE workforce_improvement_proposals SET evidence_json=?,state='pending',updated=? WHERE id=? AND state IN ('pending','approved')",
-                                    (json.dumps(current, sort_keys=True), time.time(), ident))
+                                    (json.dumps(current, sort_keys=True), now, ident))
+                    self._record_improvement_event(ident, "refreshed",
+                        {"evidence": current, "evidence_sha256": self._improvement_evidence_sha256(current),
+                         "previous_evidence_sha256": self._improvement_evidence_sha256(saved),
+                         "approval_revoked": proposal["state"] == "approved"}, now)
             if decision != "refresh":
+                now = time.time()
                 cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state='pending'",
-                                      (decision, time.time(), ident))
+                                      (decision, now, ident))
                 if cur.rowcount != 1:
                     raise ValueError("improvement proposal is no longer pending")
+                self._record_improvement_event(ident, decision,
+                    {"evidence_sha256": self._improvement_evidence_sha256(json.loads(proposal["evidence_json"]))}, now)
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
         value["evidence"] = json.loads(value.pop("evidence_json"))
@@ -2558,6 +2596,67 @@ class Store:
         value["evidence"] = json.loads(value.pop("evidence_json"))
         value["evidence_sha256"] = self._improvement_evidence_sha256(value["evidence"])
         return value
+
+    @_locked
+    def workforce_improvement_history(self, ident: str, limit: int = 100) -> dict:
+        """Project a bounded, metadata-only history for one generated proposal."""
+        if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
+            raise ValueError("improvement proposal identifier is invalid")
+        if not self.db.execute("SELECT 1 FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone():
+            raise KeyError("improvement proposal not found")
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self.db.execute(
+            "SELECT kind,detail,created FROM events WHERE task_id=? AND kind IN "
+            "('workforce_improvement_generated','workforce_improvement_refreshed','workforce_improvement_approved',"
+            "'workforce_improvement_rejected','workforce_improvement_applied','workforce_improvement_rolled_back') "
+            "ORDER BY id DESC LIMIT ?", (ident, safe_limit + 1)).fetchall()
+        events = []
+        for row in reversed(rows[:safe_limit]):
+            kind = row["kind"].removeprefix("workforce_improvement_")
+            try:
+                detail = json.loads(row["detail"])
+            except (TypeError, ValueError):
+                raise ValueError("improvement history contains invalid event metadata") from None
+            fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
+                      {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind == "refreshed" else
+                      {"evidence_sha256"} if kind in {"approved", "rejected"} else
+                      {"applied_revision", "evidence_sha256"} if kind == "applied" else {"applied_revision"})
+            if not isinstance(detail, dict) or set(detail) != fields:
+                raise ValueError("improvement history contains invalid event metadata")
+            for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision"):
+                if key in detail and (not isinstance(detail[key], str) or not re.fullmatch(r"[0-9a-f]{64}", detail[key])):
+                    raise ValueError("improvement history contains invalid event metadata")
+            if kind == "refreshed" and not isinstance(detail["approval_revoked"], bool):
+                raise ValueError("improvement history contains invalid event metadata")
+            if "evidence" in detail:
+                evidence = detail["evidence"]
+                fields = {"signal", "source_revision", "settled_tasks", "failed_tasks", "failed_rate",
+                          "average_settled_attempts", "average_duration_seconds", "duration_samples",
+                          "average_user_rating", "rating_count", "low_rating_signal",
+                          "average_provider_reported_tokens", "provider_reported_token_samples", "comparison_note"}
+                if (not isinstance(evidence, dict) or set(evidence) != fields
+                        or evidence["signal"] not in {"repeated_failures", "retry_pressure", "low_user_ratings"}
+                        or not isinstance(evidence["source_revision"], str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", evidence["source_revision"])
+                        or evidence["comparison_note"] != "Observational baseline; task mix and provider conditions are uncontrolled."
+                        or not isinstance(evidence["low_rating_signal"], bool)
+                        or any(isinstance(evidence[key], bool) or not isinstance(evidence[key], int)
+                               or not 0 <= evidence[key] <= 500 for key in
+                               ("settled_tasks", "failed_tasks", "duration_samples", "rating_count", "provider_reported_token_samples"))
+                        or evidence["failed_tasks"] > evidence["settled_tasks"]
+                        or any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(value) or value < 0) for value in
+                               (evidence["failed_rate"], evidence["average_settled_attempts"],
+                                evidence["average_duration_seconds"], evidence["average_user_rating"],
+                                evidence["average_provider_reported_tokens"]))
+                        or self._improvement_evidence_sha256(evidence) != detail["evidence_sha256"]):
+                    raise ValueError("improvement history contains invalid aggregate evidence")
+            events.append({"kind": kind, "created": row["created"], **detail})
+        baseline_recorded = bool(self.db.execute(
+            "SELECT 1 FROM events WHERE task_id=? AND kind='workforce_improvement_generated' LIMIT 1",
+            (ident,)).fetchone())
+        return {"proposal_id": ident, "events": events, "truncated": len(rows) > safe_limit,
+                "historical_baseline_recorded": baseline_recorded}
 
     @_locked
     def evaluate_task_learning(self, task_id: str, rating: int, feedback: str = "", instruction_proposal: str = "") -> dict:

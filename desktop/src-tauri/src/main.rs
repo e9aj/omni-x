@@ -1827,6 +1827,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_proposal_history(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid improvement proposal identifier".into());
+        }
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/history"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goals() state request(&state, "GET", "/v1/goals", None)
 }
 
@@ -2762,6 +2771,7 @@ fn main() {
             backend_workforce_skill_candidate,
             backend_workforce_learning_analyze,
             backend_workforce_proposal_decide,
+            backend_workforce_proposal_history,
             backend_goals,
             backend_goal_evidence_bindings,
             backend_goal_create,

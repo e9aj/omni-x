@@ -431,6 +431,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce/learning":
             self._json(200, self.server.tasks.store.workforce_learning_overview())
+        elif self.path.startswith("/v1/workforce/learning/proposals/"):
+            parts = urlsplit(self.path).path.split("/")
+            if len(parts) != 7 or parts[6] != "history" or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+                self._json(404, {"error": "improvement history not found"})
+            else:
+                try:
+                    self._json(200, self.server.tasks.store.workforce_improvement_history(parts[5]))
+                except KeyError:
+                    self._json(404, {"error": "improvement proposal not found"})
+                except ValueError as exc:
+                    self._json(409, {"error": str(exc)})
         elif self.path == "/v1/goals":
             self._json(200, {"goals": self.server.tasks.store.goals()})
         elif self.path.startswith("/v1/goals/"):

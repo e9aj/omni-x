@@ -238,6 +238,23 @@ def check_runtime_execute(bundle: Path) -> str:
                     if search_code not in search_outcomes:
                         raise RuntimeError("LPAC search-mode comparison returned an unrecognised category")
                     detail += "; " + search_outcomes[search_code]
+                    # GetLastError=5 does not identify the underlying loader
+                    # NTSTATUS. Re-run the same exact-bundle load in a separate
+                    # LPAC process and return only that numeric status. The
+                    # thread-local value may be stale, so never infer an ACL
+                    # or capability from it alone.
+                    native_args = ("runtime-last-status", "python313.dll")
+                    host_native = subprocess.run([str(probe), *native_args], env=host_env,
+                                                 timeout=10, capture_output=True)
+                    if host_native.returncode != 0:
+                        detail += "; thread NTSTATUS host control inconclusive"
+                    else:
+                        with LpacWorker(probe, native_args, stage_bundle=True) as worker:
+                            native_code = worker.wait(15_000)
+                        if native_code < 0:
+                            detail += f"; thread NTSTATUS after load=0x{native_code & 0xffffffff:08x}"
+                        else:
+                            detail += "; thread NTSTATUS unavailable or load succeeded on repeat"
                 return detail
             raise RuntimeError("LPAC direct-import probe did not return a recognised diagnostic category")
         return detail

@@ -31,3 +31,30 @@ export function screenCropReviewMatches(
     return bounds.left === review.bounds.left && bounds.top === review.bounds.top && bounds.width === review.bounds.width && bounds.height === review.bounds.height;
   } catch { return false; }
 }
+
+/** Snap a deliberate pointer rectangle outward to the existing whole-percent controls. */
+export function screenCropFromDrag(
+  startX: number, startY: number, endX: number, endY: number,
+  displayedWidth: number, displayedHeight: number,
+): ScreenCrop | null {
+  if ([startX, startY, endX, endY, displayedWidth, displayedHeight].some((value) => !Number.isFinite(value)) || displayedWidth <= 0 || displayedHeight <= 0) return null;
+  if (Math.abs(endX - startX) < 4 || Math.abs(endY - startY) < 4) return null;
+  const clamp = (value: number) => Math.max(0, Math.min(1, value));
+  const left = Math.floor(clamp(Math.min(startX, endX) / displayedWidth) * 100);
+  const top = Math.floor(clamp(Math.min(startY, endY) / displayedHeight) * 100);
+  const right = Math.ceil(clamp(Math.max(startX, endX) / displayedWidth) * 100);
+  const bottom = Math.ceil(clamp(Math.max(startY, endY) / displayedHeight) * 100);
+  if (right <= left || bottom <= top) return null;
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+/** Match the outline to the exact integer pixels used by the crop preview. */
+export function screenCropOverlay(imageWidth: number, imageHeight: number, crop: ScreenCrop): ScreenCrop {
+  const pixels = screenCropPixels(imageWidth, imageHeight, crop);
+  return {
+    left: pixels.left / imageWidth * 100,
+    top: pixels.top / imageHeight * 100,
+    width: pixels.width / imageWidth * 100,
+    height: pixels.height / imageHeight * 100,
+  };
+}

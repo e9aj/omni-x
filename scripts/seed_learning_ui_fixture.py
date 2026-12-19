@@ -80,7 +80,8 @@ def main() -> int:
                               if store.workforce_improvement_proposal(item)["workforce_id"] == rollback_team_id), None)
     if not rollback_proposal:
         raise SystemExit("Could not generate the synthetic rollback proposal")
-    store.decide_workforce_improvement_proposal(rollback_proposal["id"], "approved")
+    store.decide_workforce_improvement_proposal(
+        rollback_proposal["id"], "approved", rollback_proposal["evidence_sha256"])
     revised_tasks = [dict(rollback_agent, prompt=rollback_proposal["proposed_instruction"])]
     store.update_workforce(rollback_team_id, rollback_team["name"], revised_tasks,
                            rollback_team["shared_context"], rollback_team["revision"], rollback_proposal["id"])

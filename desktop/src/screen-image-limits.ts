@@ -5,4 +5,3 @@ export function validateScreenImageDimensions(width: number, height: number): vo
     throw new Error("Screenshot exceeds the 2 MP local review limit.");
   }
 }
-

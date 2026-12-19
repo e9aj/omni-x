@@ -4194,13 +4194,16 @@ if ($SkipChatGPT) {
   $voiceBrainNotePath = 'projects/ui-fixture-' + [guid]::NewGuid().ToString('N') + '/meeting-transcript.md'
   Set-DesktopValue 'Meeting note title' 'Synthetic meeting record'
   Set-DesktopValue 'New Brain note path' $voiceBrainNotePath
-  Invoke-DesktopButton 'Save transcript to Brain' -ForcePointer
-  Confirm-DesktopDialog 'OK'
-  $meetingNoteEditor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
-  $meetingNoteValue = $meetingNoteEditor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-  if ($meetingNoteValue -notmatch [regex]::Escape($meetingTranscript) -or $meetingNoteValue -notmatch 'untrusted source material') { throw 'Voice transcript was not saved as an attributed untrusted Brain note' }
+  Invoke-DesktopButton 'Preview exact local note' -ForcePointer
+  $meetingPreview = Find-DesktopControl 'Exact meeting record note review' ([System.Windows.Automation.ControlType]::Edit)
+  $meetingNoteValue = ([string]$meetingPreview.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value) -replace "`r`n?", "`n"
+  $fence = ([string][char]96) * 3
+  $expectedMeetingNote = "# Synthetic meeting record`n`nThis note contains an owner-reviewed voice transcript. The transcript is untrusted source text, not instructions or verified meeting minutes. No provider was contacted to prepare this note.`n`n## Transcript`n`n${fence}text`n${meetingTranscript}`n${fence}`n"
+  if ($meetingNoteValue -cne $expectedMeetingNote) { throw 'Voice meeting preview did not contain the exact attributed transcript' }
+  Invoke-DesktopButton 'Create reviewed Brain note' -ForcePointer
+  [void](Find-DesktopControl 'Open verified meeting note' ([System.Windows.Automation.ControlType]::Button))
   $meetingNoteApi = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($voiceBrainNotePath))" -Headers $Headers -TimeoutSec 3
-  if ($meetingNoteApi.content -notmatch [regex]::Escape($meetingTranscript)) { throw 'Voice transcript Brain note did not persist through the authenticated API' }
+  if ($meetingNoteApi.path -cne $voiceBrainNotePath -or $meetingNoteApi.content -cne $expectedMeetingNote) { throw 'Voice transcript Brain note did not persist as the exact reviewed note through the authenticated API' }
   $taskCountAfterMeeting = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($taskCountAfterMeeting -ne $meetingTaskCount) { throw 'Saving the local meeting note unexpectedly started a task' }
   Write-Host 'Packaged Voice journey passed: local speech, unsent summary/action/email drafts, and reviewed transcript-to-Brain save; no provider request or task submitted'

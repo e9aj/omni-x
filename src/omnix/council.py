@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
+import math
 from time import perf_counter
 from typing import Any, Callable, Literal
 
 from .config import Settings
 from .routing import Route, Router
+from .providers import PROVIDERS
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
 
@@ -58,16 +60,54 @@ class CouncilResult:
     total_output_tokens: int
     latency_ms: float
     errors: list[str]
+    selection_basis: str = "explicit"
 
 
 class CouncilService:
     """Run bounded parallel opinions through OMNI-X's existing Router."""
 
     def __init__(self, settings: Settings, router_factory: Callable[[Settings], Any] | None = None,
-                 usage_recorder: Callable[[Candidate], None] | None = None):
+                 usage_recorder: Callable[[Candidate], None] | None = None, model_health_provider=None):
         self.settings = settings
         self.router_factory = router_factory or Router
         self.usage_recorder = usage_recorder
+        # Probe records describe OmniRoute models only, never other providers.
+        self.model_health_provider = model_health_provider or (lambda: {})
+
+    def _free_route(self, ref: ModelRef) -> bool:
+        provider = PROVIDERS.get(ref.provider)
+        if not provider:
+            return False
+        if ref.provider == "omniroute":
+            return ref.model in self.settings.free_models or ":free" in ref.model.lower() or ref.model.lower().endswith("-free")
+        if ref.provider == "openrouter":
+            return ref.model == "openrouter/free" or ref.model.lower().endswith(":free")
+        return provider.free_eligible
+
+    def _rank_discovered(self, health: dict) -> list[str]:
+        models = list(dict.fromkeys(model for model in self.settings.free_models
+                                    if isinstance(model, str) and model and model == model.strip()))
+        if self.settings.model in models:
+            models.remove(self.settings.model)
+            models.insert(0, self.settings.model)
+        eligible = []
+        for model in models:
+            row = health.get(model) or {}
+            if not isinstance(row, dict):
+                continue
+            if row.get("free") == 0 or row.get("tested") and not row.get("available"):
+                continue
+            def number(key, default=0.0):
+                value = row.get(key)
+                return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else default
+            tested = bool(row.get("tested") and row.get("available"))
+            successes = number("successes")
+            failures = sum(number(key) for key in ("timeouts", "auth_failures", "rate_limits", "provider_errors"))
+            ratio = successes / (successes + failures) if successes + failures else 0
+            eligible.append((model, (int(tested), ratio, -number("p95_latency_ms", float("inf")) if tested else 0)))
+        # Stable sort preserves the owner's selected model and discovery order
+        # among equal evidence. Health is availability evidence, not answer quality.
+        return [model for model, _ in sorted(eligible, key=lambda entry: entry[1], reverse=True)]
 
     @staticmethod
     def model_count(config: CouncilConfig) -> int:
@@ -80,10 +120,11 @@ class CouncilService:
         config = config or CouncilConfig()
         if config.free_only and (config.max_cost_usd != 0 or self.settings.allow_paid):
             raise PermissionError("FREE Council mode requires zero spending and paid inference disabled")
-        if not config.free_only and (not self.settings.allow_paid or config.max_cost_usd <= 0):
+        if not config.free_only and (self.settings.mode == "FREE" or not self.settings.allow_paid or config.max_cost_usd <= 0):
             raise PermissionError("paid Council mode requires explicit paid-inference and budget settings")
         count = self.model_count(config)
         refs = list(config.models[:count])
+        selection_basis = "explicit" if refs else "selected"
         if refs and len(refs) < count:
             raise ValueError(f"{config.mode} mode requires {count} explicit model choices")
         if not refs and count == 1:
@@ -94,14 +135,18 @@ class CouncilService:
             # answers as independent model opinions and waste request budget.
             if not config.free_only or self.settings.provider != "omniroute":
                 raise ValueError(f"{config.mode} mode requires {count} explicit model choices")
-            discovered = list(dict.fromkeys(model for model in self.settings.free_models
-                                            if isinstance(model, str) and model.strip()))
-            if self.settings.model in discovered:
-                discovered.remove(self.settings.model)
-                discovered.insert(0, self.settings.model)
+            discovered = self._rank_discovered(self.model_health_provider())
             if len(discovered) < count:
-                raise ValueError(f"{config.mode} mode requires {count} distinct discovered free models")
+                raise ValueError(f"{config.mode} mode requires {count} distinct discovered free models without a failed availability probe")
             refs = [ModelRef("omniroute", model) for model in discovered[:count]]
+            selection_basis = "discovery_and_local_probe_health"
+        if (any(not isinstance(ref, ModelRef) or not isinstance(ref.provider, str) or ref.provider not in PROVIDERS
+                or not isinstance(ref.model, str) or not ref.model or ref.model != ref.model.strip()
+                or len(ref.model) > 200 for ref in refs)
+                or len({(ref.provider, ref.model) for ref in refs}) != len(refs)):
+            raise ValueError("Council requires distinct, valid model routes")
+        if config.free_only and any(not self._free_route(ref) for ref in refs):
+            raise PermissionError("FREE Council requires explicitly eligible free model routes")
         started = perf_counter()
         candidates: list[Candidate] = []
         workers = max(1, min(config.max_concurrency, count))
@@ -129,7 +174,7 @@ class CouncilService:
                              sum(item.input_tokens for item in candidates),
                              sum(item.output_tokens for item in candidates),
                              (perf_counter() - started) * 1000,
-                             [item.error for item in candidates if item.error])
+                             [item.error for item in candidates if item.error], selection_basis)
 
     def _ask(self, ref: ModelRef, messages: list[dict[str, Any]], config: CouncilConfig, order: int) -> Candidate:
         started = perf_counter()

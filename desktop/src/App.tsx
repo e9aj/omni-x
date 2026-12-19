@@ -99,6 +99,7 @@ type CouncilResult = {
   answer: string;
   session_id: string;
   mode: string;
+  selection_basis?: "explicit" | "selected" | "discovery_and_local_probe_health";
   sources: Array<{ reference: string; url: string; excerpt: string; sha256: string }>;
   citation_check: { referenced: string[]; unknown: string[] };
   candidates: Array<{
@@ -6972,7 +6973,9 @@ export function App() {
             </form>
             {councilResult && (
               <div className="council-result">
-                <p className="muted">Responses follow your configured model order. Compare model responses and sources yourself; OMNI-X does not verify agreement, source support or assign a confidence score.</p>
+                <p className="muted">{councilResult.selection_basis === "discovery_and_local_probe_health"
+                  ? "Automatic choices use discovered free models and local availability, success and latency probes. Untested models may be included."
+                  : "Responses follow the selected model order."} Compare model responses and sources yourself. OMNI-X does not verify agreement, source support or assign a confidence score.</p>
                 <h3>{councilResult.answer}</h3>
                 {councilResult.sources.length > 0 && <section className="council-result-sources" aria-label="Fetched sources and citation check">
                   <p className="muted">Citation-label check: {councilResult.citation_check.unknown.length ? `unknown labels ${councilResult.citation_check.unknown.join(", ")}` : councilResult.citation_check.referenced.length ? `references map to ${councilResult.citation_check.referenced.join(", ")}` : "no fetched-source labels were returned"}. Label matching does not verify claim support; compare the source excerpts below.</p>

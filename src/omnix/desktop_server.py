@@ -2169,18 +2169,19 @@ class Handler(BaseHTTPRequestHandler):
                 for source in sources:
                     material += f"\n[{source['reference']}] {source['url']}\n{source['excerpt']}\n"
                 council_messages.append({"role": "user", "content": material})
-            result = CouncilService(settings).run(council_messages, config)
+            result = CouncilService(settings, model_health_provider=durable_store.model_health).run(council_messages, config)
             store.add_message(result_session, "user", prompt)
             source_links = "\n\nSources retrieved by OMNI-X:\n" + "\n".join(f"[{item['reference']}] {item['url']}" for item in sources) if sources else ""
             store.add_message(result_session, "assistant", result.answer + source_links)
             for candidate in result.candidates:
                 store.record_usage(task_id, candidate.provider, candidate.model, candidate.input_tokens, candidate.output_tokens, 0.0)
                 store.event(task_id, "council_candidate", json.dumps({"provider": candidate.provider, "model": candidate.model, "latency_ms": candidate.latency_ms, "error": "provider request failed" if candidate.error else None}, sort_keys=True))
-            store.event(task_id, "council_completed", json.dumps({"mode": result.mode, "latency_ms": result.latency_ms, "errors": result.errors}, sort_keys=True))
+            store.event(task_id, "council_completed", json.dumps({"mode": result.mode, "latency_ms": result.latency_ms, "errors": result.errors, "selection_basis": result.selection_basis}, sort_keys=True))
             store.update_task(task_id, "completed")
             available_references = {item["reference"] for item in sources}
             answer_references = {label.upper() for label in re.findall(r"\[(S[0-9]{1,2})\]", result.answer, flags=re.IGNORECASE)}
             self._json(200, {"answer": result.answer, "session_id": result_session, "task_id": task_id, "mode": result.mode,
+                             "selection_basis": result.selection_basis,
                              "sources": sources,
                              "citation_check": {"referenced": sorted(answer_references & available_references),
                                                 "unknown": sorted(answer_references - available_references)},

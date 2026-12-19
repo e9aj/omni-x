@@ -22,7 +22,7 @@ class FakeRouter:
 
 def service():
     FakeRouter.calls = []
-    return CouncilService(Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1"]), FakeRouter)
+    return CouncilService(Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2", "m3"]), FakeRouter)
 
 
 def test_standard_is_one_model_and_records_usage():
@@ -55,8 +55,46 @@ def test_default_council_selects_distinct_discovered_free_models():
 
 @pytest.mark.parametrize("mode", ["council", "advanced"])
 def test_default_multimodel_mode_fails_before_inference_without_distinct_discovery(mode):
+    FakeRouter.calls = []
     with pytest.raises(ValueError, match="distinct discovered free models"):
-        service().run([], CouncilConfig(mode=mode))
+        CouncilService(Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1"]), FakeRouter).run([], CouncilConfig(mode=mode))
+    assert FakeRouter.calls == []
+
+
+def test_probe_evidence_ranks_only_automatic_omniroute_choices():
+    FakeRouter.calls = []
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2", "m3", "m4"])
+    health = {"m1": {"tested": 1, "available": 0, "free": 1},
+              "m2": {"tested": 1, "available": 1, "free": 1, "successes": 3, "p95_latency_ms": 40},
+              "m3": {"tested": 1, "available": 1, "free": 1, "successes": 3, "p95_latency_ms": 20}}
+    result = CouncilService(settings, FakeRouter, model_health_provider=lambda: health).run([], CouncilConfig(mode="council"))
+    assert [c.model for c in result.candidates] == ["m3", "m2", "m4"]
+    assert result.selection_basis == "discovery_and_local_probe_health"
+    assert "m1" not in [model for _, model, _ in FakeRouter.calls]
+    explicit = CouncilService(settings, FakeRouter, model_health_provider=lambda: health).run(
+        [], CouncilConfig(mode="council", models=tuple(ModelRef("omniroute", m) for m in ("m1", "m4", "m2"))))
+    assert [c.model for c in explicit.candidates] == ["m1", "m4", "m2"]
+    assert explicit.selection_basis == "explicit"
+
+
+@pytest.mark.parametrize("models", [
+    (ModelRef("omniroute", "m1"), ModelRef("omniroute", "m1"), ModelRef("omniroute", "m2")),
+    (ModelRef("omniroute", "m1"), ModelRef("omniroute", "paid"), ModelRef("omniroute", "m2")),
+    (ModelRef("omniroute", "m1"), ModelRef("openai", "gpt"), ModelRef("omniroute", "m2")),
+])
+def test_invalid_or_unverified_free_routes_fail_before_any_request(models):
+    FakeRouter.calls = []
+    with pytest.raises((ValueError, PermissionError)):
+        service().run([], CouncilConfig(mode="council", models=models))
+    assert FakeRouter.calls == []
+
+
+def test_failed_or_nonfree_probe_cannot_fill_automatic_council():
+    FakeRouter.calls = []
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2", "m3"])
+    health = {"m1": {"tested": 1, "available": 0}, "m2": {"tested": 1, "available": 1, "free": 0}}
+    with pytest.raises(ValueError, match="distinct discovered free models"):
+        CouncilService(settings, FakeRouter, model_health_provider=lambda: health).run([], CouncilConfig(mode="council"))
     assert FakeRouter.calls == []
 
 

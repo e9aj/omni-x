@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .config import Settings
-from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort
+from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort, supports_tool_calling
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 
@@ -53,10 +53,16 @@ class Router:
             requested_row = health.get(requested.model) or {}
             if not (int(requested_row.get("tested", 0) or 0) and not int(requested_row.get("available", 0) or 0)):
                 candidates.insert(0, requested)
-        if self.settings.mode in {"FREE", "SMART"}:
+        if self.settings.mode in {"FREE", "SMART"} and not (self.settings.mode == "FREE" and self.settings.provider == "omniroute"):
+            # OmniRoute model IDs and discovery evidence are scoped to that
+            # gateway. They cannot identify a free model at another provider.
             for name in ("groq", "cerebras", "gemini", "omniroute"):
                 if name != requested.provider and name != "omniroute" and PROVIDERS[name].free_eligible:
                     candidates.append(Route(name, self.settings.model))
+        if not candidates:
+            # A sole explicitly unhealthy model must not crash construction or
+            # be silently retried as a healthy route.
+            return []
         requested, *fallbacks = candidates
         health = self.health_provider()
         fallbacks.sort(key=lambda route: (not health.get(route.provider, {}).get("healthy", True), health.get(route.provider, {}).get("latency_ms", float("inf"))))
@@ -86,7 +92,18 @@ class Router:
             # fallbacks. Never silently route or bill another provider.
             routes = [Route(self.settings.provider, self.settings.model)]
         else:
-            routes = self.routes[:5]
+            routes = self.routes
+            if (requires_tools or tools) and self.settings.mode == "FREE" and self.settings.provider == "omniroute":
+                health = self.model_health_provider()
+                # Prefer measured tool-capable routes over an untested model
+                # for tool tasks. Preserve the original order within each tier.
+                def tool_tier(route):
+                    row = (health.get(route.model) or {}) if route.provider == "omniroute" else {}
+                    return 0 if int(row.get("tool_verified", 0) or 0) and int(row.get("available", 0) or 0) else 1
+                routes = sorted(routes, key=tool_tier)
+            routes = routes[:5]
+        if not routes:
+            raise ProviderError("No eligible model route is available; refresh model discovery or choose another model")
         for route in routes:
             if self.route_guard is not None and not self.route_guard(route):
                 raise ProviderError("Task provider policy changed; queue the task again")
@@ -95,6 +112,9 @@ class Router:
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
+            if (requires_tools or tools) and not supports_tool_calling(route.provider, route.model):
+                errors.append(f"{route.provider}: tool calling is not verified for this model")
+                continue
             chatgpt_plan = provider.kind == "chatgpt"
             openrouter_free_model = (
                 route.provider == "openrouter"

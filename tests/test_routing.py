@@ -354,3 +354,40 @@ def test_free_omniroute_excludes_tool_unverified_route_for_tool_task():
         assert "tool calling is not verified" in str(exc)
     else:
         raise AssertionError("tool-unverified FREE route was selected for a tool task")
+
+
+def test_free_omniroute_prefers_measured_tools_without_cross_provider_guessing(monkeypatch):
+    settings = Settings(provider="omniroute", mode="FREE", model="requested-free",
+                        free_models=["requested-free", "verified-free"])
+    health = {"requested-free": {"tested": 0},
+              "verified-free": {"tested": 1, "available": 1, "tool_verified": 1}}
+    calls = []
+    class FixtureClient:
+        def __init__(self, selected):
+            calls.append((selected.provider, selected.model))
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "fixture"}}], "usage": {}}
+    monkeypatch.setattr("omnix.routing.ModelClient", FixtureClient)
+    router = Router(settings, model_health_provider=lambda: health)
+    _, selected = router.complete([{"role": "user", "content": "fixture"}], requires_tools=True)
+    assert selected == Route("omniroute", "verified-free")
+    assert calls == [("omniroute", "verified-free")]
+
+
+def test_failed_only_free_gateway_model_has_no_guessed_external_fallback(monkeypatch):
+    settings = Settings(provider="omniroute", mode="FREE", model="only-free", free_models=["only-free"])
+    router = Router(settings, model_health_provider=lambda: {"only-free": {"tested": 1, "available": 0}})
+    monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("credential accessed"))
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider accessed"))
+    assert router.routes == []
+    with pytest.raises(ProviderError, match="No eligible model route"):
+        router.complete([{"role": "user", "content": "fixture"}])
+
+
+def test_local_nemotron_tool_task_is_rejected_before_budget_or_provider(monkeypatch):
+    router = Router(Settings(provider="nemotron-local", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART"))
+    router.reserve_attempt = lambda: pytest.fail("budget reserved")
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider accessed"))
+    monkeypatch.setattr("omnix.routing.execute_provider", lambda *_args, **_kwargs: pytest.fail("worker accessed"))
+    with pytest.raises(ProviderError, match="tool calling is not verified"):
+        router.complete([{"role": "user", "content": "fixture"}], tools=[{"type": "function"}], requires_tools=True)

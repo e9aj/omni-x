@@ -18,6 +18,9 @@ $limit = 300000
 $eventsRead = 0
 $registryEvents = 0
 $registryFieldEvents = 0
+$registryProviderEvents = 0
+$registryUnnamedData = 0
+$registryFieldNames = [System.Collections.Generic.HashSet[string]]::new()
 $failures = @{}
 $keyHasher = [Security.Cryptography.HMACSHA256]::new([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 try {
@@ -33,8 +36,12 @@ try {
     if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
     $xml = [xml]$_.ToXml()
     $fields = @{}
+    $isRegistryProvider = [string]$_.ProviderName -match 'Registry'
+    if ($isRegistryProvider) { $registryProviderEvents++ }
     foreach ($field in $xml.SelectNodes("//*[local-name()='Data']")) {
       $name = $field.GetAttribute('Name')
+      if ($isRegistryProvider -and $name -match '^[A-Za-z][A-Za-z0-9_]{0,39}$') { [void]$registryFieldNames.Add($name) }
+      if ($isRegistryProvider -and -not $name) { $registryUnnamedData++ }
       if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
     }
     # Manifest registry OpenKey events can carry BaseName/RelativeName rather
@@ -65,7 +72,8 @@ try {
   exit 0
 }
 
-Write-Host "LPAC registry trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_registry_fields=$registryFieldEvents worker_registry_events=$registryEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC registry trace: worker_pids=$($workerPids.Count) events_read=$eventsRead registry_provider_events=$registryProviderEvents unnamed_data_elements=$registryUnnamedData worker_registry_fields=$registryFieldEvents worker_registry_events=$registryEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC registry trace field names (no values): $((@($registryFieldNames | Sort-Object | Select-Object -First 20)) -join ',')"
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC registry denial candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

@@ -992,6 +992,16 @@ jobs:
           }
           $warmMarkers = @(Select-String -Path $supervisorLog -SimpleMatch 'frontend animation frame elapsed_ms=')
           if ($warmMarkers.Count -ge 2) { Write-Host "Warm frontend frame marker: $($warmMarkers[-1].Line) (does not measure input responsiveness)" } else { Write-Host 'Warm frontend frame marker unavailable' }
+          $warmTree = Get-OwnedResourceSample $desktop.Id
+          $warmWebviewStartOffsets = @()
+          if ($warmTree.ContainsKey($desktop.Id)) {
+            foreach ($id in $warmTree.Keys) {
+              if ($warmTree[$id].name -eq 'msedgewebview2') {
+                $warmWebviewStartOffsets += [math]::Round(($warmTree[$id].started - $warmTree[$desktop.Id].started) / 10000)
+              }
+            }
+          }
+          Write-Host "Warm WebView process start offsets from desktop process (ms): $((@($warmWebviewStartOffsets | Sort-Object)) -join ',') (observed after accessible input, no path or command line logged)"
           $persistedNote = Invoke-RestMethod -Uri "$base/v1/brain/note?path=smoke%2Fnote.md" -Headers $headers -TimeoutSec 10
           if ($persistedNote.content -ne 'OMNI-X isolated smoke note') { throw 'Brain note did not persist across relaunch' }
           $persistedCanvas = Invoke-RestMethod -Uri "$base/v1/brain/canvas" -Headers $headers -TimeoutSec 10

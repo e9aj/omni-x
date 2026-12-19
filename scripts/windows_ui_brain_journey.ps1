@@ -1956,7 +1956,7 @@ function Assert-DesktopMigrationReviewMarked {
       # The following confirmation and Brain readback still require the exact
       # reviewed digest, source and selected conversation before acceptance.
       try {
-        [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10)
+        [void](Find-DesktopControlAfterRefresh 'Check exact import plan' ([System.Windows.Automation.ControlType]::Button) 10)
         return
       } catch { }
     }
@@ -2431,6 +2431,8 @@ try {
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
+  Invoke-VerifiedAccessibleButton 'Check exact import plan'
+  [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 60)
   Invoke-VerifiedAccessibleButton 'Review local import'
   $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
@@ -2527,6 +2529,8 @@ try {
   Invoke-VerifiedAccessibleButton 'Mark exact note reviewed'
   Assert-DesktopMigrationReviewMarked
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $laterNotePath
+  Invoke-VerifiedAccessibleButton 'Check exact import plan'
+  [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 60)
   Invoke-VerifiedAccessibleButton 'Review local import'
   $laterConfirm = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $laterDisclosure = [string]$laterConfirm.Current.HelpText

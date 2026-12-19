@@ -6,7 +6,15 @@ const source = readFileSync(new URL("./screen-redaction.ts", import.meta.url), "
 const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { previewAllScreenTextRedactions, previewSuggestedScreenTextRedactions, scanScreenSensitiveText, screenTextRedactionPreviewMatches } = module.exports;
+const { previewAllScreenTextRedactions, screenTextRedactionPreviewMatches } = module.exports;
+const scanSource = readFileSync(new URL("./screen-sensitive-scan.ts", import.meta.url), "utf8");
+const scanScript = ts.transpileModule(scanSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const scanModule = { exports: {} };
+new Function("module", "exports", "require", scanScript)(scanModule, scanModule.exports, (name) => {
+  assert.equal(name, "./screen-redaction");
+  return module.exports;
+});
+const { previewSuggestedScreenTextRedactions, scanScreenSensitiveText } = scanModule.exports;
 
 const text = "Private λ appears here. Private λ appears again. private λ is a different exact value.";
 const sourceUrl = "blob:synthetic-review";

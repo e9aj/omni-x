@@ -18,7 +18,7 @@ import { newScreenImageLineage, recordScreenImageOperation, restoreScreenImageLi
 import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 
 import type { ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
-import { previewAllScreenTextRedactions, previewSuggestedScreenTextRedactions, redactScreenTextSelection, scanScreenSensitiveText, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
+import { previewAllScreenTextRedactions, redactScreenTextSelection, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
@@ -612,11 +612,16 @@ export function App() {
   const screenRedactionQueueRef = useRef<{ revision: number; url: string; regions: ReturnType<typeof screenCropPixels>[] } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
+  const latestScreenText = useRef(screenOcrText);
+  latestScreenText.current = screenOcrText;
+  const screenSensitiveRequest = useRef(0);
   const [screenTextHistory, setScreenTextHistory] = useState<ScreenTextHistory | null>(null);
   const [screenComparisonEpoch, setScreenComparisonEpoch] = useState(0);
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
   const [screenSensitiveScan, setScreenSensitiveScan] = useState<{ source: string; imageUrl: string; revision: number; counts: Record<ScreenSensitiveCategory, number> } | null>(null);
   const [screenSensitiveCategories, setScreenSensitiveCategories] = useState<ScreenSensitiveCategory[]>([]);
+  const latestSensitiveCategories = useRef(screenSensitiveCategories);
+  latestSensitiveCategories.current = screenSensitiveCategories;
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
@@ -1818,28 +1823,41 @@ export function App() {
     } catch (error) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); }
   }
 
-  function scanScreenshotReviewForSensitiveText() {
+  async function scanScreenshotReviewForSensitiveText() {
     const imageUrl = clipboardImageUrlRef.current;
     if (!imageUrl || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    const revision = clipboardImageRevisionRef.current;
+    const ticket = ++screenSensitiveRequest.current;
+    const current = () => ticket === screenSensitiveRequest.current && imageUrl === clipboardImageUrlRef.current &&
+      revision === clipboardImageRevisionRef.current && screenOcrText === latestScreenText.current;
     try {
+      const { scanScreenSensitiveText } = await import("./screen-sensitive-scan");
+      if (!current()) return;
       const counts = scanScreenSensitiveText(screenOcrText);
-      setScreenSensitiveScan({ source: screenOcrText, imageUrl, revision: clipboardImageRevisionRef.current, counts });
+      setScreenSensitiveScan({ source: screenOcrText, imageUrl, revision, counts });
       setScreenSensitiveCategories(SCREEN_SENSITIVE_CATEGORIES.filter((category) => counts[category] > 0));
       setScreenAllRedactionReview(null);
       setClipboardImageStatus("Local pattern review finished. Check the possible matches before applying any redactions. Other private details may remain.");
-    } catch (error) { setScreenSensitiveScan(null); setClipboardImageStatus(String(error)); }
+    } catch (error) { if (current()) { setScreenSensitiveScan(null); setClipboardImageStatus(String(error)); } }
   }
 
-  function previewSuggestedScreenshotRedactions() {
+  async function previewSuggestedScreenshotRedactions() {
     const scan = screenSensitiveScan;
     if (!scan || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
     if (scan.source !== screenOcrText || scan.imageUrl !== clipboardImageUrlRef.current || scan.revision !== clipboardImageRevisionRef.current) {
       setScreenSensitiveScan(null); setClipboardImageStatus("The screenshot or text changed. Scan again before previewing."); return;
     }
+    const ticket = ++screenSensitiveRequest.current;
+    const categories = [...screenSensitiveCategories];
+    const current = () => ticket === screenSensitiveRequest.current && scan.imageUrl === clipboardImageUrlRef.current &&
+      scan.revision === clipboardImageRevisionRef.current && scan.source === latestScreenText.current &&
+      categories.join(",") === latestSensitiveCategories.current.join(",");
     try {
-      setScreenAllRedactionReview(previewSuggestedScreenTextRedactions(screenOcrText, screenSensitiveCategories, scan.imageUrl, scan.revision));
+      const { previewSuggestedScreenTextRedactions } = await import("./screen-sensitive-scan");
+      if (!current()) return;
+      setScreenAllRedactionReview(previewSuggestedScreenTextRedactions(screenOcrText, categories, scan.imageUrl, scan.revision));
       setClipboardImageStatus("Inspect the complete proposed text before applying the selected local redactions.");
-    } catch (error) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); }
+    } catch (error) { if (current()) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); } }
   }
 
   function applyEverySelectedScreenshotTextMatch() {

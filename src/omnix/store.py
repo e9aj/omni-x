@@ -1294,7 +1294,9 @@ class Store:
         token = self.db.execute("SELECT limit_count,reserved,reported,unreported FROM token_budgets WHERE id=?", (ident,)).fetchone()
         if not request or not token:
             raise ValueError("goal allowance is unavailable")
-        retry_available = (attempts < 3 and replans < 3 and request["used"] < request["limit_count"]
+        allowance_available = (request["used"] < request["limit_count"]
+                               and token["reserved"] < token["limit_count"])
+        retry_available = (attempts < 3 and replans < 3 and allowance_available
                            and job["error"] != "goal milestone repeats an accepted criterion")
         evidence = {"goal_id": ident, "step_index": step_index, "step_id": step["id"],
                     "job_id": job_id, "task_state": job["state"], "attempts": attempts,
@@ -1307,7 +1309,10 @@ class Store:
         return {**evidence, "proposal_sha256": digest,
                 "next_step": ("Review the saved task and any side effects. If completion or external effects are uncertain, replan or cancel. "
                               "Only approve another attempt after checking what remains to be done; the existing permissions and budget still apply."
-                              if retry_available else "A direct retry is unavailable. Review the saved task, then revise the criterion or cancel the goal.")}
+                              if retry_available else
+                              "The shared allowance is exhausted. Review the saved task, then cancel or create a separately reviewed goal for further work."
+                              if not allowance_available else
+                              "A direct retry is unavailable. Review the saved task, then revise the criterion or cancel the goal.")}
 
     @_locked
     def goal_recovery_proposal(self, ident: str, step_index: int) -> dict:
@@ -1385,6 +1390,9 @@ class Store:
             if attempts >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
             proposal = self._goal_recovery_proposal_locked(ident, step_index)
+            if (proposal["request_budget"]["used"] >= proposal["request_budget"]["limit"]
+                    or proposal["token_budget"]["reserved"] >= proposal["token_budget"]["limit"]):
+                raise ValueError("goal allowance exhausted; failed milestone remains bound for owner review")
             review = step.get("recovery_review")
             if (not isinstance(review, dict) or review.get("step_id") != proposal["step_id"]
                     or review.get("job_id") != proposal["job_id"]
@@ -1417,6 +1425,43 @@ class Store:
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {step_index + 1} ready for explicit retry", now))
         return self.get_goal(ident)
+
+    @_locked
+    def restore_goal_failed_retry(self, ident: str, step_index: int,
+                                  failed_step: dict, prepared_step: dict) -> bool:
+        """Keep an exact reviewed failure bound if preparing its retry did not queue.
+
+        Never replace a concurrently revised or newly queued milestone. This is
+        a conditional compensation for the service's reset-to-queue interval.
+        """
+        if not isinstance(failed_step, dict) or not isinstance(prepared_step, dict):
+            return False
+        transient = {"task_state", "result_preview", "task_error"}
+        original = {key: value for key, value in failed_step.items() if key not in transient}
+        prepared = {key: value for key, value in prepared_step.items() if key not in transient}
+        old_job_id = original.get("job_id")
+        if (not isinstance(old_job_id, str) or original.get("id") != prepared.get("id")
+                or prepared.get("job_id") is not None or prepared.get("state") != "pending"
+                or prepared.get("prior_job_ids", []) != [*original.get("prior_job_ids", []), old_job_id]):
+            return False
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"active", "paused"} or row["current_step"] != step_index:
+                return False
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps) or steps[step_index] != prepared:
+                return False
+            old_job = self.db.execute("SELECT state FROM jobs WHERE id=?", (old_job_id,)).fetchone()
+            if not old_job or old_job["state"] not in {"failed", "cancelled"}:
+                return False
+            steps[step_index] = original
+            now = time.time()
+            self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_aborted',?,?)",
+                            (ident, f"Milestone {step_index + 1} retry was not queued; exact failed task retained for owner review", now))
+        return True
 
     @_locked
     def pause_exhausted_goal_after_job(self, job_id: str) -> list[str]:

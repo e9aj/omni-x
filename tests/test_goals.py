@@ -544,6 +544,124 @@ def test_failed_goal_recovery_review_survives_restart_without_automatic_retry(tm
         reopened.db.close()
 
 
+@pytest.mark.parametrize("goal_state", ["active", "paused"])
+@pytest.mark.parametrize("allowance", ["requests", "tokens"])
+def test_exhausted_allowance_preserves_exact_failed_milestone_before_retry(tmp_path, goal_state, allowance):
+    path = tmp_path / f"goal-retry-{goal_state}-{allowance}.sqlite"
+    store = Store(path)
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("exhausted retry must not dispatch"))
+    try:
+        goal = store.create_goal("Review a failed local result", ["Check the saved fixture"],
+                                 request_limit=2, token_limit=100)
+        store.set_goal_state(goal["id"], "active")
+        failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(failed_job)
+        assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
+        if goal_state == "paused":
+            store.set_goal_state(goal["id"], "paused")
+        reviewed = review_failed_goal_recovery(store, goal["id"])
+        assert reviewed["retry_available"] is True
+        if allowance == "requests":
+            assert store.reserve_request_budget(goal["id"])
+            assert store.reserve_request_budget(goal["id"])
+        else:
+            assert store.reserve_token_budget(goal["id"], 100)
+        fresh = store.goal_recovery_proposal(goal["id"], 0)
+        assert fresh["retry_available"] is False
+        assert fresh["proposal_sha256"] != reviewed["proposal_sha256"]
+        assert "allowance is exhausted" in fresh["next_step"]
+        before = store.get_goal(goal["id"])
+        with pytest.raises(ValueError, match="goal allowance exhausted"):
+            service.goal_action(goal["id"], "start" if goal_state == "active" else "resume")
+        after = store.get_goal(goal["id"])
+        assert after["state"] == goal_state
+        assert after["steps"] == before["steps"]
+        assert after["history"] == before["history"]
+        assert after["steps"][0]["job_id"] == failed_job
+        assert after["steps"][0]["recovery_review"]["proposal_sha256"] == reviewed["proposal_sha256"]
+        assert len([job for job in store.jobs(100) if json.loads(job["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    try:
+        assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] == failed_job
+        assert reopened.get_goal(goal["id"])["steps"][0].get("replan_count", 0) == 0
+    finally:
+        reopened.db.close()
+
+
+@pytest.mark.parametrize("goal_state", ["active", "paused"])
+def test_allowance_exhausted_between_reviewed_reset_and_queue_restores_failed_binding(tmp_path, goal_state):
+    path = tmp_path / f"goal-retry-queue-race-{goal_state}.sqlite"
+    store = Store(path)
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("blocked retry must not dispatch"))
+    try:
+        goal = store.create_goal("Retain the exact failed task", ["Check local evidence"],
+                                 request_limit=1, token_limit=100)
+        store.set_goal_state(goal["id"], "active")
+        failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(failed_job)
+        assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
+        if goal_state == "paused":
+            store.set_goal_state(goal["id"], "paused")
+        reviewed = review_failed_goal_recovery(store, goal["id"])
+        original_queue = service._queue_goal_step
+
+        def exhaust_before_queue(current_goal):
+            assert store.reserve_request_budget(goal["id"])
+            return original_queue(current_goal)
+
+        service._queue_goal_step = exhaust_before_queue
+        with pytest.raises(ValueError, match="goal allowance exhausted"):
+            service.goal_action(goal["id"], "start" if goal_state == "active" else "resume")
+        stopped = store.get_goal(goal["id"])
+        step = stopped["steps"][0]
+        assert stopped["state"] == "paused"
+        assert step["job_id"] == failed_job and step["state"] == "running"
+        assert step["recovery_review"]["proposal_sha256"] == reviewed["proposal_sha256"]
+        assert step.get("replan_count", 0) == 0 and not step.get("prior_job_ids")
+        assert step["task_state"] == "failed"
+        assert len([job for job in store.jobs(100) if json.loads(job["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+        assert [event["kind"] for event in stopped["history"]].count("goal_retry_aborted") == 1
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    recovered = TaskService(Settings(), store=reopened, executor=lambda *_args: pytest.fail("restart must not retry"))
+    try:
+        recovered._recover_goal_execution()
+        assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] == failed_job
+        assert reopened.get_goal(goal["id"])["state"] == "paused"
+    finally:
+        recovered.close()
+        reopened.db.close()
+
+
+def test_failed_retry_restoration_cannot_replace_a_newly_queued_job(tmp_path):
+    store = Store(tmp_path / "goal-retry-restore-guard.sqlite")
+    try:
+        goal = store.create_goal("Retain a concurrent retry", ["Check local evidence"],
+                                 request_limit=3, token_limit=100)
+        store.set_goal_state(goal["id"], "active")
+        failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(failed_job)
+        assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
+        review_failed_goal_recovery(store, goal["id"])
+        failed_step = store.get_goal(goal["id"])["steps"][0]
+        prepared_step = store.reset_goal_step(goal["id"], 0)["steps"][0]
+        queued_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert not store.restore_goal_failed_retry(goal["id"], 0, failed_step, prepared_step)
+        current = store.get_goal(goal["id"])
+        assert current["state"] == "active" and current["steps"][0]["job_id"] == queued_job
+        assert current["steps"][0]["prior_job_ids"] == [failed_job]
+        assert not any(event["kind"] == "goal_retry_aborted" for event in current["history"])
+    finally:
+        store.db.close()
+
+
 def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_path):
     store = Store(tmp_path / "goal-retry-stop.sqlite")
     service = TaskService(Settings(), store=store,

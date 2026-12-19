@@ -94,6 +94,32 @@ def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch
     assert captured[0][1]["reasoning_effort"] == api_effort
 
 
+@pytest.mark.parametrize("method", ["complete", "stream"])
+@pytest.mark.parametrize(("field", "value"), [
+    ("temperature", 0), ("temperature", 1.01), ("temperature", True),
+    ("temperature", float("nan")), ("top_p", 0), ("top_p", -0.1),
+    ("top_p", 2), ("top_p", None),
+])
+def test_nemotron_rejects_undocumented_sampling_range_before_network(monkeypatch, method, field, value):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("invalid NVIDIA request reached network"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_args: pytest.fail("invalid NVIDIA stream reached network"))
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match=f"{field} must be greater than 0 and at most 1"):
+        getattr(client, method)([{"role": "user", "content": "synthetic"}], parameters={field: value})
+
+
+def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    captured = []
+    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": []})
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    client.complete([{"role": "user", "content": "synthetic"}], parameters={"temperature": 1, "top_p": 0.1})
+    assert captured[0]["temperature"] == 1 and captured[0]["top_p"] == 0.1
+
+
 def test_provider_does_not_follow_redirects(monkeypatch):
     reached = threading.Event()
 

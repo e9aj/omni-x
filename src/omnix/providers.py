@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -79,6 +80,15 @@ def _safe_generation_parameters(parameters: dict[str, Any] | None, *, provider: 
     if not parameters:
         return {}
     result: dict[str, Any] = {}
+    if provider == "nvidia" and model == "nvidia/nemotron-3-ultra-550b-a55b":
+        # This hosted NIM schema accepts strictly positive sampling values up
+        # to 1. Reject instead of silently clamping a caller's requested value.
+        for field in ("temperature", "top_p"):
+            if field in parameters:
+                value = parameters[field]
+                if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                        not math.isfinite(value) or not 0 < value <= 1):
+                    raise ProviderError(f"{field} must be greater than 0 and at most 1 for NVIDIA Nemotron 3 Ultra")
     if isinstance(parameters.get("temperature"), (int, float)):
         result["temperature"] = max(0.0, min(float(parameters["temperature"]), 2.0))
     if isinstance(parameters.get("top_p"), (int, float)):

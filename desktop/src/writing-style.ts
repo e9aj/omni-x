@@ -8,6 +8,25 @@ export type WritingStyleProfile = {
   contractions: "rare" | "some";
 };
 
+/** Exact allowlisted shape accepted by the desktop IPC and Python runtime. */
+export type BackendWritingStyleProfile = {
+  version: 1;
+  sentence_length: WritingStyleProfile["sentenceLength"];
+  formatting: WritingStyleProfile["formatting"];
+  voice: WritingStyleProfile["voice"];
+  contractions: WritingStyleProfile["contractions"];
+};
+
+export function toBackendWritingStyleProfile(profile: WritingStyleProfile): BackendWritingStyleProfile {
+  return {
+    version: profile.version,
+    sentence_length: profile.sentenceLength,
+    formatting: profile.formatting,
+    voice: profile.voice,
+    contractions: profile.contractions,
+  };
+}
+
 export type WritingStyleObservation = {
   recommendation: CommunicationStyle;
   wordCount: number;

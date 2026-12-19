@@ -215,7 +215,30 @@ def check_runtime_execute(bundle: Path) -> str:
             if import_code in {300, 301, 302, 303}:
                 category = {300: "access denied", 301: "missing module", 302: "initialisation failed",
                             303: "another redacted load failure"}[import_code]
-                return detail + f"; all direct imports loaded, but primary DLL still reported {category}"
+                detail += f"; all direct imports loaded, but primary DLL still reported {category}"
+                if import_code == 300:
+                    # Compare per-call search strategies before inferring an
+                    # LPAC resource denial. The 0x900 mode excludes the app
+                    # directory and user paths; 0x8 alters only this load.
+                    search_args = ("runtime-search-bundle", "python313.dll")
+                    host_search = subprocess.run([str(probe), *search_args], env=host_env,
+                                                 timeout=10, capture_output=True)
+                    if host_search.returncode not in {0, 61, 62}:
+                        return detail + "; host search-mode positive control was inconclusive"
+                    with LpacWorker(probe, search_args, stage_bundle=True) as worker:
+                        search_code = worker.wait(15_000)
+                    search_outcomes = {
+                        0: "narrow DLL-directory plus System32 search loaded Python inside LPAC",
+                        61: "narrow search denied but altered per-call search loaded Python inside LPAC",
+                        62: "narrow search failed but altered per-call search loaded Python inside LPAC",
+                        63: "narrow and altered per-call searches both returned access denied inside LPAC",
+                        64: "narrow search denied and altered per-call search reported a missing module inside LPAC",
+                        65: "both per-call searches failed with another redacted combination inside LPAC",
+                    }
+                    if search_code not in search_outcomes:
+                        raise RuntimeError("LPAC search-mode comparison returned an unrecognised category")
+                    detail += "; " + search_outcomes[search_code]
+                return detail
             raise RuntimeError("LPAC direct-import probe did not return a recognised diagnostic category")
         return detail
     finally:

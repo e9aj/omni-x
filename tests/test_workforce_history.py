@@ -392,6 +392,25 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
         assert "private task" not in json.dumps(monitored)
         assert "private result" not in json.dumps(monitored)
 
+        # Unrelated later delegated work must not erase this exact revision's
+        # observed regression from the proposal monitor's bounded follow-up.
+        unrelated_parent = store.create_job("unrelated synthetic parent")
+        for index in range(505):
+            unrelated = store.create_job(f"unrelated private task {index}", parent_job_id=unrelated_parent,
+                                         delegation_role="Other specialist")
+            assert store.finish_job(unrelated, "completed", result="unrelated private result")
+        crowded = store.workforce_learning_overview()
+        assert crowded["sampled_tasks"] == crowded["sampled_task_limit"] == 500
+        assert not any(agent["workforce_revision"] == revised["revision"] for agent in crowded["agents"])
+        monitored = next(item for item in crowded["improvement_proposals"] if item["id"] == proposal["id"])
+        assert monitored["follow_up"]["settled_tasks"] == 3
+        assert monitored["comparison"]["average_duration_seconds_delta"] == 15
+        assert monitored["comparison"]["average_tokens_per_task_delta"] == 200
+        assert monitored["comparison"]["follow_up_sample_limit"] == 100
+        assert monitored["comparison"]["follow_up_sample_truncated"] is False
+        assert monitored["deterioration_signal"] is True
+        assert "unrelated private" not in json.dumps(monitored)
+
         store.db.execute("DELETE FROM usage WHERE task_id=?", (follow_up_ids[0],))
         store.db.commit()
         partial = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
@@ -410,6 +429,40 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
         assert after_rollback["deterioration_signal"] is False
     finally:
         service.close()
+        store.db.close()
+
+
+def test_applied_revision_follow_up_is_bounded_to_latest_settled_tasks(tmp_path: Path):
+    store = Store(tmp_path / "bounded-proposal-follow-up.sqlite3")
+    try:
+        key = ("synthetic-team", "synthetic-agent", "a" * 64)
+        parent = store.create_job("synthetic parent")
+        for index in range(101):
+            child = store.create_job(f"private prompt {index}", parent_job_id=parent,
+                policy={"workforce_id": key[0], "agent_id": key[1],
+                        "workforce_revision": key[2], "workforce_name": "Synthetic team"},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, "completed", result=f"private result {index}")
+            store.record_usage(child, "synthetic-provider", "synthetic-model", 1, index + 1)
+        wrong_role = store.create_job("private wrong-role task", parent_job_id=parent,
+            policy={"workforce_id": key[0], "agent_id": key[1],
+                    "workforce_revision": key[2]}, delegation_role="Different role")
+        assert store.finish_job(wrong_role, "completed", result="private wrong-role result")
+        store.record_usage(wrong_role, "synthetic-provider", "synthetic-model", 5000, 5000)
+        malformed = store.create_job("private malformed policy", parent_job_id=parent,
+                                     delegation_role="Reviewer")
+        store.db.execute("UPDATE jobs SET policy_json='{' WHERE id=?", (malformed,))
+        assert store.finish_job(malformed, "completed", result="private malformed result")
+        proposal = {"workforce_id": key[0], "agent_id": key[1], "applied_revision": key[2],
+                    "state": "applied", "agent_role": "Reviewer"}
+        result = store._exact_proposal_followups([proposal])[key]
+        assert result["sample_truncated"] is True
+        assert result["observed_tasks"] == result["settled_tasks"] == 100
+        assert result["provider_reported_token_samples"] == 100
+        assert result["provider_reported_tokens"] == sum(index + 2 for index in range(1, 101))
+        assert "private prompt" not in json.dumps(result)
+        assert "private result" not in json.dumps(result)
+    finally:
         store.db.close()
 
 

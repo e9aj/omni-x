@@ -1066,6 +1066,18 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-acceptance":
                     self._json(200, {"finding": self._store().accept_security_risk(assessment_id, parts[6], self._body())})
+                elif len(parts) == 6 and parts[5] == "review-compare":
+                    body = self._body()
+                    if set(body) != {"path", "kind"}:
+                        raise ValueError("review comparison requires one file path and review kind")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    from .security_assessments import compare_saved_python_review
+                    comparison = compare_saved_python_review(self.server.tasks.workspace, assessment, body["path"], body["kind"])
+                    self._json(200, {"comparison": comparison,
+                                     "execution": "bounded_read_only_local_python_comparison_no_code_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "source-review":
                     body = self._body()
                     if set(body) != {"path"}:

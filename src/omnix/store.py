@@ -1795,6 +1795,83 @@ class Store:
             "reviews": [{**dict(row), "evidence": json.loads(row["evidence_json"])} for row in reviews],
         }
 
+    def _exact_proposal_followups(self, proposals: list[dict]) -> dict[tuple[str, str, str], dict]:
+        """Sample settled tasks for applied revisions independently of the role dashboard.
+
+        One newest-first job scan fills at most 101 rows per exact revision;
+        the extra row discloses truncation. Only identity/status/timing fields,
+        ratings and provider-reported token counts are read.
+        """
+        keys = {(item["workforce_id"], item["agent_id"], item["applied_revision"])
+                for item in proposals if item["applied_revision"] and item["state"] in {"applied", "rolled_back"}}
+        if not keys:
+            return {}
+        roles = {(item["workforce_id"], item["agent_id"], item["applied_revision"]): item["agent_role"]
+                 for item in proposals if item["applied_revision"] and item["state"] in {"applied", "rolled_back"}}
+        buckets: dict[tuple[str, str, str], list] = {key: [] for key in keys}
+        unfilled = set(keys)
+        rows = self.db.execute(
+            """SELECT j.id,j.state,j.attempts,j.started,j.finished,COALESCE(d.role,'specialist') AS role,
+                      CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END AS workforce_id,
+                      CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.agent_id') END AS agent_id,
+                      CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_revision') END AS workforce_revision,
+                      CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_name') END AS workforce_name
+               FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+               WHERE j.parent_job_id IS NOT NULL AND j.state IN ('completed','failed','cancelled')
+               ORDER BY j.rowid DESC""")
+        for row in rows:
+            key = (row["workforce_id"], row["agent_id"], row["workforce_revision"])
+            if key in unfilled and row["role"] == roles[key]:
+                buckets[key].append(row)
+                if len(buckets[key]) >= 101:
+                    unfilled.remove(key)
+                    if not unfilled:
+                        break
+        selected_ids = {row["id"] for items in buckets.values() for row in items[:100]}
+        usage: dict[str, list[int]] = {}
+        ratings: dict[str, int] = {}
+        if selected_ids:
+            for row in self.db.execute("SELECT task_id,input_tokens,output_tokens FROM usage WHERE task_id IS NOT NULL"):
+                if row["task_id"] in selected_ids:
+                    total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
+                    item = usage.setdefault(row["task_id"], [0, 0])
+                    item[0] += total
+                    item[1] = max(item[1], int(total > 0))
+            for row in self.db.execute("SELECT task_id,rating FROM task_learning WHERE rating IS NOT NULL"):
+                if row["task_id"] in selected_ids:
+                    ratings[row["task_id"]] = int(row["rating"])
+        followups = {}
+        for key, items in buckets.items():
+            sample = items[:100]
+            if not sample:
+                continue
+            completed = sum(row["state"] == "completed" for row in sample)
+            failed = sum(row["state"] == "failed" for row in sample)
+            cancelled = sum(row["state"] == "cancelled" for row in sample)
+            timed = [max(0.0, float(row["finished"]) - float(row["started"])) for row in sample
+                     if row["state"] in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None]
+            rated = [ratings[row["id"]] for row in sample if row["id"] in ratings]
+            usage_rows = [usage[row["id"]] for row in sample if row["id"] in usage and usage[row["id"]][1]]
+            settled = completed + failed
+            attempts = sum(max(0, int(row["attempts"] or 0)) for row in sample)
+            settled_attempts = sum(max(0, int(row["attempts"] or 0)) for row in sample
+                                   if row["state"] in {"completed", "failed"})
+            token_total = sum(item[0] for item in usage_rows)
+            followups[key] = {
+                "team_id": key[0], "team_name": str(sample[0]["workforce_name"] or "Saved team")[:100],
+                "agent_id": key[1], "workforce_revision": key[2], "role": roles[key],
+                "observed_tasks": len(sample), "settled_tasks": settled,
+                "completed": completed, "failed": failed, "cancelled": cancelled,
+                "rating_count": len(rated), "average_user_rating": round(sum(rated) / len(rated), 2) if rated else None,
+                "average_attempts": round(attempts / len(sample), 2),
+                "average_settled_attempts": round(settled_attempts / settled, 2) if settled else None,
+                "duration_samples": len(timed), "average_duration_seconds": round(sum(timed) / len(timed), 2) if timed else None,
+                "provider_reported_tokens": token_total, "provider_reported_token_samples": len(usage_rows),
+                "average_provider_reported_tokens": round(token_total / len(usage_rows)) if usage_rows else None,
+                "sample_truncated": len(items) > 100,
+            }
+        return followups
+
     @_locked
     def workforce_learning_overview(self, limit: int = 500) -> dict:
         """Bounded role-level execution indicators; roles are not agent identities."""
@@ -1923,10 +2000,10 @@ class Store:
             agents.append(item)
         proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in self.db.execute(
             "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC LIMIT 100").fetchall()]
+        exact_followups = self._exact_proposal_followups(proposals)
         for proposal in proposals:
             proposal.pop("evidence_json", None)
-            after = next((agent for agent in agents if agent["team_id"] == proposal["workforce_id"] and
-                          agent["agent_id"] == proposal["agent_id"] and agent["workforce_revision"] == proposal["applied_revision"]), None)
+            after = exact_followups.get((proposal["workforce_id"], proposal["agent_id"], proposal["applied_revision"]))
             proposal["follow_up"] = after
             baseline = proposal["evidence"]
             enough = bool(after and after["settled_tasks"] >= 3)
@@ -1947,6 +2024,8 @@ class Store:
                     baseline.get("provider_reported_token_samples", 0), after["provider_reported_token_samples"] if after else 0),
                 "baseline_token_tasks": baseline.get("provider_reported_token_samples", 0),
                 "follow_up_token_tasks": after["provider_reported_token_samples"] if after else 0,
+                "follow_up_sample_limit": 100,
+                "follow_up_sample_truncated": after["sample_truncated"] if after else False,
             }
             reasons: list[str] = []
             if proposal["state"] == "applied" and enough:
@@ -1980,7 +2059,8 @@ class Store:
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
                 "improvement_proposals": proposals,
                 "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
-                                "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams."]}
+                                "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
+                                "Applied proposal follow-up samples up to 100 latest-created settled tasks for its exact saved revision, independently of the 500-task role dashboard; older follow-up tasks can be omitted when that limit is reached."]}
 
     @_locked
     def generate_workforce_improvement_proposals(self) -> list[dict]:

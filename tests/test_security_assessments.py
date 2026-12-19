@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
+from omnix.security_assessments import compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
 from omnix.store import Store
 
 
@@ -58,6 +58,14 @@ def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
     with pytest.raises(ValueError, match="severity"):
         validate_finding(finding_payload(severity=[]), assessment)
     assert validate_finding(finding_payload(), assessment)["severity"] == "medium"
+    for field, value in (("title", "Contact person@example.org"),
+                         ("source", "Report\nforged line"),
+                         ("summary", "Hidden\u202ereversed text"),
+                         ("recommendation", "Review\x00this fixture")):
+        with pytest.raises(ValueError, match=f"finding {field}"):
+            validate_finding(finding_payload(**{field: value}), assessment)
+    prose = validate_finding(finding_payload(summary="First synthetic line\nSecond synthetic line\twith context"), assessment)
+    assert "\n" in prose["summary"] and "\t" in prose["summary"]
 
 
 def test_passive_https_review_sends_one_head_and_stores_presence_not_server_values(monkeypatch):
@@ -249,6 +257,41 @@ def test_identical_guardian_review_is_idempotent_without_resolving_old_findings(
     store.db.commit()
     with pytest.raises(ValueError, match="authorised current-workspace review"):
         store.record_security_source_review(assessment["id"], first_review)
+
+
+def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings(tmp_path):
+    source = tmp_path / "fixture.py"
+    source.write_text('result = eval(user_input)\napi_key = "synthetic-private-marker"\n', encoding="utf-8")
+    store = Store(tmp_path / "review-compare.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review", "secret_review"])))
+    for reviewer in (review_python_source, review_python_secret_candidates):
+        store.record_security_source_review(assessment["id"], reviewer(tmp_path, "fixture.py"))
+    saved = store.security_assessment(assessment["id"])
+    before_ids = [item["id"] for item in saved["findings"]]
+    before_events = len(saved["events"])
+    same = compare_saved_python_review(tmp_path, saved, "fixture.py", "secret")
+    assert same["status"] == "unchanged" and same["current_candidate_count"] == 1
+    assert same["finding_states_changed"] is False
+    assert "synthetic-private-marker" not in json.dumps(same)
+    source.write_text("value = 1\n", encoding="utf-8")
+    changed = compare_saved_python_review(tmp_path, saved, "fixture.py", "source")
+    assert changed["status"] == "changed_requires_owner_review"
+    assert changed["baseline_candidate_count"] > changed["current_candidate_count"] == 0
+    assert [item["id"] for item in store.security_assessment(assessment["id"])["findings"]] == before_ids
+    assert len(store.security_assessment(assessment["id"])["events"]) == before_events
+    for bad_kind in ([], "network"):
+        with pytest.raises(ValueError, match="kind is invalid"):
+            compare_saved_python_review(tmp_path, saved, "fixture.py", bad_kind)
+    with pytest.raises(ValueError, match="saved review"):
+        other = tmp_path / "other.py"
+        other.write_text("value = 1\n", encoding="utf-8")
+        compare_saved_python_review(tmp_path, saved, "other.py", "source")
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="current internal workspace authorisation"):
+        compare_saved_python_review(tmp_path, store.security_assessment(assessment["id"]), "fixture.py", "source")
+    store.db.close()
 
 
 def test_workspace_python_review_caps_file_count_and_rejects_empty_tree(tmp_path):
@@ -726,6 +769,10 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         with pytest.raises(urllib.error.HTTPError) as outside:
             call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload(target="https://outside.example"))
         assert outside.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as private_finding:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload(summary="Contact person@example.org"))
+        assert private_finding.value.code == 400
+        assert json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]["findings"] == []
         finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload()).read())["finding"]
         with pytest.raises(urllib.error.HTTPError) as unreviewed:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]})
@@ -770,6 +817,21 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         scan = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review", {"path": "sample.py"}).read())
         assert scan["execution"] == "read_only_local_python_pattern_review_no_code_or_network_execution"
         assert scan["finding_count"] == 1 and scan["assessment"]["findings"][0]["state"] == "open"
+        compare_path = f"/v1/security/assessments/{local_item['id']}/review-compare"
+        with pytest.raises(urllib.error.HTTPError) as private_compare:
+            call("POST", compare_path, {"path": "sample.py", "kind": "source"}, authorised=False)
+        assert private_compare.value.code == 401
+        same = json.loads(call("POST", compare_path, {"path": "sample.py", "kind": "source"}).read())
+        assert same["comparison"]["status"] == "unchanged"
+        assert same["execution"] == "bounded_read_only_local_python_comparison_no_code_or_network_execution"
+        (workspace / "sample.py").write_text("value = 1\n", encoding="utf-8")
+        changed = json.loads(call("POST", compare_path, {"path": "sample.py", "kind": "source"}).read())
+        assert changed["comparison"]["status"] == "changed_requires_owner_review"
+        assert changed["comparison"]["current_candidate_count"] == 0
+        assert len(json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}").read())["assessment"]["findings"]) == 1
+        with pytest.raises(urllib.error.HTTPError) as wrong_compare_scope:
+            call("POST", f"/v1/security/assessments/{item['id']}/review-compare", {"path": "sample.py", "kind": "source"})
+        assert wrong_compare_scope.value.code == 400
         tree = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review-workspace", {"directory": "src"}).read())
         assert tree["execution"] == "bounded_read_only_local_python_workspace_review_no_code_or_network_execution"
         assert tree["review"]["files_scanned"] == 1 and tree["review"]["skipped_files"] == 0 and tree["review"]["traversal_truncated"] is False and tree["finding_count"] == 2
@@ -785,6 +847,9 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert secret_scan["finding_count"] == 1
         assert secret_scan["execution"] == "read_only_local_python_secret_candidate_review_no_code_or_network_execution"
         assert "tree-private-marker" not in json.dumps(secret_scan)
+        secret_compare = json.loads(call("POST", f"/v1/security/assessments/{secret_item['id']}/review-compare", {"path": "src/module.py", "kind": "secret"}).read())
+        assert secret_compare["comparison"]["status"] == "unchanged"
+        assert "tree-private-marker" not in json.dumps(secret_compare)
         secret_tree = json.loads(call("POST", f"/v1/security/assessments/{secret_item['id']}/secret-review-workspace", {"directory": "src"}).read())
         assert secret_tree["review"]["files_scanned"] == 1 and secret_tree["finding_count"] == 1
         assert secret_tree["execution"] == "bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"

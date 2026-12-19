@@ -161,6 +161,33 @@ fn run() -> i32 {
             }
             0
         }
+        "runtime-search-bundle" => {
+            // Test two documented per-call loader strategies on the exact
+            // staged Python image. The first is narrower than DEFAULT_DIRS:
+            // only the DLL's directory and System32. Neither call changes a
+            // process-wide search path, ACL, LPAC capability or child policy.
+            if args[2] != "python313.dll" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let narrow = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x0900);
+                if !narrow.is_null() { FreeLibrary(narrow); return 0; }
+                let narrow_error = GetLastError();
+                // This alternate strategy is scoped to this LoadLibraryExW
+                // call; it does not set a persistent DLL search directory.
+                let altered = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x0008);
+                if !altered.is_null() {
+                    FreeLibrary(altered);
+                    return if narrow_error == 5 { 61 } else { 62 };
+                }
+                match (narrow_error, GetLastError()) {
+                    (5, 5) => 63,
+                    (5, 126) => 64,
+                    _ => 65,
+                }
+            }
+        }
         "runtime-probe-imports" => {
             // Names come from the bounded import table of the exact packaged
             // Python DLL. One staged LPAC process checks its direct imports;

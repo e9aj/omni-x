@@ -377,6 +377,47 @@ def review_python_secret_candidates(root, relative_path: object, *, max_bytes: i
             "rule_set": "omnix-python-secret-candidates-v1", "findings": findings}
 
 
+def compare_saved_python_review(root, assessment: dict, relative_path: object, kind: object) -> dict:
+    """Re-read one authorised local file against its last recorded review, without writing findings."""
+    if not isinstance(kind, str) or kind not in {"source", "secret"} or not isinstance(assessment, dict):
+        raise ValueError("review comparison kind is invalid")
+    method = "source_review" if kind == "source" else "secret_review"
+    if (assessment.get("engagement") != "internal" or assessment.get("targets") != ["workspace://current"]
+            or method not in assessment.get("methods", []) or assessment.get("state") not in {"authorised", "active"}
+            or isinstance(assessment.get("authorization_expires"), bool)
+            or not isinstance(assessment.get("authorization_expires"), (int, float))
+            or not math.isfinite(assessment["authorization_expires"])
+            or assessment["authorization_expires"] <= time.time()):
+        raise ValueError("current internal workspace authorisation is required for review comparison")
+    current = (review_python_source(root, relative_path) if kind == "source"
+               else review_python_secret_candidates(root, relative_path))
+    event_kind = "source_review_completed" if kind == "source" else "secret_review_completed"
+    baseline = None
+    for event in reversed(assessment.get("events", [])):
+        if not isinstance(event, dict) or event.get("kind") != event_kind:
+            continue
+        try:
+            candidate = json.loads(event.get("detail", ""))
+        except (TypeError, ValueError):
+            continue
+        if (isinstance(candidate, dict) and candidate.get("path") == current["path"]
+                and candidate.get("rule_set") == current["rule_set"]
+                and isinstance(candidate.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", candidate["sha256"])
+                and isinstance(candidate.get("finding_count"), int) and not isinstance(candidate["finding_count"], bool)
+                and 0 <= candidate["finding_count"] <= 50):
+            baseline = candidate
+            break
+    if baseline is None:
+        raise ValueError("a saved review of this exact file and rule set is unavailable")
+    changed = current["sha256"] != baseline["sha256"] or len(current["findings"]) != baseline["finding_count"]
+    return {"path": current["path"], "rule_set": current["rule_set"],
+            "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
+            "baseline_candidate_count": baseline["finding_count"], "current_candidate_count": len(current["findings"]),
+            "status": "changed_requires_owner_review" if changed else "unchanged",
+            "finding_states_changed": False,
+            "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
+
+
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -514,8 +555,11 @@ def validate_finding(body: object, assessment: dict) -> dict:
         raise ValueError("finding target is outside this assessment's exact allowlist")
     for key, maximum in (("title", 160), ("source", 80), ("summary", 2000), ("recommendation", 2000)):
         value = body[key]
-        if not isinstance(value, str) or not value.strip() or len(value) > maximum or SECRET.search(value):
-            raise ValueError(f"finding {key} is empty, oversized or appears to contain a credential")
+        if (not isinstance(value, str) or not value.strip() or len(value) > maximum
+                or SECRET.search(value) or EMAIL.search(value)
+                or any(unicodedata.category(char) in {"Cc", "Cf"}
+                       and (key in {"title", "source"} or char not in ("\n", "\t")) for char in value)):
+            raise ValueError(f"finding {key} is empty, oversized or may contain a credential, email or control text")
     severity = body["severity"]
     if not isinstance(severity, str) or severity not in SEVERITIES:
         raise ValueError("finding severity is invalid")

@@ -1717,6 +1717,12 @@ blocking_backend_command! {
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
             "add_finding" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/source-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "review_compare" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none()
+                && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
+                    fields.len() == 2
+                    && fields.get("path").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 400)
+                    && fields.get("kind").and_then(Value::as_str).is_some_and(|kind| matches!(kind, "source" | "secret"))))
+                => ("POST", format!("/v1/security/assessments/{}/review-compare", assessment_id.as_deref().unwrap_or_default()), payload),
             "secret_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("path").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 400))) => ("POST", format!("/v1/security/assessments/{}/secret-review", assessment_id.as_deref().unwrap_or_default()), payload),
             "secret_review_workspace" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("directory").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 360))) => ("POST", format!("/v1/security/assessments/{}/secret-review-workspace", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review_workspace"

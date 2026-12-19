@@ -285,3 +285,80 @@ def test_activation_context_checks_only_host_valid_resources(monkeypatch, tmp_pa
     result = diagnostic.check_activation_context(tmp_path / "probe.exe", {})
     assert "resource 2 host created, LPAC access denied" in result
     assert len(calls) == 1 and calls[0][0] == ("runtime-actctx-2", "python313.dll")
+
+
+def test_manifest_differentials_report_fixed_loader_categories(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    original = manifest_image(DIFFERENTIAL_MANIFEST)
+    (internal / "python313.dll").write_bytes(original)
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    codes = iter((84, 85, 86, 87, 80, 83, 0))
+    class Worker:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def wait(self, _timeout):
+            return next(codes)
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    result = diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
+    for label in ("side-by-side configuration failed", "invalid image format", "invalid parameter",
+                  "image hash verification failed", "access denied", "other failure", "loaded"):
+        assert label in result
+    assert list(internal.iterdir()) == [internal / "python313.dll"]
+    assert (internal / "python313.dll").read_bytes() == original
+
+
+def test_manifest_differentials_reject_unknown_lpac_result(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    (internal / "python313.dll").write_bytes(manifest_image(DIFFERENTIAL_MANIFEST))
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    class Worker:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def wait(self, _timeout):
+            return 123
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    with pytest.raises(ValueError, match="unrecognised manifest differential"):
+        diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
+    assert list(internal.iterdir()) == [internal / "python313.dll"]
+
+
+def test_external_activation_uses_exact_validated_bytes_and_host_controls(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    original = manifest_image(DIFFERENTIAL_MANIFEST)
+    (internal / "python313.dll").write_bytes(original)
+    seen = []
+    def host(args, **_kwargs):
+        seen.append((args[1:], (internal / args[2]).read_bytes()))
+        return SimpleNamespace(returncode=0 if args[2].endswith("no-controls.manifest") else 73)
+    class Worker:
+        def __init__(self, _probe, args, **_kwargs):
+            assert args == ("runtime-actctx-external", "omnix-lpac-no-controls.manifest")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def wait(self, _timeout):
+            return 71
+    monkeypatch.setattr(diagnostic.subprocess, "run", host)
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    result = diagnostic.check_external_activation_context(tmp_path, tmp_path / "probe.exe", {})
+    assert seen[0][1] == DIFFERENTIAL_MANIFEST
+    assert b"Common-Controls" not in seen[1][1]
+    assert "host side-by-side configuration failed" in result
+    assert "host created, LPAC access denied" in result
+    assert list(internal.iterdir()) == [internal / "python313.dll"]
+    assert (internal / "python313.dll").read_bytes() == original

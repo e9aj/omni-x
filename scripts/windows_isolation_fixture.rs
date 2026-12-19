@@ -100,10 +100,23 @@ extern "system" {
 fn probe_activation_context(resource: usize) -> i32 {
     let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
     let path = std::path::Path::new(&root).join("_internal").join("python313.dll");
+    create_diagnostic_context(&path, Some(resource))
+}
+
+// Same manifest bytes as the embedded resource, staged only by the hosted
+// diagnostic. The context is created and released without activation.
+fn probe_external_activation_context(name: &str) -> i32 {
+    if !matches!(name, "omnix-lpac-original.manifest" | "omnix-lpac-no-controls.manifest") { return 92; }
+    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+    let path = std::path::Path::new(&root).join("_internal").join(name);
+    create_diagnostic_context(&path, None)
+}
+
+fn create_diagnostic_context(path: &std::path::Path, resource: Option<usize>) -> i32 {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let context = ActCtx { size: std::mem::size_of::<ActCtx>() as u32, flags: 8,
+    let context = ActCtx { size: std::mem::size_of::<ActCtx>() as u32, flags: if resource.is_some() { 8 } else { 0 },
         source: wide.as_ptr(), architecture: 0, language: 0,
-        assembly_directory: ptr::null(), resource_name: resource as *const u16,
+        assembly_directory: ptr::null(), resource_name: resource.unwrap_or(0) as *const u16,
         application_name: ptr::null(), module: ptr::null_mut() };
     unsafe {
         let handle = CreateActCtxW(&context);
@@ -173,6 +186,20 @@ extern "system" {
         attributes: *const ObjectAttributes) -> i32;
 }
 
+// Fixed, redacted categories for the hosted diagnostic copy loader only.
+fn diagnostic_load_error(error: u32) -> i32 {
+    match error {
+        5 => 80,
+        126 => 81,
+        1114 => 82,
+        14000..=14100 => 84,
+        193 => 85,
+        87 => 86,
+        577 => 87,
+        _ => 83,
+    }
+}
+
 fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
@@ -180,6 +207,7 @@ fn run() -> i32 {
         "runtime-actctx-1" if args[2] == "python313.dll" => probe_activation_context(1),
         "runtime-actctx-2" if args[2] == "python313.dll" => probe_activation_context(2),
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
+        "runtime-actctx-external" => probe_external_activation_context(&args[2]),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
         "runtime-load-diagnostic-copy" => {
             // Only fixed disposable CI comparison images are accepted. Their
@@ -198,7 +226,7 @@ fn run() -> i32 {
             unsafe {
                 let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
                 if !module.is_null() { FreeLibrary(module); return 0; }
-                match GetLastError() { 5 => 80, 126 => 81, 1114 => 82, _ => 83 }
+                diagnostic_load_error(GetLastError())
             }
         }
         "write" => fs::write(&args[2], b"fixture-ran").map(|_| 0).unwrap_or(21),
@@ -438,3 +466,16 @@ fn run() -> i32 {
 }
 
 fn main() { process::exit(run()); }
+
+#[cfg(test)]
+mod tests {
+    use super::diagnostic_load_error;
+
+    #[test]
+    fn loader_errors_are_bounded_and_distinguishable() {
+        for (error, category) in [(5, 80), (126, 81), (1114, 82), (14001, 84),
+            (14100, 84), (193, 85), (87, 86), (577, 87), (0, 83), (14101, 83)] {
+            assert_eq!(diagnostic_load_error(error), category);
+        }
+    }
+}

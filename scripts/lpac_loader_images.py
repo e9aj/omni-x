@@ -221,6 +221,12 @@ def without_common_controls_dependency(data: bytes) -> bytes:
     return bytes(result)
 
 
+def validated_manifest_bytes(data: bytes) -> tuple[bytes, bytes]:
+    """Return original and dependency-removed manifests for fixed hosted controls."""
+    stripped = without_common_controls_dependency(data)  # validates XML and rejects DTDs
+    return _manifest_payload(data)[1], _manifest_payload(stripped)[1]
+
+
 def manifest_differential_images(data: bytes) -> dict[str, bytes]:
     """Make bounded diagnostic copies, preserving all non-manifest bytes.
 

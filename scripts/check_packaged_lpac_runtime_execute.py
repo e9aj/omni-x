@@ -16,12 +16,24 @@ import subprocess
 from omnix.windows_lpac_worker import LpacWorker
 if __package__:
     from .lpac_import_symbols import import_symbols
-    from .lpac_loader_images import (manifest_differential_images, without_common_controls_dependency,
+    from .lpac_loader_images import (manifest_differential_images, validated_manifest_bytes, without_common_controls_dependency,
                                      without_entry_point, without_manifest_resource)
 else:
     from lpac_import_symbols import import_symbols
-    from lpac_loader_images import (manifest_differential_images, without_common_controls_dependency,
+    from lpac_loader_images import (manifest_differential_images, validated_manifest_bytes, without_common_controls_dependency,
                                     without_entry_point, without_manifest_resource)
+
+# Fixed categories from the hosted native diagnostic. Unknown codes must never
+# be interpreted as a successful load or printed as raw operating-system data.
+DIAGNOSTIC_LOAD_LABELS = {
+    0: "loaded", 80: "access denied", 81: "module missing",
+    82: "initialisation failed", 83: "other failure",
+    84: "side-by-side configuration failed", 85: "invalid image format",
+    86: "invalid parameter", 87: "image hash verification failed",
+}
+ACTIVATION_LABELS = {0: "created", 71: "access denied", 72: "resource missing",
+                     73: "side-by-side configuration failed", 74: "manifest configuration failed",
+                     75: "other failure"}
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -183,8 +195,7 @@ def check_entry_point(bundle: Path, probe: Path, host_env: dict[str, str]) -> st
                 return "entry-point comparison host positive control inconclusive"
             with LpacWorker(probe, arguments, stage_bundle=True) as worker:
                 results.append(worker.wait(20_000))
-        labels = {0: "loaded", 80: "access denied", 81: "module missing",
-                  82: "initialisation failed", 83: "other failure"}
+        labels = DIAGNOSTIC_LOAD_LABELS
         if any(code not in labels for code in results):
             return "entry-point comparison returned an unclassified result"
         return f"renamed control {labels[results[0]]}, entry-point-removed copy {labels[results[1]]} inside LPAC"
@@ -212,8 +223,7 @@ def check_manifest_resource(bundle: Path, probe: Path, host_env: dict[str, str])
             return "manifest-removed copy host positive control inconclusive"
         with LpacWorker(probe, arguments, stage_bundle=True) as worker:
             code = worker.wait(20_000)
-        label = {0: "loaded", 80: "access denied", 81: "module missing", 82: "initialisation failed",
-                 83: "other failure"}.get(code, "unclassified failure")
+        label = DIAGNOSTIC_LOAD_LABELS.get(code, "unclassified failure")
         return f"manifest-removed copy {label} inside LPAC"
     finally:
         if created:
@@ -239,8 +249,7 @@ def check_common_controls_dependency(bundle: Path, probe: Path, host_env: dict[s
             return "Common Controls comparison host positive control inconclusive"
         with LpacWorker(probe, arguments, stage_bundle=True) as worker:
             code = worker.wait(20_000)
-        label = {0: "loaded", 80: "access denied", 81: "module missing", 82: "initialisation failed",
-                 83: "other failure"}.get(code, "unclassified failure")
+        label = DIAGNOSTIC_LOAD_LABELS.get(code, "unclassified failure")
         return f"Common Controls dependency-removed copy {label} inside LPAC"
     finally:
         if created:
@@ -249,9 +258,7 @@ def check_common_controls_dependency(bundle: Path, probe: Path, host_env: dict[s
 
 def check_activation_context(probe: Path, host_env: dict[str, str]) -> str:
     """Compare creation of fixed embedded contexts without activating them."""
-    labels = {0: "created", 71: "access denied", 72: "resource missing",
-              73: "side-by-side configuration failed", 74: "manifest configuration failed",
-              75: "other failure"}
+    labels = ACTIVATION_LABELS
     observations = []
     for resource in (1, 2, 3):
         arguments = (f"runtime-actctx-{resource}", "python313.dll")
@@ -269,6 +276,39 @@ def check_activation_context(probe: Path, host_env: dict[str, str]) -> str:
     return "activation contexts: " + ", ".join(observations)
 
 
+def check_external_activation_context(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
+    """Compare identical manifest bytes as files, without activating either context."""
+    internal = bundle / "_internal"
+    original = internal / "python313.dll"
+    if original.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("Python image exceeds diagnostic limit")
+    manifests = validated_manifest_bytes(original.read_bytes())
+    observations = []
+    for name, manifest in zip(("omnix-lpac-original.manifest", "omnix-lpac-no-controls.manifest"), manifests):
+        path = internal / name
+        created = False
+        try:
+            with path.open("xb") as output:
+                created = True
+                output.write(manifest)
+            arguments = ("runtime-actctx-external", name)
+            host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+            if host.returncode not in ACTIVATION_LABELS:
+                raise ValueError("unrecognised external activation control")
+            if host.returncode != 0:
+                observations.append(f"{name} host {ACTIVATION_LABELS[host.returncode]}")
+                continue
+            with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+                code = worker.wait(20_000)
+            if code not in ACTIVATION_LABELS:
+                raise ValueError("unrecognised external activation result")
+            observations.append(f"{name} host created, LPAC {ACTIVATION_LABELS[code]}")
+        finally:
+            if created:
+                path.unlink()
+    return "external activation contexts: " + ", ".join(observations)
+
+
 def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
     """Compare fixed disposable copies after full-manifest removal loads."""
     internal = bundle / "_internal"
@@ -276,8 +316,7 @@ def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, 
     if original.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("Python image exceeds diagnostic limit")
     images = manifest_differential_images(original.read_bytes())
-    labels = {0: "loaded", 80: "access denied", 81: "module missing",
-              82: "initialisation failed", 83: "other failure"}
+    labels = DIAGNOSTIC_LOAD_LABELS
     observations = []
     for label in ("no-trust", "no-compat", "no-settings", "no-trust-compat",
                   "no-trust-settings", "no-compat-settings", "minimal"):
@@ -441,6 +480,7 @@ def check_runtime_execute(bundle: Path) -> str:
                                     detail += "; " + common
                                     if common == "Common Controls dependency-removed copy access denied inside LPAC":
                                         detail += "; " + check_activation_context(probe, host_env)
+                                        detail += "; " + check_external_activation_context(bundle, probe, host_env)
                                         detail += "; " + check_manifest_differentials(bundle, probe, host_env)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         detail += "; additional image comparison unavailable"

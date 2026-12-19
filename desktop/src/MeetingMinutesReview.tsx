@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { extractMeetingMinutes, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
+import { extractMeetingMinutes, reconcileMeetingMinutes, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
 
 export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => void }) {
   const [title, setTitle] = useState("Meeting minutes");
@@ -14,6 +14,13 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
       const result = extractMeetingMinutes(transcript);
       setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined);
       setNotice(result.items.length ? "Review the explicit lines. Only checked items enter the draft." : "No supported labelled lines were found.");
+    } catch { setNotice("The transcript exceeds the local review limit."); }
+  }
+  function reconcile() {
+    try {
+      const result = reconcileMeetingMinutes(items, source, transcript);
+      setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined);
+      setNotice(`Retained ${result.retained} reviewed unchanged items. ${result.reset} previous reviews need checking again. Preview the new draft before staging.`);
     } catch { setNotice("The transcript exceeds the local review limit."); }
   }
   function update(index: number, patch: Partial<MinuteItem>) {
@@ -35,8 +42,9 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
   return <section className="candidate" aria-label="Local meeting minutes review">
     <h3>Prepare reviewed meeting minutes</h3>
     <p>Find explicit Decision, Action and Open question lines or bullets under their headings. No inference or provider request is used.</p>
-    <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>Extract local minutes items</button>
-    {source && !current && <p role="alert">The transcript changed. Extract it again before staging minutes.</p>}
+    <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start a fresh extraction" : "Extract local minutes items"}</button>
+    {source && !current && <p role="alert">The transcript changed. Reconcile unchanged reviewed lines or start a fresh extraction before staging.
+      {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={reconcile}>Reconcile reviewed lines</button></p>}
     {omitted > 0 && <p role="alert">{omitted} items exceeded the local limits.</p>}
     {items.length > 0 && <>
       <label>Minutes title<input value={title} maxLength={100} onChange={(event) => { setTitle(event.target.value); setPreview(undefined); }} /></label>

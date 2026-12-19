@@ -29,6 +29,45 @@ export function extractMeetingMinutes(transcript: string): { items: MinuteItem[]
   return { items, omitted };
 }
 
+/** Carry owner review only across unambiguous, unchanged source lines. */
+export function reconcileMeetingMinutes(previous: MinuteItem[], previousSource: string, currentSource: string): {
+  items: MinuteItem[]; omitted: number; retained: number; reset: number;
+} {
+  const before = extractMeetingMinutes(previousSource);
+  const after = extractMeetingMinutes(currentSource);
+  const key = (item: MinuteItem) => JSON.stringify([item.kind, item.source]);
+  const counts = (items: MinuteItem[]) => {
+    const result = new Map<string, number>();
+    for (const item of items) result.set(key(item), (result.get(key(item)) ?? 0) + 1);
+    return result;
+  };
+  const beforeCounts = counts(before.items), afterCounts = counts(after.items);
+  const original = new Map(before.items.map((item) => [item.line, item]));
+  const edits = new Map<number, MinuteItem>();
+  const duplicateLines = new Set<number>();
+  for (const item of previous) {
+    if (edits.has(item.line)) duplicateLines.add(item.line);
+    edits.set(item.line, item);
+  }
+  const previousByKey = new Map(before.items.map((item) => [key(item), item]));
+  let retained = 0;
+  const items = after.items.map((item) => {
+    const id = key(item), old = previousByKey.get(id);
+    // Omitted items may hide duplicates. A partial extraction cannot establish
+    // uniqueness, so require a new review for every item in that case.
+    if (before.omitted || after.omitted || beforeCounts.get(id) !== 1 || afterCounts.get(id) !== 1 ||
+        !old || duplicateLines.has(old.line)) return item;
+    const edit = edits.get(old.line), verified = original.get(old.line);
+    if (!edit || !verified || key(edit) !== id || key(verified) !== id ||
+        typeof edit.text !== "string" || edit.text.length > 500) return item;
+    const reviewed = edit.reviewed === true && clean(edit.text, 500);
+    if (reviewed) retained++;
+    return { ...item, text: edit.text, reviewed };
+  });
+  return { items, omitted: after.omitted, retained,
+    reset: Math.max(0, previous.filter((item) => item.reviewed).length - retained) };
+}
+
 function escapeMarkdown(text: string): string {
   return text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/([\\`*_{}\[\]()#+\-.!|])/g, "\\$1");

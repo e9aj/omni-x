@@ -1,6 +1,7 @@
 """Revision-bound, text-free assessment activity for local owner review."""
 from __future__ import annotations
 
+import json
 import math
 
 from .guardian_finding_history import EVENT_KINDS
@@ -40,12 +41,14 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
                             (assessment_id, before)).fetchone()
         if not cursor or kinds is not None and cursor["kind"] not in kinds:
             raise ValueError("assessment timeline cursor is invalid")
-    # Only fixed, server-owned category names can select a bounded kind list.
-    filter_sql = "" if kinds is None else " AND kind IN (" + ",".join("?" for _ in kinds) + ")"
-    parameters = (assessment_id, before, before, *(sorted(kinds) if kinds else ()), PAGE_SIZE + 1)
+    # Bind the fixed, server-owned kind list as data. The SQL remains constant
+    # for every category, including the unfiltered view.
+    kind_filter = json.dumps(sorted(kinds)) if kinds is not None else None
+    parameters = (assessment_id, before, before, kind_filter, kind_filter, PAGE_SIZE + 1)
     rows = db.execute(
         "SELECT id,kind,created FROM security_assessment_events WHERE assessment_id=? "
-        "AND (? IS NULL OR id < ?)" + filter_sql + " ORDER BY id DESC LIMIT ?", parameters).fetchall()
+        "AND (? IS NULL OR id < ?) AND (? IS NULL OR kind IN (SELECT value FROM json_each(?))) "
+        "ORDER BY id DESC LIMIT ?", parameters).fetchall()
     events = []
     for event in rows[:PAGE_SIZE]:
         ident, created = event["id"], event["created"]

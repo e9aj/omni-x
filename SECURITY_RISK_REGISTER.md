@@ -439,3 +439,5 @@ RISK-079 measurement follow-up — High, open. The shared accessibility observer
 Startup performance follow-up — Medium, open. Deferred workflow validation and diagnostic comparison reduce initial assets by 3,194 bytes. No provider access, data permissions or security policy changed. Hosted cold accessible-input timing remains unverified.
 
 RISK-079 product routing follow-up — High, open. Guardian and provider product launchers now explicitly require protected runtime staging. The shared release gate remains false, and the hosted experiment has not proved actual worker boundaries. No capabilities or permissions were enabled.
+
+Guardian timeline SQL follow-up — Medium. The hosted B608 finding was addressed by replacing SQL construction with a bound JSON parameter. Existing category, cursor and revision checks remain. Local complete Bandit and focused tests passed.

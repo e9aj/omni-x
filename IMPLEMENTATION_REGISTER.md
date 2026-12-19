@@ -857,3 +857,7 @@ Workflow description validation and the diagnostics comparison now load when req
 ### Protected product worker staging
 
 The gated Guardian and provider launch paths now require the shared protected-runtime mode. It uses the same fresh, package-specific read/execute staging and suspended-token access checks as the hosted experiment. Both product verification gates remain off. Sixty-six focused local checks passed, including mocked staging selection and independent gate checks. Actual packaged worker isolation has not passed.
+
+### Guardian timeline security validation
+
+Exact e6c52b3 Security failed the complete Bandit gate on B608 in the timeline query. The query now binds the server-owned category list through SQLite json_each, with constant SQL for every category. The full local Bandit gate scanned 23,862 lines without medium/high findings. Nine focused tests passed. Hosted validation remains required.

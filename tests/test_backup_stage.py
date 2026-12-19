@@ -80,3 +80,33 @@ def test_unverified_stage_is_preserved_for_inspection(tmp_path, recovery_fixture
                       "passphrase": password, "confirmed": True}, database, vault)
     assert (destination / "marker").read_text() == "synthetic"
 
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private Windows staging requires Python 3.13")
+def test_export_creates_verified_new_file_and_never_overwrites(tmp_path, recovery_fixture):
+    from omnix.backup_review import export_backup
+    from omnix.portable_backup import verify_encrypted_export
+    database, vault, _archive, password = recovery_fixture
+    destination = tmp_path / "new-export.omx"
+    body = {"destination": str(destination), "passphrase": password, "confirmed": True}
+    before = database.read_bytes(), (vault / "sample.md").read_bytes()
+    result = export_backup(body, database, vault)
+    assert result["export_verified"] is True
+    assert verify_encrypted_export(destination, password)["notes"] == 1
+    encrypted = destination.read_bytes()
+    with pytest.raises(ValueError, match="Export failed"):
+        export_backup(body, database, vault)
+    assert destination.read_bytes() == encrypted
+    assert before == (database.read_bytes(), (vault / "sample.md").read_bytes())
+
+
+def test_export_rejects_unconfirmed_and_live_destinations(tmp_path, recovery_fixture):
+    from omnix.backup_review import export_backup
+    database, vault, _archive, password = recovery_fixture
+    body = {"destination": str(tmp_path / "new.omx"), "passphrase": password, "confirmed": False}
+    with pytest.raises(ValueError, match="confirmation"):
+        export_backup(body, database, vault)
+    for destination in (database.parent / "new.omx", vault / "new.omx"):
+        with pytest.raises(ValueError, match="Export failed"):
+            export_backup({**body, "confirmed": True, "destination": str(destination)}, database, vault)
+        assert not destination.exists()
+    assert not (tmp_path / "new.omx").exists()

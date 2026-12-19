@@ -6,7 +6,7 @@ import pytest
 
 from omnix.backup_review import review_backup
 from omnix.brain import MarkdownVault
-from omnix.portable_backup import create_encrypted_export, stage_encrypted_export
+from omnix.portable_backup import create_encrypted_export, stage_encrypted_export, recovery_rollback_manifest
 from omnix.store import Store
 
 
@@ -29,6 +29,7 @@ def test_recovery_review_authenticates_both_archives_without_live_writes(tmp_pat
     result = review_backup(body, database, vault.root)
     assert result["comparison"]["notes"]["different"] == 1
     assert result["rollback_receipt"]["stage_verified"] is True
+    assert result["rollback_receipt"]["rollback_matches_current_snapshot"] is True
     assert result["writes_performed"] is False
     assert result["live_cutover_supported"] is False
     assert before == (database.read_bytes(), (vault.root / "note.md").read_bytes())
@@ -36,6 +37,17 @@ def test_recovery_review_authenticates_both_archives_without_live_writes(tmp_pat
         review_backup({**body, "rollback_passphrase": "incorrect synthetic password"}, database, vault.root)
     assert password not in str(error.value)
     assert before == (database.read_bytes(), (vault.root / "note.md").read_bytes())
+    vault.write("note.md", "synthetic later change")
+    receipt = recovery_rollback_manifest(archive, stage, password, rollback, password,
+                                         current_database=database, current_vault=vault.root)
+    assert receipt["rollback_matches_current_snapshot"] is False
+    vault.write("note.md", "synthetic current")
+    import sqlite3
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE synthetic_change (value TEXT)")
+    receipt = recovery_rollback_manifest(archive, stage, password, rollback, password,
+                                         current_database=database, current_vault=vault.root)
+    assert receipt["rollback_matches_current_snapshot"] is False
 
 
 @pytest.mark.parametrize("path", ["relative.omx", "//server/share/archive.omx", r"\\server\share\archive.omx", "bad\x00path"])

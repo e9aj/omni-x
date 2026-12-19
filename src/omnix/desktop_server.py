@@ -638,7 +638,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/backup/stage":
+            if self.path == "/v1/backup/export":
+                from .backup_review import export_backup
+                vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+                self._json(200, export_backup(self._body(), data_dir() / "omnix.sqlite3", vault))
+            elif self.path == "/v1/backup/stage":
                 from .backup_review import stage_backup
                 vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
                 self._json(200, stage_backup(self._body(), data_dir() / "omnix.sqlite3", vault))

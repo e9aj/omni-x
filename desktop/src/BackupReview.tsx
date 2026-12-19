@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { BackupStage } from "./BackupStage";
+import { BackupExport } from "./BackupExport";
 
 type Review = {
   comparison: { database_counts: Record<string, { current: number; recovered: number }>; notes: Record<string, number> };
   excluded: string[];
   rollback_prerequisites: string[];
-  rollback_receipt?: { stage_verified: boolean };
+  rollback_receipt?: { stage_verified: boolean; rollback_matches_current_snapshot?: boolean };
 };
 
 export function BackupReview({ connected }: { connected: boolean }) {
@@ -39,6 +40,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
   const changed = () => { setResult(undefined); setStatus(""); };
   return <section aria-label="Portable recovery review">
     <h3>Portable recovery review</h3>
+    <BackupExport connected={connected} />
     <BackupStage connected={connected} />
     <p>Review an existing offline stage created with the portable backup command. This review compares local data and never replaces it. Credentials, attachments, history and WebView profiles are excluded.</p>
     <form onSubmit={(event) => { event.preventDefault(); if (connected && !busy) void review(event.currentTarget); }} onChange={changed}>
@@ -56,7 +58,12 @@ export function BackupReview({ connected }: { connected: boolean }) {
       {Object.entries(result.comparison.database_counts).map(([name, counts]) => <p key={name}>{name} · current {counts.current}, recovered {counts.recovered}</p>)}
       <p>Brain notes · {Object.entries(result.comparison.notes).map(([name, count]) => `${name}: ${count}`).join(" · ")}</p>
       <p>Excluded: {result.excluded.join(", ")}</p>
-      <p>{result.rollback_receipt?.stage_verified ? "Rollback archive authenticated." : "Rollback archive has not been verified."}</p>
+      <p>{result.rollback_receipt?.stage_verified
+        ? result.rollback_receipt.rollback_matches_current_snapshot
+          ? "Rollback archive matches the current database snapshot and Brain notes."
+          : "Rollback archive authenticated, but does not match the current data snapshot. Create and verify a fresh rollback export."
+        : "Rollback archive has not been verified."}</p>
+      {result.rollback_receipt && <p>Comparison is point-in-time. Later changes require another verification.</p>}
       <ul>{result.rollback_prerequisites.map((item) => <li key={item}>{item}</li>)}</ul>
     </div>}
   </section>;

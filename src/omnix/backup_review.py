@@ -3,7 +3,8 @@ import sqlite3
 from pathlib import Path
 
 from .portable_backup import (plan_offline_recovery, recovery_rollback_manifest,
-                              stage_encrypted_export, verify_staged_export)
+                              stage_encrypted_export, verify_staged_export,
+                              create_encrypted_export, verify_encrypted_export)
 
 
 def _local_absolute_path(value: object) -> bool:
@@ -37,7 +38,9 @@ def review_backup(body: dict, database: Path, vault: Path) -> dict:
             path, secret = body.get("rollback"), body.get("rollback_passphrase")
             if not _local_absolute_path(path) or not isinstance(secret, str) or not 12 <= len(secret) <= 1024:
                 raise ValueError("invalid rollback review")
-            plan["rollback_receipt"] = recovery_rollback_manifest(Path(body["archive"]), Path(body["stage"]), password, Path(path), secret)
+            plan["rollback_receipt"] = recovery_rollback_manifest(
+                Path(body["archive"]), Path(body["stage"]), password, Path(path), secret,
+                current_database=database, current_vault=vault)
         return plan
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         raise ValueError("Recovery review failed. Check the archive, private stage, passphrases and current data availability.") from None
@@ -74,3 +77,30 @@ def stage_backup(body: dict, database: Path, vault: Path) -> dict:
                 "writes_confined_to_new_stage": True}
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         raise ValueError("Staging failed or could not be verified. If the new directory exists, inspect it before retrying. Live data was not replaced.") from None
+
+
+def export_backup(body: dict, database: Path, vault: Path) -> dict:
+    """Create and authenticate a new encrypted export, without replacing files."""
+    if not isinstance(body, dict) or set(body) != {"destination", "passphrase", "confirmed"} or body["confirmed"] is not True:
+        raise ValueError("explicit export confirmation is required")
+    if not _local_absolute_path(body["destination"]):
+        raise ValueError("invalid export path")
+    password = body["passphrase"]
+    if not isinstance(password, str) or not 12 <= len(password) <= 1024:
+        raise ValueError("invalid export passphrase")
+    try:
+        destination = Path(body["destination"])
+        if any(part.is_symlink() or getattr(part, "is_junction", lambda: False)()
+               for part in (destination, *destination.parents)):
+            raise ValueError("redirected export path")
+        target = destination.resolve(strict=False)
+        protected = (database.resolve(strict=False).parent, vault.resolve(strict=False))
+        if any(target == root or root in target.parents for root in protected):
+            raise ValueError("export overlaps live data")
+        created = create_encrypted_export(database, vault, destination, password)
+        verified = verify_encrypted_export(destination, password)
+        if created != verified:
+            raise ValueError("export verification failed")
+        return {"export_verified": True, **verified}
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        raise ValueError("Export failed or could not be verified. Inspect the selected new file if it exists. Live data was not replaced.") from None

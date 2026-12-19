@@ -176,14 +176,12 @@ def create_encrypted_export(database: Path, vault: Path, destination: Path, pass
     if destination.exists() or destination.is_symlink():
         raise FileExistsError("encrypted export destination already exists")
     fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(header + ciphertext)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except BaseException:
-        destination.unlink(missing_ok=True)
-        raise
+    # On failure retain the new partial file for inspection. Removing by
+    # pathname could delete a replacement created after the handle was opened.
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(header + ciphertext)
+        stream.flush()
+        os.fsync(stream.fileno())
     return {"notes": len(notes), "database_bytes": len(db), "encrypted_bytes": len(header) + len(ciphertext)}
 
 
@@ -443,7 +441,9 @@ def plan_offline_recovery(source: Path, staged_directory: Path, passphrase: str,
 
 
 def recovery_rollback_manifest(source: Path, staged_directory: Path, passphrase: str,
-                               rollback_archive: Path, rollback_passphrase: str) -> dict[str, object]:
+                               rollback_archive: Path, rollback_passphrase: str, *,
+                               current_database: Path | None = None,
+                               current_vault: Path | None = None) -> dict[str, object]:
     """Verify both recovery and a separate rollback archive before producing a local receipt."""
     if source.samefile(rollback_archive):
         raise ValueError("rollback archive must be a separate file")
@@ -456,7 +456,18 @@ def recovery_rollback_manifest(source: Path, staged_directory: Path, passphrase:
                     "notes": sorted((path, hashlib.sha256(content).hexdigest()) for path, content in entries)}
         return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    if (current_database is None) != (current_vault is None):
+        raise ValueError("current database and vault must be provided together")
+    current_match = {}
+    if current_database is not None and current_vault is not None:
+        current_notes = [(item["path"], base64.b64decode(item["content_b64"], validate=True))
+                         for item in _notes(current_vault)]
+        current_match["rollback_matches_current_snapshot"] = (
+            fingerprint(_snapshot(current_database), current_notes) == fingerprint(rollback_db, rollback_notes)
+        )
+
     return {"format": "omnix-offline-recovery-receipt-v1", "stage_verified": True,
+            **current_match,
             "recovery_content_sha256": fingerprint(database, notes),
             "rollback_content_sha256": fingerprint(rollback_db, rollback_notes),
             "rollback_notes": len(rollback_notes), "live_cutover_supported": False,
@@ -497,7 +508,11 @@ def main() -> None:
     receipt.add_argument("--input", type=Path, required=True)
     receipt.add_argument("--staged-directory", type=Path, required=True)
     receipt.add_argument("--rollback-archive", type=Path, required=True)
+    receipt.add_argument("--database", type=Path, help="compare rollback with current SQLite snapshot")
+    receipt.add_argument("--vault", type=Path, help="compare rollback with current Brain notes")
     args = parser.parse_args()
+    if args.action == "verify-rollback" and bool(args.database) != bool(args.vault):
+        parser.error("--database and --vault must be supplied together")
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
         if password != getpass.getpass("Confirm passphrase: "):
@@ -516,7 +531,8 @@ def main() -> None:
     elif args.action == "verify-rollback":
         rollback_password = getpass.getpass("Rollback archive passphrase: ")
         result = recovery_rollback_manifest(args.input, args.staged_directory, password,
-                                            args.rollback_archive, rollback_password)
+                                            args.rollback_archive, rollback_password,
+                                            current_database=args.database, current_vault=args.vault)
     else:
         result = preview_staged_recovery(args.input, args.staged_directory, password)
     print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,

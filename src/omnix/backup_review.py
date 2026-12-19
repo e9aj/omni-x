@@ -79,6 +79,27 @@ def stage_backup(body: dict, database: Path, vault: Path) -> dict:
         raise ValueError("Staging failed or could not be verified. If the new directory exists, inspect it before retrying. Live data was not replaced.") from None
 
 
+def verify_backup_stage(body: dict) -> dict:
+    """Recheck an existing stage against its authenticated archive without writes."""
+    if not isinstance(body, dict) or set(body) != {"archive", "stage", "passphrase"}:
+        raise ValueError("invalid stage verification request")
+    if not all(_local_absolute_path(body[name]) for name in ("archive", "stage")):
+        raise ValueError("invalid recovery path")
+    password = body["passphrase"]
+    if not isinstance(password, str) or not 12 <= len(password) <= 1024:
+        raise ValueError("invalid recovery passphrase")
+    try:
+        archive, stage = Path(body["archive"]), Path(body["stage"])
+        for path in (archive, stage):
+            if any(part.is_symlink() or getattr(part, "is_junction", lambda: False)()
+                   for part in (path, *path.parents)):
+                raise ValueError("redirected recovery path")
+        metadata = verify_staged_export(archive, stage, password)
+        return {"stage_verified": True, "writes_performed": False, "live_cutover_supported": False, **metadata}
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        raise ValueError("Stage could not be verified against the authenticated archive. No recovery was performed.") from None
+
+
 def export_backup(body: dict, database: Path, vault: Path) -> dict:
     """Create and authenticate a new encrypted export, without replacing files."""
     if not isinstance(body, dict) or set(body) != {"destination", "passphrase", "confirmed"} or body["confirmed"] is not True:

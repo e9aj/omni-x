@@ -1511,6 +1511,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_verify_stage(archive: String, stage: String, passphrase: String) state {
+        if archive.is_empty() || archive.len() > 400 || stage.is_empty() || stage.len() > 400
+            || !(12..=1024).contains(&passphrase.chars().count())
+        {
+            return Err("invalid stage verification request".into());
+        }
+        request(&state, "POST", "/v1/backup/verify-stage", Some(json!({
+            "archive": archive, "stage": stage, "passphrase": passphrase
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_review(
         archive: String,
         stage: String,
@@ -3223,6 +3236,7 @@ fn main() {
             backend_backup_notes,
             backend_backup_export,
             backend_backup_stage,
+            backend_backup_verify_stage,
             backend_backup_review,
             backend_brain_notes,
             backend_brain_graph,

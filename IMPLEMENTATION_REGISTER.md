@@ -747,3 +747,10 @@ Exact `43bdc71` CI and Security passed. Windows Desktop failed after successful 
 The local search tool now caches exact query results in memory for a single tool runtime. Every search re-reads the file and compares exact bytes, and tool policy is checked on each call. Five synthetic benchmark rounds, including the first pass, measured 849.7 ms uncached versus 728.2 ms cached median with identical results. This measures repeated identical queries on synthetic files.
 
 Full Python validation at `39f71e7` passed with 1,135 passed and 55 skipped. Further local focused tests covered Bandit import, SARIF export, Extension Hub history, meeting minutes and model capability boundaries. Packaged acceptance for these changes remains pending.
+
+
+### 19 December 2026 — governed reviews and exact-head follow-up
+
+Through 360b8cc, Goal owners can remove future dependency edges with an exact reviewed snapshot, Studio supports reviewed local checklists, Screen supports exact-line text selection before existing handoffs, and encrypted recovery stages can be verified from the desktop without cutover. Focused tests and frontend builds passed. Integration history now uses fixed parameterised SQL, with lifecycle pagination regression coverage.
+
+Exact 9c9791c Security failed Bandit B608 on the former integration-history query. The fixed query is in 457219e and awaits hosted confirmation. The full Python suite at 9c9791c passed with 1,170 passed and 55 skipped. Its CI and Windows runs were still in progress at review. The manifest comparison remains diagnostic only and does not prove production isolation. Packaged Windows acceptance and cold startup remain open.

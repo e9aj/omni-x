@@ -380,3 +380,10 @@ Medium — a development test initially opened the default store before being co
 High — exact `43bdc71` CI and Security passed, but Windows Desktop failed. Both actual LPAC workers returned access denied despite all 388 imported functions resolving. No permission was broadened. The entry-point comparison is diagnostic only and has not established a product fix.
 
 High — the same Windows run measured 10,894 ms cold input and 9,633 ms hidden WebView construction. Explorer and a Windows CoreWindow took foreground during later UI journeys. The new native pointer check rejects a different window or foreground immediately before input. Hosted acceptance and the three-second cold target remain open.
+
+
+### 19 December 2026 — integration query and recovery review
+
+Medium — exact 9c9791c Security flagged dynamically assembled integration-history SQL (B608). The 457219e correction uses fixed statements with bound values and retains the event allowlist and exclusive cursor. Focused pagination tests pass; hosted confirmation is pending. No credential or network access was added.
+
+High — production LPAC and cold input remain unverified. No restricted capability is enabled by the diagnostic. Recovery-stage verification is read-only and does not perform a live cutover. Revert the respective code commits if necessary. Existing owner data and backups must be retained.

@@ -12,6 +12,26 @@ from omnix.integrations import IntegrationRegistry, IntegrationSpec
 from omnix.store import Store
 
 
+def test_all_lifecycle_events_are_consistent_across_cursor_pages(tmp_path):
+    store = Store(tmp_path / "state.sqlite3")
+    registry = IntegrationRegistry(store)
+    registry.register(IntegrationSpec("fixture", "test"))
+    allowed = ("installed", "enabled", "disabled", "revoked", "configured", "configuration-cleared")
+    try:
+        for _ in range(6):
+            for event in (*allowed, "enabled' OR 1=1 --"):
+                store.record_integration_event("fixture", event, "private")
+        first = integration_history(registry, "fixture")
+        second = integration_history(registry, "fixture", first["next_before"])
+        events = first["events"] + second["events"]
+        assert len(events) == 36
+        assert [item["event"] for item in events] == list(reversed(allowed)) * 6
+        assert second["next_before"] is None
+        assert "private" not in json.dumps(events)
+    finally:
+        store.db.close()
+
+
 def test_history_is_scoped_paginated_and_never_checks_health(tmp_path):
     store = Store(tmp_path / "state.sqlite3")
     calls = []

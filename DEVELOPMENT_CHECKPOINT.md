@@ -1619,3 +1619,7 @@ Subsequent commits add content-only Goal verification, paused milestone archive/
 Remote d9bc3c4 was verified by Git. Security passed at this exact head; CI and Windows Desktop were running at review. Exact 2879c57 Windows Desktop failed actual worker loading and packaged smoke. Resource 2 activation-context creation succeeded on the host and was denied under LPAC. The denied dependency is still unknown. The standalone fixture passed and does not prove actual-worker isolation.
 
 The full local Python suite at d9bc3c4 passed 1,337 tests with 56 skipped. Rust tests passed 26 with one ignored benchmark, Clippy passed and the frontend production build passed. Fresh-profile input samples were 658, 783 and 656 ms; reused-profile samples were 608, 610 and 613 ms. These hosted samples do not establish OS-cold performance. Restricted execution remains disabled. No deployment, external testing or spending occurred.
+
+### 19 December 2026 - governed journey checkpoint
+
+Local ae22fcc includes reviewed Studio local file and matrix transfer, scoped instructions, multi-note queue references, migration batch recovery, Guardian metadata-only task drafts and bounded unpaid Goal allowance review. Full exact-head validation is in progress. The hosted WebView timing split and fixed LPAC activation controls remain experiments. Restricted execution stays disabled.

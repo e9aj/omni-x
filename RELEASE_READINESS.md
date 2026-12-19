@@ -685,3 +685,7 @@ Release remains blocked. Exact d9bc3c4 Security passed, with CI and Windows Desk
 ### Completion audit index
 
 The [current requirement-by-requirement audit](docs/COMPLETION_AUDIT.md) supersedes the historical classifications below for the 520171d checkpoint. Its local evidence links and roadmap coverage are checked by tests/test_completion_audit.py. Release remains blocked.
+
+### 19 December 2026 governed journey checkpoint
+
+Local checkpoint ae22fcc includes reviewed Studio file and matrix transfer, scoped instruction versions, bounded Brain queue attachments, migration recovery, Guardian task drafts and unpaid Goal allowance review. These local journeys require packaged acceptance. Exact 0c0a0e1 Security passed; CI and Windows Desktop were in progress at review. Production LPAC and OS-cold startup remain unproven. No release is approved.

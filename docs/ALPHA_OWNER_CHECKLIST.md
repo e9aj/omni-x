@@ -58,3 +58,12 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Capture comparable OS-cold and warm accessible-input measurements and retain slow or failed samples.
 - [ ] Review the Guardian timeline, exact migration duplicate check, applied-agent outcome monitoring and paused Goal dependency review with synthetic data.
 - [ ] Require successful exact-head CI, Security and complete strict Windows Desktop acceptance before considering release.
+
+### Current governed journey checks
+
+- [ ] Import and export a synthetic Studio matrix and a Markdown draft. Confirm changed previews cannot be exported without another review.
+- [ ] Review and restore scoped instructions, then confirm staging only changes the unsent Chat draft.
+- [ ] Queue up to three saved Brain notes, change one before dispatch, and verify the stale reference is rejected.
+- [ ] Review an unpaid paused Goal allowance increase and resume separately. Check that paid and tool permissions remain unchanged.
+- [ ] Stage Guardian finding metadata into the unsent task editor and confirm no target is contacted.
+- [ ] Record actual-worker isolation and comparable cold/warm measurements. Keep restricted execution disabled until all boundaries pass.

@@ -1,6 +1,6 @@
 # OMNI-X completion audit
 
-Checkpoint `520171d`, 19 December 2026. This is a source and test evidence review. The classifications apply to the whole requirement, including its stated acceptance conditions. Local fixture tests do not establish packaged acceptance, live provider eligibility, legal compliance or production isolation. The historical audit in RELEASE_READINESS.md remains useful for its original date.
+Checkpoint `ae22fcc`, 19 December 2026. This is a source and test evidence review. The classifications apply to the whole requirement, including its stated acceptance conditions. Local fixture tests do not establish packaged acceptance, live provider eligibility, legal compliance or production isolation. The historical audit in RELEASE_READINESS.md remains useful for its original date.
 
 | Requirement | Classification | Evidence and remaining work |
 |---|---|---|
@@ -26,7 +26,7 @@ Checkpoint `520171d`, 19 December 2026. This is a source and test evidence revie
 | PRODUCT-03 AI Migration | Partially implemented | [Migration tests](../tests/test_conversation_migration.py) and [duplicate tests](../tests/test_migration_duplicates.py) cover selective local import. Other formats and packaged acceptance remain open. |
 | PRODUCT-04 Brain | Partially implemented | [Graph tests](../tests/test_brain_graph_api.py) cover local knowledge. Current packaged persistence and complete recovery require validation. |
 | PRODUCT-05 Universal search | Implemented but unverified | [Search tests](../tests/test_universal_search.py) cover bounded local search. Current packaged navigation remains unverified. |
-| PRODUCT-06 Interactive artefacts | Partially implemented | [Studio](../desktop/src/StudioView.tsx) supports editable local drafts. General executable artefacts and full packaged export are outstanding. |
+| PRODUCT-06 Interactive artefacts | Partially implemented | [Studio](../desktop/src/StudioView.tsx) supports reviewed local Markdown and decision matrix import/export. [Matrix import tests](../desktop/src/studio-matrix-import.test.mjs) cover exact snapshot validation. Packaged acceptance and executable artefacts remain open. |
 | PRODUCT-07 Extension Hub | Partially implemented | [Skill draft tests](../tests/test_skill_draft.py) cover reviewed local instructions. Full package lifecycle and isolated extension execution remain open. |
 | PRODUCT-08 Studio | Partially implemented | [Studio view](../desktop/src/StudioView.tsx) supports local text and decision drafts. Advanced media creation and packaged acceptance remain incomplete. |
 | PRODUCT-09 Voice and meetings | Partially implemented | [Voice tests](../tests/test_voice.py) and [meeting review](../desktop/src/MeetingMinutesReview.tsx) cover local workflows. Capture and device-dependent recognition remain unverified. |
@@ -39,11 +39,11 @@ Checkpoint `520171d`, 19 December 2026. This is a source and test evidence revie
 | PRODUCT-16 Offline functionality | Partially implemented | [Brain tests](../tests/test_brain_graph_api.py) cover local data. Complete offline reconciliation remains unverified. |
 | PRODUCT-17 Portable encrypted backups | Partially implemented | [Backup tests](../tests/test_portable_backup.py) cover encrypted staging. Full live cutover and packaged recovery remain open. |
 | PRODUCT-18 Secure updates | Partially implemented | [Update review](../desktop/src/SecureUpdateReview.tsx) supports local review. Signed release and installation/rollback acceptance remain unverified. |
-| PRODUCT-19 Hierarchical instructions | Not implemented | The [runtime](../src/omnix/runtime.py) has bounded style and skill context. A versioned scope hierarchy and acceptance are outstanding at this checkpoint. |
+| PRODUCT-19 Hierarchical instructions | Partially implemented | [Scope implementation](../src/omnix/custom_instructions.py) and [tests](../tests/test_custom_instructions.py) cover six explicit versioned scopes, review, restore and unsent Chat staging. Automatic runtime composition remains deferred pending policy design and packaged acceptance. |
 | PRODUCT-20 Diagnostics and onboarding | Partially implemented | [Diagnostics tests](../tests/test_diagnostics.py) cover bounded local exports. Complete first-run acceptance remains open. |
 | INTEL-01 Self-improvement | Partially implemented | [Applied monitoring tests](../tests/test_workforce_applied_monitor.py) cover reviewed revisions and observational comparisons. Packaged approval and rollback remain unverified. |
 | INTEL-02 Autonomous Goal Mode | Partially implemented | [Goal tests](../tests/test_goals.py) and [dependency tests](../tests/test_goal_dependencies.py) cover bounded continuation. Current packaged restart and recovery remain open. |
-| INTEL-03 Persistent message queue | Partially implemented | [Queue tests](../tests/test_session_queue.py) and [round-trip tests](../tests/test_queued_chat_roundtrip.py) cover recovery and fresh checks. General attachments remain incomplete. |
+| INTEL-03 Persistent message queue | Partially implemented | [Queue tests](../tests/test_session_queue.py) and [round-trip tests](../tests/test_queued_chat_roundtrip.py) cover recovery and fresh checks. Reviewed attachment support is limited to one to three saved Brain notes; other files and packaged acceptance remain open. |
 | INTEL-04 Nemotron 3 Ultra | Partially implemented | [Provider tests](../tests/test_provider.py) cover routing policy. Hosted pricing and actual inference are unverified; unknown-cost routes remain blocked. |
 | INTEL-05 Token and resource optimisation | Partially implemented | [Governor tests](../tests/test_governor.py) and [cron benchmark](../scripts/benchmark_cron_search.py) cover deterministic local improvements. Live token savings and OS-cold startup remain unmeasured. |
 

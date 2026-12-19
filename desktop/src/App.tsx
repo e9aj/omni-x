@@ -20,6 +20,7 @@ import { parseSecurityClosureReview, SecurityClosureReview } from "./security-cl
 import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, planMigrationBatch, updateMigrationBatchSelection } from "./migration-batch";
+import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 
 type BackendStatus = {
   connected: boolean;
@@ -184,8 +185,9 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -391,40 +393,6 @@ type WorkspaceProfile = {
   provider?: string; model?: string; mode?: "FREE" | "SMART" | "PERFORMANCE"; contentPreference?: "standard" | "creative" | "open";
   workforceId?: string; workflowId?: string; brainNotePath?: string;
 };
-type PortableWorkspaceProfile = {
-  version: 1;
-  name: string;
-  appearance: AppearancePreferences;
-  sidebarCollapsed: boolean;
-  communication: "concise" | "balanced" | "detailed";
-  reasoning: "low" | "standard" | "high";
-};
-function exportableWorkspaceProfile(item: WorkspaceProfile): PortableWorkspaceProfile {
-  return {
-    version: 1,
-    name: item.name,
-    appearance: { ...item.appearance },
-    sidebarCollapsed: item.sidebarCollapsed,
-    communication: item.communication ?? "balanced",
-    reasoning: item.reasoning ?? "standard",
-  };
-}
-function parsePortableWorkspaceProfile(raw: string): PortableWorkspaceProfile {
-  if (new TextEncoder().encode(raw).byteLength > 64 * 1024) throw new Error("Profile JSON must be 64 KB or smaller.");
-  const value: unknown = JSON.parse(raw);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose a valid OMNI-X profile export.");
-  const item = value as Record<string, unknown>;
-  const exactKeys = ["version", "name", "appearance", "sidebarCollapsed", "communication", "reasoning"];
-  if (Object.keys(item).some((key) => !exactKeys.includes(key)) || exactKeys.some((key) => !(key in item))) throw new Error("This profile contains unsupported fields. Exported profiles never include provider, account, path or team identifiers.");
-  if (item.version !== 1 || typeof item.name !== "string" || !item.name.trim() || item.name.length > 50 || /[\u0000-\u001f\u007f]/.test(item.name) || typeof item.sidebarCollapsed !== "boolean" || (item.communication !== "concise" && item.communication !== "balanced" && item.communication !== "detailed") || (item.reasoning !== "low" && item.reasoning !== "standard" && item.reasoning !== "high")) throw new Error("Profile version or preference values are invalid.");
-  if (!item.appearance || typeof item.appearance !== "object" || Array.isArray(item.appearance)) throw new Error("Profile appearance settings are missing.");
-  const appearance = item.appearance as Record<string, unknown>;
-  const appearanceKeys = ["theme", "density", "fontSize", "sidebarWidth", "contextWidth", "contextVisible", "reducedMotion", "accent"];
-  if (Object.keys(appearance).some((key) => !appearanceKeys.includes(key)) || appearanceKeys.some((key) => !(key in appearance))) throw new Error("Profile appearance contains unsupported fields.");
-  const { theme, density, accent, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion } = appearance;
-  if ((theme !== "dark" && theme !== "light" && theme !== "system") || (density !== "comfortable" && density !== "compact") || (accent !== "white" && accent !== "silver" && accent !== "grey") || typeof fontSize !== "number" || !Number.isFinite(fontSize) || fontSize < 12 || fontSize > 18 || typeof sidebarWidth !== "number" || !Number.isFinite(sidebarWidth) || sidebarWidth < 208 || sidebarWidth > 300 || typeof contextWidth !== "number" || !Number.isFinite(contextWidth) || contextWidth < 280 || contextWidth > 440 || typeof contextVisible !== "boolean" || typeof reducedMotion !== "boolean") throw new Error("Profile appearance values are invalid or outside supported limits.");
-  return { version: 1, name: item.name.trim(), appearance: { theme, density, accent, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion }, sidebarCollapsed: item.sidebarCollapsed, communication: item.communication, reasoning: item.reasoning } as PortableWorkspaceProfile;
-}
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
 function loadWorkspaceProfiles(): WorkspaceProfile[] {
@@ -571,6 +539,8 @@ export function App() {
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
   const [workspaceProfileImport, setWorkspaceProfileImport] = useState("");
+  const [workspaceProfileImportReview, setWorkspaceProfileImportReview] = useState<WorkspaceProfileImportReview>();
+  const workspaceProfileImportRevisionRef = useRef(0);
   const [workspaceProfileImportOpen, setWorkspaceProfileImportOpen] = useState(false);
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
   const [writingSample, setWritingSample] = useState("");
@@ -795,9 +765,12 @@ export function App() {
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
   const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string } | null>(null);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
+  const [goalRecoveryReview, setGoalRecoveryReview] = useState<GoalRecoveryProposal | null>(null);
+  const [goalRecoveryNote, setGoalRecoveryNote] = useState("");
+  const [goalRecoveryNotice, setGoalRecoveryNotice] = useState("");
   const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
   useEffect(() => {
-    if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); }
+    if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); setGoalRecoveryReview(null); setGoalRecoveryNote(""); }
   }, [section]);
   const [goalRejectionDraft, setGoalRejectionDraft] = useState<Record<string, string>>({});
   const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
@@ -2475,14 +2448,22 @@ export function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
     setWorkspaceProfileNotice(`Exported “${item.name}” without provider, account, path or team identifiers.`);
   }
+  function reviewWorkspaceProfile() {
+    try {
+      const review = reviewWorkspaceProfileImport(workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
+      setWorkspaceProfileImportReview(review);
+      setWorkspaceProfileNotice(`Review the preferences for “${review.profile.name}”, then confirm import. Nothing has been added yet.`);
+    } catch (error) { setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be reviewed."); }
+  }
   function importWorkspaceProfile() {
     try {
-      const portable = parsePortableWorkspaceProfile(workspaceProfileImport);
-      if (workspaceProfiles.length >= 12) throw new Error("Delete a saved profile before importing; this device supports up to 12 profiles.");
-      if (workspaceProfiles.some((item) => item.name.toLocaleLowerCase() === portable.name.toLocaleLowerCase())) throw new Error("A profile with that name already exists. Rename the imported profile and try again.");
+      if (!workspaceProfileImportReview) throw new Error("Review the profile before importing.");
+      const portable = confirmWorkspaceProfileImport(workspaceProfileImportReview, workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       setWorkspaceProfiles((items) => [...items, { id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative", workforceId: "", workflowId: "", brainNotePath: "" }]);
+      ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfileImport("");
+      setWorkspaceProfileImportReview(undefined);
       setWorkspaceProfileNotice(`Imported “${portable.name}”. Provider, account, paths and team references were not imported.`);
     } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
   }
@@ -2490,15 +2471,19 @@ export function App() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file) return;
+    const revision = ++workspaceProfileImportRevisionRef.current;
     setWorkspaceProfileImport("");
+    setWorkspaceProfileImportReview(undefined);
     if (file.size > 64 * 1024) { setWorkspaceProfileNotice("Choose a profile JSON file up to 64 KB."); return; }
     try {
       const contents = await file.text();
-      parsePortableWorkspaceProfile(contents);
+      if (revision !== workspaceProfileImportRevisionRef.current) return;
+      const review = reviewWorkspaceProfileImport(contents, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       setWorkspaceProfileImport(contents);
-      setWorkspaceProfileNotice(`Loaded “${file.name}”. Review and import the profile below.`);
+      setWorkspaceProfileImportReview(review);
+      setWorkspaceProfileNotice(`Loaded “${file.name}”. Review the allowlisted preferences below before importing.`);
     } catch (error) {
-      setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile file could not be read.");
+      if (revision === workspaceProfileImportRevisionRef.current) setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile file could not be read.");
     }
   }
   async function applyWorkspaceProfile(item: WorkspaceProfile) {
@@ -3330,8 +3315,46 @@ export function App() {
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
       if (action === "accept") { setGoalEvidence((items) => ({ ...items, [reviewKey]: "" })); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); }
+      if (action === "start" || action === "resume") { setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice(""); }
       setModelsError(undefined);
-    } catch (error) { setModelsError(String(error)); }
+    } catch (error) {
+      if ((action === "start" || action === "resume") && ["failed", "cancelled"].includes(current?.task_state ?? "")) {
+        setGoalRecoveryNotice("The failed milestone could not be retried. Review the exact task and current allowance again; nothing new was queued.");
+      } else setModelsError(String(error));
+    }
+    finally { setGoalBusy(false); }
+  }
+  async function loadGoalRecovery(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    if (goalBusy || !step.job_id || !["failed", "cancelled"].includes(step.task_state ?? "")) return;
+    setGoalBusy(true); setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice("");
+    try {
+      const response = await invoke<{ proposal: GoalRecoveryProposal }>("backend_goal_recovery_proposal", { id: goal.id });
+      const proposal = response?.proposal;
+      if (!proposal || proposal.goal_id !== goal.id || proposal.step_index !== stepIndex || proposal.step_id !== step.id || proposal.job_id !== step.job_id ||
+          !["failed", "cancelled"].includes(proposal.task_state) || typeof proposal.retry_available !== "boolean" || !/^[a-f0-9]{64}$/.test(proposal.proposal_sha256)) {
+        throw new Error("The saved recovery proposal changed.");
+      }
+      setGoalRecoveryReview(proposal);
+    } catch { setGoalRecoveryNotice("The failed milestone changed or its recovery proposal is unavailable. Refresh the goal before retrying."); }
+    finally { setGoalBusy(false); }
+  }
+  async function reviewGoalRecovery(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const proposal = goalRecoveryReview;
+    const note = goalRecoveryNote.trim();
+    if (goalBusy || !proposal || proposal.goal_id !== goal.id || proposal.step_id !== step.id || proposal.job_id !== step.job_id ||
+        proposal.step_index !== stepIndex || note.length < 20 || note.length > 1000) return;
+    setGoalBusy(true); setGoalRecoveryNotice("");
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", {
+        id: goal.id, action: "review_recovery", stepIndex, expectedStepId: step.id,
+        expectedJobId: step.job_id, proposalSha256: proposal.proposal_sha256, ownerNote: note,
+      });
+      if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
+          result.goal.steps[stepIndex]?.recovery_review?.job_id !== step.job_id) throw new Error("Recovery review acknowledgement was invalid.");
+      setGoals((items) => items.map((item) => item.id === goal.id ? result.goal : item));
+      setGoalRecoveryReview(null); setGoalRecoveryNote("");
+      setGoalRecoveryNotice("Recovery review saved. No task was queued. Start or resume explicitly only after checking prior side effects.");
+    } catch { setGoalRecoveryNotice("Recovery review was not saved. Reload the exact proposal and check the current task and budget."); }
     finally { setGoalBusy(false); }
   }
   async function loadGoalResult(goal: GoalItem, step: GoalStep) {
@@ -5438,6 +5461,7 @@ export function App() {
             </p>
             {section === "Tasks" && <section className="schedule-manager" aria-label="Goal Mode">
               <h3>Goal Mode</h3>
+              {goalRecoveryNotice && <p role="status">{goalRecoveryNotice}</p>}
               <p className="muted">Define an objective and acceptance criteria. OMNI-X turns each criterion into a bounded sequential task using the existing TaskService. Review the result and record evidence before the next milestone continues. No goal marks itself complete from an agent claim alone. Starting explicitly authorises this finite plan; normal security, provider and approval rules still apply.</p>
               <form className="council-form" onSubmit={createGoal}>
                 <label>Objective<textarea rows={2} maxLength={3000} value={goalObjective} onChange={(event) => setGoalObjective(event.target.value)} placeholder="What outcome do you want?" /></label>
@@ -5456,6 +5480,7 @@ export function App() {
               </form>
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
+                const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
                 const completedMilestones = goal.steps.filter((item) => item.task_state === "completed").length;
                 const awaitingEvidence = goal.steps.filter((item) => item.state === "completed" && item.task_state === "completed").length;
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
@@ -5476,6 +5501,19 @@ export function App() {
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}
+                      {index === goal.current_step && (item.task_state === "failed" || item.task_state === "cancelled") && <div className="goal-replan" role="group" aria-label={`Review failed milestone ${index + 1}`}>
+                        <strong>Review before another attempt</strong>
+                        <p className="muted">The earlier task may have had effects even without a saved result. Check its history and any external effects before approving a retry. Reviewing alone does not start work.</p>
+                        {item.recovery_review?.step_id === item.id && item.recovery_review?.job_id === item.job_id ? <p role="status">Recovery reviewed for this exact task. Start or resume explicitly to retry under the current permissions and allowance.</p> : <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalRecovery(goal, item, index)}>Review exact failed task and allowance</button>}
+                        {goalRecoveryReview?.goal_id === goal.id && goalRecoveryReview.step_id === item.id && goalRecoveryReview.job_id === item.job_id && <div className="candidate" aria-label="Exact failed milestone recovery proposal">
+                          <p>Task {goalRecoveryReview.task_state} · attempt {goalRecoveryReview.attempts}/3 · execution {goalRecoveryReview.execution_started ? "started" : "not recorded as started"}</p>
+                          <p>Provider requests used {goalRecoveryReview.request_budget.used}/{goalRecoveryReview.request_budget.limit} · tokens reserved {goalRecoveryReview.token_budget.reserved}/{goalRecoveryReview.token_budget.limit} · reported {goalRecoveryReview.token_budget.reported} · usage unavailable {goalRecoveryReview.token_budget.unreported}</p>
+                          <p className="muted">{goalRecoveryReview.next_step}</p>
+                          {goalRecoveryReview.retry_available && <label>What you checked before allowing another attempt<textarea rows={3} maxLength={1000} value={goalRecoveryNote} onChange={(event) => setGoalRecoveryNote(event.target.value)} placeholder="Record the task state and any known or uncertain side effects" /></label>}
+                          {goalRecoveryReview.retry_available && <button type="button" disabled={!status.connected || goalBusy || goalRecoveryNote.trim().length < 20} onClick={() => void reviewGoalRecovery(goal, item, index)}>Save recovery review without retrying</button>}
+                          <button type="button" onClick={() => { setGoalRecoveryReview(null); setGoalRecoveryNote(""); }}>Discard proposal</button>
+                        </div>}
+                      </div>}
                       {Boolean(item.prior_job_ids?.length) && <p role="note">Earlier task attempts retained in the local checkpoint: {item.prior_job_ids?.length}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
                       {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
@@ -5507,10 +5545,10 @@ export function App() {
                   })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
-                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
                   {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
                   {((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3) && <p role="alert">Milestone retry limit reached; cancel or create a new goal.</p>}
-                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || ((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" || step?.task_state === "cancelled" ? "start" : "pause")}>{step?.task_state === "failed" || step?.task_state === "cancelled" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
+                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, step?.task_state === "failed" || step?.task_state === "cancelled" ? "start" : "pause")}>{step?.task_state === "failed" || step?.task_state === "cancelled" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
                   {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}
                   {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}
                 </article>;
@@ -6080,7 +6118,15 @@ export function App() {
                 <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
-                  <section className="workspace-profile-import" aria-label="Import workspace profile"><button type="button" aria-expanded={workspaceProfileImportOpen} onClick={() => setWorkspaceProfileImportOpen((open) => !open)}>{workspaceProfileImportOpen ? "Close profile import" : "Import from JSON"}</button>{workspaceProfileImportOpen && <><label>Choose exported profile JSON<input aria-label="Choose exported profile JSON" type="file" accept=".json,application/json" onChange={(event) => void loadWorkspaceProfileFile(event)} /></label><label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => setWorkspaceProfileImport(event.target.value)} placeholder="Choose an exported file or paste its contents" /></label><button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Validate and import profile</button></>}</section>
+                  <section className="workspace-profile-import" aria-label="Import workspace profile">
+                    <button type="button" aria-expanded={workspaceProfileImportOpen} onClick={() => setWorkspaceProfileImportOpen((open) => !open)}>{workspaceProfileImportOpen ? "Close profile import" : "Import from JSON"}</button>
+                    {workspaceProfileImportOpen && <>
+                      <label>Choose exported profile JSON<input aria-label="Choose exported profile JSON" type="file" accept=".json,application/json" onChange={(event) => void loadWorkspaceProfileFile(event)} /></label>
+                      <label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => { ++workspaceProfileImportRevisionRef.current; setWorkspaceProfileImport(event.target.value); setWorkspaceProfileImportReview(undefined); }} placeholder="Choose an exported file or paste its contents" /></label>
+                      <button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={reviewWorkspaceProfile}>Review profile preferences</button>
+                      {workspaceProfileImportReview && workspaceProfileImportReview.exactSource === workspaceProfileImport && <section className="candidate" aria-label="Review portable profile preferences"><h4>Profile to import: {workspaceProfileImportReview.profile.name}</h4><p className="muted">Only these local preferences will be added. Provider, account, model, paths, Workforce, workflow, budgets and approvals are excluded. Import does not apply the profile or start a task.</p><dl><div><dt>Theme and accent</dt><dd>{workspaceProfileImportReview.profile.appearance.theme} · {workspaceProfileImportReview.profile.appearance.accent}</dd></div><div><dt>Density and font</dt><dd>{workspaceProfileImportReview.profile.appearance.density} · {workspaceProfileImportReview.profile.appearance.fontSize}px</dd></div><div><dt>Layout widths</dt><dd>Sidebar {workspaceProfileImportReview.profile.appearance.sidebarWidth}px · Mission Control {workspaceProfileImportReview.profile.appearance.contextWidth}px</dd></div><div><dt>Layout options</dt><dd>{workspaceProfileImportReview.profile.sidebarCollapsed ? "Sidebar collapsed" : "Sidebar expanded"} · {workspaceProfileImportReview.profile.appearance.contextVisible ? "Mission Control visible" : "Mission Control hidden"} · {workspaceProfileImportReview.profile.appearance.reducedMotion ? "Reduced motion" : "Standard motion"}</dd></div><div><dt>Communication and reasoning</dt><dd>{workspaceProfileImportReview.profile.communication} · {workspaceProfileImportReview.profile.reasoning}</dd></div></dl><button type="button" disabled={workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Confirm import of reviewed profile</button><button type="button" onClick={() => { setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice("Profile import review cancelled. No profile was added."); }}>Cancel import</button></section>}
+                    </>}
+                  </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
                   {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>

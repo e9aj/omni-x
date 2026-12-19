@@ -693,7 +693,15 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     passive_reviews = []
     sarif_imports = []
     closure_decision = None
-    for event in assessment.get("events", []):
+    if "report_events" in assessment:
+        if assessment.get("report_events_truncated") or not isinstance(assessment["report_events"], list):
+            raise ValueError("assessment report provenance exceeds its bounded event limit")
+        report_events = assessment["report_events"]
+    else:
+        report_events = assessment.get("events", [])
+        if not isinstance(report_events, list) or len(report_events) >= 100:
+            raise ValueError("assessment report requires complete saved provenance")
+    for event in report_events:
         if event.get("kind") == "closure_acknowledged":
             try:
                 decision = json.loads(event.get("detail", ""))

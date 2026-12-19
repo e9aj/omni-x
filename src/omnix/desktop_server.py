@@ -435,15 +435,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"goals": self.server.tasks.store.goals()})
         elif self.path.startswith("/v1/goals/"):
             parts = urlsplit(self.path).path.split("/")
-            if (len(parts) != 5 or parts[4] != "evidence-bindings"
+            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal"}
                     or not re.fullmatch(r"[0-9a-f-]{36}", parts[3])):
                 self._json(404, {"error": "goal evidence binding not found"})
             else:
                 try:
-                    self._json(200, {"goal_id": parts[3], "bindings":
-                                     self.server.tasks.store.goal_evidence_bindings(parts[3])})
+                    if parts[4] == "recovery-proposal":
+                        self._json(200, {"proposal": self.server.tasks.goal_recovery_proposal(parts[3])})
+                    else:
+                        self._json(200, {"goal_id": parts[3], "bindings":
+                                         self.server.tasks.store.goal_evidence_bindings(parts[3])})
                 except KeyError:
                     self._json(404, {"error": "goal not found"})
+                except ValueError as exc:
+                    self._json(409, {"error": str(exc)})
         elif self.path == "/v1/security/assessments":
             self._json(200, {"assessments": self._store().security_assessments()})
         elif self.path.startswith("/v1/security/assessments/"):
@@ -456,7 +461,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(404, {"error": "security assessment not found"})
                 elif len(parts) == 6 and parts[5] == "report":
                     from .security_assessments import report_markdown
-                    self._json(200, {"markdown": report_markdown(assessment), "assessment_id": assessment["id"]})
+                    report_assessment = self._store().security_report_assessment(parts[4])
+                    try:
+                        markdown = report_markdown(report_assessment)
+                    except ValueError as exc:
+                        self._json(409, {"error": str(exc)})
+                    else:
+                        self._json(200, {"markdown": markdown, "assessment_id": assessment["id"]})
                 elif len(parts) == 6 and parts[5] == "remediation-worklist":
                     from .security_assessments import remediation_worklist
                     self._json(200, remediation_worklist(assessment))
@@ -1268,6 +1279,12 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         revised_criterion=body["revised_criterion"])
+                elif action == "review_recovery":
+                    if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "proposal_sha256", "owner_note"}:
+                        raise ValueError("goal recovery review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
+                        proposal_sha256=body["proposal_sha256"], owner_note=body["owner_note"])
                 elif action == "reject":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "rejection_reason"}:
                         raise ValueError("goal rejection fields are invalid")

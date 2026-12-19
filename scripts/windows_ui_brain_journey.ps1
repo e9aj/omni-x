@@ -1056,7 +1056,10 @@ function Test-DesktopSettingsPersistence {
     sidebarCollapsed = $false; communication = 'concise'; reasoning = 'low'
   }
   Set-DesktopValue 'Workspace profile JSON' ($portableProfile | ConvertTo-Json -Depth 6 -Compress)
-  Invoke-DesktopButton 'Validate and import profile' -ForcePointer
+  Invoke-DesktopButton 'Review profile preferences' -ForcePointer
+  [void](Find-DesktopTextContaining "Profile to import: $portableName")
+  if (Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button) -Optional) { throw 'Portable profile was added before explicit import confirmation' }
+  Invoke-DesktopButton 'Confirm import of reviewed profile' -ForcePointer
   $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
   $portableSummary = Get-DesktopProfileCardSummary $portableName
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
@@ -1072,7 +1075,7 @@ function Test-DesktopSettingsPersistence {
     api_key = 'synthetic-must-not-import'
   }
   Set-DesktopValue 'Workspace profile JSON' ($unsafePortable | ConvertTo-Json -Depth 6 -Compress)
-  Invoke-DesktopButton 'Validate and import profile' -ForcePointer
+  Invoke-DesktopButton 'Review profile preferences' -ForcePointer
   if (-not (Find-DesktopTextContaining 'unsupported fields')) { throw 'Portable workspace importer accepted a credential-shaped unsupported field' }
   Refresh-DesktopWindow
   $rejectedName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Apply workspace profile: Rejected UI acceptance')

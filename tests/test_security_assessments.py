@@ -268,6 +268,58 @@ def test_identical_guardian_review_is_idempotent_without_resolving_old_findings(
         store.record_security_source_review(assessment["id"], first_review)
 
 
+def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_path):
+    source = tmp_path / "fixture.py"
+    source.write_text("result = eval(user_input)\n", encoding="utf-8")
+    store = Store(tmp_path / "report-provenance.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    store.record_security_source_review(assessment["id"], review_python_source(tmp_path, source.name))
+    for index in range(101):
+        store.add_security_finding(assessment["id"], validate_finding(
+            finding_payload(title=f"Local finding {index}", target="workspace://current"), assessment))
+    ordinary = store.security_assessment(assessment["id"])
+    assert len(ordinary["events"]) == 100
+    assert all(event["kind"] != "source_review_completed" for event in ordinary["events"])
+    with pytest.raises(ValueError, match="complete saved provenance"):
+        report_markdown(ordinary)
+    report_assessment = store.security_report_assessment(assessment["id"])
+    assert report_assessment["report_events_truncated"] == []
+    assert len(report_assessment["report_events"]) == 1
+    report = report_markdown(report_assessment)
+    assert "omnix-python-patterns-v2" in report and "fixture.py" in report
+    assert "result = eval" not in report
+    with store.db:
+        detail = report_assessment["report_events"][0]["detail"]
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'source_review_completed',?,?)",
+            [(assessment["id"], detail, time.time()) for _ in range(20)])
+    oversized = store.security_report_assessment(assessment["id"])
+    assert oversized["report_events_truncated"] == ["source_review_completed"]
+    with pytest.raises(ValueError, match="bounded event limit"):
+        report_markdown(oversized)
+    store.db.close()
+
+
+@pytest.mark.parametrize("kind,limit", [
+    ("source_review_completed", 20), ("secret_review_completed", 20),
+    ("passive_http_review_completed", 20), ("sarif_imported", 20),
+    ("closure_acknowledged", 1),
+])
+def test_report_fails_closed_when_one_provenance_class_exceeds_its_bound(tmp_path, kind, limit):
+    store = Store(tmp_path / "oversized-provenance.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    with store.db:
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+            [(assessment["id"], kind, "{}", time.time()) for _ in range(limit + 1)])
+    projected = store.security_report_assessment(assessment["id"])
+    assert projected["report_events_truncated"] == [kind]
+    with pytest.raises(ValueError, match="bounded event limit"):
+        report_markdown(projected)
+    store.db.close()
+
+
 def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings(tmp_path):
     source = tmp_path / "fixture.py"
     source.write_text('result = eval(user_input)\napi_key = "synthetic-private-marker"\n', encoding="utf-8")

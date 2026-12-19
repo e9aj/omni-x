@@ -1849,9 +1849,9 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>) state {
+    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>, proposal_sha256: Option<String>, owner_note: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "accept_verified" | "reject" | "modify" | "replan") { return Err("invalid goal action".into()); }
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "accept_verified" | "reject" | "modify" | "replan" | "review_recovery") { return Err("invalid goal action".into()); }
         let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?}) }
         else if action == "accept_verified" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
@@ -1877,6 +1877,15 @@ blocking_backend_command! {
             if !valid_id(&step_id) || expected_job_id.as_deref().is_some_and(|job_id| !valid_id(job_id)) || criterion.trim().is_empty() || criterion.len() > 500 { return Err("revised milestone is invalid".into()); }
             json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": expected_job_id, "revised_criterion": criterion})
         }
+        else if action == "review_recovery" {
+            let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
+            let job_id = expected_job_id.ok_or("expected task identifier is required")?;
+            let digest = proposal_sha256.ok_or("recovery proposal digest is required")?;
+            let note = owner_note.ok_or("owner recovery note is required")?;
+            let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+            if !valid_id(&step_id) || !valid_id(&job_id) || digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(20..=1000).contains(&note.trim().chars().count()) { return Err("goal recovery review is invalid".into()); }
+            json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "proposal_sha256": digest, "owner_note": note})
+        }
         else if action == "modify" {
             let objective = objective.ok_or("modified objective is required")?;
             let acceptance_criteria = acceptance_criteria.ok_or("modified criteria are required")?;
@@ -1888,6 +1897,13 @@ blocking_backend_command! {
             json!({"action": action, "objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})
         } else { json!({"action": action}) };
         request(&state, "POST", &format!("/v1/goals/{id}"), Some(body))
+    }
+}
+
+blocking_backend_command! {
+    backend_goal_recovery_proposal(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
+        request(&state, "GET", &format!("/v1/goals/{id}/recovery-proposal"), None)
     }
 }
 
@@ -2730,6 +2746,7 @@ fn main() {
             backend_goal_create,
             backend_goal_suggest_milestones,
             backend_goal_action,
+            backend_goal_recovery_proposal,
             backend_workforce_history,
             backend_workforce_preview,
             backend_workforce_save,

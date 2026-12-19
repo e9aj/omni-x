@@ -296,6 +296,13 @@ class TaskService:
                     self.store.event(goal["id"], "goal_continuation_blocked",
                                      "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
 
+    def goal_recovery_proposal(self, goal_id: str) -> dict:
+        """Show the current exact failed-job checkpoint without a provider call."""
+        goal = self.store.get_goal(goal_id)
+        if not goal:
+            raise KeyError("goal not found")
+        return self.store.goal_recovery_proposal(goal_id, goal["current_step"])
+
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
                     priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,
@@ -303,7 +310,8 @@ class TaskService:
                     workforce_revision: str | None = None, step_index: int | None = None,
                     expected_step_id: str | None = None, expected_job_id: str | None = None,
                     revised_criterion: str | None = None, rejection_reason: str | None = None,
-                    result_sha256: str | None = None, result_excerpt: str | None = None) -> dict:
+                    result_sha256: str | None = None, result_excerpt: str | None = None,
+                    proposal_sha256: str | None = None, owner_note: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -380,11 +388,15 @@ class TaskService:
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)
             return {"goal": goal, "task_id": None, "continued": False}
+        if action == "review_recovery":
+            goal = self.store.review_goal_recovery(goal_id, step_index, expected_step_id,
+                                                   expected_job_id, proposal_sha256, owner_note)
+            return {"goal": goal, "task_id": None, "continued": False}
         if action == "reject":
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept, accept_verified, reject or replan")
+        raise ValueError("goal action must be start, resume, pause, cancel, accept, accept_verified, reject, replan or review_recovery")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

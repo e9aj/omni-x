@@ -349,6 +349,7 @@ class Store:
                 "criterion_ids": [new_criterion_id], "job_id": None, "state": "pending",
                 "replan_count": count + 1, "prior_job_ids": prior_jobs,
             })
+            step.pop("recovery_review", None)
             if expected_job_id:
                 step["recovery_instruction"] = (
                     ("The earlier completed output did not pass owner review. " if was_rejected else
@@ -466,6 +467,28 @@ class Store:
             finding["remediation_history"] = remediation_history.get(finding["id"], [])
             finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
         item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
+        return item
+
+    @_locked
+    def security_report_assessment(self, ident: str) -> dict | None:
+        """Load bounded provenance separately from the on-screen audit window."""
+        item = self.security_assessment(ident)
+        if item is None:
+            return None
+        limits = {"source_review_completed": 20, "secret_review_completed": 20,
+                  "passive_http_review_completed": 20, "sarif_imported": 20,
+                  "closure_acknowledged": 1}
+        evidence = []
+        truncated = []
+        for kind, limit in limits.items():
+            rows = self.db.execute(
+                "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind=? ORDER BY id DESC LIMIT ?",
+                (ident, kind, limit + 1)).fetchall()
+            if len(rows) > limit:
+                truncated.append(kind)
+            evidence.extend(dict(row) for row in rows[:limit])
+        item["report_events"] = sorted(evidence, key=lambda event: event["id"])
+        item["report_events_truncated"] = truncated
         return item
 
     @_locked
@@ -1108,6 +1131,103 @@ class Store:
             statuses.append({"step_index": index, "step_id": step.get("id"), "status": status})
         return statuses
 
+    def _goal_recovery_proposal_locked(self, ident: str, step_index: int) -> dict:
+        """Describe a failed exact job using state and allowance, never its raw output."""
+        row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row or row["state"] not in {"active", "paused"} or row["current_step"] != step_index:
+            raise ValueError("goal has no current failed milestone for review")
+        steps = json.loads(row["steps_json"])
+        if not 0 <= step_index < len(steps):
+            raise ValueError("goal milestone index is invalid")
+        step = steps[step_index]
+        job_id = step.get("job_id")
+        job = self.db.execute("SELECT state,started,policy_json,error FROM jobs WHERE id=?", (job_id,)).fetchone() if job_id else None
+        if step.get("state") not in {"running", "pending"} or not job or job["state"] not in {"failed", "cancelled"}:
+            raise ValueError("only a settled failed or cancelled milestone can be reviewed")
+        try:
+            policy = json.loads(job["policy_json"] or "{}")
+        except (TypeError, ValueError):
+            raise ValueError("goal task policy is invalid") from None
+        if not isinstance(policy, dict) or policy.get("goal_id") != ident or policy.get("goal_step_id") != step.get("id"):
+            raise ValueError("goal task binding is invalid")
+        attempts = step.get("attempts")
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or not 1 <= attempts <= 3:
+            raise ValueError("goal milestone attempt count is invalid")
+        replans = step.get("replan_count", 0)
+        if isinstance(replans, bool) or not isinstance(replans, int) or not 0 <= replans <= 3:
+            raise ValueError("goal recovery state is invalid")
+        active = self.db.execute(
+            "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+            "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+            (job_id,)).fetchone()
+        if active:
+            raise ValueError("specialist tasks must settle before recovery review")
+        request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
+        token = self.db.execute("SELECT limit_count,reserved,reported,unreported FROM token_budgets WHERE id=?", (ident,)).fetchone()
+        if not request or not token:
+            raise ValueError("goal allowance is unavailable")
+        retry_available = (attempts < 3 and replans < 3 and request["used"] < request["limit_count"]
+                           and job["error"] != "goal milestone repeats an accepted criterion")
+        evidence = {"goal_id": ident, "step_index": step_index, "step_id": step["id"],
+                    "job_id": job_id, "task_state": job["state"], "attempts": attempts,
+                    "replan_count": replans, "retry_available": retry_available,
+                    "execution_started": job["started"] is not None,
+                    "request_budget": {"limit": request["limit_count"], "used": request["used"]},
+                    "token_budget": {"limit": token["limit_count"], "reserved": token["reserved"],
+                                     "reported": token["reported"], "unreported": token["unreported"]}}
+        digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        return {**evidence, "proposal_sha256": digest,
+                "next_step": ("Review the saved task and any side effects. If completion or external effects are uncertain, replan or cancel. "
+                              "Only approve another attempt after checking what remains to be done; the existing permissions and budget still apply."
+                              if retry_available else "A direct retry is unavailable. Review the saved task, then revise the criterion or cancel the goal.")}
+
+    @_locked
+    def goal_recovery_proposal(self, ident: str, step_index: int) -> dict:
+        """Return a deterministic, local review card; no task is queued."""
+        return self._goal_recovery_proposal_locked(ident, step_index)
+
+    @_locked
+    def review_goal_recovery(self, ident: str, step_index: int, expected_step_id: str,
+                             expected_job_id: str, proposal_sha256: str, owner_note: str) -> dict:
+        """Persist one owner's exact failed-job review without starting a retry."""
+        if (isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0
+                or not isinstance(expected_step_id, str) or len(expected_step_id) != 36
+                or not isinstance(expected_job_id, str) or len(expected_job_id) != 36
+                or not isinstance(proposal_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", proposal_sha256)):
+            raise ValueError("goal recovery binding is invalid")
+        if (not isinstance(owner_note, str) or not 20 <= len(owner_note.strip()) <= 1000
+                or "\x00" in owner_note or _LEARNING_SECRET_MARKERS.search(owner_note)):
+            raise ValueError("recovery review note must contain 20 to 1000 characters and no credential")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            proposal = self._goal_recovery_proposal_locked(ident, step_index)
+            if (proposal["step_id"] != expected_step_id or proposal["job_id"] != expected_job_id
+                    or proposal["proposal_sha256"] != proposal_sha256):
+                raise ValueError("goal recovery changed; reload before review")
+            if not proposal["retry_available"]:
+                raise ValueError("milestone retry limit reached; cancel or create a new goal")
+            row = self.db.execute("SELECT steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            steps = json.loads(row["steps_json"])
+            step = steps[step_index]
+            prior = step.get("recovery_review")
+            if prior is not None and not isinstance(prior, dict):
+                raise ValueError("goal recovery review state is invalid")
+            if prior and prior.get("proposal_sha256") == proposal_sha256:
+                raise ValueError("goal recovery was already reviewed")
+            prior_count = prior.get("review_count", 1) if prior else 0
+            if isinstance(prior_count, bool) or not isinstance(prior_count, int) or not 0 <= prior_count < 3:
+                raise ValueError("goal recovery review limit reached")
+            review_count = prior_count + 1
+            step["recovery_review"] = {"step_id": expected_step_id, "job_id": expected_job_id,
+                                       "proposal_sha256": proposal_sha256, "owner_note": owner_note.strip(),
+                                       "reviewed_at": time.time(), "review_count": review_count}
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_recovery_reviewed',?,?)",
+                            (ident, f"Owner reviewed failed milestone {step_index + 1}; retry requires explicit resume", now))
+        return self.get_goal(ident)
+
     @_locked
     def reset_goal_step(self, ident: str, step_index: int) -> dict:
         """Prepare a deterministic, bounded recovery prompt for explicit requeue.
@@ -1136,6 +1256,12 @@ class Store:
                 raise ValueError("goal milestone attempt count is invalid")
             if attempts >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
+            proposal = self._goal_recovery_proposal_locked(ident, step_index)
+            review = step.get("recovery_review")
+            if (not isinstance(review, dict) or review.get("step_id") != proposal["step_id"]
+                    or review.get("job_id") != proposal["job_id"]
+                    or review.get("proposal_sha256") != proposal["proposal_sha256"]):
+                raise ValueError("failed milestone requires exact owner recovery review before retry")
             old_job_id = step.get("job_id")
             active = self.db.execute(
                 "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
@@ -1157,6 +1283,7 @@ class Store:
                 f"Bounded recovery plan {replan_count + 1}: the previous milestone execution {outcome} before successful completion. "
                 "Recheck current task state and available evidence first. Do not repeat external, irreversible or already-completed actions merely because the earlier result is incomplete; perform only work still required by this milestone. If prior side effects or completion are uncertain, stop and report the uncertainty for owner review. Keep the original acceptance criteria unchanged."
             )
+            step.pop("recovery_review", None)
             step.update({"state": "pending", "job_id": None, "prior_job_ids": [*prior_jobs, old_job_id]})
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))

@@ -24,6 +24,16 @@ def wait_for(store, job_id, states=("completed", "failed", "cancelled")):
     raise AssertionError("synthetic goal task did not settle")
 
 
+def review_failed_goal_recovery(store, goal_id):
+    """Synthetic owner reviews the exact settled checkpoint before a retry."""
+    goal = store.get_goal(goal_id)
+    proposal = store.goal_recovery_proposal(goal_id, goal["current_step"])
+    store.review_goal_recovery(goal_id, proposal["step_index"], proposal["step_id"],
+                               proposal["job_id"], proposal["proposal_sha256"],
+                               "Checked the saved task and confirmed a bounded retry is appropriate.")
+    return proposal
+
+
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)
@@ -357,6 +367,9 @@ def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queu
         assert paused["steps"][0]["job_id"] == started["task_id"]
         release.set()
         wait_for(store, started["task_id"])
+        with pytest.raises(ValueError, match="owner recovery review"):
+            service.goal_action(goal["id"], "resume")
+        review_failed_goal_recovery(store, goal["id"])
         resumed = service.goal_action(goal["id"], "resume")
         assert resumed["continued"] and resumed["task_id"] != started["task_id"]
         recovered_prompt = store.job(resumed["task_id"])["prompt"]
@@ -393,6 +406,9 @@ def test_goal_resume_adapts_failed_milestone_without_repeating_failure_details(t
         assert failed["steps"][0]["task_state"] == "failed"
         assert failed["steps"][0].get("replan_count", 0) == 0
 
+        with pytest.raises(ValueError, match="owner recovery review"):
+            service.goal_action(goal["id"], "resume")
+        review_failed_goal_recovery(store, goal["id"])
         resumed = service.goal_action(goal["id"], "resume")
         second_prompt = store.db.execute("SELECT prompt FROM jobs WHERE id=?", (resumed["task_id"],)).fetchone()["prompt"]
         assert "Bounded recovery plan 1" in second_prompt
@@ -411,6 +427,57 @@ def test_goal_resume_adapts_failed_milestone_without_repeating_failure_details(t
         store.db.close()
 
 
+def test_failed_goal_recovery_review_survives_restart_without_automatic_retry(tmp_path):
+    path = tmp_path / "goal-reviewed-recovery.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Review local recovery", ["Verify the local result"], request_limit=5, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(failed_job)
+    assert store.finish_running_job(failed_job, "failed", error="private fixture detail")
+    proposal = store.goal_recovery_proposal(goal["id"], 0)
+    assert proposal["job_id"] == failed_job and proposal["task_state"] == "failed"
+    assert proposal["attempts"] == 1 and proposal["retry_available"] is True
+    assert proposal["execution_started"] is True
+    assert "private fixture detail" not in json.dumps(proposal)
+    with pytest.raises(ValueError, match="owner recovery review"):
+        store.reset_goal_step(goal["id"], 0)
+    with pytest.raises(ValueError, match="changed"):
+        store.review_goal_recovery(goal["id"], 0, proposal["step_id"], failed_job,
+                                   "0" * 64, "Checked the failed task and its local effects.")
+    store.review_goal_recovery(goal["id"], 0, proposal["step_id"], failed_job,
+                               proposal["proposal_sha256"], "Checked the failed task and its local effects.")
+    assert store.get_goal(goal["id"])["steps"][0]["recovery_review"]["job_id"] == failed_job
+    assert store.reserve_token_budget(goal["id"], 1)
+    with pytest.raises(ValueError, match="owner recovery review"):
+        store.reset_goal_step(goal["id"], 0)
+    refreshed = store.goal_recovery_proposal(goal["id"], 0)
+    assert refreshed["proposal_sha256"] != proposal["proposal_sha256"]
+    store.review_goal_recovery(goal["id"], 0, refreshed["step_id"], failed_job,
+                               refreshed["proposal_sha256"], "Rechecked the changed allowance and saved task effects.")
+    assert store.get_goal(goal["id"])["steps"][0]["recovery_review"]["review_count"] == 2
+    store.db.close()
+
+    reopened = Store(path)
+    service = TaskService(Settings(), store=reopened, executor=lambda _prompt, _session: "Synthetic recovered result")
+    try:
+        service._recover_goal_execution()
+        assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] == failed_job
+        assert len([job for job in reopened.jobs(100) if json.loads(job["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+        resumed = service.goal_action(goal["id"], "start")
+        assert resumed["task_id"] != failed_job
+        assert wait_for(reopened, resumed["task_id"])["state"] == "completed"
+        current = reopened.get_goal(goal["id"])
+        assert current["steps"][0]["prior_job_ids"] == [failed_job]
+        assert "recovery_review" not in current["steps"][0]
+        assert "private fixture detail" not in reopened.job(resumed["task_id"])["prompt"]
+        assert "Checked the failed task" not in reopened.job(resumed["task_id"])["prompt"]
+        assert current["request_budget"]["used"] <= current["request_budget"]["limit_count"]
+    finally:
+        service.close()
+        reopened.db.close()
+
+
 def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_path):
     store = Store(tmp_path / "goal-retry-stop.sqlite")
     service = TaskService(Settings(), store=store,
@@ -426,6 +493,7 @@ def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_pa
             assert store.claim_job(task_id)
             assert store.finish_running_job(task_id, "failed", error="synthetic failure")
             if index < 2:
+                review_failed_goal_recovery(store, goal["id"])
                 reset = store.reset_goal_step(goal["id"], 0)
                 assert reset["steps"][0]["prior_job_ids"] == attempts
         paused = store.set_goal_state(goal["id"], "paused")
@@ -466,6 +534,7 @@ def test_goal_retry_waits_for_all_specialists_to_settle(tmp_path):
             store.reset_goal_step(goal["id"], 0)
         assert store.get_goal(goal["id"])["steps"][0]["job_id"] == root
         assert store.cancel_job(child)
+        review_failed_goal_recovery(store, goal["id"])
         reset = store.reset_goal_step(goal["id"], 0)
         assert reset["steps"][0]["prior_job_ids"] == [root]
         assert reset["steps"][0]["job_id"] is None
@@ -497,6 +566,8 @@ def test_goal_third_failed_run_durably_pauses_real_worker(tmp_path):
                 time.sleep(0.01)
                 current = store.get_goal(goal["id"])
             assert current["state"] == expected
+            if index < 2:
+                review_failed_goal_recovery(store, goal["id"])
         assert len(set(ids)) == 3 and len(attempts) == 3
         assert current["steps"][0]["job_id"] == ids[-1]
         assert current["steps"][0]["prior_job_ids"] == ids[:-1]
@@ -525,6 +596,7 @@ def test_exhausted_goal_stops_only_its_owned_specialists(tmp_path):
             root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
             assert store.claim_job(root)
             assert store.finish_running_job(root, "failed", error="synthetic failure")
+            review_failed_goal_recovery(store, goal["id"])
             store.reset_goal_step(goal["id"], 0)
         root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
         assert store.claim_job(root)
@@ -559,6 +631,7 @@ def test_startup_reconciles_exhausted_goal_without_replaying_work(tmp_path, thir
         assert store.claim_job(old)
         assert store.finish_running_job(old, "failed", error="synthetic failure")
         prior.append(old)
+        review_failed_goal_recovery(store, goal["id"])
         store.reset_goal_step(goal["id"], 0)
     final_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
     assert store.claim_job(final_id)
@@ -1440,6 +1513,67 @@ def test_goal_rejection_api_requires_exact_fields_and_pauses_without_dispatch(mo
         assert result["task_id"] is None and result["continued"] is False
         assert result["goal"]["steps"][1]["job_id"] is None
         assert all("Citation missing" not in event["detail"] for event in result["goal"]["history"])
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_goal_recovery_api_requires_fresh_exact_owner_review_without_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-recovery-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer goal-recovery-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        goal = server.tasks.create_goal("Local API recovery", ["Inspect the local fixture"])
+        store = server.tasks.store
+        store.set_goal_state(goal["id"], "active")
+        failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(failed_job)
+        assert store.finish_running_job(failed_job, "failed", error="private synthetic failure")
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        proposal_url = url + "/recovery-proposal"
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(proposal_url, timeout=2)
+        assert unauthenticated.value.code == 401
+        unauthenticated.value.close()
+        with urllib.request.urlopen(urllib.request.Request(proposal_url, headers=headers), timeout=2) as response:
+            proposal = json.load(response)["proposal"]
+        assert proposal["job_id"] == failed_job
+        assert "private synthetic failure" not in json.dumps(proposal)
+        payload = {"action": "review_recovery", "step_index": 0, "expected_step_id": proposal["step_id"],
+                   "expected_job_id": failed_job, "proposal_sha256": proposal["proposal_sha256"],
+                   "owner_note": "Checked the stored task and confirmed a bounded local retry."}
+        with pytest.raises(urllib.error.HTTPError) as bad_fields:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"allow_paid": True}).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert bad_fields.value.code == 400
+        bad_fields.value.close()
+        assert store.reserve_token_budget(goal["id"], 1)
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert stale.value.code == 400
+        stale.value.close()
+        with urllib.request.urlopen(urllib.request.Request(proposal_url, headers=headers), timeout=2) as response:
+            fresh = json.load(response)["proposal"]
+        payload["proposal_sha256"] = fresh["proposal_sha256"]
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                           headers=headers, method="POST"), timeout=2) as response:
+            reviewed = json.load(response)
+        assert reviewed["continued"] is False and reviewed["task_id"] is None
+        assert reviewed["goal"]["steps"][0]["recovery_review"]["job_id"] == failed_job
+        assert reviewed["goal"]["request_budget"]["used"] == fresh["request_budget"]["used"]
+        assert not any("Checked the stored task" in row["detail"] for row in reviewed["goal"]["history"])
+        with pytest.raises(urllib.error.HTTPError) as duplicate:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert duplicate.value.code == 400
+        duplicate.value.close()
+        assert store.get_goal(goal["id"])["steps"][0]["job_id"] == failed_job
     finally:
         server.shutdown()
         thread.join(timeout=2)

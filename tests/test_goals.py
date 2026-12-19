@@ -1687,6 +1687,37 @@ def test_explicit_goal_start_reuses_step_queued_by_recovery_race(tmp_path, monke
         store.db.close()
 
 
+def test_explicit_goal_start_reuses_step_completed_by_recovery_race(tmp_path, monkeypatch):
+    store = Store(tmp_path / "goal-start-completed-race.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store,
+                          executor=lambda _prompt, _session: "synthetic")
+    try:
+        goal = service.create_goal("Review local evidence", ["Check the fixture"])
+        queue_step = store.queue_goal_step
+        winning_job = None
+
+        def recovery_finishes_first(ident, step_index, policy, prompt=None, expected_step_id=None):
+            nonlocal winning_job
+            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id)
+            assert store.claim_job(winning_job)
+            assert store.finish_job(winning_job, "completed", result="synthetic evidence")
+            store.advance_goal_after_completed_job(winning_job)
+            return queue_step(ident, step_index, policy, prompt, expected_step_id)
+
+        monkeypatch.setattr(store, "queue_goal_step", recovery_finishes_first)
+        started = service.goal_action(goal["id"], "start")
+        assert started["task_id"] == winning_job
+        current = store.get_goal(goal["id"])
+        assert current["steps"][0]["state"] == "completed"
+        assert current["steps"][0]["job_id"] == winning_job
+        bound_jobs = [job for job in store.jobs()
+                      if json.loads(job["policy_json"]).get("goal_id") == goal["id"]]
+        assert [job["id"] for job in bound_jobs] == [winning_job]
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_goal_delegates_to_pinned_local_workforce_with_agent_permissions_and_shared_budget(tmp_path):
     store = Store(tmp_path / "goal-workforce.sqlite")
     service = TaskService(Settings(provider="omniroute", mode="FREE", free_models=["free-model"]), store=store)

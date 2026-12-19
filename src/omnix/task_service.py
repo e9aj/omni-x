@@ -227,16 +227,20 @@ class TaskService:
             task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt,
                                                  expected_step_id=step["id"])
         except ValueError as error:
-            if str(error) != "goal milestone was already queued":
+            if str(error) not in {"goal milestone was already queued", "goal is not ready to queue this milestone"}:
                 raise
             # Recovery and an explicit start can observe the same pending step.
-            # The store still creates at most one job; use only the exact job
-            # atomically bound to this cursor by the winning caller.
+            # The winner may have finished before this attempt acquires the
+            # store lock. Reuse only its exact cursor-bound job while the goal
+            # remains active; never queue a second milestone or revive a stop.
             current_goal = self.store.get_goal(goal["id"])
             if (not current_goal or current_goal["state"] != "active" or
                     current_goal["current_step"] != index):
                 raise
-            task_id = current_goal["steps"][index].get("job_id")
+            current_step = current_goal["steps"][index]
+            if current_step.get("id") != step["id"] or current_step.get("state") not in {"running", "completed"}:
+                raise
+            task_id = current_step.get("job_id")
             existing = self.store.job(task_id) if task_id else None
             if not existing or existing["state"] not in {"queued", "running", "completed"}:
                 raise

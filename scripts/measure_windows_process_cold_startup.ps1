@@ -46,6 +46,7 @@ public static class OmnixInputWindow {
 '@
 }
 Add-Type -AssemblyName UIAutomationClient
+. (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
 $root = Join-Path $env:RUNNER_TEMP ('omnix-startup-fixture-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $root) { throw 'Synthetic startup fixture already exists' }
 [void][IO.Directory]::CreateDirectory($root)
@@ -108,9 +109,8 @@ try {
         # Read command lines only for the owned WebView processes.
         $id = [int]$_.ProcessId
         $detail = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property CommandLine
-        if (-not $detail -or $detail.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
-        $candidate = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-        try { [IO.Path]::GetFullPath($candidate).TrimEnd('\') -ieq [IO.Path]::GetFullPath($udf).TrimEnd('\') } catch { $false }
+        if (-not $detail) { return $false }
+        Test-OmnixWebViewUserDataDirectory $detail.CommandLine $udf
       })
       if ($browser.Count -eq 0) { throw 'Could not verify the owned WebView uses the synthetic data directory' }
       $handles = @()

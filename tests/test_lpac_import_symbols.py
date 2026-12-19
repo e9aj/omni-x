@@ -211,18 +211,21 @@ def test_manifest_differentials_change_only_declared_sections():
     original = manifest_image(DIFFERENTIAL_MANIFEST)
     base = without_common_controls_dependency(original)
     variants = manifest_differential_images(original)
-    assert set(variants) == {"no-trust", "no-compat", "no-settings", "minimal"}
+    removed = {"no-trust": {"no-trust"}, "no-compat": {"no-compat"}, "no-settings": {"no-settings"},
+               "no-trust-compat": {"no-trust", "no-compat"},
+               "no-trust-settings": {"no-trust", "no-settings"},
+               "no-compat-settings": {"no-compat", "no-settings"},
+               "minimal": {"no-trust", "no-compat", "no-settings"}}
+    assert set(variants) == set(removed)
     tags = {"no-trust": b"requestedExecutionLevel", "no-compat": b"supportedOS", "no-settings": b"longPathAware"}
     for label, image in variants.items():
         assert len(image) == len(base)
         assert image[:0x500] == base[:0x500] and image[0x500 + len(DIFFERENTIAL_MANIFEST):] == base[0x500 + len(DIFFERENTIAL_MANIFEST):]
         root = ET.fromstring(image[0x500:0x500 + len(DIFFERENTIAL_MANIFEST)])
         assert root.tag == "{urn:schemas-microsoft-com:asm.v1}assembly"
-        if label != "minimal":
-            for other, marker in tags.items():
-                assert (marker in image) == (other != label)
-        else:
-            assert all(marker not in image for marker in tags.values())
+        for other, marker in tags.items():
+            assert (marker in image) == (other not in removed[label])
+        if label == "minimal":
             assert root.find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity") is not None
     assert b"Common-Controls" in original and original == manifest_image(DIFFERENTIAL_MANIFEST)
 
@@ -253,7 +256,7 @@ def test_manifest_differentials_require_host_control_and_clean_only_owned_copies
     monkeypatch.setattr(diagnostic.subprocess, "run", host)
     monkeypatch.setattr(diagnostic, "LpacWorker", lambda *a, **k: pytest.fail("LPAC ran without a positive control"))
     result = diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
-    assert result.count("host positive control inconclusive") == 4 and len(calls) == 4
+    assert result.count("host positive control inconclusive") == 7 and len(calls) == 7
     assert list(internal.iterdir()) == [internal / "python313.dll"]
     existing = internal / "omnix-python-no-trust.dll"
     existing.write_bytes(b"existing fixture")

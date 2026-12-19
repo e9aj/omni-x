@@ -248,7 +248,7 @@ def check_common_controls_dependency(bundle: Path, probe: Path, host_env: dict[s
 
 
 def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
-    """Compare four fixed disposable copies after full-manifest removal loads."""
+    """Compare fixed disposable copies after full-manifest removal loads."""
     internal = bundle / "_internal"
     original = internal / "python313.dll"
     if original.stat().st_size > 64 * 1024 * 1024:
@@ -257,7 +257,8 @@ def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, 
     labels = {0: "loaded", 80: "access denied", 81: "module missing",
               82: "initialisation failed", 83: "other failure"}
     observations = []
-    for label in ("no-trust", "no-compat", "no-settings", "minimal"):
+    for label in ("no-trust", "no-compat", "no-settings", "no-trust-compat",
+                  "no-trust-settings", "no-compat-settings", "minimal"):
         path = internal / f"omnix-python-{label}.dll"
         created = False
         try:
@@ -267,7 +268,8 @@ def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, 
             arguments = ("runtime-load-diagnostic-copy", path.name)
             host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
             if host.returncode != 0:
-                observations.append(f"{label} host positive control inconclusive")
+                cause = labels.get(host.returncode, "unclassified failure")
+                observations.append(f"{label} host positive control inconclusive ({cause})")
                 continue
             with LpacWorker(probe, arguments, stage_bundle=True) as worker:
                 code = worker.wait(20_000)

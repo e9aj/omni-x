@@ -222,7 +222,7 @@ def without_common_controls_dependency(data: bytes) -> bytes:
 
 
 def manifest_differential_images(data: bytes) -> dict[str, bytes]:
-    """Make four bounded diagnostic copies, preserving all non-manifest bytes.
+    """Make bounded diagnostic copies, preserving all non-manifest bytes.
 
     Start with the same Common Controls removal already tested. Each single
     removal changes one top-level declaration. The minimal copy retains the
@@ -321,4 +321,7 @@ def manifest_differential_images(data: bytes) -> dict[str, bytes]:
 
     return {"no-trust": variant(("trust",)), "no-compat": variant(("compatibility",)),
             "no-settings": variant(("settings",)),
+            "no-trust-compat": variant(("trust", "compatibility")),
+            "no-trust-settings": variant(("trust", "settings")),
+            "no-compat-settings": variant(("compatibility", "settings")),
             "minimal": variant(("trust", "compatibility", "settings"), minimal=True)}

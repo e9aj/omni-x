@@ -156,7 +156,9 @@ fn run() -> i32 {
             if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll" |
                 "omnix-python-no-manifest.dll" | "omnix-python-no-common-controls.dll" |
                 "omnix-python-no-trust.dll" | "omnix-python-no-compat.dll" |
-                "omnix-python-no-settings.dll" | "omnix-python-minimal.dll") {
+                "omnix-python-no-settings.dll" | "omnix-python-no-trust-compat.dll" |
+                "omnix-python-no-trust-settings.dll" | "omnix-python-no-compat-settings.dll" |
+                "omnix-python-minimal.dll") {
                 return 92;
             }
             let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };

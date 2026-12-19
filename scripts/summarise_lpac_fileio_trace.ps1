@@ -28,6 +28,7 @@ $positionalCreates = 0
 $positionalCompletions = 0
 $workerShapes = @{}
 $limit = 300000
+$lastEventId = 0
 # WPR can emit Microsoft-Windows-Kernel-File manifest events (12/24) rather
 # than the older NT Kernel Logger MOF events (64/76 or 100060/100073).
 $xpath = "*[System[((Provider[@Name='Microsoft-Windows-Kernel-File']) and (EventID=12 or EventID=24)) or ((Provider[@Name='Windows Kernel Trace']) and (EventID=64 or EventID=76 or EventID=100060 or EventID=100073)) or (EventID=100060 or EventID=100073)]]"
@@ -37,6 +38,7 @@ try {
   # events, which could hide a later worker load failure.
   Get-WinEvent -Path $TracePath -Oldest -FilterXPath $xpath -MaxEvents $limit -ErrorAction Stop | ForEach-Object {
     $eventsRead++
+    $lastEventId = [int]$_.Id
     # The manifest provider uses event IDs 12/24. The older MOF kernel trace
     # uses 100060/100073 (or the corresponding 64/76 event type values).
     $modern = $_.ProviderName -eq 'Microsoft-Windows-Kernel-File'
@@ -114,7 +116,13 @@ try {
     $failures[$key] = 1 + [int]$failures[$key]
   }
 } catch {
-  Write-Host 'LPAC File I/O trace could not be decoded on this runner; no loader cause is inferred.'
+  # Error messages from ETL readers can contain the trace path. Emit only
+  # structured error identity and counts, never exception text or raw events.
+  $errorType = $_.Exception.GetType().Name
+  $errorId = [string]$_.FullyQualifiedErrorId
+  if ($errorId -notmatch '^[A-Za-z0-9.,_-]{1,120}$') { $errorId = 'unavailable' }
+  $errorCode = '0x{0:x8}' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$_.Exception.HResult), 0)
+  Write-Host "LPAC File I/O decoder error: type=$errorType id=$errorId hresult=$errorCode events_read=$eventsRead worker_file_events=$workerEvents last_event_id=$lastEventId; no loader cause is inferred."
   exit 0
 }
 

@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod screen_png_export;
+mod startup_log;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    fs::OpenOptions,
     io::{Read, Write},
     net::{TcpStream, ToSocketAddrs},
     process::{Child, Command},
@@ -21,14 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 const PORT: u16 = 27451;
 
 fn supervisor_log(message: &str) {
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("omnix-desktop-supervisor.log"))
-    {
-        use std::io::Write as _;
-        let _ = writeln!(file, "pid={} {message}", std::process::id());
-    }
+    startup_log::supervisor_log(message);
 }
 
 #[cfg(windows)]

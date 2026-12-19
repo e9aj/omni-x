@@ -1089,6 +1089,7 @@ class Store:
             # owner still sees the exact failed job after recovery, not this
             # intermediate record.
             step.pop("_retry_restore", None)
+            step.pop("_start_intent", None)
             job = self.db.execute("SELECT state,result,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
             step["task_state"] = job["state"] if job else None
             step["result_preview"] = job["result"][:4000] if job and isinstance(job["result"], str) else None
@@ -1110,7 +1111,7 @@ class Store:
         return [self.get_goal(row["id"]) for row in rows]
 
     @_locked
-    def set_goal_state(self, ident: str, state: str) -> dict:
+    def set_goal_state(self, ident: str, state: str, record_start_intent: bool = False) -> dict:
         if state not in {"active", "paused", "cancelled"}:
             raise ValueError("goal state transition is invalid")
         if state in {"paused", "cancelled"}:
@@ -1136,9 +1137,77 @@ class Store:
                     raise ValueError("goal allowance exhausted or unavailable; no milestone was queued")
             now = time.time()
             previous = row["state"]
-            self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
+            if (record_start_intent and previous in {"draft", "paused"} and current
+                    and current.get("state") == "pending" and current.get("job_id") is None
+                    and not current.get("prior_job_ids")):
+                current["_start_intent"] = {"step_id": current["id"], "previous_state": previous}
+                self.db.execute("UPDATE goals SET state=?,steps_json=?,updated=? WHERE id=?",
+                                (state, json.dumps(steps, ensure_ascii=False), now, ident))
+            else:
+                self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_state_changed',?,?)", (ident, f"{previous} → {state}", now))
         return self.get_goal(ident)
+
+    @_locked
+    def restore_unqueued_goal_activation(self, ident: str, previous_state: str,
+                                         step_index: int, step_id: str,
+                                         activation_updated: float) -> bool:
+        """Undo an unsuccessful Start/Resume only at its exact unbound checkpoint.
+
+        A newer owner action or a concurrently queued job wins. In particular,
+        an allowance stop must remain paused rather than becoming a draft again.
+        """
+        if previous_state not in {"draft", "paused"}:
+            return False
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT state,current_step,steps_json,updated FROM goals WHERE id=?", (ident,)
+            ).fetchone()
+            if (not row or row["state"] != "active" or row["current_step"] != step_index
+                    or row["updated"] != activation_updated):
+                return False
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps):
+                return False
+            step = steps[step_index]
+            if (step.get("id") != step_id or step.get("state") != "pending"
+                    or step.get("job_id") is not None or "_retry_restore" in step):
+                return False
+            step.pop("_start_intent", None)
+            now = time.time()
+            self.db.execute("UPDATE goals SET state=?,steps_json=?,updated=? WHERE id=?",
+                            (previous_state, json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute(
+                "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_start_aborted',?,?)",
+                (ident, "Milestone was not queued; previous owner-controlled state restored", now),
+            )
+        return True
+
+    @_locked
+    def pause_interrupted_goal_start_after_restart(self, ident: str, step_index: int) -> bool:
+        """Require a fresh owner Resume after Start crashed before binding a job."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != step_index:
+                return False
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps):
+                return False
+            step = steps[step_index]
+            if ("_start_intent" not in step or step.get("state") != "pending"
+                    or step.get("job_id") is not None):
+                return False
+            step.pop("_start_intent", None)
+            now = time.time()
+            self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute(
+                "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_start_interrupted',?,?)",
+                (ident, f"Milestone {step_index + 1} was not queued before restart; owner review required", now),
+            )
+        return True
 
     @_locked
     def stop_goal(self, ident: str, state: str) -> tuple[dict, list[str]]:
@@ -1225,7 +1294,9 @@ class Store:
             blocked = (not request or not token or request["used"] >= request["limit_count"]
                        or token["reserved"] >= token["limit_count"])
             if blocked:
-                self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, ident))
+                step.pop("_start_intent", None)
+                self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=? AND state='active'",
+                                (json.dumps(steps, ensure_ascii=False), now, ident))
                 self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_allowance_exhausted',?,?)",
                                 (ident, f"Milestone {step_index + 1} was not queued; shared allowance exhausted or unavailable", now))
             else:
@@ -1235,6 +1306,7 @@ class Store:
                 self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
                                 (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
                 step.pop("_retry_restore", None)
+                step.pop("_start_intent", None)
                 step["state"], step["job_id"] = "running", job_id
                 step["attempts"] = int(step.get("attempts", 0)) + 1
                 self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))

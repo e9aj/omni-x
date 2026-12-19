@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, compare_saved_requirements_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -225,6 +225,48 @@ def test_requirements_review_store_rechecks_scope_and_fixed_metadata(tmp_path):
     source.write_text("different-package>=2\n", encoding="utf-8")
     with pytest.raises(ValueError, match="dependency-review authorisation"):
         store.record_security_dependency_review(assessment["id"], review_python_requirements(tmp_path, source.name))
+    store.db.close()
+
+
+def test_requirements_comparison_uses_complete_saved_evidence_without_mutation(tmp_path):
+    source = tmp_path / "requirements.txt"
+    source.write_bytes(b"synthetic-package>=1\n")
+    store = Store(tmp_path / "dependency-comparison.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["dependency_review"])))
+    store.record_security_dependency_review(assessment["id"], review_python_requirements(tmp_path, source.name))
+    with store.db:
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'finding_recorded','synthetic metadata',?)",
+            [(assessment["id"], time.time()) for _ in range(101)])
+    saved = store.security_report_assessment(assessment["id"])
+    assert not any(event["kind"] == "dependency_review_completed" for event in saved["events"])
+    before = store.security_assessment(assessment["id"])
+    same = compare_saved_requirements_review(tmp_path, saved, source.name)
+    assert same["status"] == "unchanged" and same["current_candidate_count"] == 1
+    altered_events = [dict(event) for event in saved["report_events"]]
+    altered_detail = json.loads(altered_events[-1]["detail"])
+    altered_detail["candidate_count"] = 0
+    altered_detail["findings_recorded"] = 0
+    altered_events[-1]["detail"] = json.dumps(altered_detail)
+    assert compare_saved_requirements_review(tmp_path, saved | {"report_events": altered_events}, source.name)["status"] == "changed_requires_owner_review"
+    source.write_bytes(b"synthetic-package==2.0\n")
+    changed = compare_saved_requirements_review(tmp_path, saved, source.name)
+    assert changed["status"] == "changed_requires_owner_review"
+    assert changed["baseline_candidate_count"] == 1 and changed["current_candidate_count"] == 0
+    assert changed["finding_states_changed"] is False
+    assert "synthetic-package" not in json.dumps(changed)
+    assert store.security_assessment(assessment["id"]) == before
+    with pytest.raises(ValueError, match="complete saved"):
+        compare_saved_requirements_review(tmp_path, saved | {"report_events_truncated": ["dependency_review_completed"]}, source.name)
+    forged_events = [dict(event) for event in saved["report_events"]]
+    forged_events[-1]["detail"] = '{"path":"requirements.txt","sha256":"forged"}'
+    with pytest.raises(ValueError, match="provenance is invalid"):
+        compare_saved_requirements_review(tmp_path, saved | {"report_events": forged_events}, source.name)
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="authorisation"):
+        compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)
     store.db.close()
 
 
@@ -1417,6 +1459,22 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert len(dependency_result["assessment"]["findings"]) == 2
         assert "synthetic-private-package" not in json.dumps(dependency_result)
         assert "synthetic-private-user" not in json.dumps(dependency_result)
+        comparison_body = {"path": "requirements.txt", "mode": "compare"}
+        with pytest.raises(urllib.error.HTTPError) as private_dependency_comparison:
+            call("POST", dependency_path, comparison_body, authorised=False)
+        assert private_dependency_comparison.value.code == 401
+        private_dependency_comparison.value.close()
+        before_dependency_comparison = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}").read())["assessment"]
+        same_dependency = json.loads(call("POST", dependency_path, comparison_body).read())
+        assert same_dependency["execution"] == "bounded_read_only_local_requirements_comparison_no_write_or_network_execution"
+        assert same_dependency["comparison"]["status"] == "unchanged"
+        assert "sha256" not in json.dumps(same_dependency)
+        (workspace / "requirements.txt").write_bytes(b"synthetic-private-package==2.0\n")
+        changed_dependency = json.loads(call("POST", dependency_path, comparison_body).read())
+        assert changed_dependency["comparison"]["status"] == "changed_requires_owner_review"
+        assert changed_dependency["comparison"]["current_candidate_count"] == 0
+        assert json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}").read())["assessment"] == before_dependency_comparison
+        assert "synthetic-private-package" not in json.dumps(changed_dependency)
         dependency_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
         assert "did not resolve or install packages" in dependency_report
         assert "synthetic-private-package" not in dependency_report and "synthetic-private-user" not in dependency_report

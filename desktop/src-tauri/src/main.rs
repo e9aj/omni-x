@@ -493,6 +493,89 @@ fn filetime_ticks(high: u32, low: u32) -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct WindowBuildCpuSample {
+    thread_ticks: u64,
+    process_ticks: u64,
+    system_idle_ticks: u64,
+    system_kernel_ticks: u64,
+    system_user_ticks: u64,
+}
+
+#[cfg(windows)]
+fn window_build_cpu_sample() -> Option<WindowBuildCpuSample> {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetSystemTimes, GetThreadTimes,
+    };
+
+    let mut created = Default::default();
+    let mut exited = Default::default();
+    let mut kernel = Default::default();
+    let mut user = Default::default();
+    if unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let thread_ticks = filetime_ticks(kernel.dwHighDateTime, kernel.dwLowDateTime)
+        .saturating_add(filetime_ticks(user.dwHighDateTime, user.dwLowDateTime));
+    if unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let process_ticks = filetime_ticks(kernel.dwHighDateTime, kernel.dwLowDateTime)
+        .saturating_add(filetime_ticks(user.dwHighDateTime, user.dwLowDateTime));
+    let mut idle = Default::default();
+    if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    Some(WindowBuildCpuSample {
+        thread_ticks,
+        process_ticks,
+        system_idle_ticks: filetime_ticks(idle.dwHighDateTime, idle.dwLowDateTime),
+        system_kernel_ticks: filetime_ticks(kernel.dwHighDateTime, kernel.dwLowDateTime),
+        system_user_ticks: filetime_ticks(user.dwHighDateTime, user.dwLowDateTime),
+    })
+}
+
+#[cfg(windows)]
+fn window_build_cpu_delta(
+    start: &WindowBuildCpuSample,
+    end: &WindowBuildCpuSample,
+) -> Option<(u64, u64, u32)> {
+    let system_kernel = end.system_kernel_ticks.checked_sub(start.system_kernel_ticks)?;
+    let system_user = end.system_user_ticks.checked_sub(start.system_user_ticks)?;
+    let system_idle = end.system_idle_ticks.checked_sub(start.system_idle_ticks)?;
+    let system_total = system_kernel.checked_add(system_user)?;
+    if system_total == 0 || system_idle > system_total {
+        return None;
+    }
+    let system_busy_percent = ((u128::from(system_total - system_idle) * 100
+        + u128::from(system_total / 2))
+        / u128::from(system_total)) as u32;
+    Some((
+        end.thread_ticks.checked_sub(start.thread_ticks)? / 10_000,
+        end.process_ticks.checked_sub(start.process_ticks)? / 10_000,
+        system_busy_percent,
+    ))
+}
+
 fn cpu_usage_percent(delta_ticks: u64, elapsed_seconds: f64, logical_cores: usize) -> Option<f64> {
     if !elapsed_seconds.is_finite() || elapsed_seconds <= 0.0 || logical_cores == 0 {
         return None;
@@ -2652,6 +2735,8 @@ fn main() {
                     .elapsed()
                     .as_millis()
             ));
+            #[cfg(windows)]
+            let build_cpu_start = window_build_cpu_sample();
             let window_result = tauri::WebviewWindowBuilder::from_config(
                 app.handle(),
                 &app.config().app.windows[0],
@@ -2659,6 +2744,25 @@ fn main() {
             // Keep the HWND hidden until the native event loop has processed
             // its Ready event and can dispatch close messages normally.
             .and_then(|builder| builder.visible(false).build());
+            #[cfg(windows)]
+            let build_cpu_end = window_build_cpu_sample();
+            supervisor_log(&format!(
+                "window builder returned elapsed_ms={}",
+                app.state::<BackendState>()
+                    .launched_at
+                    .elapsed()
+                    .as_millis()
+            ));
+            #[cfg(windows)]
+            match (build_cpu_start.as_ref(), build_cpu_end.as_ref()) {
+                (Some(start), Some(end)) => match window_build_cpu_delta(start, end) {
+                    Some((thread_ms, process_ms, system_busy_percent)) => supervisor_log(&format!(
+                        "window builder CPU ui_thread_ms={thread_ms} desktop_process_ms={process_ms} system_busy_percent={system_busy_percent} (system-wide, not WebView-only)"
+                    )),
+                    None => supervisor_log("window builder CPU sample unavailable"),
+                },
+                _ => supervisor_log("window builder CPU sample unavailable"),
+            }
             let window = match window_result {
                 Ok(window) => window,
                 Err(error) => {
@@ -3008,6 +3112,47 @@ mod tests {
         assert_eq!(
             super::filetime_ticks(0x1234_5678, 0x9abc_def0),
             0x1234_5678_9abc_def0
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn window_build_cpu_deltas_separate_app_work_from_system_busy_time() {
+        use super::{window_build_cpu_delta, WindowBuildCpuSample};
+        let start = WindowBuildCpuSample {
+            thread_ticks: 10_000,
+            process_ticks: 30_000,
+            system_idle_ticks: 500,
+            system_kernel_ticks: 1_000,
+            system_user_ticks: 1_000,
+        };
+        let end = WindowBuildCpuSample {
+            thread_ticks: 40_000,
+            process_ticks: 130_000,
+            system_idle_ticks: 1_000,
+            system_kernel_ticks: 2_000,
+            system_user_ticks: 2_000,
+        };
+        assert_eq!(window_build_cpu_delta(&start, &end), Some((3, 10, 75)));
+        assert_eq!(
+            window_build_cpu_delta(
+                &start,
+                &WindowBuildCpuSample {
+                    system_idle_ticks: 3_000,
+                    ..end
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            window_build_cpu_delta(
+                &start,
+                &WindowBuildCpuSample {
+                    thread_ticks: 0,
+                    ..end
+                }
+            ),
+            None
         );
     }
 

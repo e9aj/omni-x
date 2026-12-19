@@ -1153,8 +1153,9 @@ class Handler(BaseHTTPRequestHandler):
                                      "finding_count": len(review["findings"]), "execution": "read_only_local_python_pattern_review_no_code_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "dependency-review":
                     body = self._body()
-                    if not isinstance(body, dict) or set(body) != {"path"}:
-                        raise ValueError("dependency review accepts one workspace-relative requirements.txt path")
+                    if (not isinstance(body, dict) or set(body) not in ({"path"}, {"path", "mode"})
+                            or ("mode" in body and body["mode"] != "compare")):
+                        raise ValueError("dependency review accepts one requirements.txt path and optional compare mode")
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:
                         self._json(404, {"error": "security assessment not found"})
@@ -1165,14 +1166,22 @@ class Handler(BaseHTTPRequestHandler):
                             or assessment["authorization_expires"] is None
                             or assessment["authorization_expires"] <= time.time()):
                         raise ValueError("a current internal workspace dependency-review authorisation is required")
-                    from .security_assessments import review_python_requirements
+                    if body.get("mode") == "compare":
+                        from .security_assessments import compare_saved_requirements_review
 
-                    review = review_python_requirements(self.server.tasks.workspace, body["path"])
-                    updated = self._store().record_security_dependency_review(assessment_id, review)
-                    self._json(200, {"assessment": updated,
-                                     "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")},
-                                     "finding_count": len(review["findings"]),
-                                     "execution": "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"})
+                        saved = self._store().security_report_assessment(assessment_id)
+                        comparison = compare_saved_requirements_review(self.server.tasks.workspace, saved, body["path"])
+                        self._json(200, {"comparison": comparison,
+                                         "execution": "bounded_read_only_local_requirements_comparison_no_write_or_network_execution"})
+                    else:
+                        from .security_assessments import review_python_requirements
+
+                        review = review_python_requirements(self.server.tasks.workspace, body["path"])
+                        updated = self._store().record_security_dependency_review(assessment_id, review)
+                        self._json(200, {"assessment": updated,
+                                         "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")},
+                                         "finding_count": len(review["findings"]),
+                                         "execution": "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "source-review-workspace":
                     body = self._body()
                     if set(body) != {"directory"}:

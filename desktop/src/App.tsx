@@ -4628,6 +4628,28 @@ export function App() {
     } catch (error) { setSecurityNotice(`Dependency review was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
+  async function compareSecurityDependencyReview(item: SecurityAssessment) {
+    const path = securityDependencyPath.trim();
+    if (!path) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ comparison: { path: string; status: string; baseline_candidate_count: number; current_candidate_count: number; baseline_truncated: boolean; current_truncated: boolean; finding_states_changed: boolean; provenance: string }; execution: string }>("backend_security_workspace", {
+        action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path, mode: "compare" },
+      });
+      const comparison = result?.comparison;
+      if (result.execution !== "bounded_read_only_local_requirements_comparison_no_write_or_network_execution"
+          || comparison?.path !== path.replaceAll("\\", "/")
+          || !["unchanged", "changed_requires_owner_review"].includes(comparison.status)
+          || !Number.isInteger(comparison.baseline_candidate_count) || !Number.isInteger(comparison.current_candidate_count)
+          || typeof comparison.baseline_truncated !== "boolean" || typeof comparison.current_truncated !== "boolean"
+          || comparison.finding_states_changed !== false
+          || comparison.provenance !== "bounded_read_only_local_comparison_not_fix_verification") throw new Error("The requirements comparison acknowledgement was invalid.");
+      setSecurityNotice(comparison.status === "unchanged"
+        ? `The selected requirements file matches its latest saved review (${comparison.current_candidate_count} heuristic signal(s)). This does not independently verify any finding or fix.`
+        : `The selected requirements file or review signals changed since the latest saved review: ${comparison.baseline_candidate_count} earlier signal(s), ${comparison.current_candidate_count} current signal(s).${comparison.current_truncated ? " Current signals exceed the 50-finding save limit." : ""} Review the file before recording a new assessment. Existing findings were not changed.`);
+    } catch (error) { setSecurityNotice(`Requirements comparison was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function runSecuritySecretReview(item: SecurityAssessment) {
     const path = securitySecretPath.trim();
     if (!path || !window.confirm(`Review exactly one local Python file for possible hard-coded secrets: ${path}? The file is read without execution; candidate values are never returned or saved, and no network or provider call occurs.`)) return;
@@ -5211,6 +5233,7 @@ export function App() {
                     <label>Workspace-relative requirements.txt path<input aria-label="Requirements review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="requirements.txt" /></label>
                     <small>Reads one UTF-8 requirements.txt of at most 512 KB. Checks pins, direct references, index options and included files without following them. Package names, URLs and file text are discarded. This is a limited configuration heuristic, not a vulnerability scan or CVE check.</small>
                     <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local requirements</button>
+                    <button type="button" onClick={() => void compareSecurityDependencyReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Check file against saved review</button>
                   </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python file for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecuritySecretReview(selectedSecurityAssessment); }}><h4>Local secret-candidate review</h4><label>Workspace-relative Python path<input aria-label="Secret candidate review path" maxLength={400} value={securitySecretPath} onChange={(event) => setSecuritySecretPath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>Read-only, bounded and limited to one Python file. The assessment must explicitly authorise this method. Candidate values, source snippets and file content are never returned to the desktop or stored in findings. Results are heuristic and require manual verification.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review local secret candidates</button></form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python workspace for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSecretReview(selectedSecurityAssessment); }}><h4>Bounded workspace secret-candidate review</h4><label>Workspace-relative directory<input aria-label="Secret candidate review directory" maxLength={360} value={securitySecretDirectory} onChange={(event) => setSecuritySecretDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Only bounded Python source under this directory is read. Symlinks and generated folders are skipped; candidate values and source text are never stored. A truncated walk is reported as partial. This does not establish whether any credential is valid or exposed.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace secret candidates</button></form>}

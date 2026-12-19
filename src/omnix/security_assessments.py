@@ -519,6 +519,67 @@ def review_python_requirements(root, relative_path: object, *, max_bytes: int = 
             "candidate_count": candidates, "truncated": candidates > len(findings), "findings": findings}
 
 
+def _dependency_review_provenance(event: dict) -> dict:
+    try:
+        review = json.loads(event.get("detail", ""))
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("assessment dependency provenance is invalid") from None
+    if (not isinstance(review, dict)
+            or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set",
+                                   "candidate_count", "truncated", "findings_recorded"}
+            or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
+            or any(not char.isprintable() for char in review["path"])
+            or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
+            or review["rule_set"] != "omnix-requirements-heuristics-v1"
+            or type(review["truncated"]) is not bool
+            or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
+            or not 0 <= review["bytes"] <= 512_000
+            or not 0 <= review["line_count"] <= 10_000
+            or not 0 <= review["findings_recorded"] <= 50
+            or not review["findings_recorded"] <= review["candidate_count"] <= review["line_count"]
+            or review["truncated"] != (review["candidate_count"] > review["findings_recorded"])):
+        raise ValueError("assessment dependency provenance is invalid")
+    return review
+
+
+def compare_saved_requirements_review(root, assessment: dict, relative_path: object) -> dict:
+    """Compare the exact local file with its latest saved review without writing."""
+    if (not isinstance(assessment, dict) or assessment.get("engagement") != "internal"
+            or assessment.get("targets") != ["workspace://current"]
+            or not isinstance(assessment.get("methods"), list)
+            or "dependency_review" not in assessment["methods"]
+            or assessment.get("state") not in {"authorised", "active"}
+            or isinstance(assessment.get("authorization_expires"), bool)
+            or not isinstance(assessment.get("authorization_expires"), (int, float))
+            or not math.isfinite(assessment["authorization_expires"])
+            or assessment["authorization_expires"] <= time.time()):
+        raise ValueError("current internal workspace dependency-review authorisation is required")
+    if ("report_events" not in assessment or not isinstance(assessment["report_events"], list)
+            or "dependency_review_completed" in assessment.get("report_events_truncated", [])):
+        raise ValueError("complete saved requirements-review provenance is required")
+    current = review_python_requirements(root, relative_path)
+    baseline = None
+    for event in reversed(assessment["report_events"]):
+        if not isinstance(event, dict) or event.get("kind") != "dependency_review_completed":
+            continue
+        candidate = _dependency_review_provenance(event)
+        if candidate["path"] == current["path"]:
+            baseline = candidate
+            break
+    if baseline is None:
+        raise ValueError("a saved review of this exact requirements file is unavailable")
+    unchanged = (baseline["sha256"] == current["sha256"]
+                 and baseline["candidate_count"] == current["candidate_count"]
+                 and baseline["truncated"] == current["truncated"])
+    return {"path": current["path"], "rule_set": current["rule_set"],
+            "baseline_candidate_count": baseline["candidate_count"],
+            "current_candidate_count": current["candidate_count"],
+            "baseline_truncated": baseline["truncated"], "current_truncated": current["truncated"],
+            "status": "unchanged" if unchanged else "changed_requires_owner_review",
+            "finding_states_changed": False,
+            "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
+
+
 def _secret_candidate_finding(line: int, file: str | None = None) -> dict:
     location = f"workspace-relative file {file}, line {line}" if file is not None else f"source line {line}"
     finding = {
@@ -925,26 +986,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                 sarif_imports.append(imported)
             continue
         if event.get("kind") == "dependency_review_completed":
-            try:
-                review = json.loads(event.get("detail", ""))
-            except (TypeError, ValueError):
-                raise ValueError("assessment dependency provenance is invalid") from None
-            if (not isinstance(review, dict)
-                    or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set",
-                                       "candidate_count", "truncated", "findings_recorded"}
-                    or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
-                    or any(not char.isprintable() for char in review["path"])
-                    or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
-                    or review["rule_set"] != "omnix-requirements-heuristics-v1"
-                    or type(review["truncated"]) is not bool
-                    or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
-                    or not 0 <= review["bytes"] <= 512_000
-                    or not 0 <= review["line_count"] <= 10_000
-                    or not 0 <= review["findings_recorded"] <= 50
-                    or not review["findings_recorded"] <= review["candidate_count"] <= review["line_count"]
-                    or review["truncated"] != (review["candidate_count"] > review["findings_recorded"])):
-                raise ValueError("assessment dependency provenance is invalid")
-            dependency_reviews.append(review)
+            dependency_reviews.append(_dependency_review_provenance(event))
             continue
         if event.get("kind") == "passive_http_review_completed":
             try:

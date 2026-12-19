@@ -34,6 +34,115 @@ def review_failed_goal_recovery(store, goal_id):
     return proposal
 
 
+@pytest.mark.parametrize("previous_state", ["draft", "paused"])
+def test_failed_goal_activation_restores_owner_state_and_does_not_replay(tmp_path, previous_state):
+    store = Store(tmp_path / "goal-unqueued-activation.sqlite")
+    def unavailable_settings():
+        raise ValueError("synthetic policy unavailable")
+
+    service = TaskService(Settings(), store=store, settings_provider=unavailable_settings)
+    try:
+        goal = service.create_goal("Review a local fixture", ["Check the fixture"],
+                                   request_limit=2, token_limit=1000)
+        if previous_state == "paused":
+            store.set_goal_state(goal["id"], "active")
+            store.set_goal_state(goal["id"], "paused")
+
+        with pytest.raises(ValueError, match="synthetic policy unavailable"):
+            service.goal_action(goal["id"], "start" if previous_state == "draft" else "resume")
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == previous_state
+        assert saved["steps"][0]["job_id"] is None
+        assert [event["kind"] for event in saved["history"]].count("goal_start_aborted") == 1
+        assert saved["request_budget"]["used"] == 0
+        assert saved["token_budget"]["reserved"] == 0
+        recovered = TaskService(Settings(), store=store)
+        try:
+            recovered._recover_goal_execution()
+            assert store.get_goal(goal["id"])["state"] == previous_state
+            assert store.get_goal(goal["id"])["steps"][0]["job_id"] is None
+        finally:
+            recovered.close()
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_activation_restore_does_not_unbind_concurrently_queued_goal_job(tmp_path):
+    store = Store(tmp_path / "goal-activation-cas.sqlite")
+    try:
+        goal = store.create_goal("Review a local fixture", ["Check the fixture"])
+        active = store.set_goal_state(goal["id"], "active")
+        step = active["steps"][0]
+        task_id = store.queue_goal_step(goal["id"], 0, {}, expected_step_id=step["id"])
+        assert not store.restore_unqueued_goal_activation(
+            goal["id"], "draft", 0, step["id"], active["updated"])
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == "active"
+        assert saved["steps"][0]["job_id"] == task_id
+        assert not any(event["kind"] == "goal_start_aborted" for event in saved["history"])
+    finally:
+        store.db.close()
+
+
+@pytest.mark.parametrize("previous_state", ["draft", "paused"])
+def test_interrupted_goal_start_requires_fresh_owner_resume_after_restart(tmp_path, previous_state):
+    path = tmp_path / "goal-start-crash.sqlite"
+    store = Store(path)
+
+    def simulated_process_exit():
+        raise SystemExit("synthetic process termination before queue")
+
+    service = TaskService(Settings(), store=store, settings_provider=simulated_process_exit)
+    goal = service.create_goal("Check local evidence", ["Review the fixture"])
+    try:
+        if previous_state == "paused":
+            store.set_goal_state(goal["id"], "active")
+            store.set_goal_state(goal["id"], "paused")
+        with pytest.raises(SystemExit, match="synthetic process termination"):
+            service.goal_action(goal["id"], "start" if previous_state == "draft" else "resume")
+        assert store.get_goal(goal["id"])["state"] == "active"
+        assert "_start_intent" in json.loads(store.db.execute(
+            "SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])[0]
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    recovered = TaskService(Settings(), store=reopened)
+    try:
+        recovered._recover_goal_execution()
+        saved = reopened.get_goal(goal["id"])
+        assert saved["state"] == "paused"
+        assert saved["steps"][0]["job_id"] is None
+        assert saved["request_budget"]["used"] == 0
+        assert [event["kind"] for event in saved["history"]].count("goal_start_interrupted") == 1
+        assert "_start_intent" not in json.loads(reopened.db.execute(
+            "SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])[0]
+        recovered._recover_goal_execution()
+        assert [event["kind"] for event in reopened.get_goal(goal["id"])["history"]].count("goal_start_interrupted") == 1
+        assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] is None
+    finally:
+        recovered.close()
+        reopened.db.close()
+
+
+def test_queued_goal_start_clears_interrupted_intent_without_losing_job(tmp_path):
+    store = Store(tmp_path / "goal-start-queued.sqlite")
+    try:
+        goal = store.create_goal("Review local fixture", ["Check fixture"])
+        active = store.set_goal_state(goal["id"], "active", record_start_intent=True)
+        step = active["steps"][0]
+        task_id = store.queue_goal_step(goal["id"], 0, {}, expected_step_id=step["id"])
+        assert not store.pause_interrupted_goal_start_after_restart(goal["id"], 0)
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == "active" and saved["steps"][0]["job_id"] == task_id
+        assert "_start_intent" not in json.loads(store.db.execute(
+            "SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])[0]
+    finally:
+        store.db.close()
+
+
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)

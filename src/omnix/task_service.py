@@ -296,6 +296,16 @@ class TaskService:
                 index = int(goal.get("current_step", -1))
                 steps = goal.get("steps") or []
                 current = steps[index] if 0 <= index < len(steps) else None
+                if current and current.get("state") == "pending" and not current.get("job_id"):
+                    try:
+                        if self.store.pause_interrupted_goal_start_after_restart(goal["id"], index):
+                            continue
+                    except Exception:
+                        # Never queue when an interrupted owner action could
+                        # not be resolved against its durable checkpoint.
+                        self.store.event(goal["id"], "goal_continuation_blocked",
+                                         "Interrupted start could not be reviewed; owner action required.")
+                        continue
                 if (current and current.get("state") == "pending" and not current.get("job_id")
                         and current.get("prior_job_ids")):
                     try:
@@ -358,9 +368,13 @@ class TaskService:
                 failed_step_before_reset = current
                 goal = self.store.reset_goal_step(goal_id, goal["current_step"])
                 prepared_retry_step = goal["steps"][goal["current_step"]]
+            previous_state = goal["state"]
+            activation_checkpoint = None
             try:
                 if goal["state"] != "active":
-                    goal = self.store.set_goal_state(goal_id, "active")
+                    goal = self.store.set_goal_state(goal_id, "active", record_start_intent=True)
+                    activation_checkpoint = (goal["current_step"],
+                                             goal["steps"][goal["current_step"]]["id"], goal["updated"])
                 current = goal["steps"][goal["current_step"]]
                 existing = self.store.job(current["job_id"]) if current.get("job_id") else None
                 if existing and existing["state"] in {"queued", "running"}:
@@ -379,6 +393,10 @@ class TaskService:
                 if failed_step_before_reset is not None and prepared_retry_step is not None:
                     self.store.restore_goal_failed_retry(goal_id, goal["current_step"],
                                                          failed_step_before_reset, prepared_retry_step)
+                elif activation_checkpoint is not None:
+                    step_index, step_id, activated_at = activation_checkpoint
+                    self.store.restore_unqueued_goal_activation(
+                        goal_id, previous_state, step_index, step_id, activated_at)
                 raise
         if action == "pause":
             updated, cancelled = self.store.stop_goal(goal_id, "paused")

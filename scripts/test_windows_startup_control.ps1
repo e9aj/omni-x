@@ -1,5 +1,22 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
+$phase = Read-OmnixWebViewPhaseMarker -Lines @(
+  'control_environment_ms=4500 post_environment_builder_ms=3000',
+  'control_builder_start_ms=50 control_builder_duration_ms=7510'
+) -BuilderMs 7510
+if ($phase.environment_ms -ne 4500 -or $phase.post_environment_builder_ms -ne 3000) {
+  throw 'WebView phase calculation failed'
+}
+foreach ($lines in @(
+    @('missing'),
+    @('control_environment_ms=10 post_environment_builder_ms=20', 'control_environment_ms=10 post_environment_builder_ms=20'),
+    @('control_environment_ms=9999999 post_environment_builder_ms=20'),
+    @('control_environment_ms=6000 post_environment_builder_ms=2000')
+  )) {
+  $rejected = $false
+  try { Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs 7500 | Out-Null } catch { $rejected = $true }
+  if (-not $rejected) { throw 'Invalid WebView phase timing was accepted' }
+}
 $product = @()
 $control = @()
 foreach ($round in 1..3) {

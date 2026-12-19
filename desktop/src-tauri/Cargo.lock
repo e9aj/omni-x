@@ -2412,6 +2412,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-single-instance",
+ "webview2-com",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

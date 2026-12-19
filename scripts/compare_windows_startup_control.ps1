@@ -1,3 +1,17 @@
+function Read-OmnixWebViewPhaseMarker {
+  param([Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][long]$BuilderMs)
+  $markers = @($Lines | Where-Object { $_ -like 'control_environment_ms=*' })
+  if ($markers.Count -ne 1 -or $markers[0] -notmatch '^control_environment_ms=([0-9]{1,6}) post_environment_builder_ms=([0-9]{1,6})$') {
+    throw 'WebView phase marker is missing or invalid'
+  }
+  $environment = [long]$Matches[1]
+  $postEnvironment = [long]$Matches[2]
+  if ($BuilderMs -lt 0 -or $BuilderMs -gt 90000 -or $environment + $postEnvironment -gt $BuilderMs) {
+    throw 'WebView phase timing exceeds the builder duration'
+  }
+  [pscustomobject]@{ environment_ms = $environment; post_environment_builder_ms = $postEnvironment }
+}
+
 function Get-OmnixStartupComparison {
   param([Parameter(Mandatory)][object[]]$Product, [Parameter(Mandatory)][object[]]$Control)
 

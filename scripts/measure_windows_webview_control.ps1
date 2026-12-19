@@ -8,6 +8,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
 if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
 Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
+. (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
 if (-not ('OmnixControlWindow' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
@@ -119,12 +120,14 @@ try {
           $handles += $handle
         } catch [ArgumentException] { }
       }
-      $markers = @(Get-Content -LiteralPath $output | Where-Object { $_ -match '^control_builder_start_ms=(\d+) control_builder_duration_ms=(\d+)$' })
+      $lines = @(Get-Content -LiteralPath $output)
+      $markers = @($lines | Where-Object { $_ -match '^control_builder_start_ms=(\d+) control_builder_duration_ms=(\d+)$' })
       $marker = if ($markers.Count -eq 1) { [regex]::Match($markers[0], '^control_builder_start_ms=(\d+) control_builder_duration_ms=(\d+)$') } else { $null }
       if (-not $marker -or -not $marker.Success) {
         throw 'Control builder timing marker is missing or invalid'
       }
-      $results += [pscustomobject]@{ round = $round; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value }
+      $phase = Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value)
+      $results += [pscustomobject]@{ round = $round; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms }
       if (-not [OmnixControlWindow]::Close($process.Id) -or -not $process.WaitForExit(20000)) {
         throw 'Control window did not close gracefully'
       }
@@ -139,11 +142,10 @@ try {
     }
   }
   foreach ($sample in $results) {
-    Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder)"
+    Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder); environment_ms=$($sample.environment); post_environment_builder_ms=$($sample.post_environment)"
   }
   if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES) {
     if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES.Length -gt 4000) { throw 'Product startup sample summary exceeds its bound' }
-    . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
     $product = @(ConvertFrom-Json -InputObject $env:OMNIX_STARTUP_PRODUCT_SAMPLES)
     foreach ($comparison in Get-OmnixStartupComparison -Product $product -Control $results) {
       $builderDelta = if ($null -eq $comparison.builder_delta_ms) { 'unavailable' } else { $comparison.builder_delta_ms }

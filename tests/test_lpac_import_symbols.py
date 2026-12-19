@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.lpac_import_symbols import import_symbols
-from scripts.lpac_loader_images import without_entry_point
+from scripts.lpac_loader_images import without_entry_point, without_manifest_resource
 from scripts import check_packaged_lpac_runtime_execute as diagnostic
 
 
@@ -113,3 +113,19 @@ def test_entry_point_comparison_preserves_existing_files(tmp_path, monkeypatch):
     assert existing.read_bytes() == b"existing content"
     assert not (internal / "omnix-python-control.dll").exists()
     assert (internal / "python313.dll").read_bytes() == data
+
+
+def test_manifest_comparison_removes_only_the_resource_index_entry():
+    data = image()
+    optional = 0x98
+    struct.pack_into("<II", data, optional + 112 + 16, 0x1200, 48)
+    root = 0x400
+    struct.pack_into("<H", data, root + 14, 3)
+    for index, resource in enumerate((10, 24, 30)):
+        struct.pack_into("<II", data, root + 16 + index * 8, resource, 0x80000000 + index * 16)
+    modified = without_manifest_resource(bytes(data))
+    assert struct.unpack_from("<H", modified, root + 14)[0] == 2
+    assert [struct.unpack_from("<I", modified, root + 16 + i * 8)[0] for i in range(2)] == [10, 30]
+    assert modified[:root] == data[:root] and modified[root + 40:] == data[root + 40:]
+    with pytest.raises(ValueError, match="manifest"):
+        without_manifest_resource(modified)

@@ -16,10 +16,10 @@ import subprocess
 from omnix.windows_lpac_worker import LpacWorker
 if __package__:
     from .lpac_import_symbols import import_symbols
-    from .lpac_loader_images import without_entry_point
+    from .lpac_loader_images import without_entry_point, without_manifest_resource
 else:
     from lpac_import_symbols import import_symbols
-    from lpac_loader_images import without_entry_point
+    from lpac_loader_images import without_entry_point, without_manifest_resource
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -191,6 +191,33 @@ def check_entry_point(bundle: Path, probe: Path, host_env: dict[str, str]) -> st
             path.unlink()
 
 
+def check_manifest_resource(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
+    """Test the manifest hypothesis with a disposable resource-index copy."""
+    internal = bundle / "_internal"
+    original = internal / "python313.dll"
+    if original.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("Python image exceeds diagnostic limit")
+    modified = without_manifest_resource(original.read_bytes())
+    path = internal / "omnix-python-no-manifest.dll"
+    created = False
+    try:
+        with path.open("xb") as output:
+            created = True
+            output.write(modified)
+        arguments = ("runtime-load-diagnostic-copy", path.name)
+        host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+        if host.returncode != 0:
+            return "manifest-removed copy host positive control inconclusive"
+        with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+            code = worker.wait(20_000)
+        label = {0: "loaded", 80: "access denied", 81: "module missing", 82: "initialisation failed",
+                 83: "other failure"}.get(code, "unclassified failure")
+        return f"manifest-removed copy {label} inside LPAC"
+    finally:
+        if created:
+            path.unlink()
+
+
 def check_runtime_execute(bundle: Path) -> str:
     bundle = bundle.resolve(strict=True)
     runtime = bundle / "_internal" / "python313.dll"
@@ -318,7 +345,10 @@ def check_runtime_execute(bundle: Path) -> str:
                         symbols = check_import_symbols(bundle, probe, host_env)
                         detail += "; " + symbols
                         if symbols.startswith("all ") and symbols.endswith(" imported symbols resolved inside LPAC"):
-                            detail += "; " + check_entry_point(bundle, probe, host_env)
+                            entry = check_entry_point(bundle, probe, host_env)
+                            detail += "; " + entry
+                            if entry == "renamed control access denied, entry-point-removed copy access denied inside LPAC":
+                                detail += "; " + check_manifest_resource(bundle, probe, host_env)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         detail += "; additional image comparison unavailable"
                     # Compare per-call search strategies before inferring an

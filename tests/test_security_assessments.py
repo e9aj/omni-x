@@ -1362,12 +1362,13 @@ def test_source_review_evidence_and_candidates_are_persisted_without_source_text
     assert "request_value" not in report
     assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
 
-    # Previously saved v1 assessments and exports must remain readable after v2 rules ship.
-    legacy_item = store.create_security_assessment(item)
-    legacy_review = dict(review, rule_set="omnix-python-patterns-v1")
-    legacy_saved = store.record_security_source_review(legacy_item["id"], legacy_review)
-    assert legacy_saved["events"][-1]["detail"]
-    assert "bounded, read-only Python pattern review" in report_markdown(legacy_saved)
+    # Previously saved rule versions remain readable after alias detection.
+    for version in ("omnix-python-patterns-v1", "omnix-python-patterns-v2"):
+        legacy_item = store.create_security_assessment(item)
+        legacy_review = dict(review, rule_set=version)
+        legacy_saved = store.record_security_source_review(legacy_item["id"], legacy_review)
+        assert legacy_saved["events"][-1]["detail"]
+        assert version in report_markdown(legacy_saved)
     store.db.close()
 
 

@@ -8,6 +8,7 @@ import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingSty
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
+import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
@@ -585,6 +586,8 @@ export function App() {
   const [screenCrop, setScreenCrop] = useState({ left: 0, top: 0, width: 100, height: 100 });
   const [screenCropBusy, setScreenCropBusy] = useState(false);
   const [screenCropReview, setScreenCropReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
+  const [screenResizeReview, setScreenResizeReview] = useState<({ blob: Blob; url: string } & Parameters<typeof screenResizeReviewMatches>[0]) | null>(null);
+  const [screenResizeBusy, setScreenResizeBusy] = useState(false);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
@@ -598,10 +601,11 @@ export function App() {
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
   const screenCropReviewRef = useRef<typeof screenCropReview>(null);
+  const screenResizeReviewRef = useRef<typeof screenResizeReview>(null);
   const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
-  useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
+  useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
   const [securityAssessmentId, setSecurityAssessmentId] = useState("");
@@ -1071,6 +1075,7 @@ export function App() {
     screenOcrRevisionRef.current += 1;
     screenCropDragRef.current = null;
     clearScreenCropReview();
+    clearScreenResizeReview();
     screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
@@ -1078,6 +1083,7 @@ export function App() {
     setScreenImageSize(undefined);
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenCropBusy(false);
+    setScreenResizeBusy(false);
     setScreenOriginalAvailable(false);
     setScreenOcrText("");
     setScreenOcrBusy(false);
@@ -1091,6 +1097,12 @@ export function App() {
     setScreenCropReview(null);
   }
 
+  function clearScreenResizeReview() {
+    if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url);
+    screenResizeReviewRef.current = null;
+    setScreenResizeReview(null);
+  }
+
   function screenCropOutlineStyle(): CSSProperties | undefined {
     if (!screenImageSize) return undefined;
     try {
@@ -1100,7 +1112,7 @@ export function App() {
   }
 
   function beginScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
-    if (event.button !== 0 || screenCropBusy || screenOcrBusy || screenNoteSaving || !screenImageSize) return;
+    if (event.button !== 0 || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving || !screenImageSize) return;
     const rect = event.currentTarget.getBoundingClientRect();
     screenCropDragRef.current = { pointerId: event.pointerId, startX: event.clientX - rect.left, startY: event.clientY - rect.top, previous: screenCrop, last: screenCrop, changed: false };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1109,7 +1121,7 @@ export function App() {
 
   function updateScreenCropDrag(event: ReactPointerEvent<HTMLImageElement>) {
     const drag = screenCropDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!drag || drag.pointerId !== event.pointerId || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const selected = screenCropFromDrag(drag.startX, drag.startY, event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height);
     if (!selected) return;
@@ -1173,7 +1185,7 @@ export function App() {
   async function previewReviewedScreenshotCrop() {
     const original = clipboardImageBlobRef.current;
     const dimensions = screenImageSize;
-    if (!original || !dimensions || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     let bounds: ReturnType<typeof screenCropPixels>;
     try { bounds = screenCropPixels(dimensions.width, dimensions.height, screenCrop); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
@@ -1199,6 +1211,7 @@ export function App() {
       const url = URL.createObjectURL(blob);
       if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
       clearScreenCropReview();
+      clearScreenResizeReview();
       const review = { blob, url, sourceRevision: revision, sourceUrl, bounds };
       screenCropReviewRef.current = review;
       setScreenCropReview(review);
@@ -1215,7 +1228,7 @@ export function App() {
     const review = screenCropReviewRef.current;
     const original = clipboardImageBlobRef.current;
     const dimensions = screenImageSize;
-    if (!review || !original || !dimensions || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!review || !original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     if (!screenCropReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height, screenCrop)) {
       clearScreenCropReview();
       setClipboardImageStatus("The screenshot or crop selection changed. Preview the region again before applying it. The current screenshot and text were kept.");
@@ -1225,6 +1238,7 @@ export function App() {
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
+    clearScreenResizeReview();
     screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
     screenCropReviewRef.current = null;
     setScreenCropReview(null);
@@ -1240,9 +1254,10 @@ export function App() {
   }
 
   function restoreOriginalScreenshot() {
-    if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     if (screenOcrText.trim() && !window.confirm("Restore the original screenshot and clear the current reviewed text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
     clearScreenCropReview();
+    clearScreenResizeReview();
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -1259,9 +1274,82 @@ export function App() {
     setClipboardImageStatus(`Restored the original ${original.width} × ${original.height} screenshot in this window. The current review text was cleared; saved notes and the OS clipboard were not changed.`);
   }
 
+  async function previewReviewedScreenshotResize(percent: ScreenResizePercent) {
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    let size: ReturnType<typeof screenResizeDimensions>;
+    try { size = screenResizeDimensions(dimensions.width, dimensions.height, percent); }
+    catch (error) { setClipboardImageStatus(String(error)); return; }
+    if (size.width === dimensions.width && size.height === dimensions.height) {
+      setClipboardImageStatus("This screenshot is already too small to resize at the selected scale."); return;
+    }
+    const revision = clipboardImageRevisionRef.current;
+    const sourceUrl = clipboardImageUrlRef.current;
+    setScreenResizeBusy(true);
+    setClipboardImageStatus("Preparing a smaller local screenshot preview. The current image and reviewed text are unchanged.");
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(original);
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width; canvas.height = size.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Local image resizing is unavailable.");
+      context.imageSmoothingQuality = "high";
+      context.drawImage(bitmap, 0, 0, size.width, size.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The smaller image could not be encoded.");
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
+      const url = URL.createObjectURL(blob);
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
+      clearScreenResizeReview();
+      clearScreenCropReview();
+      const review = { blob, url, sourceRevision: revision, sourceUrl, sourceWidth: dimensions.width,
+        sourceHeight: dimensions.height, percent, width: size.width, height: size.height };
+      screenResizeReviewRef.current = review;
+      setScreenResizeReview(review);
+      setClipboardImageStatus(`Previewing a ${size.width} × ${size.height} local image (${blob.size.toLocaleString()} bytes). ${blob.size <= 700_000 ? "This output is within the local OCR input size limit." : "This output still exceeds the local OCR input size limit."} Review its legibility before applying; no image or text was changed.`);
+    } catch (error) {
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The smaller image could not be previewed: ${String(error)}. The screenshot and reviewed text were kept.`);
+    } finally {
+      bitmap?.close();
+      if (revision === clipboardImageRevisionRef.current) setScreenResizeBusy(false);
+    }
+  }
+
+  function applyReviewedScreenshotResize() {
+    const review = screenResizeReviewRef.current;
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!review || !original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!screenResizeReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height)) {
+      clearScreenResizeReview();
+      setClipboardImageStatus("The screenshot changed. Preview the smaller image again before applying it. The current screenshot and text were kept.");
+      return;
+    }
+    if (screenOcrText.trim() && !window.confirm("Apply this reviewed smaller image and clear the current screenshot text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    screenCropDragRef.current = null;
+    clearScreenCropReview();
+    screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
+    screenResizeReviewRef.current = null;
+    setScreenResizeReview(null);
+    clipboardImageUrlRef.current = review.url;
+    clipboardImageBlobRef.current = review.blob;
+    setClipboardImageUrl(review.url);
+    setScreenOriginalAvailable(true);
+    setScreenImageSize({ width: review.width, height: review.height });
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenOcrText("");
+    setScreenNoteSavedPath("");
+    setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. The original can be restored. ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
+  }
+
   async function reviewScreenshotTextLocally() {
     const blob = clipboardImageBlobRef.current;
-    if (!blob || blob.size > 700_000 || !status.connected || screenOcrBusy) return;
+    if (!blob || blob.size > 700_000 || !status.connected || screenOcrBusy || screenResizeBusy || screenCropBusy) return;
     if (screenOcrText.trim() && !window.confirm("Replace your reviewed screenshot text if local OCR succeeds? Your edits will remain if OCR fails.")) return;
     const revision = ++screenOcrRevisionRef.current;
     setScreenOcrBusy(true);
@@ -1281,7 +1369,7 @@ export function App() {
   }
 
   function addScreenshotTextToChat() {
-    if (running || queuedDraftId) {
+    if (running || queuedDraftId || screenResizeBusy) {
       setClipboardImageStatus("Finish the active or queued Chat draft before adding screenshot text. Nothing was changed or sent.");
       return;
     }
@@ -1308,7 +1396,7 @@ export function App() {
 
   function redactSelectedScreenshotText() {
     const editor = screenOcrEditorRef.current;
-    if (!editor || screenOcrBusy || screenCropBusy || screenNoteSaving) return;
+    if (!editor || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
     try {
       const redacted = redactScreenTextSelection(screenOcrText, editor.selectionStart, editor.selectionEnd);
       setScreenOcrText(redacted);
@@ -1319,7 +1407,7 @@ export function App() {
   }
 
   function stageReviewedScreenshotInStudio() {
-    if (screenOcrBusy || screenCropBusy || screenNoteSaving || studioSaving) return;
+    if (screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving) return;
     let draft: ReturnType<typeof prepareReviewedScreenStudioDraft>;
     try { draft = prepareReviewedScreenStudioDraft(screenOcrText); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
@@ -1342,7 +1430,7 @@ export function App() {
 
   async function saveReviewedScreenshotText() {
     const path = screenNotePath.trim();
-    if (!status.connected || screenNoteSaving || !path || path === screenNoteSavedPath) return;
+    if (!status.connected || screenNoteSaving || screenResizeBusy || !path || path === screenNoteSavedPath) return;
     let content: string;
     try { content = renderReviewedScreenText(screenOcrText); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
@@ -6073,8 +6161,8 @@ export function App() {
               {clipboardPreview && <pre aria-label={`Clipboard preview: ${clipboardPreview}`}>{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
               <h4>Review a copied screenshot</h4>
               <p className="muted">Copy a screenshot yourself, then read it here. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
-              <button type="button" disabled={screenNoteSaving || screenCropBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
-              {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenOcrBusy || screenNoteSaving}>
+              <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
+              {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Crop before local OCR</legend>
                 <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. The outline follows the exact pixels that will be cropped. Preview the local result before applying it. Previewing leaves the image and reviewed text unchanged; applying clears the text after confirmation. The OS clipboard is unchanged.</p>
                 <div className="screen-crop-image" role="group" aria-label="Reviewed screenshot with selected crop region"><img className="clipboard-image-preview" src={clipboardImageUrl} alt="Local screenshot preview; drag to choose a crop or use the percentage fields" draggable={false} onPointerDown={beginScreenCropDrag} onPointerMove={updateScreenCropDrag} onPointerUp={endScreenCropDrag} onPointerCancel={cancelScreenCropDrag} onLostPointerCapture={cancelScreenCropDrag} />{screenCropOutline && <span className="screen-crop-outline" style={screenCropOutline} aria-hidden="true" />}</div>
@@ -6083,14 +6171,28 @@ export function App() {
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
               </fieldset>}
-              <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
-              <button type="button" disabled={screenOcrBusy || screenCropBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
-              <button type="button" disabled={screenOcrBusy || screenCropBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
+              {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenResizeBusy || screenCropBusy || screenOcrBusy || screenNoteSaving}>
+                <legend>Make a smaller local OCR image</legend>
+                <p className="muted">If the full screenshot is above the 700 KB local OCR limit, preview a smaller copy without cropping away text. Resizing may make small writing harder to read. Check the exact preview before applying; the original remains available to restore. The image stays in this window.</p>
+                <button type="button" onClick={() => void previewReviewedScreenshotResize(75)}>Preview at 75%</button>
+                <button type="button" onClick={() => void previewReviewedScreenshotResize(50)}>Preview at 50%</button>
+                {screenResizeReview && <div className="candidate" aria-label="Exact smaller screenshot preview"><p role="status">{screenResizeReview.width} × {screenResizeReview.height} pixels · {screenResizeReview.blob.size.toLocaleString()} bytes. {screenResizeReview.blob.size <= 700_000 ? "Within the local OCR input size limit; an OCR engine is still required." : "Still above the local OCR input size limit."} Review text legibility before applying. The current screenshot and reviewed text are unchanged.</p><img className="clipboard-image-preview" src={screenResizeReview.url} alt="Exact smaller local screenshot preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotResize}>Apply reviewed smaller image</button><button type="button" onClick={() => { clearScreenResizeReview(); setClipboardImageStatus("Smaller image preview discarded. The screenshot and reviewed text were kept."); }}>Discard smaller image preview</button></div>}
+              </fieldset>}
+              <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
+              <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
+              <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
-              <button type="button" disabled={screenNoteSaving || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
+              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
-              {clipboardImageUrl && <><label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label><button type="button" disabled={screenOcrBusy || screenCropBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button><p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p><label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label><button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>{screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}</>}
+              {clipboardImageUrl && <>
+                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
+                <p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
+                <label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label>
+                <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
+                {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
+              </>}
             </section>}
             <h3>Pending approvals</h3>
             {!status.connected || approvalsState !== "ready" ? (

@@ -122,6 +122,7 @@ const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
+const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((module) => ({ default: module.MeetingMinutesReview })));
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
@@ -4356,9 +4357,9 @@ export function App() {
     setModelsError(undefined);
     navigateTo("Tasks", "Task Queue");
   }
-  function stageReviewedMeetingActionRegister(content: string) {
-    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed action register?")) return;
-    setStudioTitle("Meeting action register");
+  function stageReviewedMeetingDraft(content: string, title = "Meeting action register") {
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed meeting draft?")) return;
+    setStudioTitle(title);
     setStudioPath("");
     setStudioContent(content);
     setStudioOrigin("local");
@@ -4366,7 +4367,7 @@ export function App() {
     setStudioSourceProvenance("");
     setStudioSavedSnapshot("");
     setStudioSavedPath("");
-    setStudioStatus("Reviewed action register staged as an unsaved Studio draft. Choose a new Brain note path before saving.");
+    setStudioStatus("Reviewed meeting content staged as an unsaved Studio draft. Choose a new Brain note path before saving.");
     navigateTo("Studio", "Studio");
   }
   function prepareMeetingActionTask(action: string, index: number) {
@@ -6806,8 +6807,11 @@ export function App() {
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("decisions-actions")}>Extract decisions and actions</button>
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("follow-up")}>Draft follow-up email</button>
             </section>
+            <Suspense fallback={<p role="status">Loading local minutes review…</p>}>
+              <MeetingMinutesReview transcript={voiceText} onStage={stageReviewedMeetingDraft} />
+            </Suspense>
             <Suspense fallback={<p role="status">Loading local action review…</p>}>
-              <MeetingActionRegister transcript={voiceText} onTask={prepareReviewedMeetingActionDraft} onStudio={stageReviewedMeetingActionRegister} />
+              <MeetingActionRegister transcript={voiceText} onTask={prepareReviewedMeetingActionDraft} onStudio={stageReviewedMeetingDraft} />
             </Suspense>
             <section className="candidate voice-action-tasks" aria-label="Prepare meeting actions as task drafts">
               <h3>Prepare reviewed actions as tasks</h3>

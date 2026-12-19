@@ -16,6 +16,7 @@ from .document_intelligence import DocumentError, DocumentExtractor
 MAX_EXPORT_BYTES = 25_000_000
 MAX_CONVERSATIONS = 10_000
 MAX_LISTED_CONVERSATIONS = 200
+MAX_SEARCHED_CONVERSATIONS = 50
 MAX_MESSAGES_PER_CONVERSATION = 100
 MAX_IMPORTED_CHARACTERS = 100_000
 MAX_MARKDOWN_IMPORT_BYTES = 5_000_000
@@ -53,9 +54,13 @@ def _conversations(payload: object) -> list[dict]:
     return [item for item in payload if isinstance(item, dict)]
 
 
-def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
+def _conversation_title(item: dict, index: int) -> str:
     title = item.get("title")
-    title = " ".join(title.split())[:200] if isinstance(title, str) and title.strip() else f"Imported conversation {index + 1}"
+    return " ".join(title.split())[:200] if isinstance(title, str) and title.strip() else f"Imported conversation {index + 1}"
+
+
+def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
+    title = _conversation_title(item, index)
     raw_id = item.get("id")
     base_id = raw_id.strip()[:180] if isinstance(raw_id, str) and raw_id.strip() else "row"
     ident = f"{base_id}@{index}"
@@ -165,6 +170,35 @@ def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> 
     return {"source_sha256": digest, "conversations": results, "offset": offset,
             "total_conversations": len(conversations), "next_offset": end if end < len(conversations) else None,
             "truncated": end < len(conversations)}
+
+
+def search_export_titles(extractor: DocumentExtractor, path: str, expected_sha256: str, query: str) -> dict:
+    """Find bounded title metadata in an already inspected, unchanged local export."""
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise ConversationImportError("export preview is invalid; inspect the file again")
+    if not isinstance(query, str) or not 2 <= len(query.strip()) <= 80 or re.search(r"[\x00-\x1f\x7f]", query):
+        raise ConversationImportError("enter a title search of 2–80 characters")
+    payload, digest = _load_export(extractor, path)
+    if digest != expected_sha256:
+        raise ConversationImportError("export changed since preview; inspect it again before searching")
+    conversations = _conversations(payload)
+    needle = query.strip().casefold()
+    matches: list[dict] = []
+    title_matches = 0
+    for index, item in enumerate(conversations):
+        title = _conversation_title(item, index)
+        if needle not in title.casefold():
+            continue
+        title_matches += 1
+        if len(matches) >= MAX_SEARCHED_CONVERSATIONS:
+            continue
+        parsed = _parse_conversation(item, index)
+        if parsed:
+            matches.append({"id": parsed.id, "title": parsed.title, "message_count": parsed.message_count,
+                            "import_truncated": parsed.import_truncated,
+                            "page_offset": index // MAX_LISTED_CONVERSATIONS * MAX_LISTED_CONVERSATIONS})
+    return {"source_sha256": digest, "matches": matches, "title_matches": title_matches,
+            "limit": MAX_SEARCHED_CONVERSATIONS, "truncated": title_matches > len(matches)}
 
 
 def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:

@@ -767,6 +767,14 @@ class Handler(BaseHTTPRequestHandler):
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/search":
+                from .conversation_migration import search_export_titles
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "source_sha256", "query"}:
+                    raise ValueError("conversation title search request is invalid")
+                self._json(200, search_export_titles(DocumentExtractor(workspace_dir()),
+                                                     body["path"], body["source_sha256"], body["query"]))
             elif self.path == "/v1/brain/import/conversations/batch":
                 from .conversation_migration import import_conversation_batch
                 from .document_intelligence import DocumentExtractor

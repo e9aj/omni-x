@@ -1,4 +1,5 @@
 import json
+import io
 import threading
 import pytest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -60,6 +61,127 @@ def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not
     client.complete([{"role": "user", "content": "synthetic"}])
     assert captured[0][0] == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert captured[0][1]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+
+
+def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_source(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    captured = []
+    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": []})
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    runtime = [{"role": "system", "content": "Policy"}, {"role": "system", "content": "Style"},
+               {"role": "system", "content": "Reviewed skill"}, {"role": "user", "content": "First"},
+               {"role": "assistant", "content": "Answer"}, {"role": "user", "content": "Follow-up"}]
+    original = [dict(item) for item in runtime]
+    client.complete(runtime)
+    assert runtime == original
+    assert captured[0]["messages"] == [
+        {"role": "system", "content": "Policy\n\nStyle\n\nReviewed skill"},
+        {"role": "user", "content": "First"}, {"role": "assistant", "content": "Answer"},
+        {"role": "user", "content": "Follow-up"},
+    ]
+    client.complete([{"role": "system", "content": "Citation policy"},
+                     {"role": "user", "content": "Question"},
+                     {"role": "user", "content": "Approved excerpts"}])
+    assert captured[1]["messages"] == [
+        {"role": "system", "content": "Citation policy"},
+        {"role": "user", "content": "Question\n\nApproved excerpts"},
+    ]
+
+
+@pytest.mark.parametrize("invalid", [
+    [{"role": "context", "content": "Unverified context"}, {"role": "user", "content": "Question"}],
+    [{"role": "tool", "content": "hidden tool result"}, {"role": "user", "content": "Question"}],
+    [{"role": "user", "content": "Question", "tool_calls": []}],
+    [{"role": "user", "content": ["non-text"]}],
+    [{"role": "user", "content": "Question"}, {"role": "system", "content": "Late instruction"}],
+    [{"role": "assistant", "content": "Answer"}, {"role": "user", "content": "Question"}],
+    [{"role": "user", "content": "Question"}, {"role": "assistant", "content": "Answer"}],
+])
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_nemotron_rejects_unsupported_message_history_before_transport(monkeypatch, invalid, method):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("invalid NVIDIA request reached network"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_args: pytest.fail("invalid NVIDIA stream reached network"))
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match="NVIDIA"):
+        getattr(client, method)(invalid)
+
+
+@pytest.mark.parametrize("messages", [
+    [{"role": "user", "content": "word"}] * 201,
+    [{"role": "user", "content": "x" * 1_000_001}],
+])
+def test_nemotron_rejects_unbounded_message_history_before_transport(monkeypatch, messages):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("unbounded NVIDIA request reached network"))
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match="NVIDIA"):
+        client.complete(messages)
+
+
+def test_nemotron_stream_normalises_council_roles_without_network(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    captured = []
+    class Response:
+        def __init__(self):
+            self.source = io.BytesIO(b'data: {"choices":[{"index":0,"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n')
+        def __enter__(self): return self
+        def __exit__(self, *_args): return None
+        def readline(self, limit): return self.source.readline(limit)
+    class Opener:
+        def open(self, request, **_kwargs):
+            captured.append(json.loads(request.data))
+            return Response()
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_args: Opener())
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    result = client.stream([{"role": "system", "content": "Policy"},
+                            {"role": "user", "content": "Question"},
+                            {"role": "user", "content": "Approved excerpts"}])
+    assert captured[0]["messages"][-1] == {"role": "user", "content": "Question\n\nApproved excerpts"}
+    assert result["choices"][0]["message"]["content"] == "done"
+
+
+@pytest.mark.parametrize("payload", [
+    {"choices": [], "tool_calls": []},
+    {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": []}}]},
+    {"choices": [{"message": {"role": "assistant", "content": "", "function_call": {}}}]},
+    {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "tool_calls"}]},
+])
+def test_nemotron_rejects_unsolicited_tool_response_before_runtime(monkeypatch, payload):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: payload)
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match="no tool was executed"):
+        client.complete([{"role": "user", "content": "Question"}])
+
+
+@pytest.mark.parametrize("part", [
+    {"choices": [{"index": 1, "delta": {"tool_calls": []}}]},
+    {"choices": [{"index": 0, "delta": {"function_call": {}}}]},
+    {"choices": [{"index": 0, "message": {"tool_calls": []}}]},
+    {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+    {"choices": [], "tool_calls": []},
+])
+def test_nemotron_rejects_unsolicited_sse_tool_delta_even_on_secondary_choice(monkeypatch, part):
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
+    class Response:
+        def __init__(self):
+            self.source = io.BytesIO(("data: " + json.dumps(part) + "\n\ndata: [DONE]\n\n").encode())
+        def __enter__(self): return self
+        def __exit__(self, *_args): return None
+        def readline(self, limit): return self.source.readline(limit)
+    class Opener:
+        def open(self, _request, **_kwargs): return Response()
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_args: Opener())
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
+    with pytest.raises(ProviderError, match="no tool was executed"):
+        client.stream([{"role": "user", "content": "Question"}])
 
 
 @pytest.mark.parametrize("method", ["complete", "stream"])

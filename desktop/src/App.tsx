@@ -21,6 +21,7 @@ import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
+import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 
 type BackendStatus = {
@@ -894,6 +895,9 @@ export function App() {
   const [migrationDestination, setMigrationDestination] = useState("imports/chatgpt-conversation.md");
   const [migrationItems, setMigrationItems] = useState<MigrationConversation[]>([]);
   const [migrationSourceHash, setMigrationSourceHash] = useState("");
+  const [migrationTitleQuery, setMigrationTitleQuery] = useState("");
+  const [migrationTitleSearch, setMigrationTitleSearch] = useState<MigrationTitleSearch>();
+  const [migrationTitleSearchNotice, setMigrationTitleSearchNotice] = useState("");
   const [migrationOffset, setMigrationOffset] = useState(0);
   const [migrationTotal, setMigrationTotal] = useState(0);
   const [migrationNextOffset, setMigrationNextOffset] = useState<number | null>(null);
@@ -2980,7 +2984,21 @@ export function App() {
       setDocumentResult(result.text.slice(0, 4000));
     } catch (error) { setModelsError(String(error)); }
   }
-  async function inspectConversationExport(offset = 0) {
+  async function searchConversationTitles() {
+    const query = migrationTitleQuery.trim();
+    const sourceSha256 = migrationSourceHash;
+    if (!status.connected || migrationBusy || !sourceSha256 || query.length < 2 || query.length > 80 || /[\u0000-\u001f\u007f]/.test(query)) return;
+    setMigrationBusy(true);
+    setMigrationTitleSearch(undefined);
+    setMigrationTitleSearchNotice("Searching only titles in the unchanged local export…");
+    try {
+      const result = parseMigrationTitleSearch(await invoke<unknown>("backend_brain_search_conversations", { path: migrationPath.trim(), sourceSha256, query }), sourceSha256);
+      setMigrationTitleSearch(result);
+      setMigrationTitleSearchNotice(`${result.matches.length} supported title matches shown${result.truncated ? ` from ${result.title_matches} matching titles` : ""}. Search reads no provider and imports nothing.`);
+    } catch (error) { setMigrationTitleSearchNotice(`Title search could not be confirmed: ${String(error)} Reinspect the export if it changed.`); }
+    finally { setMigrationBusy(false); }
+  }
+  async function inspectConversationExport(offset = 0, focusId?: string) {
     const path = migrationPath.trim();
     if (!path || migrationBusy) return;
     setMigrationBusy(true);
@@ -2993,19 +3011,20 @@ export function App() {
     setMigrationBatchImportedPaths([]);
     try {
       const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; offset: number; total_conversations: number; next_offset: number | null }>("backend_brain_import_conversations", { path, offset });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => { const position = typeof item?.id === "string" ? Number(item.id.match(/@([0-9]+)$/)?.[1]) : NaN; return Number.isSafeInteger(position) && position >= offset && position < offset + 200 && typeof item.title === "string" && item.title.length <= 200 && typeof item.preview === "string" && item.preview.length <= 400 && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean"; }) || new Set(result.conversations.map((item) => item.id)).size !== result.conversations.length) throw new Error("Conversation export preview was invalid.");
-      if (offset > 0 && result.source_sha256 !== migrationSourceHash) throw new Error("Export changed since preview. Inspect it again before importing.");
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => { const position = typeof item?.id === "string" ? Number(item.id.match(/@([0-9]+)$/)?.[1]) : NaN; return Number.isSafeInteger(position) && position >= offset && position < offset + 200 && typeof item.title === "string" && Array.from(item.title).length <= 200 && typeof item.preview === "string" && Array.from(item.preview).length <= 400 && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean"; }) || new Set(result.conversations.map((item) => item.id)).size !== result.conversations.length) throw new Error("Conversation export preview was invalid.");
+      if ((offset > 0 || focusId) && result.source_sha256 !== migrationSourceHash) throw new Error("Export changed since preview. Inspect it again before importing.");
+      if (focusId && !result.conversations.some((item) => item.id === focusId)) throw new Error("The searched conversation is unavailable on its exact page. Search the export again.");
       const selectionsCleared = migrationBatchSelected.length > 0 && result.source_sha256 !== migrationSourceHash;
-      if (result.source_sha256 !== migrationSourceHash) { setMigrationBatchSelected([]); setMigrationBatchReviewed([]); }
+      if (result.source_sha256 !== migrationSourceHash) { setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); }
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
       setMigrationOffset(offset);
       setMigrationTotal(result.total_conversations);
       setMigrationNextOffset(result.next_offset);
-      setMigrationSelection(result.conversations[0]?.id ?? "");
+      setMigrationSelection(focusId ?? result.conversations[0]?.id ?? "");
       setMigrationConfirming(false);
       setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous batch selections were cleared. Review the new export before importing." : ""}`);
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationSingleReviewed(null); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationSingleReviewed(null); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
   async function inspectFullConversation(conversationId = migrationSelection) {
@@ -5559,8 +5578,9 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
+              {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export"><h4>Find by conversation title</h4><p className="muted">Search only titles in this exact inspected local export. Results contain no message text. Opening a result selects its page for the normal full-note review and create-only import; search itself saves nothing and calls no provider.</p><form onSubmit={(event) => { event.preventDefault(); void searchConversationTitles(); }}><label>Title contains<input aria-label="Search ChatGPT conversation titles" maxLength={80} value={migrationTitleQuery} disabled={migrationBusy} onChange={(event) => { setMigrationTitleQuery(event.target.value); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); }} placeholder="At least two characters" /></label><button type="submit" disabled={migrationBusy || migrationTitleQuery.trim().length < 2}>Search titles</button></form>{migrationTitleSearchNotice && <p role="status" aria-live="polite">{migrationTitleSearchNotice}</p>}{migrationTitleSearch && <><p className="muted">{migrationTitleSearch.title_matches} matching titles in this export. Showing {migrationTitleSearch.matches.length} supported conversations, up to 50. {migrationTitleSearch.truncated ? "Some matching titles are omitted or unavailable for import." : ""}</p><ul>{migrationTitleSearch.matches.map((item) => <li key={item.id}><button type="button" disabled={migrationBusy} onClick={() => void inspectConversationExport(item.page_offset, item.id)}>Open conversation {item.title} on page {item.page_offset / 200 + 1}</button><small> · {item.message_count} messages{item.import_truncated ? " · import will be truncated" : ""}</small></li>)}</ul></>}</section>}
               {migrationSourceHash && migrationTotal > 200 && <div className="migration-pages" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span role="status" aria-live="polite" aria-label={`Conversations ${migrationOffset + 1}–${Math.min(migrationOffset + 200, migrationTotal)} of ${migrationTotal}`}>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
               {migrationItems.length > 0 && <>
                 <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
@@ -5669,6 +5689,9 @@ export function App() {
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
                 const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
+                const requestAllowanceExhausted = Boolean(goal.request_budget && Number.isFinite(goal.request_budget.used) && Number.isFinite(goal.request_budget.limit_count) && goal.request_budget.used >= goal.request_budget.limit_count);
+                const tokenAllowanceExhausted = Boolean(goal.token_budget && Number.isFinite(goal.token_budget.reserved) && Number.isFinite(goal.token_budget.limit_count) && goal.token_budget.reserved >= goal.token_budget.limit_count);
+                const pendingMilestoneBlockedByAllowance = step?.state === "pending" && !step.job_id && (requestAllowanceExhausted || tokenAllowanceExhausted);
                 const futureSteps = goal.steps.slice(goal.current_step + 1);
                 const futureOrderAvailable = (goal.state === "active" || goal.state === "paused") && futureSteps.length >= 2 && futureSteps.every((item) => item.state === "pending" && !item.job_id && !item.attempts && !item.prior_job_ids?.length && !item.recovery_review);
                 const exactOrderReview = goalOrderReview?.goalId === goal.id && goalOrderReview.currentStep === goal.current_step && goalOrderReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") ? goalOrderReview : null;
@@ -5679,6 +5702,7 @@ export function App() {
                   {goal.workforce_id && <span aria-label={`Workforce: ${goal.workforce_name ?? "saved team"} · pinned revision ${goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance`}>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
+                  {goal.state === "paused" && pendingMilestoneBlockedByAllowance && <p role="alert">Goal paused: {requestAllowanceExhausted && tokenAllowanceExhausted ? "provider attempts and estimated token allowance are exhausted" : requestAllowanceExhausted ? "provider attempts are exhausted" : "estimated token allowance is fully reserved"}. No next milestone was queued. Accepted evidence remains saved. Create a separately reviewed goal if further work is needed.</p>}
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
                   {goal.steps.some((item) => item.state === "accepted") && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void reviewGoalBindings(goal)}>Check saved evidence links</button>}
                   {goalBindingReview?.goalId === goal.id && <section className="candidate" aria-label="Saved Goal evidence links"><h4>Saved result links</h4><p className="muted">Status at the last check. This compares the saved result with a cited excerpt; it does not judge quality or verify the owner’s claim.</p><ol>{goalBindingReview.bindings.filter((item) => goal.steps[item.step_index]?.id === item.step_id && goal.steps[item.step_index]?.state === "accepted").map((item) => <li key={item.step_id}>Milestone {item.step_index + 1}: {item.status === "current" ? "Saved result and cited excerpt match" : item.status === "changed_or_missing" ? "Saved result changed or is missing" : "Owner evidence has no exact result link"}</li>)}</ol></section>}
@@ -5748,7 +5772,7 @@ export function App() {
                   })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
-                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || pendingMilestoneBlockedByAllowance || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
                   {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
                   {((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3) && <p role="alert">Milestone retry limit reached; cancel or create a new goal.</p>}
                   {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, step?.task_state === "failed" || step?.task_state === "cancelled" ? "start" : "pause")}>{step?.task_state === "failed" || step?.task_state === "cancelled" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}

@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
-from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_conversation, inspect_export, inspect_markdown_source
+from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_conversation, inspect_export, inspect_markdown_source, search_export_titles
 from omnix.document_intelligence import DocumentExtractor
 
 
@@ -128,6 +128,39 @@ def test_reviewed_batch_can_select_from_different_pages_with_exact_source_hash(t
         ])
 
 
+def test_title_search_finds_later_page_without_returning_message_text_and_rejects_changed_source(tmp_path):
+    payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(201)]
+    for index, conversation in enumerate(payload):
+        conversation["id"] = f"conversation-{index}"
+        conversation["title"] = "Project decision" if index == 200 else "Other discussion"
+    export = tmp_path / "conversations.json"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    digest = inspect_export(extractor, export.name)["source_sha256"]
+    found = search_export_titles(extractor, export.name, digest, "project")
+    assert found == {"source_sha256": digest, "matches": [{
+        "id": "conversation-200@200", "title": "Project decision", "message_count": 2,
+        "import_truncated": False, "page_offset": 200,
+    }], "title_matches": 1, "limit": 50, "truncated": False}
+    assert "private chain of thought" not in json.dumps(found)
+    assert "Review the proposal" not in json.dumps(found)
+    page = inspect_export(extractor, export.name, found["matches"][0]["page_offset"])
+    assert page["source_sha256"] == digest and page["conversations"][0]["id"] == found["matches"][0]["id"]
+    full = inspect_conversation(extractor, export.name, found["matches"][0]["id"], digest)
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), export.name,
+                                full["conversation_id"], digest, "imports/found.md")
+    assert (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8") == full["content"]
+    assert "private chain of thought" not in full["content"]
+    assert search_export_titles(extractor, export.name, digest, "other")["limit"] == 50
+    for invalid in ("", "x", "a" * 81, "x\nsecret"):
+        with pytest.raises(ConversationImportError, match="title search"):
+            search_export_titles(extractor, export.name, digest, invalid)
+    payload[200]["title"] = "Changed project decision"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ConversationImportError, match="export changed"):
+        search_export_titles(extractor, export.name, digest, "project")
+
+
 def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, tmp_path):
     from omnix.desktop_server import DesktopServer, Handler
 
@@ -147,6 +180,21 @@ def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, t
             page = json.loads(response.read())
         assert page["offset"] == 200 and page["total_conversations"] == 201
         assert page["conversations"][0]["id"].endswith("@200")
+        search_url = f"http://127.0.0.1:{server.server_port}/v1/brain/import/conversations/search"
+        search_body = json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic"}).encode()
+        with urllib.request.urlopen(urllib.request.Request(search_url, data=search_body, headers={**headers, "Content-Type": "application/json"}), timeout=2) as response:
+            searched = json.loads(response.read())
+        assert searched["source_sha256"] == page["source_sha256"]
+        assert len(searched["matches"]) == 50 and searched["title_matches"] == 201
+        assert set(searched["matches"][0]) == {"id", "title", "message_count", "import_truncated", "page_offset"}
+        with pytest.raises(urllib.error.HTTPError) as extra_field:
+            urllib.request.urlopen(urllib.request.Request(search_url,
+                data=json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic", "preview": "not allowed"}).encode(),
+                headers={**headers, "Content-Type": "application/json"}), timeout=2)
+        assert extra_field.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as unauthorised_search:
+            urllib.request.urlopen(urllib.request.Request(search_url, data=search_body, headers={"Content-Type": "application/json"}), timeout=2)
+        assert unauthorised_search.value.code == 401
         with pytest.raises(urllib.error.HTTPError) as invalid:
             urllib.request.urlopen(urllib.request.Request(base + "201", headers=headers), timeout=2)
         assert invalid.value.code == 400

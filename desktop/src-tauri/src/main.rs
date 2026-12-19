@@ -1596,6 +1596,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_search_conversations(path: String, source_sha256: String, query: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
+            !(2..=80).contains(&query.trim().chars().count()) || query.chars().any(char::is_control) {
+            return Err("conversation title search request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/search", Some(json!({
+            "path": path, "source_sha256": source_sha256, "query": query
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_conversation(path: String, conversation_id: String, source_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
@@ -2749,6 +2762,7 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_brain_import_conversations,
+            backend_brain_search_conversations,
             backend_brain_inspect_conversation,
             backend_brain_import_conversation,
             backend_brain_import_conversation_batch,

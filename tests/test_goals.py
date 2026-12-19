@@ -126,6 +126,72 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
         store.db.close()
 
 
+def test_exhausted_goal_allowance_pauses_next_milestone_without_a_doomed_job(tmp_path):
+    path = tmp_path / "goal-allowance-stop.sqlite"
+    store = Store(path)
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("exhausted goal must not dispatch"))
+    try:
+        goal = store.create_goal("Stop after the exact allowance", ["Verify first local result", "Verify second local result"],
+                                 request_limit=1, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.reserve_request_budget(goal["id"])
+        assert store.claim_job(first)
+        assert store.finish_running_job(first, "completed", result="Synthetic first result")
+        store.advance_goal_after_completed_job(first)
+        before = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+        reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first local result.",
+                                       goal["steps"][0]["criterion_ids"], step_index=0)
+        assert reviewed["continuation_blocked"] is True and reviewed["task_id"] is None
+        stopped = store.get_goal(goal["id"])
+        assert stopped["state"] == "paused"
+        assert stopped["steps"][0]["state"] == "accepted"
+        assert stopped["steps"][1]["state"] == "pending"
+        assert stopped["steps"][1]["job_id"] is None and stopped["steps"][1]["attempts"] == 0
+        assert (stopped["request_budget"], stopped["token_budget"]) == before
+        assert [item["kind"] for item in stopped["history"]].count("goal_allowance_exhausted") == 1
+        assert len([item for item in store.jobs(100) if json.loads(item["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+        with pytest.raises(ValueError, match="allowance exhausted"):
+            service.goal_action(goal["id"], "resume")
+        assert store.get_goal(goal["id"])["state"] == "paused"
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    recovered = TaskService(Settings(), store=reopened, executor=lambda *_args: pytest.fail("restart must not replay exhausted goal"))
+    try:
+        recovered._recover_goal_execution()
+        assert reopened.get_goal(goal["id"])["state"] == "paused"
+        assert reopened.get_goal(goal["id"])["steps"][1]["job_id"] is None
+        assert len([item for item in reopened.jobs(100) if json.loads(item["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+        unrelated = reopened.create_job("Synthetic unrelated queued work")
+        assert reopened.claim_job(unrelated)
+        assert reopened.finish_running_job(unrelated, "completed", result="Synthetic unrelated result")
+    finally:
+        recovered.close()
+        reopened.db.close()
+
+
+def test_fully_reserved_goal_token_allowance_pauses_before_creating_first_job(tmp_path):
+    store = Store(tmp_path / "goal-token-allowance-stop.sqlite")
+    try:
+        goal = store.create_goal("Stop when estimated tokens are reserved", ["Inspect local evidence"],
+                                 request_limit=2, token_limit=100)
+        store.set_goal_state(goal["id"], "active")
+        assert store.reserve_token_budget(goal["id"], 100)
+        with pytest.raises(ValueError, match="allowance exhausted"):
+            store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        stopped = store.get_goal(goal["id"])
+        assert stopped["state"] == "paused" and stopped["steps"][0]["job_id"] is None
+        assert stopped["steps"][0]["attempts"] == 0 and store.jobs(100) == []
+        with pytest.raises(ValueError, match="allowance exhausted"):
+            store.set_goal_state(goal["id"], "active")
+        assert [item["kind"] for item in store.goal_history(goal["id"])].count("goal_allowance_exhausted") == 1
+    finally:
+        store.db.close()
+
+
 @pytest.mark.parametrize("accept_action", ["accept", "accept_verified"])
 def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milestone(tmp_path, accept_action):
     store = Store(tmp_path / f"goal-specialist-evidence-{accept_action}.sqlite")

@@ -63,6 +63,56 @@ def supports_tool_calling(provider: str, model: str) -> bool:
     return True
 
 
+def _nvidia_text_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Adapt OMNI-X text history to the documented hosted NIM role order."""
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 200:
+        raise ProviderError("NVIDIA requires 1 to 200 text messages")
+    result: list[dict[str, str]] = []
+    total = 0
+    saw_user = False
+    for item in messages:
+        if not isinstance(item, dict) or set(item) != {"role", "content"}:
+            raise ProviderError("NVIDIA message must contain only a text role and content")
+        role, content = item["role"], item["content"]
+        if role not in {"system", "user", "assistant"} or not isinstance(content, str) or not content.strip():
+            raise ProviderError("NVIDIA message role or text is unsupported")
+        total += len(content)
+        if total > 1_000_000:
+            raise ProviderError("NVIDIA text messages exceed the local request limit")
+        if role == "system":
+            if saw_user:
+                raise ProviderError("NVIDIA system message must precede the user")
+        elif role == "assistant":
+            if not saw_user:
+                raise ProviderError("NVIDIA conversation must begin with a user message")
+        else:
+            saw_user = True
+        if result and result[-1]["role"] == role:
+            total += 2
+            if total > 1_000_000:
+                raise ProviderError("NVIDIA text messages exceed the local request limit")
+            result[-1]["content"] += "\n\n" + content
+        else:
+            result.append({"role": role, "content": content})
+    if result[-1]["role"] != "user":
+        raise ProviderError("NVIDIA conversation must end with a user message")
+    return result
+
+
+def _nvidia_reject_tool_response(result: Any) -> None:
+    if not isinstance(result, dict):
+        return
+    if "tool_calls" in result or "function_call" in result:
+        raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
+    for choice in result.get("choices", []) if isinstance(result.get("choices"), list) else []:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get("message")
+        if (choice.get("finish_reason") in ("tool_calls", "function_call")
+                or isinstance(message, dict) and ("tool_calls" in message or "function_call" in message)):
+            raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
+
+
 def _anthropic_usage(usage: Any) -> dict[str, Any]:
     """Preserve missing usage rather than reporting fabricated zero counts."""
     if not isinstance(usage, dict):
@@ -160,12 +210,17 @@ class ModelClient:
         if self.provider.kind == "anthropic":
             return self._anthropic(messages, tools or [], parameters)
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions"
+        if self.provider.name == "nvidia":
+            messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
-        return self._post(url, body, self._auth_headers())
+        result = self._post(url, body, self._auth_headers())
+        if self.provider.name == "nvidia":
+            _nvidia_reject_tool_response(result)
+        return result
 
     def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                parameters: dict[str, Any] | None = None, on_delta=None, cancel_event=None) -> dict[str, Any]:
@@ -188,6 +243,8 @@ class ModelClient:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Task cancelled")
         url = _validate_http_url((self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions")
+        if self.provider.name == "nvidia":
+            messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})
@@ -223,12 +280,20 @@ class ModelClient:
                             raise ValueError("invalid event")
                         if part.get("error"):
                             raise ProviderError("Provider reported a streaming error")
+                        if self.provider.name == "nvidia" and ("tool_calls" in part or "function_call" in part):
+                            raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
                         model = part.get("model") or model
                         usage = part.get("usage") or usage
                         for choice in part.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            message = choice.get("message") or {}
+                            if (self.provider.name == "nvidia" and
+                                    ("tool_calls" in delta or "function_call" in delta
+                                     or "tool_calls" in message or "function_call" in message
+                                     or choice.get("finish_reason") in ("tool_calls", "function_call"))):
+                                raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
                             if choice.get("index", 0) != 0:
                                 continue
-                            delta = choice.get("delta") or {}
                             text = delta.get("content")
                             if isinstance(text, str) and text:
                                 chunks.append(text)

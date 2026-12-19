@@ -998,11 +998,21 @@ class Store:
             goal, _ = self.stop_goal(ident, state)
             return goal
         with self.db:
-            row = self.db.execute("SELECT state FROM goals WHERE id=?", (ident,)).fetchone()
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise KeyError("goal not found")
             if row["state"] in {"completed", "cancelled"}:
                 raise ValueError("finished goals cannot be resumed or changed")
+            steps = json.loads(row["steps_json"])
+            cursor = int(row["current_step"])
+            current = steps[cursor] if 0 <= cursor < len(steps) else None
+            if current and current.get("state") == "pending" and not current.get("job_id"):
+                request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
+                token = self.db.execute("SELECT limit_count,reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
+                if (not request or not token or request["used"] >= request["limit_count"]
+                        or token["reserved"] >= token["limit_count"]):
+                    raise ValueError("goal allowance exhausted or unavailable; no milestone was queued")
             now = time.time()
             previous = row["state"]
             self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
@@ -1071,6 +1081,7 @@ class Store:
         if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000 or _LEARNING_SECRET_MARKERS.search(prompt)):
             raise ValueError("goal milestone prompt is invalid or exceeds its bounded limit")
         job_id, now = str(uuid.uuid4()), time.time()
+        blocked = False
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
@@ -1086,15 +1097,26 @@ class Store:
                 raise ValueError("goal milestone was already queued")
             if int(step.get("attempts", 0)) >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
-            queued_policy = dict(policy)
-            queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
-            goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
-            self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
-                            (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
-            step["state"], step["job_id"] = "running", job_id
-            step["attempts"] = int(step.get("attempts", 0)) + 1
-            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
-            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_queued',?,?)", (ident, f"Milestone {step_index + 1} queued as task {job_id}", now))
+            request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
+            token = self.db.execute("SELECT limit_count,reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
+            blocked = (not request or not token or request["used"] >= request["limit_count"]
+                       or token["reserved"] >= token["limit_count"])
+            if blocked:
+                self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, ident))
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_allowance_exhausted',?,?)",
+                                (ident, f"Milestone {step_index + 1} was not queued; shared allowance exhausted or unavailable", now))
+            else:
+                queued_policy = dict(policy)
+                queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
+                goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
+                self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
+                                (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
+                step["state"], step["job_id"] = "running", job_id
+                step["attempts"] = int(step.get("attempts", 0)) + 1
+                self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_queued',?,?)", (ident, f"Milestone {step_index + 1} queued as task {job_id}", now))
+        if blocked:
+            raise ValueError("goal allowance exhausted or unavailable; no milestone was queued")
         return job_id
 
     @_locked

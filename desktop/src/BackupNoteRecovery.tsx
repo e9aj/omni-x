@@ -3,22 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { runBackupNoteBatch, type BackupBatchItem } from "./backup-note-batch";
 import { matchesReviewedBackupPlan, planBackupNoteDestinations, type BackupDestinationPlan } from "./backup-note-destination-plan";
+import { validBackupNote, verifyBackupNotePreviews, type BackupNote as Note, type BackupNotePreview as Preview } from "./backup-note-preview";
 import { BackupNoteLock, classifyBackupNoteReadback, clearBackupNoteLock, isMissingBackupNote,
   readBackupNoteLock, saveBackupNoteLock, BACKUP_NOTE_LOCK_KEY } from "./backup-note-lock";
-
-type Note = { path: string; sha256: string; bytes: number };
-type Preview = Note & { content: string };
-const hashPattern = /^[a-f0-9]{64}$/;
-function validNote(note: Note): boolean {
-  return !!note && typeof note.path === "string" && note.path.length > 0 && note.path.length <= 400 &&
-    typeof note.sha256 === "string" && hashPattern.test(note.sha256) &&
-    Number.isInteger(note.bytes) && note.bytes >= 0 && note.bytes <= 500_000;
-}
-async function digest(content: string): Promise<string> {
-  if (!globalThis.crypto?.subtle) throw new Error("Local verification is unavailable.");
-  const hash = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export function BackupNoteRecovery({ connected }: { connected: boolean }) {
   const [archive, setArchive] = useState("");
@@ -30,6 +17,12 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
   const [batch, setBatch] = useState<BackupBatchItem[]>([]);
   const [batchConfirmed, setBatchConfirmed] = useState(false);
   const [batchPlan, setBatchPlan] = useState<BackupDestinationPlan[]>([]);
+  const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [many, setMany] = useState<Preview[]>([]);
+  const [manyIndex, setManyIndex] = useState(0);
+  const [manyReviewed, setManyReviewed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [initial] = useState(() => {
@@ -40,6 +33,9 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
   const [unreadable, setUnreadable] = useState(initial.unreadable);
   const [different, setDifferent] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
+  function clearMany() {
+    setPicked([]); setMany([]); setManyIndex(0); setManyReviewed([]); setFilter(""); setPage(0);
+  }
 
   function password(): string | undefined {
     const field = passwordRef.current;
@@ -52,10 +48,10 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     const passphrase = password();
     if (!passphrase || busy || !connected) return;
     setBusy(true); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false);
-    setBatch([]); setBatchPlan([]); setBatchConfirmed(false); setNotice("");
+    setBatch([]); setBatchPlan([]); setBatchConfirmed(false); clearMany(); setNotice("");
     try {
       const result = await invoke<{ notes: Note[] }>("backend_backup_notes", { action: "list", archive, passphrase });
-      if (!result || !Array.isArray(result.notes) || result.notes.length > 1000 || !result.notes.every(validNote) ||
+      if (!result || !Array.isArray(result.notes) || result.notes.length > 1000 || !result.notes.every(validBackupNote) ||
           new Set(result.notes.map((note) => note.path)).size !== result.notes.length) throw new Error("Invalid archive listing.");
       setNotes(result.notes);
       setNotice(result.notes.length ? "Archive authenticated. Choose a note to preview." : "This archive contains no Brain notes.");
@@ -72,12 +68,35 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
       const result = await invoke<Preview>("backend_backup_notes", {
         action: "inspect", archive, passphrase, notePath: item.path, noteSha256: item.sha256,
       });
-      if (!validNote(result) || result.path !== item.path || result.sha256 !== item.sha256 || result.bytes !== item.bytes ||
-          typeof result.content !== "string" || new TextEncoder().encode(result.content).length !== item.bytes ||
-          await digest(result.content) !== item.sha256) throw new Error("Invalid preview.");
-      setPreview(result); setNotice("Exact archived note preview verified locally.");
+      const [verified] = await verifyBackupNotePreviews([item], { notes: [result] });
+      setPreview(verified); setNotice("Exact archived note preview verified locally.");
     } catch { setNotice("Could not verify this note. Authenticate and list the archive again."); }
     finally { setBusy(false); }
+  }
+  async function inspectMany() {
+    const selectedNotes = picked.map((path) => notes.find((note) => note.path === path));
+    if (!connected || busy || !picked.length || picked.length + batch.length > 10 ||
+        selectedNotes.some((note) => !note || batch.some((entry) => entry.note.path === note.path))) return;
+    const passphrase = password();
+    if (!passphrase) return;
+    const selectedNotesChecked = selectedNotes as Note[];
+    setBusy(true); setMany([]); setManyIndex(0); setManyReviewed([]); setNotice("");
+    try {
+      const response = await invoke<unknown>("backend_backup_notes", {
+        action: "inspect_many", archive, passphrase,
+        notes: selectedNotesChecked.map(({ path, sha256 }) => ({ path, sha256 })),
+      });
+      const verified = await verifyBackupNotePreviews(selectedNotesChecked, response);
+      setMany(verified); setNotice("Selected archived notes verified. Review each exact preview before adding it to the batch.");
+    } catch { setNotice("Could not verify all selected notes. Authenticate and list the archive again."); }
+    finally { setBusy(false); }
+  }
+  function addManyToBatch() {
+    if (!many.length || !many.every((note) => manyReviewed.includes(note.path)) || many.length + batch.length > 10 ||
+        many.some((note) => batch.some((entry) => entry.note.path === note.path))) return;
+    setBatch((items) => [...items, ...many.map(({ path, sha256, bytes }) => ({ note: { path, sha256, bytes }, destination: "" }))]);
+    setBatchPlan([]); setBatchConfirmed(false); setConfirmed(false); clearMany();
+    setNotice("Reviewed notes added to the batch. Choose a new destination for each.");
   }
   async function createVerified(note: Note, target: string, passphrase: string) {
     const pending = { destination: target, sha256: note.sha256, bytes: note.bytes };
@@ -145,7 +164,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
         async () => {
           try {
             const listing = await invoke<{ notes: Note[] }>("backend_backup_notes", { action: "list", archive, passphrase });
-            if (!listing || !Array.isArray(listing.notes) || !listing.notes.every(validNote) ||
+            if (!listing || !Array.isArray(listing.notes) || !listing.notes.every(validBackupNote) ||
                 planned.some((item) => !listing.notes.some((note) => note.path === item.note.path &&
                   note.sha256 === item.note.sha256 && note.bytes === item.note.bytes))) {
               throw new Error("The archive no longer matches the reviewed notes.");
@@ -206,7 +225,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     <fieldset disabled={busy}>
       <label>Encrypted archive path<input maxLength={400} value={archive} onChange={(event) => {
         setArchive(event.target.value); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false);
-        setBatch([]); setBatchPlan([]); setBatchConfirmed(false); setNotice("");
+        setBatch([]); setBatchPlan([]); setBatchConfirmed(false); clearMany(); setNotice("");
       }} /></label>
       <label>Archive passphrase for each action<input ref={passwordRef} type="password" autoComplete="off" minLength={12} maxLength={1024} /></label>
       <button type="button" disabled={!connected || !archive.trim()} onClick={() => void list()}>Authenticate and list notes</button>
@@ -218,7 +237,44 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
         <label>New Brain destination<input maxLength={400} value={destination} onChange={(event) => { setDestination(event.target.value); setConfirmed(false); }} placeholder="recovered/note.md" /></label>
         <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> Create this exact note at the new destination</label>
         <button type="button" disabled={!connected || !confirmed || !destination.trim() || !!lock || unreadable} onClick={() => void restore()}>Recover and verify note</button>
-        <button type="button" disabled={batch.length >= 10 || batch.some((item) => item.note.path === preview.path)} onClick={addToBatch}>Add reviewed note to batch</button></>}
+        <button type="button" disabled={batch.length >= 10 || picked.includes(preview.path) || batch.some((item) => item.note.path === preview.path)} onClick={addToBatch}>Add reviewed note to batch</button></>}
+      {notes.length > 0 && <details className="candidate">
+        <summary>Select several archived notes</summary>
+        <p>Preview up to ten selected notes with one passphrase entry. Review each exact note before adding it to the recovery batch.</p>
+        <label>Filter archived paths<input value={filter} maxLength={100} onChange={(event) => { setFilter(event.target.value); setPage(0); }} /></label>
+        {(() => {
+          const matching = notes.filter((note) => note.path.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
+          const pageCount = Math.max(1, Math.ceil(matching.length / 30));
+          return <><ul>{matching.slice(page * 30, (page + 1) * 30).map((note) => {
+            const checked = picked.includes(note.path);
+            const inBatch = batch.some((entry) => entry.note.path === note.path);
+            return <li key={note.path}><label className="checkbox-row"><input type="checkbox" checked={checked}
+              disabled={inBatch || (!checked && picked.length + batch.length >= 10)} onChange={(event) => {
+                const checked = event.target.checked;
+                setPicked((items) => checked ? [...items, note.path] : items.filter((path) => path !== note.path));
+                setMany([]); setManyReviewed([]); setManyIndex(0); setNotice("");
+              }} />{note.path}{inBatch ? " · already in batch" : ""}</label></li>;
+          })}</ul><p>{matching.length} matching paths · page {page + 1} of {pageCount}</p>
+            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous paths</button>
+            <button type="button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Next paths</button></>;
+        })()}
+        <p>{picked.length} selected · {batch.length} already in batch</p>
+        <button type="button" disabled={!connected || !picked.length || picked.length + batch.length > 10} onClick={() => void inspectMany()}>Preview selected notes together</button>
+        {many.length > 0 && <>
+          <label>Note to review<select value={manyIndex} onChange={(event) => setManyIndex(Number(event.target.value))}>
+            {many.map((note, index) => <option key={note.path} value={index}>{note.path}{manyReviewed.includes(note.path) ? " · reviewed" : ""}</option>)}
+          </select></label>
+          <label>Exact archived note<textarea className="document-preview" readOnly value={many[manyIndex].content} /></label>
+          <label className="checkbox-row"><input type="checkbox" checked={manyReviewed.includes(many[manyIndex].path)} onChange={(event) => {
+            const path = many[manyIndex].path, checked = event.target.checked;
+            setManyReviewed((items) => checked ? [...new Set([...items, path])] : items.filter((item) => item !== path));
+          }} /> I reviewed this exact note.</label>
+          <p>{manyReviewed.length} of {many.length} reviewed</p>
+          <button type="button" disabled={!many.every((note) => manyReviewed.includes(note.path)) || many.length + batch.length > 10 ||
+            many.some((note) => batch.some((entry) => entry.note.path === note.path))} onClick={addManyToBatch}>Add reviewed notes to batch</button>
+        </>}
+        {picked.length > 0 && <button type="button" onClick={clearMany}>Clear selection and previews</button>}
+      </details>}
       {batch.length > 0 && <section aria-label="Reviewed recovery batch">
         <h5>Reviewed notes for batch recovery</h5>
         <p>Choose a unique destination for each note. Identical notes can be kept unchanged. Different notes are never overwritten. Recovery stops at the first unverified outcome.</p>

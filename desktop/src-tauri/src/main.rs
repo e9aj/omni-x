@@ -1472,15 +1472,23 @@ blocking_backend_command! {
     backend_backup_notes(
         action: String, archive: String, passphrase: String, note_path: Option<String>,
         note_sha256: Option<String>, destination: Option<String>, confirmed: Option<bool>,
+        notes: Option<Vec<serde_json::Value>>,
     ) state {
         let valid_note = note_path.as_ref().is_some_and(|s| !s.is_empty() && s.len() <= 400);
         let valid_hash = note_sha256.as_ref().is_some_and(|s| s.len() == 64
             && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         let valid_destination = destination.as_ref().is_some_and(|s| !s.is_empty() && s.len() <= 400);
         let valid_action = match action.as_str() {
-            "list" => note_path.is_none() && note_sha256.is_none() && destination.is_none() && confirmed.is_none(),
-            "inspect" => valid_note && valid_hash && destination.is_none() && confirmed.is_none(),
-            "restore" => valid_note && valid_hash && valid_destination && confirmed == Some(true),
+            "list" => note_path.is_none() && note_sha256.is_none() && destination.is_none() && confirmed.is_none() && notes.is_none(),
+            "inspect" => valid_note && valid_hash && destination.is_none() && confirmed.is_none() && notes.is_none(),
+            "inspect_many" => note_path.is_none() && note_sha256.is_none() && destination.is_none() && confirmed.is_none()
+                && notes.as_ref().is_some_and(|items| (1..=10).contains(&items.len()) && items.iter().all(|item| {
+                    item.as_object().is_some_and(|obj| obj.len() == 2
+                        && obj.get("path").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty() && s.len() <= 400)
+                        && obj.get("sha256").and_then(|v| v.as_str()).is_some_and(|s| s.len() == 64
+                            && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())))
+                })),
+            "restore" => valid_note && valid_hash && valid_destination && confirmed == Some(true) && notes.is_none(),
             _ => false,
         };
         if !valid_action || archive.is_empty() || archive.len() > 400
@@ -1492,6 +1500,7 @@ blocking_backend_command! {
         if let Some(hash) = note_sha256 { body["note_sha256"] = json!(hash); }
         if let Some(path) = destination { body["destination"] = json!(path); }
         if let Some(value) = confirmed { body["confirmed"] = json!(value); }
+        if let Some(items) = notes { body["notes"] = json!(items); }
         request(&state, "POST", "/v1/backup/notes", Some(body))
     }
 }

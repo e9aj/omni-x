@@ -36,6 +36,29 @@ def inspect_recoverable_note(path: str, passphrase: str, note_path: str, note_sh
     raise ValueError("Selected note no longer matches the archive.")
 
 
+def inspect_recoverable_notes(path: str, passphrase: str, selections: list) -> dict:
+    """Authenticate once and return only the exact selected notes, in selection order."""
+    if not isinstance(selections, list) or not 1 <= len(selections) <= 10:
+        raise ValueError("Select one to ten archived notes.")
+    expected = []
+    for item in selections:
+        if (not isinstance(item, dict) or set(item) != {"path", "sha256"}
+                or not _portable_note_path(item["path"]) or not isinstance(item["sha256"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])):
+            raise ValueError("Invalid note selection.")
+        expected.append((item["path"], item["sha256"]))
+    if len({name for name, _ in expected}) != len(expected):
+        raise ValueError("Duplicate note selection.")
+    available = dict(_archive_notes(path, passphrase))
+    result = []
+    for name, digest in expected:
+        content = available.get(name)
+        if content is None or hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError("Selected note no longer matches the archive.")
+        result.append({"path": name, "sha256": digest, "bytes": len(content), "content": content.decode("utf-8")})
+    return {"notes": result}
+
+
 def recover_note(vault, path: str, passphrase: str, note_path: str, note_sha256: str, destination: str) -> dict:
     if not _portable_note_path(destination) or destination.split("/")[0].casefold() in {"attachments", ".history"}:
         raise ValueError("Invalid Brain destination.")

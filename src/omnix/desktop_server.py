@@ -704,7 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .goal_allowance_review import goal_allowance_request
                 self._json(200, goal_allowance_request(self.server.tasks, self._body()))
             elif self.path == "/v1/backup/notes":
-                from .backup_note_recovery import inspect_recoverable_note, list_recoverable_notes, recover_note
+                from .backup_note_recovery import inspect_recoverable_note, inspect_recoverable_notes, list_recoverable_notes, recover_note
                 body = self._body()
                 action = body.get("action")
                 common = {"action", "archive", "passphrase"}
@@ -712,6 +712,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = list_recoverable_notes(body["archive"], body["passphrase"])
                 elif action == "inspect" and set(body) == common | {"note_path", "note_sha256"}:
                     result = inspect_recoverable_note(body["archive"], body["passphrase"], body["note_path"], body["note_sha256"])
+                elif action == "inspect_many" and set(body) == common | {"notes"}:
+                    result = inspect_recoverable_notes(body["archive"], body["passphrase"], body["notes"])
                 elif action == "restore" and set(body) == common | {"note_path", "note_sha256", "destination", "confirmed"} and body["confirmed"] is True:
                     def vault_factory():
                         return MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))

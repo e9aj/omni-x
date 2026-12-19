@@ -116,6 +116,7 @@ type MigrationConversation = { id: string; title: string; preview: string; messa
 type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
+const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
 const StudioView = lazy(() => import("./StudioView"));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
@@ -6536,6 +6537,9 @@ export function App() {
                   if (window.confirm("This item was being sent when the app stopped. Check the conversation history first. Mark it for review without retrying?")) void changeQueuedMessage("review", item);
                 }}>Review interrupted send</button>}
                 <div className="queue-actions">
+                  {item.attachment && item.dispatch_state === "pending" && <Suspense fallback={<span role="status">Loading attachment review…</span>}>
+                    <QueueAttachmentReview sessionId={sessionId} item={item} disabled={running || sessionLoading || !status.connected} onLoad={() => void loadQueuedMessage(item)} />
+                  </Suspense>}
                   {item.dispatch_state === "pending" && <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>}
                   {index === 0 && item.dispatch_state !== "dispatching" && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>{item.attachment ? "Review attached note before send" : item.dispatch_state === "review" ? "Review and explicitly retry" : "Send next queued message"}</button>}
                   {item.dispatch_state === "pending" && <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>}

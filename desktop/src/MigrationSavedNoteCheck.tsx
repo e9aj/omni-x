@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { compareMigrationSavedNote, type MigrationSavedNoteSource } from "./migration-saved-note-check";
+import MigrationDuplicateCheck from "./MigrationDuplicateCheck";
 
 export default function MigrationSavedNoteCheck({ source, sourcePath, disabled }: {
   source: MigrationSavedNoteSource; sourcePath: string; disabled: boolean;
@@ -38,5 +39,7 @@ export default function MigrationSavedNoteCheck({ source, sourcePath, disabled }
     <label>Existing Brain note path<input maxLength={400} value={path} disabled={disabled || busy} onChange={(event) => { setPath(event.target.value); setResult(""); }} /></label>
     <button type="button" disabled={disabled || busy || !path.trim()} onClick={() => void check()}>{busy ? "Checking locally…" : "Compare saved note with source"}</button>
     {result && <p role="status">{result}</p>}
+    <MigrationDuplicateCheck key={`${sourcePath}:${source.source_sha256}:${source.conversation_id}`}
+      source={source} sourcePath={sourcePath} disabled={disabled || busy} onChoose={(chosen) => { setPath(chosen); setResult(""); }} />
   </details>;
 }

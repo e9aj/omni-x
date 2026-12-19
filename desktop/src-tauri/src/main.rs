@@ -1818,6 +1818,20 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_find_conversation_duplicates(path: String, conversation_id: String, source_sha256: String, folder: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
+            folder.len() > 360 {
+            return Err("conversation duplicate review request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/duplicates", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256, "folder": folder
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_markdown(path: String) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md") {
             return Err("choose one Markdown (.md) file from the workspace".into());
@@ -3329,6 +3343,7 @@ fn main() {
             backend_brain_import_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
+            backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,

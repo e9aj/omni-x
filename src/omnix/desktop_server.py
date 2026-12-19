@@ -898,6 +898,15 @@ class Handler(BaseHTTPRequestHandler):
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body["path"], body["conversation_id"],
                                              body["source_sha256"], body["destination"], body["reviewed_sha256"])
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/duplicates":
+                from .migration_duplicates import find_exact_conversation_notes
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "conversation_id", "source_sha256", "folder"}:
+                    raise ValueError("conversation duplicate review request is invalid")
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                self._json(200, find_exact_conversation_notes(DocumentExtractor(workspace_dir()), vault,
+                    body["path"], body["conversation_id"], body["source_sha256"], body["folder"]))
             elif self.path == "/v1/brain/import/conversations/search":
                 from .conversation_migration import search_export_titles
                 from .document_intelligence import DocumentExtractor

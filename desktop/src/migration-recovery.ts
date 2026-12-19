@@ -7,9 +7,18 @@ export type UnconfirmedMigrationNote = {
   content_sha256: string;
 };
 
+function destinationKey(path: string): string {
+  // Windows Brain paths compare without case; Unicode-equivalent spellings
+  // must not bypass an uncertain create-only destination lock.
+  return path.normalize("NFC").toLocaleLowerCase("en-US");
+}
+
 /** An uncertain create locks its exact destination, including after a source change. */
 export function migrationDestinationsAvailable(paths: string[], uncertain: UnconfirmedMigrationNote[]): boolean {
-  return paths.every((path) => !!path && !uncertain.some((note) => note.path === path));
+  if (!paths.length) return false;
+  const keys = paths.map(destinationKey);
+  return paths.every((path) => !!path) && new Set(keys).size === keys.length &&
+    keys.every((key) => !uncertain.some((note) => destinationKey(note.path) === key));
 }
 
 /** An authenticated read may settle an uncertain create without reissuing a write. */

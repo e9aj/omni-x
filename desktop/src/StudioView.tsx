@@ -1,11 +1,12 @@
 import type { Dispatch, SetStateAction } from "react";
 import SafeMarkdown from "./SafeMarkdown";
-import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrixCriterion } from "./studio-matrix";
+import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrix, type StudioMatrixCriterion } from "./studio-matrix";
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable } from "./studio-matrix-recovery";
 import { StudioMatrixScenario } from "./StudioMatrixScenario";
 import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
+import { StudioMatrixImport } from "./StudioMatrixImport";
 
 export type StudioViewProps = {
   studioSaving: boolean;
@@ -52,9 +53,10 @@ export type StudioViewProps = {
   discardUnreadableMatrixRecovery: () => void;
   saveMatrixArtefact: () => void | Promise<void>;
   matrixStatus: string;
+  stageStudioMatrix: (matrix: StudioMatrix) => boolean;
 };
 
-export default function StudioView({ stageLocalDraft, studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
+export default function StudioView({ stageLocalDraft, studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus, stageStudioMatrix }: StudioViewProps) {
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>
@@ -111,6 +113,7 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
               <StudioMatrixScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(criterion, weight) => editMatrixCriterion(criterion, { weight })} />
               <StudioMatrixExport matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} />
+              <StudioMatrixImport disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />
               <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !!matrixRecoveryIssue || !matrixDestinationAvailable(matrixPath.trim(), matrixUnconfirmed, matrixSavedPath)} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
               {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
             </section>

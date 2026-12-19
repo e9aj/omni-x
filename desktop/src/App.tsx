@@ -3701,6 +3701,14 @@ export function App() {
   function editMatrixCriterion(index: number, changes: Partial<StudioMatrixCriterion>) {
     setMatrixCriteria((items) => items.map((item, position) => position === index ? { ...item, ...changes } : item));
   }
+  function stageStudioMatrix(matrix: import("./studio-matrix").StudioMatrix): boolean {
+    if (matrixSaveLockRef.current || matrixLoadLockRef.current) return false;
+    if (!window.confirm("Replace the current unsaved decision matrix controls with this reviewed local snapshot? Existing Brain notes and recovery records will remain unchanged.")) return false;
+    setMatrixTitle(matrix.title); setMatrixOptions(matrix.options); setMatrixCriteria(matrix.criteria);
+    setMatrixPath(""); setMatrixSavedPath("");
+    setMatrixStatus("Imported a reviewed local matrix into the controls. Choose a new Brain note path to save a copy.");
+    return true;
+  }
   function persistMatrixRecovery(expected: UnconfirmedStudioNote[], next: UnconfirmedStudioNote[]) {
     try {
       replaceMatrixRecovery(localStorage, expected, next);
@@ -7801,7 +7809,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} stageLocalDraft={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
+          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} stageStudioMatrix={stageStudioMatrix} stageLocalDraft={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

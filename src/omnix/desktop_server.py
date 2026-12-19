@@ -19,14 +19,9 @@ from typing import Any
 from . import __version__
 from .config import Settings, config_path, data_dir, load_settings, save_settings, workspace_dir
 from .runtime import AgentRuntime, writing_style_instruction
-from .council import CouncilConfig, CouncilService, ModelRef
-from .discovery import discover_omniroute
 from .brain import MarkdownVault
 from .task_service import TaskService
-from .connection_catalog import validate_connection
-from .voice import VoiceService
 from .store import Store
-from .semantic_index import search_current_notes
 from .ephemeral_sessions import EphemeralSessions
 from .public_page import PublicPageSources
 
@@ -280,6 +275,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "latency_ms": 0, "provider": settings.provider,
                                  "selected": settings.model, "mode": settings.mode, "models": []})
                 return
+            from .discovery import discover_omniroute
             discovery = discover_omniroute(settings)
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {}}
@@ -370,6 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 stored = self._store().search_records(query)
+                from .semantic_index import search_current_notes
                 notes = search_current_notes(vault, query)
                 results = list(stored["results"])
                 results.extend({"entity": "note", "reference": item["path"], "title": item["path"],
@@ -385,6 +382,7 @@ class Handler(BaseHTTPRequestHandler):
             root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
             vault = MarkdownVault(root)
             try:
+                from .semantic_index import search_current_notes
                 self._json(200, search_current_notes(vault, query))
             except ValueError:
                 self._json(400, {"error": "search query is invalid"})
@@ -614,11 +612,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     self._json(400, {"error": str(exc)})
         elif self.path == "/v1/voice/capabilities":
+            from .voice import VoiceService
             self._json(200, {"capabilities": VoiceService().capabilities()})
         elif self.path == "/v1/screen/ocr/prerequisites":
             from .document_intelligence import local_ocr_prerequisites
             self._json(200, {"prerequisites": local_ocr_prerequisites()})
         elif self.path == "/v1/voice/devices":
+            from .voice import VoiceService
             service = VoiceService(permission=self.server.approvals.request)
             self._json(200, {"devices": service.devices()})
         elif self.path == "/v1/workflows":
@@ -1035,6 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("voice path escapes the workspace") from exc
                 if not isinstance(model, str) or len(model) > 500:
                     raise ValueError("voice model path is invalid")
+                from .voice import VoiceService
                 result = VoiceService(permission=self.server.approvals.request).transcribe(audio, model=model)
                 self._json(200, {"text": result, "local": True})
             elif self.path == "/v1/voice/record":
@@ -1051,6 +1052,7 @@ class Handler(BaseHTTPRequestHandler):
                 duration, device = body.get("duration_seconds", 5), body.get("device")
                 if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not isinstance(device, (int, type(None))):
                     raise ValueError("recording options are invalid")
+                from .voice import VoiceService
                 result = VoiceService(permission=self.server.approvals.request).record(output, duration_seconds=float(duration), device=device)
                 self._json(200, {"path": result, "local": True})
             elif self.path == "/v1/voice/speak":
@@ -1069,6 +1071,7 @@ class Handler(BaseHTTPRequestHandler):
                         output_path.relative_to(workspace)
                     except ValueError as exc:
                         raise ValueError("speech output path escapes the workspace") from exc
+                from .voice import VoiceService
                 result = VoiceService(permission=self.server.approvals.request).speak(text, output_path=output_path)
                 self._json(200, {"output_path": result, "local": True})
             elif self.path == "/v1/browser/local-html/review":
@@ -1185,6 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.tasks.cancel_workflow(run_id)
                 self._json(200, {"run_id": run_id, "state": "cancelled"})
             elif self.path == "/v1/connections":
+                from .connection_catalog import validate_connection
                 name, metadata = validate_connection(self._body())
                 ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
@@ -2071,6 +2075,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.chat_finished.set()
 
     def _council(self, body: dict[str, Any]) -> None:
+        from .council import CouncilConfig, CouncilService, ModelRef
         prompt = body.get("prompt")
         mode = body.get("mode", "standard")
         raw_models = body.get("models", [])

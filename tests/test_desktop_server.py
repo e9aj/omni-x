@@ -1651,7 +1651,7 @@ def test_desktop_council_persists_candidates_and_enforces_free_mode(monkeypatch,
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("omnix.desktop_server.CouncilService", FakeCouncil)
+    monkeypatch.setattr("omnix.council.CouncilService", FakeCouncil)
     server = DesktopServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1691,7 +1691,7 @@ def test_council_research_uses_only_selected_sources_and_reports_label_mapping(m
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("omnix.desktop_server.CouncilService", FakeCouncil)
+    monkeypatch.setattr("omnix.council.CouncilService", FakeCouncil)
     server = DesktopServer(("127.0.0.1", 0), Handler)
     source_id = server.public_sources.add("https://example.org/report", "Untrusted page text:\nA synthetic public finding")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1742,7 +1742,7 @@ def test_temporary_council_keeps_transcript_in_memory(monkeypatch, tmp_path):
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("omnix.desktop_server.CouncilService", FakeCouncil)
+    monkeypatch.setattr("omnix.council.CouncilService", FakeCouncil)
     server = DesktopServer(("127.0.0.1", 0), Handler)
     session_id = server.state.ephemeral_sessions.create()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1776,7 +1776,7 @@ def test_desktop_models_discovery_and_free_selection(monkeypatch, tmp_path):
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("omnix.desktop_server.discover_omniroute", lambda settings: Discovery(
+    monkeypatch.setattr("omnix.discovery.discover_omniroute", lambda settings: Discovery(
         "http://127.0.0.1:20128/v1", True, False,
         [{"id": "free-a", "owned_by": "test", "free": True, "context_length": 8000, "capabilities": {"tool_calling": True}}],
         [{"id": "free-a", "owned_by": "test", "free": True, "context_length": 8000, "capabilities": {"tool_calling": True}}], 2.0))
@@ -1805,7 +1805,7 @@ def test_desktop_does_not_label_local_models_as_another_provider(monkeypatch, tm
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     save_settings(Settings(provider="openai", model="configured-model", mode="SMART"))
-    monkeypatch.setattr("omnix.desktop_server.discover_omniroute", lambda *_args: pytest.fail("wrong provider discovery was attempted"))
+    monkeypatch.setattr("omnix.discovery.discover_omniroute", lambda *_args: pytest.fail("wrong provider discovery was attempted"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

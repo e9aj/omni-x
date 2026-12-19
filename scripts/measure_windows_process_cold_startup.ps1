@@ -1,0 +1,166 @@
+param(
+  [Parameter(Mandatory)][string]$AppPath,
+  [Parameter(Mandatory)][string]$SupervisorLog
+)
+
+# Run only after normal acceptance in the disposable hosted runner.
+if (-not $env:RUNNER_TEMP -or -not $env:RUNNER_NAME -or -not $env:OMNIX_IPC_TOKEN) {
+  throw 'Process-cold measurement requires the hosted runner and its synthetic IPC token'
+}
+if (-not ('OmnixInputWindow' -as [type])) {
+  # Match the acceptance helper's exact PID, visible HWND and title checks.
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class OmnixInputWindow {
+  public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static IntPtr FindVisibleProcessWindow(int processId, string expectedTitle) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
+      if (!IsWindowVisible(hwnd)) return true;
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner != (uint)processId) return true;
+      var title = new StringBuilder(512);
+      GetWindowText(hwnd, title, title.Capacity);
+      if (!String.Equals(title.ToString(), expectedTitle, StringComparison.Ordinal)) return true;
+      found = hwnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static bool RequestExactClose(int processId, string expectedTitle) {
+    IntPtr hwnd = FindVisibleProcessWindow(processId, expectedTitle);
+    if (hwnd == IntPtr.Zero) return false;
+    uint owner;
+    GetWindowThreadProcessId(hwnd, out owner);
+    return owner == (uint)processId && IsWindowVisible(hwnd) && PostMessageW(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+  }
+}
+'@
+}
+Add-Type -AssemblyName UIAutomationClient
+$root = Join-Path $env:RUNNER_TEMP ('omnix-startup-fixture-' + [guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $root) { throw 'Synthetic startup fixture already exists' }
+[void][IO.Directory]::CreateDirectory($root)
+$previousUdf = $env:WEBVIEW2_USER_DATA_FOLDER
+$previousData = $env:OMNIX_DATA_DIR
+$previousVault = $env:OMNIX_VAULT_DIR
+$results = @()
+$desktop = $null
+$handles = @()
+
+try {
+  # Microsoft documents this process environment variable as an override of
+  # the WebView2 userDataFolder argument. No registry or host setting changes.
+  # Three independent pairs, fixed in advance. No sample is retried or
+  # discarded because of its duration.
+  foreach ($round in 1..3) {
+    $roundRoot = Join-Path $root "round-$round"
+    [void][IO.Directory]::CreateDirectory($roundRoot)
+    $udf = Join-Path $roundRoot 'webview'
+    $env:WEBVIEW2_USER_DATA_FOLDER = $udf
+    $env:OMNIX_DATA_DIR = Join-Path $roundRoot 'data'
+    $env:OMNIX_VAULT_DIR = Join-Path $roundRoot 'vault'
+    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+      if ($label -eq 'first-process-fresh-udf' -and (Test-Path -LiteralPath $udf)) {
+        throw 'Fresh WebView data directory already exists'
+      }
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      $desktop = Start-Process -FilePath $AppPath -PassThru
+      $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
+      $inputMs = $null
+      while ($timer.ElapsedMilliseconds -lt 90000) {
+        if ($desktop.HasExited) { throw 'Startup fixture exited before accessible input' }
+        $hwnd = [OmnixInputWindow]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
+        if ($hwnd -ne [IntPtr]::Zero) {
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+          if ($window) {
+            $input = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($input -and $input.Current.IsEnabled) { $inputMs = $timer.ElapsedMilliseconds; break }
+          }
+        }
+        Start-Sleep -Milliseconds 100
+      }
+      if ($null -eq $inputMs) { throw 'Startup fixture did not expose enabled chat input within 90 seconds' }
+
+      # Verify the override on an owned browser after measuring input. Never log
+      # command lines or paths. Hold process handles to distinguish PID reuse.
+      $processes = @(Get-CimInstance Win32_Process)
+      $owned = [Collections.Generic.HashSet[int]]::new()
+      [void]$owned.Add($desktop.Id)
+      do {
+        $changed = $false
+        foreach ($process in $processes) {
+          if ($owned.Contains([int]$process.ParentProcessId) -and $owned.Add([int]$process.ProcessId)) { $changed = $true }
+        }
+      } while ($changed)
+      $browser = @($processes | Where-Object {
+        if (-not $owned.Contains([int]$_.ProcessId) -or $_.Name -ne 'msedgewebview2.exe') { return $false }
+        if ($_.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
+        $candidate = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        try { [IO.Path]::GetFullPath($candidate).TrimEnd('\') -ieq [IO.Path]::GetFullPath($udf).TrimEnd('\') } catch { $false }
+      })
+      if ($browser.Count -eq 0) { throw 'Could not verify the owned WebView uses the synthetic data directory' }
+      $handles = @()
+      foreach ($process in $processes | Where-Object { $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe' }) {
+        try {
+          $handle = [Diagnostics.Process]::GetProcessById([int]$process.ProcessId)
+          [void]$handle.Handle
+          $handles += $handle
+        } catch [ArgumentException] { }
+      }
+      $pidValue = $desktop.Id
+      $builderMs = 'unavailable'
+      if (Test-Path -LiteralPath $SupervisorLog) {
+        $lines = @(Select-String -LiteralPath $SupervisorLog -Pattern "^pid=$pidValue window build (started|completed hidden) elapsed_ms=(\d+)$")
+        $starts = @($lines | Where-Object { $_.Line -match 'window build started elapsed_ms=(\d+)$' })
+        $ends = @($lines | Where-Object { $_.Line -match 'window build completed hidden elapsed_ms=(\d+)$' })
+        if ($starts.Count -eq 1 -and $ends.Count -eq 1) {
+          $start = [long]([regex]::Match($starts[0].Line, '(\d+)$').Groups[1].Value)
+          $end = [long]([regex]::Match($ends[0].Line, '(\d+)$').Groups[1].Value)
+          if ($end -ge $start) { $builderMs = $end - $start }
+        }
+      }
+      $results += [pscustomobject]@{ round = $round; sample = $label; input_ms = $inputMs; hidden_builder_ms = $builderMs }
+      if (-not [OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')) { throw 'Startup fixture could not close its exact window' }
+      if (-not $desktop.WaitForExit(20000)) { throw 'Startup fixture desktop did not close gracefully' }
+      foreach ($handle in $handles) {
+        if (-not $handle.WaitForExit(15000)) { throw 'Startup fixture WebView remained active after close' }
+      }
+      foreach ($handle in $handles) { $handle.Dispose() }
+      $handles = @()
+      $desktop.Dispose()
+      $desktop = $null
+    }
+  }
+  foreach ($result in $results) {
+    Write-Host "Hosted startup sample: round=$($result.round); $($result.sample); accessible_input_ms=$($result.input_ms); hidden_builder_ms=$($result.hidden_builder_ms)"
+  }
+  Write-Host 'Three fixed pairs use the same installed app and exact enabled-input probe. Each first process uses a fresh synthetic WebView data directory; each second reuses it after process exit. OS caches, antivirus and runtime installation are uncontrolled. This is not an OS-cold measurement.'
+} finally {
+  try {
+    if ($desktop -and -not $desktop.HasExited) {
+      if ([OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')) { [void]$desktop.WaitForExit(20000) }
+      if (-not $desktop.HasExited) {
+        Write-Warning 'Startup diagnostic failed to close gracefully; terminating only its owned process tree'
+        $desktop.Kill($true)
+        [void]$desktop.WaitForExit(5000)
+      }
+    }
+  } finally {
+    foreach ($handle in $handles) { $handle.Dispose() }
+    if ($desktop) { $desktop.Dispose() }
+    $env:WEBVIEW2_USER_DATA_FOLDER = $previousUdf
+    $env:OMNIX_DATA_DIR = $previousData
+    $env:OMNIX_VAULT_DIR = $previousVault
+  }
+  # The disposable runner owns this fixture. Do not remove any existing data.
+}

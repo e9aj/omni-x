@@ -495,12 +495,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": str(exc)})
         elif self.path.startswith("/v1/goals/"):
             parts = urlsplit(self.path).path.split("/")
-            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "execution-preview", "history"}
+            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "execution-preview", "history", "replan-suggestion"}
                     or not re.fullmatch(r"[0-9a-f-]{36}", parts[3])):
                 self._json(404, {"error": "goal evidence binding not found"})
             else:
                 try:
-                    if parts[4] == "history":
+                    if parts[4] == "replan-suggestion":
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        if set(query) != {"step"} or len(query["step"]) != 1 or not re.fullmatch(r"[0-9]{1,2}", query["step"][0]):
+                            raise ValueError("goal milestone index is invalid")
+                        self._json(200, {"suggestion": self._store().goal_replan_suggestion(parts[3], int(query["step"][0]))})
+                    elif parts[4] == "history":
                         cursor_values = parse_qs(urlsplit(self.path).query).get("before", [])
                         if len(cursor_values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,18}", cursor_values[0]):
                             raise ValueError("invalid goal history cursor")

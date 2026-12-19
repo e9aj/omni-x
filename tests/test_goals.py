@@ -140,6 +140,63 @@ def test_later_goal_tasks_receive_only_bounded_verified_owner_evidence(tmp_path,
         store.db.close()
 
 
+def test_rejected_goal_suggestion_is_local_editable_and_never_dispatches(tmp_path):
+    store = Store(tmp_path / "goal-suggestion.sqlite")
+    try:
+        goal = store.create_goal("Review a local report", ["Verify the report totals"])
+        store.set_goal_state(goal["id"], "active")
+        job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(job, "completed", result="The report has three rows.")
+        step = store.advance_goal_after_completed_job(job)["steps"][0]
+        with pytest.raises(ValueError, match="pause and review"):
+            store.goal_replan_suggestion(goal["id"], 0)
+        store.reject_goal_step(goal["id"], 0, step["id"], job, "The totals omit the last row")
+        before = store.get_goal(goal["id"])
+        suggestion = store.goal_replan_suggestion(goal["id"], 0)
+        assert suggestion["step_id"] == step["id"] and suggestion["job_id"] == job
+        assert "Verify the report totals" in suggestion["revised_criterion"]
+        assert "The totals omit the last row" in suggestion["revised_criterion"]
+        assert store.get_goal(goal["id"]) == before and len(store.jobs()) == 1
+        revised = store.replan_goal_step(goal["id"], 0, step["id"], job, suggestion["revised_criterion"])
+        assert revised["state"] == "paused" and revised["steps"][0]["job_id"] is None
+        with pytest.raises(ValueError, match="rejection"):
+            store.goal_replan_suggestion(goal["id"], 0)
+        assert len(store.jobs()) == 1
+    finally:
+        store.db.close()
+
+
+def test_goal_replan_suggestion_requires_authenticated_exact_query(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-replan-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        store = server.tasks.store
+        goal = store.create_goal("Review local report", ["Check totals"])
+        store.set_goal_state(goal["id"], "active")
+        job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(job, "completed", result="Local report has three rows")
+        step = store.advance_goal_after_completed_job(job)["steps"][0]
+        store.reject_goal_step(goal["id"], 0, step["id"], job, "The final row was omitted")
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}/replan-suggestion"
+        headers = {"Authorization": "Bearer synthetic-replan-token", "Origin": "tauri://localhost"}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url + "?step=0", timeout=5)
+        assert denied.value.code == 401
+        for query in ("", "?step=1", "?step=0&step=0", "?step=0&extra=1", "?step=-1"):
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(urllib.request.Request(url + query, headers=headers), timeout=5)
+            assert invalid.value.code == 409
+        with urllib.request.urlopen(urllib.request.Request(url + "?step=0", headers=headers), timeout=5) as response:
+            suggestion = json.load(response)["suggestion"]
+        assert suggestion["step_id"] == step["id"] and "final row" in suggestion["revised_criterion"]
+        assert store.get_goal(goal["id"])["steps"][0]["state"] == "rejected" and len(store.jobs()) == 1
+    finally:
+        server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
 def test_saved_goal_pages_reach_older_objectives_without_dispatch(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-goal-page-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

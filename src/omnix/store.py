@@ -331,6 +331,41 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def goal_replan_suggestion(self, ident: str, step_index: int) -> dict:
+        """Draft a revision from the current owner's rejection, without saving or dispatching."""
+        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident)
+                or isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0):
+            raise ValueError("goal replan suggestion parameters are invalid")
+        row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row or row["state"] != "paused" or row["current_step"] != step_index:
+            raise ValueError("pause and review the current rejected milestone before drafting a revision")
+        steps, criteria = json.loads(row["steps_json"]), json.loads(row["acceptance_json"])
+        if not _valid_goal_checkpoint_shape(steps, criteria, step_index):
+            raise ValueError("goal milestone is unavailable")
+        step = steps[step_index]
+        reviews = step.get("review_rejections", [])
+        replan_count = step.get("replan_count", 0)
+        if (step.get("state") != "rejected" or not isinstance(reviews, list) or not reviews
+                or not isinstance(reviews[-1], dict) or reviews[-1].get("job_id") != step.get("job_id")
+                or isinstance(replan_count, bool) or not isinstance(replan_count, int) or not 0 <= replan_count < 3
+                or step["attempts"] >= 3):
+            raise ValueError("a current owner rejection and remaining revision allowance are required")
+        job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
+        if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
+            raise ValueError("the rejected milestone result is unavailable")
+        assigned = step.get("criterion_ids")
+        matching = [item for item in criteria if isinstance(item, dict) and isinstance(assigned, list) and item.get("id") in assigned]
+        reason = reviews[-1].get("reason")
+        if (len(matching) != 1 or not isinstance(matching[0].get("text"), str) or not isinstance(reason, str)
+                or not reason.strip() or len(reason) > 2000 or "\x00" in reason or _LEARNING_SECRET_MARKERS.search(reason)):
+            raise ValueError("the saved rejection or criterion cannot be used for a draft")
+        draft = f"{matching[0]['text'].strip()}\nAddress the reviewed gap: {reason.strip()}"
+        if len(draft) > 500 or _LEARNING_SECRET_MARKERS.search(draft):
+            raise ValueError("the reviewed gap is too long or unsuitable for a draft; revise the criterion manually")
+        return {"goal_id": ident, "step_index": step_index, "step_id": step["id"], "job_id": step["job_id"],
+                "revised_criterion": draft, "disclosure": "Editable local draft from the owner rejection. Saving includes this text in future provider prompts. No task was queued."}
+
+    @_locked
     def replan_goal_step(self, ident: str, step_index: int, expected_step_id: str,
                          expected_job_id: str | None, revised_criterion: str) -> dict:
         """Revise one unaccepted milestone after an owner reviews the live checkpoint.

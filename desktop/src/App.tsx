@@ -4644,6 +4644,24 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
+  async function draftRejectedGoalRevision(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const key = `${goal.id}:${step.id}`;
+    if (goalBusy || goal.state !== "paused" || step.state !== "rejected" || !step.job_id) return;
+    if (goalReplanDraft[key] && !window.confirm("Replace the current unsaved revision with a draft containing the saved rejection feedback?")) return;
+    setGoalBusy(true);
+    try {
+      const response = await invoke<{ suggestion: { goal_id: string; step_index: number; step_id: string; job_id: string; revised_criterion: string } }>("backend_goal_replan_suggestion", { id: goal.id, stepIndex });
+      const draft = response?.suggestion;
+      if (draft?.goal_id !== goal.id || draft.step_index !== stepIndex || draft.step_id !== step.id || draft.job_id !== step.job_id ||
+          typeof draft.revised_criterion !== "string" || !draft.revised_criterion.trim() || draft.revised_criterion.length > 500) {
+        throw new Error("The rejected milestone changed. Reload the goal before drafting a revision.");
+      }
+      setGoalReplanDraft((items) => ({ ...items, [key]: draft.revised_criterion }));
+      setGoalReplanNotice((items) => ({ ...items, [key]: "Editable draft prepared. Review the feedback before saving. Saving includes it in future provider prompts. No task was queued." }));
+    } catch (error) {
+      setGoalReplanNotice((items) => ({ ...items, [key]: String(error) }));
+    } finally { setGoalBusy(false); }
+  }
   async function replanGoalStep(goal: GoalItem, step: GoalStep, stepIndex: number) {
     const key = `${goal.id}:${step.id}`;
     const revised = (goalReplanDraft[key] ?? "").trim();
@@ -7247,6 +7265,8 @@ export function App() {
                       {((goal.state === "active" || goal.state === "paused") && ((index > goal.current_step && item.state === "pending" && !item.job_id) || (goal.state === "paused" && index === goal.current_step && (item.state === "rejected" || item.task_state === "failed" || item.task_state === "cancelled")))) && <div className="goal-replan" role="group" aria-label={`Revise milestone ${index + 1}`}>
                         <strong>Owner-reviewed milestone revision</strong>
                         <p className="muted">Update this unfinished criterion after reviewing the latest evidence. The objective, accepted milestones, shared budgets and permissions stay in force. Saving a revision does not queue work. An active goal may automatically run this future milestone when earlier work is accepted; pause the goal if you need another review. A paused goal requires explicit Resume.</p>
+                        {item.state === "rejected" && <button type="button" disabled={!status.connected || goalBusy || (item.replan_count ?? 0) >= 3 || item.attempts >= 3} onClick={() => void draftRejectedGoalRevision(goal, item, index)}>Draft revision from reviewed gap</button>}
+                        {item.state === "rejected" && <p className="muted">The draft includes the saved rejection feedback. Review and edit it before saving. Saved criterion text is sent to the selected provider when the goal resumes.</p>}
                         <label>Revised criterion<textarea rows={2} maxLength={500} value={goalReplanDraft[`${goal.id}:${item.id}`] ?? goal.acceptance_criteria.find((criterion) => item.criterion_ids.includes(criterion.id))?.text ?? item.title} onChange={(event) => setGoalReplanDraft((items) => ({ ...items, [`${goal.id}:${item.id}`]: event.target.value }))} /></label>
                         <button type="button" disabled={!status.connected || goalBusy || (item.replan_count ?? 0) >= 3 || !(goalReplanDraft[`${goal.id}:${item.id}`] ?? "").trim()} onClick={() => void replanGoalStep(goal, item, index)}>Save revised milestone</button>
                         {(item.replan_count ?? 0) >= 3 && <small>The revision limit for this milestone has been reached.</small>}

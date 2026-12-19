@@ -2052,6 +2052,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_replan_suggestion(id: String, step_index: u32) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') || step_index > 9 {
+            return Err("invalid goal milestone".into());
+        }
+        request(&state, "GET", &format!("/v1/goals/{id}/replan-suggestion?step={step_index}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goal_result_review(id: String, step_id: String, job_id: String, offset: u64, expected_sha256: Option<String>) state {
         let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
         if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&job_id) ||
@@ -3118,6 +3127,7 @@ fn main() {
             backend_goals,
             backend_goals_page,
             backend_goal_evidence_bindings,
+            backend_goal_replan_suggestion,
             backend_goal_result_review,
             backend_goal_execution_preview,
             backend_goal_history_page,

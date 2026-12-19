@@ -380,16 +380,16 @@ def preview_staged_recovery(source: Path, staged_directory: Path, passphrase: st
         memory.deserialize(database)
         memory.execute("PRAGMA query_only=ON")
         required = {
-            "sessions": {"id", "title"},
-            "messages": {"id", "session_id", "role", "content"},
-            "jobs": {"id", "state"},
+            "sessions": ({"id", "title"}, "PRAGMA table_info(sessions)", "SELECT COUNT(*) FROM sessions"),
+            "messages": ({"id", "session_id", "role", "content"}, "PRAGMA table_info(messages)", "SELECT COUNT(*) FROM messages"),
+            "jobs": ({"id", "state"}, "PRAGMA table_info(jobs)", "SELECT COUNT(*) FROM jobs"),
         }
-        for name, columns in required.items():
-            actual = {row[1] for row in memory.execute(f"PRAGMA table_info({name})")}
+        counts = {}
+        for name, (columns, schema_query, count_query) in required.items():
+            actual = {row[1] for row in memory.execute(schema_query)}
             if not columns <= actual:
                 raise ValueError("offline recovery snapshot lacks a recognised OMNI-X core schema")
-        counts = {name: int(memory.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
-                  for name in required}
+            counts[name] = int(memory.execute(count_query).fetchone()[0])
         return {**metadata, "core_schema_recognised": True,
                 "sessions": counts["sessions"], "messages": counts["messages"], "jobs": counts["jobs"]}
     finally:

@@ -14,7 +14,7 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
-import { previewAllScreenTextRedactions, redactScreenTextSelection, screenTextRedactionPreviewMatches, type ScreenTextRedactionPreview } from "./screen-redaction";
+import { previewAllScreenTextRedactions, previewSuggestedScreenTextRedactions, redactScreenTextSelection, scanScreenSensitiveText, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
@@ -578,6 +578,8 @@ export function App() {
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
+  const [screenSensitiveScan, setScreenSensitiveScan] = useState<{ source: string; imageUrl: string; revision: number; counts: Record<ScreenSensitiveCategory, number> } | null>(null);
+  const [screenSensitiveCategories, setScreenSensitiveCategories] = useState<ScreenSensitiveCategory[]>([]);
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
@@ -732,6 +734,7 @@ export function App() {
   const [streamStatus, setStreamStatus] = useState("");
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [booting, setBooting] = useState(true);
+  const [chatStartupReady, setChatStartupReady] = useState(false);
   const [usage, setUsage] = useState<string>();
   const [lastUsage, setLastUsage] = useState<NonNullable<ChatResult["usage"]>>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -1683,6 +1686,30 @@ export function App() {
     } catch (error) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); }
   }
 
+  function scanScreenshotReviewForSensitiveText() {
+    const imageUrl = clipboardImageUrlRef.current;
+    if (!imageUrl || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    try {
+      const counts = scanScreenSensitiveText(screenOcrText);
+      setScreenSensitiveScan({ source: screenOcrText, imageUrl, revision: clipboardImageRevisionRef.current, counts });
+      setScreenSensitiveCategories(SCREEN_SENSITIVE_CATEGORIES.filter((category) => counts[category] > 0));
+      setScreenAllRedactionReview(null);
+      setClipboardImageStatus("Local pattern review finished. Check the possible matches before applying any redactions. Other private details may remain.");
+    } catch (error) { setScreenSensitiveScan(null); setClipboardImageStatus(String(error)); }
+  }
+
+  function previewSuggestedScreenshotRedactions() {
+    const scan = screenSensitiveScan;
+    if (!scan || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    if (scan.source !== screenOcrText || scan.imageUrl !== clipboardImageUrlRef.current || scan.revision !== clipboardImageRevisionRef.current) {
+      setScreenSensitiveScan(null); setClipboardImageStatus("The screenshot or text changed. Scan again before previewing."); return;
+    }
+    try {
+      setScreenAllRedactionReview(previewSuggestedScreenTextRedactions(screenOcrText, screenSensitiveCategories, scan.imageUrl, scan.revision));
+      setClipboardImageStatus("Inspect the complete proposed text before applying the selected local redactions.");
+    } catch (error) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); }
+  }
+
   function applyEverySelectedScreenshotTextMatch() {
     const preview = screenAllRedactionReview;
     if (!preview || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
@@ -1696,7 +1723,8 @@ export function App() {
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setScreenAllRedactionReview(null);
-    setClipboardImageStatus(`Applied ${preview.matches} exact local text redaction${preview.matches === 1 ? "" : "s"}. Review the result before Chat, Studio or Brain handoff. The image, OS clipboard, saved notes and any earlier staged Chat draft were not changed.`);
+    setScreenSensitiveScan(null);
+    setClipboardImageStatus(`Applied ${preview.matches} local text redaction${preview.matches === 1 ? "" : "s"}. Review the result before Chat, Studio or Brain handoff. The image, OS clipboard, saved notes and any earlier staged Chat draft were not changed.`);
   }
 
   function stageReviewedScreenshotInStudio() {
@@ -1883,6 +1911,7 @@ export function App() {
     const frame = window.requestAnimationFrame(() => {
       if (chatReadyLogged.current) return;
       chatReadyLogged.current = true;
+      setChatStartupReady(true);
       void invoke("frontend_chat_ready").catch(() => undefined);
     });
     return () => window.cancelAnimationFrame(frame);
@@ -2012,6 +2041,8 @@ export function App() {
     setSelectedSavedPrompt("");
   }
   useEffect(() => {
+    // Keep non-essential panel polling off the initial Chat input path.
+    if (section === "Chat" && !chatStartupReady) return;
     const missionApprovalsVisible = appearance.contextVisible && missionTab === "Mission Control";
     if ((section !== "Tools & Skills" && !missionApprovalsVisible) || !status.connected) {
       setApprovalsState("loading");
@@ -2036,7 +2067,7 @@ export function App() {
     }
     void refresh();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [section, status.connected, appearance.contextVisible, missionTab]);
+  }, [section, status.connected, appearance.contextVisible, missionTab, chatStartupReady]);
   useEffect(() => {
     if (!status.connected) return;
     let current = true;
@@ -2175,7 +2206,7 @@ export function App() {
     return () => { current = false; };
   }, [section, status.connected]);
   useEffect(() => {
-    if ((section !== "Tasks" && section !== "Agents" && !(section === "Chat" && appearance.contextVisible)) || !status.connected) return;
+    if ((section === "Chat" && !chatStartupReady) || (section !== "Tasks" && section !== "Agents" && !(section === "Chat" && appearance.contextVisible)) || !status.connected) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setModelsError(undefined);
@@ -2198,7 +2229,7 @@ export function App() {
     };
     void refresh();
     return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [section, status.connected, appearance.contextVisible]);
+  }, [section, status.connected, appearance.contextVisible, chatStartupReady]);
   useEffect(() => {
     if (section !== "Tasks" || !status.connected) return;
     let current = true;
@@ -7570,13 +7601,23 @@ export function App() {
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
-                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={previewEverySelectedScreenshotTextMatch}>Preview all exact matches</button>
-                {screenAllRedactionReview && <div className="candidate" aria-label="Exact-match text redaction preview">
-                  <p role="status">{screenAllRedactionReview.matches} exact, case-sensitive match{screenAllRedactionReview.matches === 1 ? "" : "es"} would be redacted in this local text review. Inspect the full result before applying. The screenshot image and earlier saved or staged copies will stay unchanged.</p>
+                <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={scanScreenshotReviewForSensitiveText}>Find possible private text locally</button>
+                {screenSensitiveScan && screenSensitiveScan.source === screenOcrText && screenSensitiveScan.imageUrl === clipboardImageUrl && screenSensitiveScan.revision === clipboardImageRevisionRef.current && <fieldset disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}>
+                  <legend>Possible private text</legend>
+                  <p className="muted">Pattern matching may miss private details or flag harmless text. Select categories to preview, then inspect the full proposed text. The image stays unchanged.</p>
+                  {SCREEN_SENSITIVE_CATEGORIES.map((category) => <label key={category}><input type="checkbox" disabled={!screenSensitiveScan.counts[category]} checked={screenSensitiveCategories.includes(category)} onChange={(event) => {
+                    setScreenAllRedactionReview(null);
+                    setScreenSensitiveCategories((items) => event.target.checked ? [...items, category] : items.filter((item) => item !== category));
+                  }} />{category === "email" ? "Email addresses" : category === "credential" ? "Credential labels and bearer values" : "Recognisable token formats"} · {screenSensitiveScan.counts[category]} possible matches</label>)}
+                  <button type="button" disabled={!screenSensitiveCategories.length} onClick={previewSuggestedScreenshotRedactions}>Preview selected private-text redactions</button>
+                </fieldset>}
+                {screenAllRedactionReview && <div className="candidate" aria-label={screenAllRedactionReview.kind === "suggested" ? "Suggested text redaction preview" : "Exact-match text redaction preview"}>
+                  <p role="status">{screenAllRedactionReview.matches} {screenAllRedactionReview.kind === "suggested" ? "possible private-text matches" : "exact, case-sensitive matches"} would be redacted in this local text review. Inspect the full result before applying. The screenshot image and earlier saved or staged copies will stay unchanged.</p>
                   <label>Proposed reviewed text<textarea className="document-preview" aria-label="Proposed text after exact-match redaction" readOnly value={screenAllRedactionReview.redactedText} /></label>
-                  <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText, clipboardImageUrl ?? "", clipboardImageRevisionRef.current)} onClick={applyEverySelectedScreenshotTextMatch}>Apply reviewed exact-match redactions</button>
+                  <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText, clipboardImageUrl ?? "", clipboardImageRevisionRef.current)} onClick={applyEverySelectedScreenshotTextMatch}>{screenAllRedactionReview.kind === "suggested" ? "Apply reviewed private-text redactions" : "Apply reviewed exact-match redactions"}</button>
                   <button type="button" onClick={() => { setScreenAllRedactionReview(null); setClipboardImageStatus("Exact-match redaction preview discarded. Reviewed text and saved content were kept."); }}>Discard redaction preview</button>
                 </div>}
                 <p className="muted">Select exact text above to redact one occurrence or preview every exact, case-sensitive match. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>

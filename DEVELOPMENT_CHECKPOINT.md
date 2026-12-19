@@ -1595,3 +1595,10 @@ Remote `codex/critical-overhaul` verified at `28e1b58`. Full Python passed at `e
 ### Hosted follow-up, 19 December 2026
 
 Exact `43bdc71` CI and Security passed. Windows Desktop failed later-page import after foreground moved to Explorer and both actual LPAC workers failed. All 388 imported functions resolved in LPAC. Cold input was 10,894 ms, including 9,633 ms hidden construction. A diagnostic-only entry-point comparison and strict pointer ownership guard are committed for the next hosted run. Full local Python at `39f71e7` passed with 1,135 passed and 55 skipped.
+
+
+### 19 December 2026 — checkpoint follow-up
+
+The remote reached 6c1e47f before later local batches. Exact 9c9791c Windows Desktop failed, Security failed on B608 and CI was still running at review. The SQL correction is in 457219e and exact 07b4f45 Security passed. The hosted manifest comparison isolated embedded-manifest involvement but did not prove the underlying denied resource. Actual worker isolation and cold startup remain open.
+
+Subsequent batches cover governed Goal dependency removal, encrypted stage verification, Studio checklists, Screen and Migration excerpts, Workforce evidence paging, saved prompt lazy loading and Guardian remediation review. Focused tests passed. The signed-runtime packaging check and narrower manifest diagnostic need hosted confirmation.

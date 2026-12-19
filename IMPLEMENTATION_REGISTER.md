@@ -754,3 +754,12 @@ Full Python validation at `39f71e7` passed with 1,135 passed and 55 skipped. Fur
 Through 360b8cc, Goal owners can remove future dependency edges with an exact reviewed snapshot, Studio supports reviewed local checklists, Screen supports exact-line text selection before existing handoffs, and encrypted recovery stages can be verified from the desktop without cutover. Focused tests and frontend builds passed. Integration history now uses fixed parameterised SQL, with lifecycle pagination regression coverage.
 
 Exact 9c9791c Security failed Bandit B608 on the former integration-history query. The fixed query is in 457219e and awaits hosted confirmation. The full Python suite at 9c9791c passed with 1,170 passed and 55 skipped. Its CI and Windows runs were still in progress at review. The manifest comparison remains diagnostic only and does not prove production isolation. Packaged Windows acceptance and cold startup remain open.
+
+
+### 19 December 2026 — packaged manifest evidence and reviewed workflows
+
+Exact 9c9791c Windows Desktop failed strict later-page foreground ownership and both actual LPAC workers. The redacted trace mapped then unmapped python313.dll without a denied DLL file operation. All 388 imports resolved; a disposable copy without the manifest loaded, while unchanged and entry-point-removed copies failed. The official CPython manifest has a Common Controls dependency. A narrower diagnostic now compares removal of that dependency only. It never changes a product runtime. No production correction or isolation proof is claimed.
+
+The same run measured 7,530 ms cold accessible input, 6,464 ms hidden WebView construction and 1,126 ms warm input. Ten later builders had a 367.5 ms median. These samples do not meet or establish the three-second cold target. Exact 07b4f45 Security passed after the static SQL correction. Exact 384a858 full local Python validation passed in the separate checkout. Rust tests at 360b8cc passed 26 with one ignored and Clippy passed, with local placeholder packaging resources. Frontend build and tests passed at 360b8cc.
+
+Later commits add exact reviewed Workforce outcome pages, lazy saved-prompt loading, reviewed Guardian remediation evidence and signed Python runtime integrity verification in Windows packaging. Focused tests and builds passed. Hosted validation for these later changes remains pending.

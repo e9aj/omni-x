@@ -387,3 +387,12 @@ High — the same Windows run measured 10,894 ms cold input and 9,633 ms hidden 
 Medium — exact 9c9791c Security flagged dynamically assembled integration-history SQL (B608). The 457219e correction uses fixed statements with bound values and retains the event allowlist and exclusive cursor. Focused pagination tests pass; hosted confirmation is pending. No credential or network access was added.
 
 High — production LPAC and cold input remain unverified. No restricted capability is enabled by the diagnostic. Recovery-stage verification is read-only and does not perform a live cutover. Revert the respective code commits if necessary. Existing owner data and backups must be retained.
+
+
+### 19 December 2026 — manifest comparison and runtime integrity
+
+High — exact 9c9791c packaged Python failed under LPAC. Removing the whole manifest from a disposable diagnostic copy allowed loading; this does not identify a safe product change or establish the denied Windows resource. A narrower Common Controls comparison is pending. Both real workers and complete packaged acceptance remain unproven. No ACL, capability or execution gate was broadened.
+
+The Windows package build now checks that the staged Python DLL has a valid Python Software Foundation signature and matches the source SHA-256. UPX is disabled for this package. Positive and invalid-file local checks passed. Custom or modified runtime copies must not be substituted for signed product files. Hosted confirmation remains pending.
+
+High — cold input measured 7,530 ms at 9c9791c, exceeding the three-second target. Hosted variability and the WebView process chain remain unresolved. No host settings were changed.

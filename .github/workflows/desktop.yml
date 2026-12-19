@@ -325,7 +325,7 @@ jobs:
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           if (Test-Path $supervisorLog) {
-            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|window builder (returned elapsed_ms=|CPU (ui_thread_ms=|sample unavailable))|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
             if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
             if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
           } else { Write-Host 'Startup supervisor log unavailable' }
@@ -1428,3 +1428,30 @@ jobs:
             ${{ runner.temp }}/omnix-layout-*.png
             ${{ runner.temp }}/omnix-laptop-*.png
           if-no-files-found: warn
+      - uses: actions/setup-python@v5
+        if: always()
+        with:
+          python-version: "3.11"
+      - name: Compare real LPAC workers with Python 3.11 packaging
+        if: always()
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          # Build a separate disposable copy after every normal packaged gate.
+          # This neither changes the installer nor relaxes the Python 3.13 gate.
+          python -m pip install . pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC Python 3.11 comparison unavailable: dependencies'; exit 0 }
+          $comparison = Join-Path $env:RUNNER_TEMP 'omnix-lpac-python311'
+          pyinstaller --clean --noconfirm --onedir --name omnix-backend --paths src --distpath (Join-Path $comparison 'dist') --workpath (Join-Path $comparison 'work') --specpath (Join-Path $comparison 'spec') src/omnix_backend_entry.py *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC Python 3.11 comparison unavailable: packaging'; exit 0 }
+          $bundle = Join-Path $comparison 'dist/omnix-backend'
+          if (-not (Test-Path (Join-Path $bundle '_internal/python311.dll'))) { Write-Host 'LPAC Python 3.11 comparison unavailable: runtime'; exit 0 }
+          $env:OMNIX_LPAC_ONEDIR = $bundle
+          foreach ($kind in @('provider', 'guardian')) {
+            $check = if ($kind -eq 'provider') { 'scripts/check_packaged_lpac_worker.py' } else { 'scripts/check_packaged_lpac_guardian.py' }
+            $captured = (& python $check 2>&1 | Out-String)
+            $result = if ($LASTEXITCODE -eq 0) { 'exact_response_passed' } else { 'exact_response_failed' }
+            $stage = if ($captured -match '"stderr_category": "(python_runtime_load|bundle_or_archive|python_import|access_denied|dependency_load|pyinstaller_bootloader|unclassified)"') { $Matches[1] } else { 'unavailable' }
+            $cause = if ($captured -match '"loadlibrary_cause": "(access_denied|module_not_found|dll_initialisation_failed|bad_image_format|unclassified|unavailable)"') { $Matches[1] } else { 'unavailable' }
+            Write-Host "LPAC Python 3.11 actual worker comparison: kind=$kind result=$result stage=$stage cause=$cause"
+          }

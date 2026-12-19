@@ -468,11 +468,17 @@ class ModelClient:
 
     def _request_json(self, url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> dict[str, Any]:
         url = _validate_http_url(url)
-        for attempt in range(self.settings.retry_limit + 1):
+        # A NVIDIA completion may have been accepted even when the connection
+        # times out or its gateway returns an error. Replaying it can duplicate
+        # a metered inference, so leave the outcome for owner review.
+        retry_limit = 0 if self.provider.name == "nvidia" and body is not None else self.settings.retry_limit
+        for attempt in range(retry_limit + 1):
             request = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json", **headers}, method="POST" if body is not None else "GET")
             try:
                 opener = urllib.request.build_opener(_NoRedirect)
                 with opener.open(request, timeout=getattr(self.settings, "provider_request_timeout_seconds", self.settings.request_timeout_seconds)) as response:  # nosec B310
+                    if self.provider.name == "nvidia" and body is not None and response.status == 202:
+                        raise ProviderError("NVIDIA completion is pending; outcome unconfirmed and request was not replayed")
                     payload = response.read(8_000_001)
                     if len(payload) > 8_000_000:
                         raise ProviderError("Provider response exceeded size limit")
@@ -486,11 +492,17 @@ class ModelClient:
             except urllib.error.HTTPError as exc:
                 retryable = exc.code == 429 or exc.code in {500, 502, 503, 504}
                 exc.close()
-                if not retryable or attempt >= self.settings.retry_limit:
+                if not retryable or attempt >= retry_limit:
                     label = "rate limit" if exc.code == 429 else f"HTTP {exc.code}"
-                    raise ProviderError(f"Provider {label}") from exc
+                    suffix = "; outcome unconfirmed and request was not replayed" if self.provider.name == "nvidia" and body is not None else ""
+                    raise ProviderError(f"Provider {label}{suffix}") from exc
             except (urllib.error.URLError, TimeoutError) as exc:
-                if attempt >= self.settings.retry_limit:
-                    raise ProviderError("Provider request failed or timed out") from exc
+                if attempt >= retry_limit:
+                    suffix = "; outcome unconfirmed and request was not replayed" if self.provider.name == "nvidia" and body is not None else ""
+                    raise ProviderError(f"Provider request failed or timed out{suffix}") from exc
+            except OSError as exc:
+                if self.provider.name != "nvidia" or body is None:
+                    raise
+                raise ProviderError("Provider request failed or timed out; outcome unconfirmed and request was not replayed") from exc
             time.sleep(min(2 ** attempt, 8))
         raise ProviderError("Provider request exhausted retry limit")

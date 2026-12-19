@@ -5,7 +5,7 @@ import pytest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from omnix.config import Settings
-from omnix.providers import ModelClient, ProviderError
+from omnix.providers import ModelClient, Provider, ProviderError
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -240,6 +240,45 @@ def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(mon
     client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
     client.complete([{"role": "user", "content": "synthetic"}], parameters={"temperature": 1, "top_p": 0.1})
     assert captured[0]["temperature"] == 1 and captured[0]["top_p"] == 0.1
+
+
+@pytest.mark.parametrize("status", [0, 202, 429, 500])
+def test_nemotron_ambiguous_hosted_completion_is_never_replayed(monkeypatch, status):
+    requests = []
+
+    class AmbiguousCompletion(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+            if status == 0:
+                self.connection.close()
+                return
+            data = b"{}"
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), AmbiguousCompletion)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setitem(__import__("omnix.providers", fromlist=["PROVIDERS"]).PROVIDERS,
+                        "nvidia", Provider("nvidia", f"http://127.0.0.1:{server.server_port}/v1", "NVIDIA_API_KEY"))
+    try:
+        client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b",
+                                      mode="SMART", allow_paid=True, retry_limit=3),
+                             credential_override="synthetic-local-fixture")
+        with pytest.raises(ProviderError, match="outcome unconfirmed and request was not replayed"):
+            client.complete([{"role": "user", "content": "synthetic local request"}])
+        assert len(requests) == 1
+        assert requests[0][0] == "/v1/chat/completions"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_provider_does_not_follow_redirects(monkeypatch):

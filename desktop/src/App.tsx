@@ -16,6 +16,7 @@ import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { meetingRecordMatchesReview, renderMeetingRecord, MeetingRecordReview } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
+import { exactScreenNoteReadback, isExplicitMissingScreenNote, UnconfirmedScreenNote } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
@@ -602,6 +603,7 @@ export function App() {
   const [screenNotePath, setScreenNotePath] = useState("imports/reviewed-screenshot.md");
   const [screenNoteSaving, setScreenNoteSaving] = useState(false);
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
+  const [screenNoteUnconfirmed, setScreenNoteUnconfirmed] = useState<UnconfirmedScreenNote[]>([]);
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
@@ -1097,6 +1099,7 @@ export function App() {
   }
 
   function clearClipboardImage() {
+    setScreenNoteUnconfirmed([]);
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
     screenCropDragRef.current = null;
@@ -1180,6 +1183,7 @@ export function App() {
   }
 
   async function reviewClipboardImage() {
+    if (screenNoteUnconfirmed.length && !window.confirm("Replace this screenshot review and discard its unconfirmed Brain note recovery details? Inspect the listed paths first if a note may have been created.")) return;
     if (screenOcrText.trim() && !window.confirm("Read a new screenshot and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
     const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
     let image: Awaited<ReturnType<typeof readImage>> | undefined;
@@ -1542,7 +1546,7 @@ export function App() {
 
   async function saveReviewedScreenshotText() {
     const path = screenNotePath.trim();
-    if (!status.connected || screenNoteSaving || screenResizeBusy || !path || path === screenNoteSavedPath) return;
+    if (!status.connected || screenNoteSaving || screenResizeBusy || !path || path === screenNoteSavedPath || screenNoteUnconfirmed.some((item) => item.path === path) || screenNoteUnconfirmed.length >= 5) return;
     let content: string;
     try { content = renderReviewedScreenText(screenOcrText); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
@@ -1552,14 +1556,40 @@ export function App() {
       const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
       if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
       const readback = await invoke<{ content: string }>("backend_brain_note", { path });
-      if (!readback || readback.content !== content) throw new Error("The reviewed text could not be verified by readback.");
+      if (!exactScreenNoteReadback({ path, content }, readback)) throw new Error("The reviewed text could not be verified by readback.");
       noteListRevision.current++;
-      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: content.length, updated: Date.now() / 1000 }]);
+      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: new TextEncoder().encode(content).length, updated: Date.now() / 1000 }]);
       setScreenNoteSavedPath(path);
       setClipboardImageStatus(`Created and verified Brain note ${path}. The screenshot image was not saved or sent.`);
       void refreshBrainGraph().catch(() => setClipboardImageStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
     } catch (error) {
-      setClipboardImageStatus(`The note was not confirmed as saved: ${String(error)}. Check Brain before retrying if the create request may have succeeded.`);
+      setScreenNoteUnconfirmed((items) => items.some((item) => item.path === path) ? items : [...items, { path, content }]);
+      setClipboardImageStatus("The note outcome is unconfirmed. Inspect its exact path below before a create-only retry; no provider was called.");
+    } finally { setScreenNoteSaving(false); }
+  }
+
+  async function inspectUnconfirmedScreenshotNote(note: UnconfirmedScreenNote) {
+    if (!status.connected || screenNoteSaving) return;
+    setScreenNoteSaving(true);
+    try {
+      const readback = await invoke<unknown>("backend_brain_note", { path: note.path });
+      if (!exactScreenNoteReadback(note, readback)) {
+        setClipboardImageStatus(`A Brain note exists at ${note.path}, but it differs from the attempted reviewed text. Inspect it manually; this path remains locked against another create.`);
+        return;
+      }
+      setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+      setScreenNoteSavedPath(note.path);
+      setClipboardImageStatus(`The exact Brain note at ${note.path} was read back and verified. The screenshot image was not saved or sent.`);
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: new TextEncoder().encode(note.content).length, updated: Date.now() / 1000 }]);
+      void refreshBrainGraph().catch(() => undefined);
+    } catch (error) {
+      if (isExplicitMissingScreenNote(error)) {
+        setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+        setClipboardImageStatus(`The authenticated Brain read found no note at ${note.path}. A new create-only attempt at this path is available; the reviewed text remains here.`);
+      } else {
+        setClipboardImageStatus(`The note at ${note.path} could not be checked. Its destination remains locked; check the local backend and try inspection again.`);
+      }
     } finally { setScreenNoteSaving(false); }
   }
 
@@ -3678,20 +3708,15 @@ export function App() {
     } catch (error) { setGoalDraftNotice(`Could not prepare a milestone draft: ${String(error)}`); }
     finally { setGoalDraftBusy(false); }
   }
-  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel" | "accept", stepIndex?: number) {
+  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel") {
     if (goalBusy) return;
     if (action === "cancel" && !window.confirm(`Cancel goal “${goal.objective.slice(0, 100)}”? Its history and completed milestones will remain.`)) return;
     const current = goal.steps[goal.current_step];
-    const reviewKey = `${goal.id}:${stepIndex ?? goal.current_step}`;
-    const evidence = goalEvidence[reviewKey] ?? "";
-    const selected = goalSelectedCriteria[reviewKey] ?? goal.steps[stepIndex ?? goal.current_step]?.criterion_ids ?? [];
-    if (action === "accept" && !evidence.trim()) { setModelsError("Add evidence from the completed milestone before recording acceptance."); return; }
     setGoalBusy(true);
     try {
-      await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, stepIndex: action === "accept" ? (stepIndex ?? goal.current_step) : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
+      await invoke("backend_goal_action", { id: goal.id, action, evidence: null, acceptedCriteria: null, stepIndex: null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
-      if (action === "accept") { setGoalEvidence((items) => ({ ...items, [reviewKey]: "" })); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); }
       if (action === "start" || action === "resume") { setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice(""); }
       setModelsError(undefined);
     } catch (error) {
@@ -6112,7 +6137,7 @@ export function App() {
                         <strong>Review the result against the assigned acceptance criterion</strong>
                         {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [reviewKey]: event.currentTarget.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
                         <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
-                        <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept", index)}>Record owner evidence</button>
+                        <p className="muted">Load the exact completed task result and cite a literal excerpt before accepting this milestone. Your written evidence and selected criterion are saved with a digest binding to that result.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load exact task result for cited evidence</button>
                         {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div className="candidate" role="group" aria-label="Exact milestone result review">
                           <p className="muted">Review the complete saved result and cite a literal excerpt. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
@@ -6446,14 +6471,15 @@ export function App() {
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
-              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
+              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { if (screenNoteUnconfirmed.length && !window.confirm("Clear this screenshot review and discard its unconfirmed Brain note recovery details? Inspect the listed paths first if a note may have been created.")) return; clearClipboardImage(); }}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {clipboardImageUrl && <>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
                 <label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label>
-                <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
+                <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath || screenNoteUnconfirmed.some((item) => item.path === screenNotePath.trim()) || screenNoteUnconfirmed.length >= 5} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
+                {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes are unconfirmed. An exact destination stays locked until an authenticated read proves the note exists with the attempted text or is absent. Review a different new destination before creating another note. Clearing this review discards the recovery details.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
                 {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
               </>}
             </section>}

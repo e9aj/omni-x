@@ -153,7 +153,7 @@ fn run() -> i32 {
         "runtime-load-diagnostic-copy" => {
             // Only the two disposable, CI-created comparison images are accepted.
             // Neither image's exported Python functions are ever called.
-            if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll" | "omnix-python-no-manifest.dll") {
+            if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll" | "omnix-python-no-manifest.dll" | "omnix-python-no-common-controls.dll") {
                 return 92;
             }
             let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };

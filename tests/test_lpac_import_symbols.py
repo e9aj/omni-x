@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.lpac_import_symbols import import_symbols
-from scripts.lpac_loader_images import without_entry_point, without_manifest_resource
+from scripts.lpac_loader_images import without_common_controls_dependency, without_entry_point, without_manifest_resource
 from scripts import check_packaged_lpac_runtime_execute as diagnostic
 
 
@@ -129,3 +129,60 @@ def test_manifest_comparison_removes_only_the_resource_index_entry():
     assert modified[:root] == data[:root] and modified[root + 40:] == data[root + 40:]
     with pytest.raises(ValueError, match="manifest"):
         without_manifest_resource(modified)
+
+
+def manifest_image(xml: bytes) -> bytes:
+    data = image()
+    data.extend(bytes(0x1200 - len(data)))
+    struct.pack_into("<IIII", data, 0x98 + 0xF0 + 8, 0x1000, 0x1000, 0x1000, 0x200)
+    struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1200, 0x800)
+    root = 0x400
+    for offset, ident, pointer in ((0, 24, 0x80000020), (0x20, 2, 0x80000040), (0x40, 1033, 0x60)):
+        struct.pack_into("<H", data, root + offset + 14, 1)
+        struct.pack_into("<II", data, root + offset + 16, ident, pointer)
+    struct.pack_into("<II", data, root + 0x60, 0x1300, len(xml))
+    data[0x500:0x500 + len(xml)] = xml
+    return bytes(data)
+
+
+def test_common_controls_comparison_preserves_other_manifest_and_image_bytes():
+    xml = (b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+           b'<dependency><dependentAssembly><assemblyIdentity name="Other" /></dependentAssembly></dependency>'
+           b'<dependency><dependentAssembly><assemblyIdentity name="Microsoft.Windows.Common-Controls" '
+           b'version="6.0.0.0" /></dependentAssembly></dependency></assembly>')
+    original = manifest_image(xml)
+    modified = without_common_controls_dependency(original)
+    assert len(modified) == len(original)
+    assert modified[:0x500] == original[:0x500] and modified[0x500 + len(xml):] == original[0x500 + len(xml):]
+    assert b'name="Other"' in modified and b"Common-Controls" not in modified
+    assert b"Common-Controls" in original
+    from xml.etree import ElementTree
+    ElementTree.fromstring(modified[0x500:0x500 + len(xml)])
+
+
+@pytest.mark.parametrize("xml", [
+    b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"/>',
+    b'<!DOCTYPE assembly [<!ENTITY x "test">]><assembly>&x;</assembly>',
+    b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><dependency><dependentAssembly>',
+    (b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1">' +
+     b'<dependency><dependentAssembly><assemblyIdentity name="Microsoft.Windows.Common-Controls" />'
+     b'</dependentAssembly></dependency>' * 2 + b'</assembly>'),
+])
+def test_common_controls_comparison_rejects_ambiguous_or_invalid_manifest(xml):
+    with pytest.raises(ValueError):
+        without_common_controls_dependency(manifest_image(xml))
+
+
+def test_common_controls_comparison_preserves_existing_copy(tmp_path):
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    xml = (b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><dependency><dependentAssembly>'
+           b'<assemblyIdentity name="Microsoft.Windows.Common-Controls" /></dependentAssembly></dependency></assembly>')
+    original = manifest_image(xml)
+    (internal / "python313.dll").write_bytes(original)
+    existing = internal / "omnix-python-no-common-controls.dll"
+    existing.write_bytes(b"existing content")
+    with pytest.raises(FileExistsError):
+        diagnostic.check_common_controls_dependency(tmp_path, tmp_path / "probe.exe", {})
+    assert existing.read_bytes() == b"existing content"
+    assert (internal / "python313.dll").read_bytes() == original

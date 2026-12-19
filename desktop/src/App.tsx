@@ -764,6 +764,9 @@ export function App() {
   const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string } | null>(null);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
   const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
+  useEffect(() => {
+    if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); }
+  }, [section]);
   const [goalRejectionDraft, setGoalRejectionDraft] = useState<Record<string, string>>({});
   const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
   const [goalReplanNotice, setGoalReplanNotice] = useState<Record<string, string>>({});
@@ -5049,6 +5052,7 @@ export function App() {
                           <textarea aria-label="Exact completed task result" readOnly rows={10} value={goalResultReview.result} />
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
                           <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
+                          <button type="button" onClick={() => { setGoalResultReview(null); setGoalResultExcerpt(""); }}>Clear loaded result from this window</button>
                         </div>}
                         <label>Why this result does not meet the criterion<textarea rows={2} maxLength={2000} value={goalRejectionDraft[`${goal.id}:${item.id}`] ?? ""} onChange={(event) => setGoalRejectionDraft((values) => ({ ...values, [`${goal.id}:${item.id}`]: event.target.value }))} placeholder="Describe the missing evidence or incomplete work" /></label>
                         <button type="button" disabled={!status.connected || goalBusy || !goalRejectionDraft[`${goal.id}:${item.id}`]?.trim()} onClick={() => void rejectGoalStep(goal, item, index)}>Reject result and pause goal</button>

@@ -3115,7 +3115,11 @@ try {
   $secondCriterionControl = Find-DesktopControl $goalSecondCriterion ([System.Windows.Automation.ControlType]::CheckBox)
   if ($secondCriterionControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Packaged Goal Mode did not select the exact criterion assigned to the completed second milestone' }
   Set-DesktopValueWithKeyboard 'Evidence observed' 'Verified the second milestone result against its assigned criterion.'
-  Invoke-DesktopButton 'Record owner evidence' -ForcePointer
+  Invoke-DesktopButton 'Load exact task result for cited evidence' -ForcePointer
+  $exactResult = (Find-DesktopControl 'Exact completed task result' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+  if ($exactResult -notmatch 'fixture response') { throw 'Packaged Goal Mode did not expose the exact saved second task result for owner review' }
+  Set-DesktopValueWithKeyboard 'Cited result excerpt' 'fixture response'
+  Invoke-DesktopButton 'Record evidence linked to exact result' -ForcePointer
   $acceptedGoal = $null
   for ($attempt = 0; $attempt -lt 50; $attempt++) {
     $acceptedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
@@ -3124,7 +3128,9 @@ try {
   }
   $goalSettings = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
   if (-not $acceptedGoal -or $acceptedGoal.state -cne 'completed' -or $acceptedGoal.steps[0].evidence -cne $goalEvidence -or $acceptedGoal.steps[1].evidence -cne 'Verified the second milestone result against its assigned criterion.' -or $acceptedGoal.workforce_id -cne $goalTeam.id -or $acceptedGoal.workforce_revision -cne $goalTeam.revision -or $acceptedGoal.paid_authorized -ne $false -or $goalSettings.mode -cne 'FREE' -or $goalSettings.allow_paid -ne $false) { throw 'Packaged Goal Mode did not complete after owner-recorded evidence for both evidence-gated milestones under pinned Workforce and strict-free policy' }
-  Write-Host "Packaged Goal Mode end-to-end passed: first native specialist milestone stopped at owner evidence gate; second ran only after first review; final evidence completed the goal; paid use stayed off"
+  $goalBindings = Invoke-RestMethod -Uri "$Base/v1/goals/$($goalFixture.id)/evidence-bindings" -Headers $Headers -TimeoutSec 3
+  if ($goalBindings.goal_id -cne $goalFixture.id -or $goalBindings.bindings[0].status -cne 'legacy_owner_evidence' -or $goalBindings.bindings[1].status -cne 'current' -or $acceptedGoal.steps[1].result_binding.method -cne 'exact_result_excerpt' -or ($acceptedGoal.steps[1].result_binding | ConvertTo-Json -Compress) -match 'fixture response') { throw 'Packaged Goal Mode did not persist and recheck the exact second-result evidence binding' }
+  Write-Host "Packaged Goal Mode end-to-end passed: first native specialist milestone stopped at owner evidence gate; second ran only after first review; exact saved-result evidence completed the goal; paid use stayed off"
 } finally {
   if ($goalProviderFixture -and -not $goalProviderFixture.HasExited) {
     Stop-Process -Id $goalProviderFixture.Id -Force

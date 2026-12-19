@@ -8,6 +8,7 @@ from pathlib import Path
 from scripts.lpac_loader_snaps import (
     _temporary_image_loader_flag,
     classify_operation,
+    classify_loader_stage,
     classify_snap,
     debug_string_bytes,
     temporary_image_loader_snaps,
@@ -21,6 +22,14 @@ def test_debug_string_length_is_bytes_and_bounded():
     assert debug_string_bytes(65535, True) == 8192
     assert debug_string_bytes(-1, True) == 0
     assert debug_string_bytes(65536, False) == 0
+
+
+def test_loader_stage_retains_only_fixed_labels_without_status():
+    assert classify_loader_stage(r"LdrpCallInitRoutine C:\private\python313.dll returned FALSE token=secret") == (
+        "initialisation", "python313.dll", "failure_candidate")
+    assert classify_loader_stage("LdrpMapDll private-path") == ("mapping", "other_or_unavailable", "observed")
+    assert classify_loader_stage("private text") is None
+    assert classify_loader_stage("Ldr" * 4000) is None
 
 
 class FakeRegistry:

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
@@ -69,6 +69,18 @@ def debug_string_bytes(length: int, unicode: bool) -> int:
         return 0
     count = min(length, 8192)
     return count - count % 2 if unicode else count
+
+
+def classify_loader_stage(text: str) -> tuple[str, str, str] | None:
+    """Keep bounded stage labels even when a loader message has no status code."""
+    if not isinstance(text, str) or len(text) > 8192 or "ldr" not in text.lower():
+        return None
+    lowered = text.lower()
+    module = next((name for name in _KNOWN if name in lowered),
+                  "api_set" if "api-ms-win-" in lowered else "other_or_unavailable")
+    failure = ("error" in lowered or "failed" in lowered or "denied" in lowered
+               or "returned false" in lowered or "return: status: 0xc" in lowered)
+    return classify_operation(text), module, "failure_candidate" if failure else "observed"
 
 
 @contextmanager
@@ -155,6 +167,7 @@ class LoaderCapture:
         self._results: Counter[tuple[str, str, str]] = Counter()
         self._errors: list[str] = []
         self._events: Counter[str] = Counter()
+        self._stages: deque[tuple[str, str, str]] = deque(maxlen=20)
 
     def attach(self, pid: int, process_handle: int) -> None:
         ready = threading.Event()
@@ -218,6 +231,9 @@ class LoaderCapture:
                                 self._events["strings_read"] += 1
                                 if "ldr" in line.lower():
                                     self._events["loader_strings"] += 1
+                                stage = classify_loader_stage(line)
+                                if stage is not None:
+                                    self._stages.append(stage)
                                 result = classify_snap(line)
                                 if result is not None:
                                     self._results[(*result, classify_operation(line))] += 1
@@ -254,6 +270,8 @@ class LoaderCapture:
         return {"worker_count": len(self._threads),
                 "capture_complete": all(not worker.is_alive() for worker in self._threads) and not self._errors,
                 "events": dict(sorted(self._events.items())),
+                "recent_stages": [{"operation_class": operation, "module_class": module,
+                                   "signal": signal} for operation, module, signal in self._stages],
                 "errors": sorted(set(self._errors)),
                 "statuses": [{"mentioned_module_class": module, "failure_status_candidate": status,
                               "operation_class": operation, "count": count}

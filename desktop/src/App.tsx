@@ -48,6 +48,7 @@ import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, go
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
 import { compareLocalDiagnostics, LocalDiagnostics } from "./diagnostics-comparison";
+import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 
 type BackendStatus = {
   connected: boolean;
@@ -84,7 +85,6 @@ type ChatResult = {
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
 type QueuedMessage = { id: string; content: string; position: number; created: number; dispatch_state: "pending" | "dispatching" | "review"; attachment: QueuedNoteAttachment | null };
 type ChatSession = { id: string; title: string; updated: number };
-type SavedPrompt = { id: string; name: string; text: string };
 type Approval = { id: string; action: string; expires_at: number };
 type CouncilResult = {
   answer: string;
@@ -566,15 +566,9 @@ export function App() {
   const statusRequest = useRef(0);
   const statusInFlight = useRef<Promise<boolean | undefined> | null>(null);
   const [prompt, setPrompt] = useState("");
-  const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>(() => {
-    try {
-      const stored = localStorage.getItem("omnix-saved-prompts") ?? "[]";
-      if (stored.length > 160_000) return [];
-      const value: unknown = JSON.parse(stored);
-      if (!Array.isArray(value)) return [];
-      return value.filter((item): item is SavedPrompt => Boolean(item && typeof item.id === "string" && /^[a-f0-9-]{36}$/i.test(item.id) && typeof item.name === "string" && item.name.trim().length > 0 && item.name.length <= 80 && typeof item.text === "string" && item.text.trim().length > 0 && item.text.length <= 4000)).slice(0, 40);
-    } catch { return []; }
-  });
+  const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>([]);
+  const [savedPromptsLoaded, setSavedPromptsLoaded] = useState(false);
+  const savedPromptSource = useRef<string | null>(null);
   const [savedPromptName, setSavedPromptName] = useState("");
   const [selectedSavedPrompt, setSelectedSavedPrompt] = useState("");
   const [promptStorageError, setPromptStorageError] = useState(false);
@@ -2082,21 +2076,30 @@ export function App() {
       setPinnedStorageError(false);
     } catch { setPinnedStorageError(true); }
   }, [pinnedSessionIds]);
-  useEffect(() => {
+  function loadPromptLibrary() {
     try {
-      const serialized = JSON.stringify(savedPrompts);
-      if (serialized.length > 160_000) throw new Error("Saved prompts exceed the local storage limit.");
-      localStorage.setItem("omnix-saved-prompts", serialized);
+      const loaded = readSavedPromptLibrary(localStorage);
+      savedPromptSource.current = loaded.source;
+      setSavedPrompts(loaded.items);
+      setSavedPromptsLoaded(true);
       setPromptStorageError(false);
-    } catch { setPromptStorageError(true); }
-  }, [savedPrompts]);
+    } catch { setSavedPromptsLoaded(false); setPromptStorageError(true); }
+  }
+  function persistPromptLibrary(items: SavedPrompt[]): boolean {
+    if (!savedPromptsLoaded) return false;
+    try {
+      savedPromptSource.current = writeSavedPromptLibrary(localStorage, savedPromptSource.current, items);
+      setSavedPrompts(items);
+      setPromptStorageError(false);
+      return true;
+    } catch { setSavedPromptsLoaded(false); setPromptStorageError(true); return false; }
+  }
 
   function saveCurrentPrompt() {
     const name = savedPromptName.trim();
     const text = prompt.trim();
-    if (!name || name.length > 80 || !text || text.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
-    setSavedPrompts((items) => [...items, { id: crypto.randomUUID(), name, text }]);
-    setSavedPromptName("");
+    if (!savedPromptsLoaded || !name || name.length > 80 || !text || text.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
+    if (persistPromptLibrary([...savedPrompts, { id: crypto.randomUUID(), name, text }])) setSavedPromptName("");
   }
 
   function useSavedPrompt() {
@@ -2108,9 +2111,8 @@ export function App() {
   }
 
   function deleteSavedPrompt() {
-    if (!selectedSavedPrompt || !window.confirm("Delete this saved prompt from this WebView? This does not affect sent conversations.")) return;
-    setSavedPrompts((items) => items.filter((item) => item.id !== selectedSavedPrompt));
-    setSelectedSavedPrompt("");
+    if (!savedPromptsLoaded || !selectedSavedPrompt || !window.confirm("Delete this saved prompt from this WebView? This does not affect sent conversations.")) return;
+    if (persistPromptLibrary(savedPrompts.filter((item) => item.id !== selectedSavedPrompt))) setSelectedSavedPrompt("");
   }
   useEffect(() => {
     // Keep non-essential panel polling off the initial Chat input path.
@@ -6562,16 +6564,16 @@ export function App() {
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>
-            <details className="saved-prompt-library">
-              <summary>Reusable prompts · {savedPrompts.length}</summary>
+            <details className="saved-prompt-library" onToggle={(event) => { if (event.currentTarget.open && !savedPromptsLoaded) loadPromptLibrary(); }}>
+              <summary>Reusable prompts{savedPromptsLoaded ? ` · ${savedPrompts.length}` : ""}</summary>
               <div className="saved-prompt-controls">
                 <label>Saved prompt<select aria-label="Saved chat prompts" value={selectedSavedPrompt} onChange={(event) => setSelectedSavedPrompt(event.target.value)}><option value="">Choose a saved prompt</option>{savedPrompts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
                 <button type="button" disabled={!selectedSavedPrompt} onClick={useSavedPrompt}>Load into composer</button>
-                <button type="button" disabled={!selectedSavedPrompt} onClick={deleteSavedPrompt}>Delete</button>
+                <button type="button" disabled={!savedPromptsLoaded || !selectedSavedPrompt} onClick={deleteSavedPrompt}>Delete</button>
                 <label>Save current draft as<input aria-label="Reusable prompt name" maxLength={80} value={savedPromptName} onChange={(event) => setSavedPromptName(event.target.value)} placeholder="Prompt name" /></label>
-                <button type="button" disabled={!savedPromptName.trim() || !prompt.trim() || prompt.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === savedPromptName.trim().toLocaleLowerCase())} onClick={saveCurrentPrompt}>Save draft</button>
+                <button type="button" disabled={!savedPromptsLoaded || !savedPromptName.trim() || !prompt.trim() || prompt.length > 4000 || savedPrompts.length >= 40 || savedPrompts.some((item) => item.name.toLocaleLowerCase() === savedPromptName.trim().toLocaleLowerCase())} onClick={saveCurrentPrompt}>Save draft</button>
                 <small>Prompts stay in this WebView on this device. Do not save credentials or secrets. Loading only fills the composer; it never sends the prompt.</small>
-                {promptStorageError && <small role="alert">The saved prompt list could not be written to this WebView. Changes may be lost when the app closes.</small>}
+                {promptStorageError && <div role="alert"><small>The saved prompt list could not be verified or updated. Reload it before editing. Stored data was not automatically repaired.</small><button type="button" onClick={loadPromptLibrary}>Reload saved prompts</button></div>}
               </div>
             </details>
             {usage && (

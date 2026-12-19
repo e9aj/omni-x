@@ -244,6 +244,46 @@ def protected_worker_summary(output: bytes) -> list[tuple[str, str, str]]:
     return result
 
 
+def worker_matrix_summary(output: bytes) -> list[tuple[str, str, str, str]]:
+    """Accept exactly one fixed observation per synthetic protocol case."""
+    try:
+        from .check_lpac_worker_matrix import CASES, RESULTS, STAGES, CATEGORIES
+    except ImportError:
+        from check_lpac_worker_matrix import CASES, RESULTS, STAGES, CATEGORIES
+    pattern = re.compile(rb"LPAC worker matrix: case=([a-z-]+) result=([a-z_]+) stage=([a-z_]+) category=([a-z_]+)")
+    rows = []
+    for line in output[:16384].splitlines():
+        if not line.startswith(b"LPAC worker matrix:"):
+            continue
+        match = pattern.fullmatch(line)
+        if not match:
+            return []
+        row = tuple(part.decode("ascii") for part in match.groups())
+        label, result, stage, category = row
+        if (label not in CASES or result not in RESULTS or stage not in STAGES or category not in CATEGORIES
+                or (result == "passed" and (stage, category) != ("none", "none"))):
+            return []
+        rows.append(row)
+    return rows if tuple(row[0] for row in rows) == CASES else []
+
+
+def check_worker_matrix(destination: Path, environment: dict[str, str]) -> bool:
+    env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
+    try:
+        result = subprocess.run([sys.executable, "scripts/check_lpac_worker_matrix.py"], env=env,
+                                capture_output=True, timeout=480, check=False)
+    except subprocess.TimeoutExpired:
+        print("LPAC worker matrix observation: unavailable")
+        return False
+    rows = worker_matrix_summary(result.stdout)
+    if not rows:
+        print("LPAC worker matrix observation: unavailable")
+        return False
+    for label, state, stage, category in rows:
+        print(f"LPAC worker matrix: case={label} result={state} stage={stage} category={category}")
+    return result.returncode == 0 and all(state == "passed" for _, state, _, _ in rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", type=Path, required=True)
@@ -290,6 +330,7 @@ def main() -> None:
     protected = check_protected_workers(args.destination, env)
     print(f"Experimental protected LPAC actual workers: result={protected}")
     failed |= protected != "passed"
+    failed |= not check_worker_matrix(args.destination, env)
     if failed:
         raise SystemExit("experimental actual worker checks failed")
 

@@ -9,7 +9,7 @@ import re
 from .security_assessments import FINDING_STATES, REOPEN_CAUSES
 
 EVENT_KINDS = ("finding_recorded", "finding_state_changed", "finding_reopened",
-               "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed")
+               "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed", "finding_retest_recorded")
 PAGE_SIZE = 25
 
 
@@ -38,6 +38,9 @@ def finding_history_event(row: dict) -> dict:
         if not isinstance(detail, str) or not detail.startswith(prefix) or detail[len(prefix):] not in FINDING_STATES:
             raise ValueError("finding history state is invalid")
         result["state"] = detail[len(prefix):]
+    elif kind == "finding_retest_recorded":
+        from .guardian_retest import retest_metadata
+        result.update(retest_metadata(row["detail"]))
     elif kind in {"finding_reopened", "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed"}:
         try:
             detail = json.loads(row["detail"])
@@ -83,7 +86,7 @@ def read_finding_history(db, assessment_id: str, finding_id: str, body: object) 
             raise ValueError("finding history cursor is invalid")
     rows = db.execute(
         "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
-        "AND kind IN (?,?,?,?,?,?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+        "AND kind IN (?,?,?,?,?,?,?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
         (assessment_id, finding_id, *EVENT_KINDS, before, before, PAGE_SIZE + 1)).fetchall()
     events = [finding_history_event(dict(row)) for row in rows[:PAGE_SIZE]]
     return {"assessment_id": assessment_id, "finding_id": finding_id, "updated": updated,

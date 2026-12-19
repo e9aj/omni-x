@@ -879,6 +879,9 @@ class Store:
         latest_triage = {}
         for event in self.db.execute("SELECT id,finding_id FROM security_assessment_events WHERE assessment_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC", (ident,)):
             latest_triage.setdefault(event["finding_id"], event["id"])
+        latest_retest = {}
+        for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_retest_recorded' ORDER BY id", (ident,)):
+            latest_retest[event["finding_id"]] = event
         latest_remediation = {}
         remediation_history = {}
         previous_remediation = {}
@@ -899,7 +902,8 @@ class Store:
                 latest_due_change_reason[finding_id] = detail["due_change_reason"]
             previous_remediation[finding_id] = detail
             latest_remediation[finding_id] = dict(detail, due_change_reason=latest_due_change_reason.get(finding_id), updated=event["created"],
-                                                  verification_current=event["id"] > latest_triage.get(finding_id, 0))
+                                                  verification_current=event["id"] > max(latest_triage.get(finding_id, 0),
+                                                      latest_retest[finding_id]["id"] if finding_id in latest_retest else 0))
         latest_acceptance = {}
         for event in self.db.execute("SELECT finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind IN ('finding_risk_accepted','finding_risk_reviewed') ORDER BY id", (ident,)):
             detail = json.loads(event["detail"])
@@ -912,6 +916,8 @@ class Store:
                                                                reviewed_at=event["created"], review_count=previous["review_count"] + 1)
         for finding in item["findings"]:
             finding["remediation"] = latest_remediation.get(finding["id"])
+            retest = latest_retest.get(finding["id"])
+            finding["latest_retest"] = dict(json.loads(retest["detail"]), recorded_at=retest["created"]) if retest else None
             finding["remediation_history"] = remediation_history.get(finding["id"], [])
             finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
         item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
@@ -935,7 +941,7 @@ class Store:
             return None
         limits = {"source_review_completed": 20, "secret_review_completed": 20,
                   "dependency_review_completed": 20,
-                  "finding_reopened": 20,
+                  "finding_reopened": 20, "finding_retest_recorded": 200,
                   "passive_http_review_completed": 20, "sarif_imported": 20, "bandit_imported": 20,
                   "authorization_renewed": 20,
                   "draft_authorised": 1,
@@ -1464,6 +1470,14 @@ class Store:
             if count >= 20:
                 raise ValueError("finding reached its 20 remediation update limit")
             prior = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+            retest = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_retest_recorded' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+            if retest and clean["verification_note"]:
+                before_retest = self.db.execute(
+                    "SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
+                    "AND kind='finding_remediation_updated' AND id<? ORDER BY id DESC LIMIT 1",
+                    (assessment_id, finding_id, retest["id"])).fetchone()
+                if before_retest and clean["verification_note"] == json.loads(before_retest["detail"]).get("verification_note"):
+                    raise ValueError("record a fresh verification note after the failed or inconclusive retest")
             if finding["state"] == "remediation_approved":
                 if prior is None or any(json.loads(prior["detail"]).get(key) != clean[key]
                                         for key in ("owner", "due_date", "plan")):
@@ -1524,8 +1538,10 @@ class Store:
                         raise ValueError("approved remediation plan changed; withdraw and reapprove before recording a fix")
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                retest = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_retest_recorded' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
-                        or (triage is not None and remediation["id"] <= triage["id"])):
+                        or (triage is not None and remediation["id"] <= triage["id"])
+                        or (retest is not None and remediation["id"] <= retest["id"])):
                     raise ValueError("a current user-attested verification note is required before recording a fix")
             if reopening:
                 count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='finding_reopened'", (assessment_id,)).fetchone()["count"]

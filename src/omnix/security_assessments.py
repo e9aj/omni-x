@@ -1509,6 +1509,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     secret_reviews = []
     dependency_reviews = []
     reopen_records = []
+    retest_records = []
     passive_reviews = []
     sarif_imports = []
     bandit_imports = []
@@ -1633,6 +1634,14 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             if len(reopen_records) > 20:
                 raise ValueError("finding reopen provenance exceeds its bounded event limit")
             continue
+        if event.get("kind") == "finding_retest_recorded":
+            from .guardian_retest import retest_metadata
+            if not isinstance(event.get("finding_id"), str):
+                raise ValueError("finding retest provenance is invalid")
+            retest_records.append((event["finding_id"], retest_metadata(event.get("detail"))))
+            if len(retest_records) > 20000:
+                raise ValueError("finding retest provenance exceeds its bounded event limit")
+            continue
         if event.get("kind") == "passive_http_review_completed":
             try:
                 review = json.loads(event.get("detail", "{}"))
@@ -1729,6 +1738,11 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         if finding_id not in finding_ids:
             raise ValueError("finding reopen provenance refers to an unavailable finding")
         reopen_by_finding.setdefault(finding_id, []).append(decision)
+    retest_by_finding = {}
+    for finding_id, decision in retest_records:
+        if finding_id not in finding_ids:
+            raise ValueError("finding retest provenance refers to an unavailable finding")
+        retest_by_finding.setdefault(finding_id, []).append(decision)
     worklist = remediation_worklist(assessment, as_of=report_date)
     unresolved = [item for item in findings if item.get("state") in {"open", "triaged", "remediation_approved"}]
     accepted_due = worklist["accepted_reviews_due_count"]
@@ -1762,12 +1776,17 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             latest = decisions[-1]
             lines.extend([f"Owner-attested reopen decisions: {len(decisions)}. Latest: from {latest['from_state'].replace('_', ' ')} for {latest['cause'].replace('_', ' ')}.",
                           "An owner reason was validated and discarded; this event does not independently verify a regression or the finding.", ""])
+        if finding["id"] in retest_by_finding:
+            retests = retest_by_finding[finding["id"]]
+            lines.extend([f"Owner-attested failed or inconclusive retests: {len(retests)}. Latest outcome: {retests[-1]['outcome']}.",
+                          "Retest details remain in the local assessment. These observations are not independent verification.", ""])
         remediation = finding.get("remediation")
         if isinstance(remediation, dict):
             lines.extend([f"Remediation owner reference: {redact(remediation.get('owner', ''))}",
                           f"Due date: {code(remediation.get('due_date') or 'not set')}",
                           f"Remediation plan: {redact(remediation.get('plan', ''))}",
                           f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}",
+                          f"Verification current for this review: {'yes' if remediation.get('verification_current') else 'no'}",
                           f"Due-date change reason: {'recorded in the local assessment' if remediation.get('due_change_reason') else 'not recorded'}", ""])
             history = finding.get("remediation_history", [])
             if isinstance(history, list) and history:

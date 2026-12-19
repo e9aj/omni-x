@@ -37,3 +37,24 @@ export function guardianRetestInsertion(snapshot: string, assessment: SecurityAs
   }
   return reviewedNote;
 }
+
+/** Build the exact local-only observation reviewed by the owner. */
+export function guardianRetestRecord(worksheet: RetestWorksheet, assessment: SecurityAssessment, finding: SecurityFinding) {
+  if (!guardianRetestSnapshot(assessment, finding) || !clean(finding.target, 253) ||
+      (worksheet.outcome !== "fail" && worksheet.outcome !== "inconclusive") ||
+      !clean(worksheet.method, 180) || !clean(worksheet.reference, 100) || !clean(worksheet.observation, 400)) {
+    throw new Error("Complete a failed or inconclusive, non-sensitive retest worksheet first.");
+  }
+  return { expected_updated: finding.updated, expected_plan_updated: finding.remediation!.updated,
+    outcome: worksheet.outcome, method: worksheet.method.trim(), reference: worksheet.reference.trim(),
+    observation: worksheet.observation.trim(), owner_acknowledged: true };
+}
+
+export function guardianRetestRecordReviewed(snapshot: string, assessment: SecurityAssessment, finding: SecurityFinding,
+  worksheet: RetestWorksheet, reviewed: ReturnType<typeof guardianRetestRecord>) {
+  const current = guardianRetestRecord(worksheet, assessment, finding);
+  if (!snapshot || snapshot !== guardianRetestSnapshot(assessment, finding) || JSON.stringify(current) !== JSON.stringify(reviewed)) {
+    throw new Error("The finding, approved plan or worksheet changed. Preview it again.");
+  }
+  return current;
+}

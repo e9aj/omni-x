@@ -1406,6 +1406,9 @@ class Handler(BaseHTTPRequestHandler):
                         body.get("reopen_cause"), body.get("reopen_reason"))})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "remediation":
                     self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "retest":
+                    from .guardian_retest import record_retest
+                    self._json(200, {"finding": record_retest(self._store(), assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-acceptance":
                     self._json(200, {"finding": self._store().accept_security_risk(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-review":

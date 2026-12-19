@@ -30,6 +30,7 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
         {new Date(event.created * 1000).toLocaleString()} · {FINDING_HISTORY_LABELS[event.kind]}
         {event.state && ` · ${event.state.replaceAll("_", " ")}`}
         {event.cause && ` · ${event.from_state} · ${event.cause.replaceAll("_", " ")}`}
+        {event.outcome && ` · owner observed ${event.outcome}`}
         {event.due_date && ` · due ${event.due_date}`}{event.review_due_date && ` · review by ${event.review_due_date}`}
         {event.verification_note_recorded && " · user verification note recorded"}
         {event.due_change_reason_recorded && " · due-date change reason recorded"}

@@ -2,10 +2,11 @@ export const FINDING_HISTORY_LABELS = {
   finding_recorded: "Finding recorded", finding_state_changed: "Finding state changed",
   finding_reopened: "Finding reopened", finding_remediation_updated: "Remediation updated",
   finding_risk_accepted: "Risk accepted", finding_risk_reviewed: "Risk review renewed",
+  finding_retest_recorded: "Owner retest recorded",
 } as const;
 type Kind = keyof typeof FINDING_HISTORY_LABELS;
 type Event = { id: number; kind: Kind; created: number; state?: string; from_state?: string; cause?: string;
-  due_date?: string | null; review_due_date?: string | null; verification_note_recorded?: boolean; due_change_reason_recorded?: boolean };
+  due_date?: string | null; review_due_date?: string | null; verification_note_recorded?: boolean; due_change_reason_recorded?: boolean; outcome?: string };
 export type FindingHistoryPage = { assessment_id: string; finding_id: string; updated: number; finding_created: number;
   events: Event[]; next_before: number | null; provenance: string };
 const states = ["open", "triaged", "remediation_approved", "fixed", "accepted"];
@@ -29,12 +30,14 @@ export function parseFindingHistory(raw: unknown, assessmentId: string, findingI
     const extra = event?.kind === "finding_state_changed" ? ["state"] :
       event?.kind === "finding_reopened" ? ["from_state", "cause"] :
       event?.kind === "finding_remediation_updated" ? ["due_date", "verification_note_recorded", "due_change_reason_recorded"] :
+      event?.kind === "finding_retest_recorded" ? ["outcome"] :
       event?.kind === "finding_risk_accepted" || event?.kind === "finding_risk_reviewed" ? ["review_due_date"] : [];
     if (!event || !Number.isSafeInteger(event.id) || event.id <= 0 || event.id >= previous ||
         Object.keys(event).some((key) => !["id", "kind", "created", ...extra].includes(key)) ||
         !Object.hasOwn(FINDING_HISTORY_LABELS, event.kind) || !Number.isFinite(event.created) || event.created <= 0 ||
         event.kind === "finding_state_changed" && !states.includes(event.state ?? "") ||
         event.kind === "finding_reopened" && (!["fixed", "accepted"].includes(event.from_state ?? "") || !causes.includes(event.cause ?? "")) ||
+        event.kind === "finding_retest_recorded" && !["fail", "inconclusive"].includes(event.outcome ?? "") ||
         event.kind === "finding_remediation_updated" && (!validDate(event.due_date) ||
           typeof event.verification_note_recorded !== "boolean" || typeof event.due_change_reason_recorded !== "boolean") ||
         ["finding_risk_accepted", "finding_risk_reviewed"].includes(event.kind) && !validDate(event.review_due_date)) {

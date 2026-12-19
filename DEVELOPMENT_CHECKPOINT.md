@@ -1627,3 +1627,7 @@ Local ae22fcc includes reviewed Studio local file and matrix transfer, scoped in
 ### 19 December 2026 - review, recovery and startup checkpoint
 
 Remote bc02a79 contains local Workforce rollback monitoring, skill revision history, Goal evidence re-review, screenshot text history and migration selection recovery. The Windows matrix harness checks exact focus before each bounded key and requires exact readback. Actual LPAC isolation and strict packaged acceptance remain open. Full local validation at 4722090 passed 1,412 Python tests (56 skipped), 74 frontend tests, Rust 26 passed (one ignored), Clippy, the production build and Bandit. Later changes have focused validation. No release is approved.
+
+### Deferred feature validation
+
+The same-checkout production build comparison reduced initial JS/CSS by 15,803 bytes and gzip by 3,925 bytes. The feature validators remain checked on demand. Hosted WebView timing and actual LPAC isolation are still open.

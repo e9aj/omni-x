@@ -16,8 +16,8 @@ import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent 
 import { ScreenImageHistory } from "./screen-image-history";
 import { newScreenImageLineage, recordScreenImageOperation, restoreScreenImageLineage, type ScreenImageLineage } from "./screen-image-lineage";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
-import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
-import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
+
+import type { ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
 import { previewAllScreenTextRedactions, previewSuggestedScreenTextRedactions, redactScreenTextSelection, scanScreenSensitiveText, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
@@ -38,15 +38,15 @@ import { requireMissingMigrationDestinations } from "./migration-destination-pre
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
-import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
+import type { MigrationTitleSearch } from "./migration-search";
 import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
 import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
-import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
-import { parseImprovementInboxPage, type ImprovementInboxPage } from "./workforce-improvement-inbox";
+import type { WorkforceProposalHistory } from "./workforce-proposal-history";
+import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
 import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
@@ -1729,6 +1729,7 @@ export function App() {
     setScreenOcrPrerequisiteStatus("Checking optional local OCR prerequisites…");
     try {
       const response = await invoke<{ prerequisites: unknown }>("backend_screen_ocr_prerequisites");
+      const { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage } = await import("./screen-ocr-prerequisites");
       const prerequisites = parseScreenOcrPrerequisites(response?.prerequisites);
       setScreenOcrPrerequisites(prerequisites);
       setScreenOcrPrerequisiteStatus(screenOcrPrerequisiteMessage(prerequisites));
@@ -1749,6 +1750,8 @@ export function App() {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let binary = "";
       for (let index = 0; index < bytes.length; index += 16_384) binary += String.fromCharCode(...bytes.subarray(index, index + 16_384));
+      const { applyScreenOcrReview, requireScreenOcrResult } = await import("./screen-ocr");
+      if (revision !== screenOcrRevisionRef.current) return;
       const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
       const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
@@ -3870,6 +3873,7 @@ export function App() {
     setMigrationTitleSearch(undefined);
     setMigrationTitleSearchNotice("Searching only titles in the unchanged local export…");
     try {
+      const { parseMigrationTitleSearch } = await import("./migration-search");
       const result = parseMigrationTitleSearch(await invoke<unknown>("backend_brain_search_conversations", { path: migrationPath.trim(), sourceSha256, query, offset }), sourceSha256, offset);
       setMigrationTitleSearch(result);
       setMigrationTitleSearchNotice(`Title matches ${result.title_matches ? offset + 1 : 0}–${Math.min(offset + 50, result.title_matches)} of ${result.title_matches}. ${result.matches.length} on this page contain supported user/assistant text. Search reads no provider and imports nothing.`);
@@ -5319,6 +5323,7 @@ export function App() {
     try {
       const result = await invoke<unknown>("backend_workforce_proposal_inbox", { before: before ?? null });
       const tail = before ? current?.proposals.at(-1) : undefined;
+      const { parseImprovementInboxPage } = await import("./workforce-improvement-inbox");
       const page = parseImprovementInboxPage(result, tail ? { id: tail.id, created: tail.created } : undefined);
       if (before && current) {
         const ids = new Set(current.proposals.map((item) => item.id));
@@ -5383,6 +5388,7 @@ export function App() {
     setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "" }));
     try {
       const result = await invoke<unknown>("backend_workforce_proposal_history", { id: proposalId, before: before ?? null });
+      const { parseWorkforceProposalHistory } = await import("./workforce-proposal-history");
       const history = parseWorkforceProposalHistory(result, proposalId);
       if (before !== undefined && (workforceProposalHistory[proposalId]?.older_cursor !== before || history.events.some((event) => event.id >= before))) throw new Error("Saved improvement history changed.");
       setWorkforceProposalHistory((items) => {

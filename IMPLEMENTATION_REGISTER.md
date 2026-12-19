@@ -801,3 +801,7 @@ The batch adds matched post-rollback Workforce monitoring (b42ba66), retained lo
 Exact 4722090 passed 1,412 Python tests with 56 skipped, 74 frontend tests, the production build, 26 Rust tests with one ignored, Clippy and the full Python security scan. Focused tests and builds passed for the later feature batches. Exact fc58ddd CI and Security passed; Windows Desktop failed strict smoke and actual LPAC workers. Its experimental manifest-free core passed the host control but actual workers returned a bundle/bootstrap failure. Exact bc02a79 diagnostics await hosted evidence.
 
 Deferring the Workforce outcome validator until review is requested reduced initial production JS/CSS from 823,957 to 816,720 bytes and from 224,446 to 222,738 gzip bytes in the same bc02a79 checkout and build. This measures assets only; cold input and WebView creation require separate measurement.
+
+### Startup asset follow-up
+
+The Workforce comparison, proposal history and inbox, migration title search, and screenshot OCR validators now load only when requested. The same bc02a79 checkout measured 823,957 initial JS/CSS bytes before these changes and 808,154 after, with gzip decreasing from 224,446 to 220,521 bytes. The production build and type checking passed. This is an asset reduction, with no measured OS-cold startup claim.

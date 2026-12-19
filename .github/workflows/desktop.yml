@@ -1351,20 +1351,26 @@ jobs:
           $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($uninstaller) { $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru; if ($removed.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($removed.ExitCode)" } }
       - name: Measure process-cold and warm WebView startup on disposable runner
+        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 15
         run: |
-          # The normal smoke step has already uninstalled the package. Reinstall
-          # the same artefact for this separate diagnostic, then uninstall it.
+          # The smoke journey may fail before uninstalling. Use a new, separate
+          # installation directory so its outcome cannot suppress measurement.
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required for startup measurement' }
           $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Startup measurement installer was not found' }
-          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          $installRoot = Join-Path $env:RUNNER_TEMP ('omnix-startup-install-' + [guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $installRoot) { throw 'Startup measurement installation already exists' }
+          # NSIS requires /D to be last and unquoted, even for paths with spaces.
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installRoot" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw 'Startup measurement installer failed' }
           $uninstaller = $null
           try {
-            $app = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('omnix-desktop.exe', 'OMNI-X.exe') } | Select-Object -First 1
+            $app = Get-ChildItem -LiteralPath $installRoot -File | Where-Object { $_.Name -in @('omnix-desktop.exe', 'OMNI-X.exe') } | Select-Object -First 1
             if (-not $app) { throw 'Installed OMNI-X executable was not found for startup measurement' }
-            $uninstaller = Get-ChildItem (Split-Path $app.FullName) -Filter 'uninstall*.exe' | Select-Object -First 1
+            $uninstaller = Get-ChildItem -LiteralPath $installRoot -Filter 'uninstall*.exe' | Select-Object -First 1
+            if (-not $uninstaller) { throw 'Startup measurement uninstaller was not found' }
             $env:OMNIX_IPC_TOKEN = 'startup-fixture-' + [guid]::NewGuid().ToString('N')
             ./scripts/measure_windows_process_cold_startup.ps1 -AppPath $app.FullName -SupervisorLog (Join-Path $env:TEMP 'omnix-desktop-supervisor.log')
           } finally {

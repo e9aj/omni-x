@@ -1,4 +1,7 @@
 import json
+import threading
+import urllib.error
+import urllib.request
 
 import pytest
 from types import SimpleNamespace
@@ -48,6 +51,59 @@ def test_denial_or_revocation_prevents_secret_read_and_dispatch(monkeypatch):
         return True
     with pytest.raises(remote_byom.RemoteModelError, match="revoked"):
         remote_byom.health(store, store.row["id"], revoke)
+
+
+def test_local_readiness_reports_only_current_gates_without_provider_request(monkeypatch):
+    store = Store()
+    store.row.update(execution_policy="managed", permissions=["discover", "inference"])
+    monkeypatch.setattr(remote_byom, "get_secret", lambda _: "synthetic-secret")
+    monkeypatch.setattr(remote_byom, "PinnedHTTP", lambda *args, **kwargs: pytest.fail("network request"))
+    settings = SimpleNamespace(mode="FREE", allow_paid=False, max_cost_usd=0.0)
+    blocked = remote_byom.readiness(store, store.row["id"], settings)
+    assert blocked == {"connection_id": store.row["id"], "discovery_permission": True,
+                       "inference_permission": True, "managed_policy": True, "nonfree_mode": False,
+                       "paid_setting_enabled": False, "credential_present": True, "remote_verified": False}
+    assert "synthetic-secret" not in repr(blocked)
+    settings.mode, settings.allow_paid, settings.max_cost_usd = "SMART", True, 1.0
+    allowed_locally = remote_byom.readiness(store, store.row["id"], settings)
+    assert allowed_locally["nonfree_mode"] and allowed_locally["paid_setting_enabled"]
+    assert allowed_locally["remote_verified"] is False
+    store.row["revoked"] = True
+    with pytest.raises(remote_byom.RemoteModelError, match="revoked"):
+        remote_byom.readiness(store, store.row["id"], settings)
+
+
+def test_readiness_api_is_authenticated_and_returns_no_secret(monkeypatch, tmp_path):
+    from omnix.desktop_server import DesktopServer, Handler
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "readiness-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(remote_byom, "get_secret", lambda _: "synthetic-secret")
+    monkeypatch.setattr(remote_byom, "PinnedHTTP", lambda *args, **kwargs: pytest.fail("network request"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    ident = server.tasks.store.save_connection("Fixture", {
+        "kind": "model", "protocol": "openai-compatible", "endpoint": "https://models.example/v1",
+        "auth": "bearer", "billing": "unknown", "execution_policy": "managed",
+        "permissions": ["discover", "inference"],
+    })
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/connections/{ident}/readiness"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=3)
+        assert denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(url, headers={
+                "Authorization": "Bearer readiness-fixture-token", "Origin": "tauri://localhost"}), timeout=3) as response:
+            raw = response.read()
+        result = json.loads(raw)
+        assert result["connection_id"] == ident and result["credential_present"] is True
+        assert result["nonfree_mode"] is False and result["remote_verified"] is False
+        assert b"synthetic-secret" not in raw
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 @pytest.mark.parametrize("endpoint", ["http://example.com/v1", "https://example.com/v1?key=x", "https://user:pass@example.com/v1", "https://example.com/other"])

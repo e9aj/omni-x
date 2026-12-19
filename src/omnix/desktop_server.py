@@ -416,6 +416,16 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"path": relative, "content": content})
         elif self.path == "/v1/connections":
             self._json(200, {"connections": self.server.tasks.store.custom_connections()})
+        elif re.fullmatch(r"/v1/connections/[a-f0-9-]{1,64}/readiness", self.path):
+            from .remote_byom import RemoteModelError, readiness
+            try:
+                ident = self.path.split("/")[3]
+                self._json(200, readiness(self.server.tasks.store, ident,
+                                          self.server.tasks.settings_provider()))
+            except (ValueError, RemoteModelError):
+                self._json(404, {"error": "connection readiness unavailable"})
+            except Exception:
+                self._json(503, {"error": "connection readiness unavailable"})
         elif self.path == "/v1/chatgpt/accounts":
             self._json(200, {"accounts": self.server.chatgpt_oauth.accounts()})
         elif urlsplit(self.path).path == "/v1/chatgpt/auth/status":

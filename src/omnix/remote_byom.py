@@ -56,6 +56,25 @@ def disconnect(store, ident: str) -> bool:
     return delete_secret(_slot(item))
 
 
+def readiness(store, ident: str, settings) -> dict:
+    """Report local gates only; never contact a provider or return a secret."""
+    item = connection(store, ident)
+    credential_present = bool(get_secret(_slot(item)))
+    paid_setting = (settings.allow_paid is True and not isinstance(settings.max_cost_usd, bool)
+                    and isinstance(settings.max_cost_usd, (int, float))
+                    and math.isfinite(settings.max_cost_usd) and settings.max_cost_usd > 0)
+    return {
+        "connection_id": ident,
+        "discovery_permission": "discover" in item.get("permissions", []),
+        "inference_permission": "inference" in item.get("permissions", []),
+        "managed_policy": item.get("execution_policy", "strict-free") == "managed",
+        "nonfree_mode": settings.mode in {"SMART", "PERFORMANCE"},
+        "paid_setting_enabled": paid_setting,
+        "credential_present": credential_present,
+        "remote_verified": False,
+    }
+
+
 def health(store, ident: str, approve) -> dict:
     item = connection(store, ident, "discover")
     endpoint = item["endpoint"]

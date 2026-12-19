@@ -2198,6 +2198,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_connection_readiness(id: String) state {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid connection identifier".into()); }
+        request(&state, "GET", &format!("/v1/connections/{id}/readiness"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_chatgpt_accounts() state request(&state, "GET", "/v1/chatgpt/accounts", None)
 }
 
@@ -2954,6 +2961,7 @@ fn main() {
             backend_skill_inspect,
             backend_integrations,
             backend_connections,
+            backend_connection_readiness,
             backend_chatgpt_accounts,
             backend_chatgpt_select_account,
             backend_chatgpt_refresh,

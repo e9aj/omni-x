@@ -7,6 +7,7 @@ import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { parseStudioMatrixMarkdown, renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
+import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { redactScreenImagePixels } from "./screen-image-redaction";
@@ -250,6 +251,7 @@ type SimulationReport = {
   limitations: string[]; unavailable_actions?: string[];
 };
 type CustomConnection = { id: string; name: string; kind: string; protocol: string; endpoint: string; auth: string; billing: string; execution_policy?: string; permissions: string[]; revoked: boolean; status: string };
+type ConnectionReadiness = { connection_id: string; discovery_permission: boolean; inference_permission: boolean; managed_policy: boolean; nonfree_mode: boolean; paid_setting_enabled: boolean; credential_present: boolean; remote_verified: false };
 type ChatGPTAccount = { client_id: string; email?: string | null; name?: string | null; active: boolean; identity_authenticated: boolean; inference_authorized: boolean; inference_eligibility: "unknown"; inference_available_in_strict_free: false; credential_state: "connected" | "expired" | "reauthorization_required"; expires_at: number; refresh_available: boolean };
 type ChatGPTFlow = { flow_id: string; status: string; message: string; account?: { client_id: string; email?: string | null; name?: string | null; identity_authenticated: boolean; inference_authorized: boolean; inference_available_in_strict_free: false; inference_eligibility?: "unknown" } | null };
 type OpenRouterAuthStatus = { credential_state: "connected" | "environment" | "not_connected"; local_credential_present: boolean; environment_credential_present: boolean; inference_eligibility: "unknown" };
@@ -690,8 +692,10 @@ export function App() {
   const [studioSourceProvenance, setStudioSourceProvenance] = useState("");
   const [studioSavedSnapshot, setStudioSavedSnapshot] = useState("");
   const [studioSavedPath, setStudioSavedPath] = useState("");
+  const [studioUnconfirmed, setStudioUnconfirmed] = useState<UnconfirmedStudioNote[]>([]);
   const [studioStatus, setStudioStatus] = useState("");
   const [studioSaving, setStudioSaving] = useState(false);
+  const studioSaveLockRef = useRef(false);
   const [studioCopyLoading, setStudioCopyLoading] = useState(false);
   const studioCopyLockRef = useRef(false);
   const [matrixTitle, setMatrixTitle] = useState("");
@@ -902,6 +906,7 @@ export function App() {
   const [agentTaskUrl, setAgentTaskUrl] = useState("");
   const [agentTaskId, setAgentTaskId] = useState("");
   const [connectionResult, setConnectionResult] = useState<Record<string, string>>({});
+  const [connectionReadiness, setConnectionReadiness] = useState<Record<string, ConnectionReadiness>>({});
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
   const [integrationQuery, setIntegrationQuery] = useState("");
@@ -3149,23 +3154,51 @@ export function App() {
     const path = studioPath.trim();
     const title = studioTitle.replace(/[\r\n#]+/g, " ").trim();
     const content = studioDocument();
-    if (!status.connected || studioSaving || !path || path === studioSourcePath || !title || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS) return;
+    if (!status.connected || studioSaveLockRef.current || !studioDestinationAvailable(path, studioUnconfirmed) || path === studioSourcePath || !title || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS) return;
+    studioSaveLockRef.current = true;
     setStudioSaving(true);
     setStudioStatus("Creating and verifying the local Brain note…");
+    let contentSha256: string | null = null;
     try {
+      contentSha256 = await studioNoteDigest(content);
       const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
       if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
       const readback = await invoke<{ content: string }>("backend_brain_note", { path });
       if (!readback || readback.content !== content) throw new Error("The saved artefact could not be verified by readback.");
       noteListRevision.current++;
-      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: content.length, updated: Date.now() / 1000 }]);
+      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: new TextEncoder().encode(content).length, updated: Date.now() / 1000 }]);
       setStudioSavedSnapshot(content);
       setStudioSavedPath(path);
       setStudioStatus(`Created and verified local Brain note: ${path}. Further Studio edits require a new destination; this action never overwrites a note.`);
       void refreshBrainGraph().catch(() => setStudioStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
     } catch (error) {
-      setStudioStatus(`The artefact was not confirmed as saved: ${String(error)}. The draft remains in Studio. Check Brain before retrying if the create request may have succeeded.`);
-    } finally { setStudioSaving(false); }
+      if (contentSha256) {
+        setStudioUnconfirmed((items) => items.some((item) => item.path === path) ? items : [...items, { path, content_sha256: contentSha256! }]);
+        setStudioStatus("The create outcome could not be confirmed. This exact destination is locked until authenticated Brain readback verifies the reviewed note or confirms it is absent. The draft remains in Studio.");
+      } else setStudioStatus("Local hashing was unavailable, so no create was attempted. Review the draft before trying again.");
+    } finally { studioSaveLockRef.current = false; setStudioSaving(false); }
+  }
+  async function inspectUnconfirmedStudioNote(note: UnconfirmedStudioNote) {
+    if (!status.connected || studioSaveLockRef.current) return;
+    studioSaveLockRef.current = true;
+    setStudioSaving(true);
+    try {
+      const readback: unknown = await invoke("backend_brain_note", { path: note.path });
+      if (!await exactStudioNoteReadback(note, readback)) throw new Error("Saved content differs from the attempted artefact.");
+      const confirmed = readback as { content: string };
+      setStudioUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+      setStudioSavedPath(note.path);
+      if (studioDocument() === confirmed.content) setStudioSavedSnapshot(confirmed.content);
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: new TextEncoder().encode(confirmed.content).length, updated: Date.now() / 1000 }]);
+      setStudioStatus(`Authenticated Brain readback verified the exact attempted artefact at ${note.path}. No create was retried or provider called. Current edits may differ from the saved note.`);
+      void refreshBrainGraph().catch(() => undefined);
+    } catch (error) {
+      if (isExplicitMissingScreenNote(error)) {
+        setStudioUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+        setStudioStatus(`Authenticated Brain read found no note at ${note.path}. Review the current draft before another create-only attempt.`);
+      } else setStudioStatus(`The note at ${note.path} could not be verified against the attempted artefact. This destination remains locked; inspect it manually or repeat this read-only check.`);
+    } finally { studioSaveLockRef.current = false; setStudioSaving(false); }
   }
   async function stageSavedBrainNoteInStudio() {
     const path = selectedNote;
@@ -4511,6 +4544,7 @@ export function App() {
     const items = requireList<CustomConnection>(result?.connections, "connections");
     if (!items.every((item) => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.endpoint === "string" && typeof item.revoked === "boolean")) throw new Error("Could not load connections.");
     setConnections(items);
+    setConnectionReadiness({});
   }
   async function beginChatGPTAuth(requestPlan: boolean, clientId?: string) {
     if (chatGPTBusy) return;
@@ -4648,6 +4682,20 @@ export function App() {
       const result = await invoke<unknown>("backend_connection_request", { id, action, model: action === "execute" || action === "chat-delegate" ? connectionModel.trim() : null, prompt: action === "execute" || action === "chat-delegate" ? connectionPrompt.trim() : null });
       setConnectionResult((items) => ({ ...items, [id]: JSON.stringify(result, null, 2) }));
     } catch (error) { setModelsError(String(error)); }
+    finally { setConnectionBusy(false); }
+  }
+  async function reviewConnectionReadiness(id: string) {
+    if (connectionBusy) return;
+    setConnectionBusy(true);
+    try {
+      const result = await invoke<ConnectionReadiness>("backend_connection_readiness", { id });
+      if (!result || result.connection_id !== id || result.remote_verified !== false ||
+          ![result.discovery_permission, result.inference_permission, result.managed_policy, result.nonfree_mode,
+            result.paid_setting_enabled, result.credential_present].every((value) => typeof value === "boolean")) {
+        throw new Error("Local connection readiness could not be verified.");
+      }
+      setConnectionReadiness((items) => ({ ...items, [id]: result }));
+    } catch { setConnectionReadiness((items) => { const next = { ...items }; delete next[id]; return next; }); setModelsError("Local connection readiness is unavailable. No remote request was made."); }
     finally { setConnectionBusy(false); }
   }
   async function delegateConnection(id: string) {
@@ -6788,6 +6836,7 @@ export function App() {
             <h2>Studio</h2>
             <p className="muted">Edit a bounded Markdown artefact and inspect a safe live preview. Model output is untrusted and may be inaccurate. Studio makes no provider request and saves nothing until you explicitly create a Brain note. Raw HTML, scripts, links and remote media are never executed in the preview.</p>
             <div className="studio-actions"><button type="button" disabled={studioSaving} onClick={newStudioDraft}>New draft</button>{studioSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(studioSavedPath); }}>Open saved Brain note</button>}</div>
+            {studioUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only artefact outcomes remain locked in this window, even after replacing the draft. Authenticated readback confirms exact saved text or a fixed missing-note response; no create is retried by this check.</p>{studioUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || studioSaving} onClick={() => void inspectUnconfirmedStudioNote(note)}>Check exact Studio note {note.path}</button>)}</div>}
             <div className="studio-fields">
               <label>Artefact title<input aria-label="Studio artefact title" maxLength={100} disabled={studioSaving} value={studioTitle} onChange={(event) => setStudioTitle(event.target.value)} /></label>
               <label>New Brain note path<input aria-label="Studio Brain note path" maxLength={400} disabled={studioSaving} value={studioPath} onChange={(event) => setStudioPath(event.target.value)} placeholder="studio/my-artefact.md" /></label>
@@ -6798,7 +6847,7 @@ export function App() {
             </div>
             <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : studioOrigin === "screen" ? "Source: owner-reviewed screenshot text. The image stays in Screen Awareness and is not part of this draft. Review private details before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
             {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
-            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
+            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioDestinationAvailable(studioPath, studioUnconfirmed) || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
             <section className="studio-matrix" aria-label="Decision matrix artefact">
               <p className="eyebrow">Interactive local artefact</p>
@@ -7065,6 +7114,12 @@ export function App() {
             <p className="muted">Local OpenAI-compatible tests require approval in Tools &amp; Skills. A local service may forward requests or charge elsewhere; its free label is not verified. No tools are sent.</p>
             <p className="muted">For supported HTTPS connections, bind a credential using <code>omnix connection-auth connect &lt;connection-id&gt;</code>. Managed model inference requires paid-use settings; external delegation requires non-FREE mode and individual approval for unknown costs. Remote spending and cancellation cannot be enforced by OMNI-X.</p>
             {connections.map((item) => <article className="candidate" key={item.id}><strong>{item.name}</strong><span>{item.protocol} · {item.endpoint} · {item.revoked ? "revoked" : "registered"}</span><small>Connection ID: {item.id} · policy: {item.execution_policy ?? "strict-free"} · billing: {item.billing} (unverified)</small>{!item.revoked && <><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "health")}>Discover models</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || !item.permissions.includes("discover")} onClick={() => void runConnection(item.id, "agent-card")}>Discover agent card</button><button type="button" disabled={connectionBusy || item.kind !== "model" || item.protocol !== "openai-compatible" || !item.permissions.includes("inference") || !connectionModel.trim() || !connectionPrompt.trim()} onClick={() => void runConnection(item.id, "execute")}>Run model</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !item.permissions.includes("delegate") || !agentTaskUrl.trim() || !connectionPrompt.trim()} onClick={() => void delegateConnection(item.id)}>Delegate task</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !agentTaskUrl.trim() || !agentTaskId.trim()} onClick={() => void inspectAgentTask(item.id, "get")}>Get task result</button><button type="button" disabled={connectionBusy || item.kind !== "agent" || item.protocol !== "a2a" || item.execution_policy !== "external-delegation" || !agentTaskUrl.trim() || !agentTaskId.trim()} onClick={() => void inspectAgentTask(item.id, "cancel")}>Request cancellation</button><button type="button" onClick={() => void invoke("backend_connection_revoke", { id: item.id }).then(refreshConnections).catch((error) => setModelsError(String(error)))}>Revoke record</button></>}{connectionResult[item.id] && <pre>{connectionResult[item.id]}</pre>}</article>)}
+            {connections.filter((item) => !item.revoked && item.kind === "model" && item.protocol === "openai-compatible" && item.auth !== "none").map((item) => <section className="candidate" key={`readiness-${item.id}`} aria-label={`Local readiness for ${item.name}`}>
+              <strong>{item.name} · local readiness</strong>
+              <p className="muted">Reads local policy and whether this exact connection has a credential at the time you press Review. Refresh after changing settings or credentials. It never contacts the provider, verifies billing or authorises a later request.</p>
+              <button type="button" disabled={!status.connected || connectionBusy} onClick={() => void reviewConnectionReadiness(item.id)}>Review local gates</button>
+              {connectionReadiness[item.id] && <p role="status">At the last local review: discovery permission {connectionReadiness[item.id].discovery_permission ? "present" : "missing"} · inference permission {connectionReadiness[item.id].inference_permission ? "present" : "missing"} · Managed policy {connectionReadiness[item.id].managed_policy ? "on" : "off"} · non-FREE mode {connectionReadiness[item.id].nonfree_mode ? "on" : "off"} · paid setting {connectionReadiness[item.id].paid_setting_enabled ? "on" : "off"} · scoped credential {connectionReadiness[item.id].credential_present ? "present" : "missing"}. Remote availability, pricing and identity remain unverified. These gates are checked again by the backend for every request.</p>}
+            </section>)}
             <p className="eyebrow">
               Disabled by default
             </p>

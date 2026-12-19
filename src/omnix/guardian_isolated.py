@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from .guardian_isolated_worker import MAX_REQUEST_BYTES, MAX_SOURCE_BYTES, MAX_FINDINGS, PROTOCOL_VERSION
+from .bounded_worker_pipes import exchange_owned_pipes
 from .windows_lpac_worker import LpacUnavailable, LpacWorker
 
 
@@ -57,22 +58,11 @@ def _exchange_lpac(request: bytes) -> bytes:
         with LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True) as worker:
             for fd in (child_stdin, child_stdout, child_stderr):
                 close_fd(fd)
-            try:
-                view = memoryview(request)
-                while view:
-                    sent = os.write(parent_stdin, view)
-                    if sent <= 0:
-                        raise LpacUnavailable("Guardian isolated IPC failed")
-                    view = view[sent:]
-            except (OSError, BrokenPipeError) as exc:
-                raise LpacUnavailable("Guardian isolated IPC failed") from exc
-            finally:
-                close_fd(parent_stdin)
-            code = worker.wait(30_000)
-            output = os.read(parent_stdout, 4096)
-            os.read(parent_stderr, 4096)  # Never log worker paths or source.
-        if code != 0:
-            raise LpacUnavailable("Guardian isolated worker did not complete")
+            # Transfer ownership so each pipe can progress concurrently, even
+            # if the worker stalls before reading its request.
+            for fd in (parent_stdin, parent_stdout, parent_stderr):
+                opened.remove(fd)
+            output = exchange_owned_pipes(worker, request, parent_stdin, parent_stdout, parent_stderr)
         return output
     finally:
         for fd in tuple(opened):

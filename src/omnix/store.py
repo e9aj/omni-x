@@ -3981,6 +3981,18 @@ class Store:
                 "policy_changed": False, "provenance": "exact_saved_revision_and_deterministic_proposal_no_execution"}
 
     @_locked
+    def workforce_outcome_page(self, ident: str, cohort: str, offset: int, expected_sha256: str) -> dict:
+        """Read a bounded page of the exact reviewed outcome metadata."""
+        from .workforce_outcome_review import proposal_outcome_page
+        if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
+            raise ValueError("improvement proposal identifier is invalid")
+        proposal = self.workforce_improvement_proposal(ident)
+        if not proposal:
+            raise KeyError("improvement proposal not found")
+        current = self._exact_improvement_evidence(proposal) == proposal["evidence"]
+        return proposal_outcome_page(self.db, proposal, current, cohort, offset, expected_sha256)
+
+    @_locked
     def workforce_improvement_history(self, ident: str, limit: int = 100, before: int | None = None) -> dict:
         """Project a bounded, metadata-only history for one generated proposal."""
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):

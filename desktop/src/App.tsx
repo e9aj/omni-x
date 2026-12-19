@@ -5117,7 +5117,7 @@ export function App() {
           typeof value.source_is_current !== "boolean" || value.policy_changed !== false || value.provenance !== "exact_saved_revision_and_deterministic_proposal_no_execution") {
         throw new Error("The exact saved instruction comparison changed. Refresh the proposal before reviewing it.");
       }
-      setWorkforceProposalComparison({ ...value, outcome_review: requireWorkforceOutcomeReview(value.outcome_review, proposal.applied_revision ?? null) });
+      setWorkforceProposalComparison({ ...value, outcome_review: requireWorkforceOutcomeReview(value.outcome_review, proposal.applied_revision ?? null, proposal.id) });
     } catch (error) { setWorkforceLearningStatus(String(error)); }
     finally { setWorkforceComparisonBusy(false); }
   }

@@ -2121,6 +2121,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_outcome_page(id: String, cohort: String, offset: u32, sha256: String) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+            || !matches!(cohort.as_str(), "baseline" | "follow_up") || offset >= 500 || offset % 20 != 0
+            || sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("invalid outcome review page".into());
+        }
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/outcome-page?cohort={cohort}&offset={offset}&sha256={sha256}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_proposal_inbox(before: Option<String>) state {
         if before.as_ref().is_some_and(|value| value.len() != 36 ||
             !value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')) {
@@ -3287,6 +3298,7 @@ fn main() {
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
             backend_workforce_proposal_comparison,
+            backend_workforce_outcome_page,
             backend_workforce_proposal_inbox,
             backend_goals,
             backend_goals_page,

@@ -442,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] not in {"history", "comparison"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
@@ -451,6 +451,13 @@ class Handler(BaseHTTPRequestHandler):
                         if query:
                             raise ValueError("improvement comparison does not accept parameters")
                         self._json(200, {"comparison": self.server.tasks.store.workforce_improvement_comparison(parts[5])})
+                        return
+                    if parts[6] == "outcome-page":
+                        if (set(query) != {"cohort", "offset", "sha256"} or any(len(values) != 1 for values in query.values())
+                                or not re.fullmatch(r"[0-9]{1,3}", query["offset"][0])):
+                            raise ValueError("outcome review page parameters are invalid")
+                        self._json(200, self.server.tasks.store.workforce_outcome_page(
+                            parts[5], query["cohort"][0], int(query["offset"][0]), query["sha256"][0]))
                         return
                     if set(query) - {"before"} or len(query.get("before", [])) > 1:
                         raise ValueError("improvement history cursor is invalid")

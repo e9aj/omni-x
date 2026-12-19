@@ -1054,7 +1054,7 @@ jobs:
           Write-Host "Warm WebView process start offsets from desktop process (ms): $((@($warmWebviewStartOffsets | Sort-Object)) -join ',') (observed after accessible input, no path or command line logged)"
           if ($null -ne $inputReadyMs -and $null -ne $builtMs -and $null -ne $spawnedMs) {
             try {
-              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets
+              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BuilderStartMs $startedMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets
             } catch {
               Write-Host 'WebView phase summary unavailable; the normal accessible-input results above remain authoritative'
             }

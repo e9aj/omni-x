@@ -1,17 +1,24 @@
 type GoalStep = { id: string; state: string; criterion_ids: string[]; depends_on?: string[]; job_id?: string | null; attempts: number;
   evidence?: string | null; accepted_at?: number | null; prior_job_ids?: string[];
-  recovery_review?: object; replan_count?: number };
+  task_state?: string | null; recovery_review?: object; deferred_recovery_reviews?: object[]; replan_count?: number };
 type Goal = { state: string; current_step: number; steps: GoalStep[];
   acceptance_criteria: Array<{ id: string; text: string }> };
 
-/** Only untouched milestones in a paused plan can receive a new prerequisite. */
+/** Untouched milestones and the exact settled current failure can gain a prerequisite. */
 export function goalPrerequisiteTargets(goal: Goal): string[] {
   if (goal.state !== "paused" || !Number.isSafeInteger(goal.current_step) ||
       goal.current_step < 0 || goal.steps.length >= 10) return [];
-  return goal.steps.flatMap((step, index) =>
-    index >= goal.current_step && step.state === "pending" && step.job_id == null &&
+  return goal.steps.flatMap((step, index) => {
+    const settledCurrent = index === goal.current_step && ["pending", "running"].includes(step.state) &&
+      !!step.job_id && ["failed", "cancelled"].includes(step.task_state ?? "") &&
+      Number.isSafeInteger(step.attempts) && step.attempts >= 1 && step.attempts < 3 &&
+      Number.isSafeInteger(step.replan_count ?? 0) && (step.replan_count ?? 0) < 3 &&
+      !step.evidence && step.accepted_at == null;
+    const untouched = index >= goal.current_step && step.state === "pending" && step.job_id == null &&
     step.attempts === 0 && !step.evidence && step.accepted_at == null &&
-    !step.prior_job_ids?.length && !step.recovery_review && !step.replan_count ? [step.id] : []);
+    !step.prior_job_ids?.length && !step.recovery_review && !step.replan_count;
+    return settledCurrent || untouched ? [step.id] : [];
+  });
 }
 
 /** Only an untouched future milestone in a paused plan may lose an edge. */
@@ -43,7 +50,7 @@ export function goalDependencyRemovalReceiptMatches(before: Goal, after: Goal, t
 export function goalPrerequisiteReceiptMatches(before: Goal, after: Goal, targetId: string,
                                                criterion: string): boolean {
   const position = before.steps.findIndex((step) => step.id === targetId);
-  if (position < 0 || after.state !== "paused" || after.current_step !== before.current_step ||
+  if (!goalPrerequisiteTargets(before).includes(targetId) || position < 0 || after.state !== "paused" || after.current_step !== before.current_step ||
       after.steps.length !== before.steps.length + 1 ||
       after.acceptance_criteria.length !== before.acceptance_criteria.length + 1) return false;
   const originalIds = before.steps.map((step) => step.id);
@@ -55,7 +62,19 @@ export function goalPrerequisiteReceiptMatches(before: Goal, after: Goal, target
     target?.id === targetId && target.depends_on?.includes(inserted.id) === true &&
     inserted.criterion_ids.length === 1 && inserted.criterion_ids[0] === insertedCriterion?.id &&
     insertedCriterion.text === criterion.trim() &&
-    after.steps.filter((_, index) => index !== position).map((step) => step.id).join(":") === originalIds.join(":") &&
-    after.acceptance_criteria.filter((_, index) => index !== position).map((item) => item.id).join(":") ===
-      before.acceptance_criteria.map((item) => item.id).join(":");
+    after.steps.filter((_, index) => index !== position).every((saved, index) => {
+      const old = before.steps[index];
+      const movedReview = old.id === targetId && !!old.recovery_review;
+      const expectedDependencies = [...(old.depends_on ?? []), ...(old.id === targetId ? [inserted.id] : [])];
+      const expectedHistory = [...(old.deferred_recovery_reviews ?? []), ...(movedReview ? [old.recovery_review] : [])];
+      return saved.id === old.id && saved.state === old.state && (saved.job_id ?? null) === (old.job_id ?? null) &&
+        saved.attempts === old.attempts && (saved.evidence ?? null) === (old.evidence ?? null) &&
+        (saved.accepted_at ?? null) === (old.accepted_at ?? null) &&
+        JSON.stringify(saved.criterion_ids) === JSON.stringify(old.criterion_ids) &&
+        JSON.stringify(saved.prior_job_ids ?? []) === JSON.stringify(old.prior_job_ids ?? []) &&
+        JSON.stringify(saved.depends_on ?? []) === JSON.stringify(expectedDependencies) &&
+        JSON.stringify(saved.recovery_review ?? null) === JSON.stringify(movedReview ? null : old.recovery_review ?? null) &&
+        JSON.stringify(saved.deferred_recovery_reviews ?? []) === JSON.stringify(expectedHistory);
+    }) && after.acceptance_criteria.filter((_, index) => index !== position).every((item, index) =>
+      item.id === before.acceptance_criteria[index].id && item.text === before.acceptance_criteria[index].text);
 }

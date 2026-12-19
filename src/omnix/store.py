@@ -577,12 +577,11 @@ class Store:
     @_locked
     def insert_goal_prerequisite(self, ident: str, expected_current_step: int,
                                  expected_step_ids: list[str], before_step_id: str,
-                                 criterion: str) -> dict:
+                                 criterion: str, settled_job_id: str | None = None) -> dict:
         """Insert one owner-reviewed dependency into a paused, exact goal plan.
 
-        The target must never have been queued or reviewed. Existing milestone
-        identities, accepted evidence, allowance and task history stay intact;
-        Resume is a separate owner action with fresh execution checks.
+        An untouched target or an exact settled failed current target may receive
+        a prerequisite. Resume remains a separate owner action.
         """
         if (isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int)
                 or expected_current_step < 0 or not isinstance(expected_step_ids, list)
@@ -616,7 +615,17 @@ class Store:
             if position < cursor:
                 raise ValueError("accepted milestones cannot gain a prerequisite")
             target = steps[position]
-            if (target.get("state") != "pending" or target.get("job_id") is not None
+            deferred = settled_job_id is not None
+            if deferred:
+                if (position != cursor or target.get("job_id") != settled_job_id
+                        or target.get("state") not in {"pending", "running"}
+                        or target.get("accepted_at") is not None or target.get("evidence") is not None
+                        or "_start_intent" in target or "_retry_restore" in target):
+                    raise ValueError("the failed prerequisite target changed; reload before editing")
+                proposal = self._goal_recovery_proposal_locked(ident, cursor)
+                if proposal["job_id"] != settled_job_id or not proposal["retry_available"]:
+                    raise ValueError("the current milestone cannot be retried after a prerequisite")
+            elif (target.get("state") != "pending" or target.get("job_id") is not None
                     or target.get("attempts") != 0 or target.get("accepted_at") is not None
                     or target.get("evidence") is not None or target.get("prior_job_ids")
                     or target.get("recovery_review") or target.get("replan_count")
@@ -634,6 +643,16 @@ class Store:
                             "evidence": None, "accepted_at": None, "attempts": 0}
             if position == 0 and "removed_milestones" in steps[0]:
                 prerequisite["removed_milestones"] = steps[0].pop("removed_milestones")
+            if deferred and "recovery_review" in target:
+                previous = target["recovery_review"]
+                history = target.get("deferred_recovery_reviews", [])
+                if (not isinstance(previous, dict) or previous.get("job_id") != settled_job_id
+                        or previous.get("step_id") != target["id"]
+                        or type(previous.get("review_count")) is not int or not 1 <= previous["review_count"] < 3
+                        or not isinstance(history, list) or len(history) >= 3):
+                    raise ValueError("the saved recovery review history is invalid or full")
+                target["deferred_recovery_reviews"] = [*history, previous]
+                target.pop("recovery_review")  # the changed checkpoint requires a fresh review
             target["depends_on"] = [*target.get("depends_on", []), prerequisite["id"]]
             steps.insert(position, prerequisite)
             criteria.insert(position, {"id": criterion_id, "text": criterion})
@@ -2543,7 +2562,16 @@ class Store:
                 raise ValueError("goal recovery review state is invalid")
             if prior and prior.get("proposal_sha256") == proposal_sha256:
                 raise ValueError("goal recovery was already reviewed")
-            prior_count = prior.get("review_count", 1) if prior else 0
+            deferred = step.get("deferred_recovery_reviews", [])
+            if (not isinstance(deferred, list) or len(deferred) > 3
+                    or any(not isinstance(item, dict) or item.get("step_id") != expected_step_id
+                           or not isinstance(item.get("job_id"), str) or len(item["job_id"]) != 36
+                           or type(item.get("review_count")) is not int or not 1 <= item["review_count"] <= 3
+                           for item in deferred)):
+                raise ValueError("goal recovery review history is invalid")
+            prior_count = prior.get("review_count", 1) if prior else (
+                max((item["review_count"] for item in deferred
+                     if item["job_id"] == expected_job_id), default=0))
             if isinstance(prior_count, bool) or not isinstance(prior_count, int) or not 0 <= prior_count < 3:
                 raise ValueError("goal recovery review limit reached")
             review_count = prior_count + 1

@@ -1304,6 +1304,14 @@ def test_goal_resume_adapts_failed_milestone_without_repeating_failure_details(t
         goal = service.create_goal("Recover one bounded milestone", ["Verify the requested local result"], request_limit=8, token_limit=4000)
         first = service.goal_action(goal["id"], "start")
         wait_for(store, first["task_id"])
+        # A terminal database state can precede the worker returning.
+        deadline = time.monotonic() + 3
+        while True:
+            with service._inflight_lock:
+                if first["task_id"] not in service._inflight:
+                    break
+            assert time.monotonic() < deadline, "synthetic goal worker did not stop"
+            time.sleep(0.01)
         failed = store.get_goal(goal["id"])
         assert failed["steps"][0]["task_state"] == "failed"
         assert failed["steps"][0].get("replan_count", 0) == 0

@@ -41,3 +41,25 @@ test("prerequisite receipt retains exact saved order and inserts one new criteri
   assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, steps: [accepted, inserted, paused.steps[2], paused.steps[1]] }, "second", "Check attribution"), false);
   assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, acceptance_criteria: [paused.acceptance_criteria[0], { id: "new-criterion", text: "Changed" }, paused.acceptance_criteria[1], paused.acceptance_criteria[2]] }, "second", "Check attribution"), false);
 });
+
+test("settled current failure can gain a prerequisite without losing its review or job", () => {
+  const review = { step_id: "second", job_id: "failed-job", proposal_sha256: "old" };
+  const failed = { ...paused.steps[1], state: "running", job_id: "failed-job", task_state: "failed",
+    attempts: 1, recovery_review: review };
+  const before = { ...paused, steps: [accepted, failed, paused.steps[2]] };
+  assert.deepEqual(goalPrerequisiteTargets(before), ["second", "third"]);
+  assert.deepEqual(goalPrerequisiteTargets({ ...before, steps: [accepted, { ...failed, task_state: "running" },
+    { ...failed, id: "third" }] }), []);
+  assert.deepEqual(goalPrerequisiteTargets({ ...before, steps: [accepted, { ...failed, attempts: 3 }, paused.steps[2]] }), ["third"]);
+  const inserted = pending("new-prerequisite", "new-criterion");
+  const { recovery_review, ...retained } = failed;
+  const after = { ...before, steps: [accepted, inserted, { ...retained, depends_on: [inserted.id],
+    deferred_recovery_reviews: [recovery_review] }, paused.steps[2]],
+    acceptance_criteria: [paused.acceptance_criteria[0], { id: "new-criterion", text: "Check input" },
+      paused.acceptance_criteria[1], paused.acceptance_criteria[2]] };
+  assert.equal(goalPrerequisiteReceiptMatches(before, after, "second", "Check input"), true);
+  assert.equal(goalPrerequisiteReceiptMatches(before, { ...after, steps: [accepted, inserted,
+    { ...after.steps[2], job_id: "different-job" }, paused.steps[2]] }, "second", "Check input"), false);
+  assert.equal(goalPrerequisiteReceiptMatches(before, { ...after, steps: [accepted, inserted,
+    { ...after.steps[2], deferred_recovery_reviews: [] }, paused.steps[2]] }, "second", "Check input"), false);
+});

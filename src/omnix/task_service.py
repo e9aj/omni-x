@@ -638,8 +638,16 @@ class TaskService:
                                                   expected_step_ids, ordered_future_step_ids)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "insert_prerequisite":
-            goal = self.store.insert_goal_prerequisite(goal_id, expected_current_step,
-                expected_step_ids, before_step_id, revised_criterion)
+            current = (goal["steps"][goal["current_step"]]
+                       if 0 <= goal["current_step"] < len(goal["steps"]) else None)
+            if current and current["id"] == before_step_id and current.get("job_id"):
+                from .goal_live_recovery import goal_recovery_worker
+                with goal_recovery_worker(self, goal_id, current["job_id"]):
+                    goal = self.store.insert_goal_prerequisite(goal_id, expected_current_step,
+                        expected_step_ids, before_step_id, revised_criterion, current["job_id"])
+            else:
+                goal = self.store.insert_goal_prerequisite(goal_id, expected_current_step,
+                    expected_step_ids, before_step_id, revised_criterion)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "remove_dependency":
             goal = self.store.remove_goal_dependency(goal_id, expected_current_step, expected_step_ids,
@@ -1115,26 +1123,8 @@ class TaskService:
     @staticmethod
     def workflow_draft_from_description(description: str) -> dict:
         """Turn explicit user-authored lines into an editable, inert workflow draft."""
-        if not isinstance(description, str) or not description.strip() or len(description) > 10_000:
-            raise ValueError("workflow instructions must be between 1 and 10000 characters")
-        instructions = []
-        for raw_line in description.splitlines():
-            line = re.sub(r"^(?:[-*•]\s+|\d{1,2}[.)]\s+)", "", raw_line.strip()).strip()
-            if not line:
-                continue
-            if len(line) > 3_000:
-                raise ValueError("each workflow step must be 3000 characters or fewer")
-            instructions.append(line)
-        if not instructions or len(instructions) > 12:
-            raise ValueError("workflow instructions must contain between 1 and 12 non-empty steps")
-        nodes = []
-        previous = None
-        for index, instruction in enumerate(instructions, start=1):
-            node_id = f"step-{index}"
-            nodes.append({"id": node_id, "action": "agent", "payload": {"prompt": instruction},
-                          "depends_on": [previous] if previous else []})
-            previous = node_id
-        return {"name": "Instruction workflow draft", "definition": {"nodes": nodes}}
+        from .workflow_description import draft_workflow_description
+        return draft_workflow_description(description)
 
     def preview_workflow_text(self, definition: dict) -> dict:
         """Preview pure text steps without persistence, providers or approval callbacks."""

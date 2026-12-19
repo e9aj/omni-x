@@ -7,23 +7,47 @@ from collections import OrderedDict
 
 
 def compress_terminal_output(text: str, max_lines: int = 200, max_chars: int = 20_000) -> str:
-    """Reduce repetitive terminal noise without changing error or code lines."""
+    """Collapse exact repeated progress lines; bound the returned output.
+
+    Arbitrary repeated source, diagnostics and failures carry meaning. The
+    line/character caps can still omit later content, which is disclosed in
+    the returned text rather than presented as a complete result.
+    """
+    if max_lines < 1 or max_chars < 1:
+        raise ValueError("terminal output limits must be positive")
     lines = text.splitlines()
     kept: list[str] = []
-    previous = None
-    repeats = 0
-    for line in lines:
-        if line == previous:
-            repeats += 1
-            if repeats == 3:
-                kept.append(f"[repeated line omitted: {line[:200]}]")
-            continue
-        previous, repeats = line, 0
-        kept.append(line)
+    def append_run(line: str, count: int) -> None:
+        normalised = line.strip().casefold()
+        progress = not normalised or bool(re.match(r"^(?:progress|downloading|fetching)\b", normalised))
+        failure = bool(re.search(r"\b(?:error|failed|failure|warning|exception|traceback|denied)\b", normalised))
+        if count >= 4 and progress and not failure:
+            kept.extend((line, f"[repeated progress line omitted: {count - 1} copies]"))
+        else:
+            kept.extend([line] * count)
+
+    if lines:
+        previous, count = lines[0], 1
+        for line in lines[1:]:
+            if line == previous:
+                count += 1
+            else:
+                append_run(previous, count)
+                previous, count = line, 1
+        append_run(previous, count)
     result = "\n".join(kept)
     if len(kept) > max_lines:
         result = "\n".join(kept[:max_lines]) + f"\n[remaining {len(kept) - max_lines} lines omitted]"
-    return result[:max_chars]
+    if len(result) > max_chars:
+        # Reserve room for an exact omission count. A cap too small to carry
+        # the disclosure fails rather than returning an apparently complete
+        # prefix of terminal output.
+        for prefix_length in range(max_chars, -1, -1):
+            marker = f"[remaining {len(result) - prefix_length} characters omitted]"
+            if prefix_length + len(marker) <= max_chars:
+                return result[:prefix_length] + marker
+        raise ValueError("terminal output character limit cannot disclose omissions")
+    return result
 
 
 def estimate_tokens(text: str) -> int:

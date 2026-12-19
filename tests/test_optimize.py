@@ -16,10 +16,32 @@ def test_context_selection_rejects_empty_budget_and_stays_bounded():
 
 
 def test_compression_only_removes_repetition():
-    output = "same\n" * 10 + "ERROR: keep this"
+    output = "Progress: 2/10\n" * 10 + "ERROR: keep this"
     result = compress_terminal_output(output)
     assert "ERROR: keep this" in result
-    assert "repeated line omitted" in result
+    assert "repeated progress line omitted: 9 copies" in result
+    assert estimate_tokens(result) < estimate_tokens(output)
+
+
+def test_compression_preserves_repeated_failure_source_and_short_runs():
+    output = ("same source line\n" * 10 + "ERROR: denied\n" * 6
+              + "Progress: 2/10\n" * 3)
+    result = compress_terminal_output(output)
+    assert result.splitlines() == output.splitlines()
+    assert "omitted" not in result
+
+
+def test_terminal_output_caps_disclose_omissions():
+    with pytest.raises(ValueError, match="positive"):
+        compress_terminal_output("x", max_lines=0)
+    with pytest.raises(ValueError, match="positive"):
+        compress_terminal_output("x", max_chars=0)
+    assert compress_terminal_output("one\ntwo\nthree", max_lines=2).endswith("[remaining 1 lines omitted]")
+    bounded = compress_terminal_output("x" * 100, max_chars=40)
+    assert len(bounded) <= 40
+    assert bounded.endswith(f"[remaining {100 - bounded.index('[')} characters omitted]")
+    with pytest.raises(ValueError, match="cannot disclose omissions"):
+        compress_terminal_output("x" * 100, max_chars=8)
 
 
 def test_context_selection_and_cache_are_bounded():

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, compare_saved_sarif_report, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -699,6 +699,18 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     encoded, _ = sarif_b64()
     parsed = import_sarif_base64(encoded, "workspace://current")
     store.record_security_sarif_import(assessment["id"], parsed)
+    saved = store.security_report_assessment(assessment["id"])
+    before = len(saved["findings"])
+    same = compare_saved_sarif_report(saved, parsed)
+    assert same["status"] == "unchanged" and same["findings_changed"] is False
+    with pytest.raises(ValueError, match="no saved SARIF import"):
+        compare_saved_sarif_report(saved | {"report_events": []}, parsed)
+    with pytest.raises(ValueError, match="current exact-target"):
+        compare_saved_sarif_report(saved, parsed | {"target": "https://outside.example"})
+    changed = import_sarif_base64(sarif_b64([])[0], "workspace://current")
+    delta = compare_saved_sarif_report(saved, changed)
+    assert delta["status"] == "changed_requires_owner_review" and delta["current_results_seen"] == 0
+    assert len(store.security_report_assessment(assessment["id"])["findings"]) == before
     with pytest.raises(ValueError, match="already imported"):
         store.record_security_sarif_import(assessment["id"], parsed)
     updated = store.security_assessment(assessment["id"])
@@ -721,6 +733,8 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current assessment authorisation"):
         store.record_security_sarif_import(assessment["id"], parsed | {"sha256": "0" * 64})
+    with pytest.raises(ValueError, match="current exact-target"):
+        compare_saved_sarif_report(store.security_report_assessment(assessment["id"]), parsed)
     store.db.close()
 
 
@@ -1656,6 +1670,17 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert imported["findings_imported"] == 1 and imported["provenance"] == "unverified_external_report_no_scanner_execution"
         assert imported["sha256"] == preview["preview"]["sha256"]
         assert raw_sarif not in json.dumps(imported)
+        compare_path = f"/v1/security/assessments/{import_item['id']}/sarif-compare"
+        with pytest.raises(urllib.error.HTTPError) as private_compare:
+            call("POST", compare_path, {"target": "workspace://current", "sarif_base64": encoded}, authorised=False)
+        assert private_compare.value.code == 401
+        same_report = json.loads(call("POST", compare_path, {"target": "workspace://current", "sarif_base64": encoded}).read())
+        assert same_report["comparison"]["status"] == "unchanged"
+        assert same_report["comparison"]["findings_changed"] is False
+        changed_report = json.loads(call("POST", compare_path, {"target": "workspace://current", "sarif_base64": sarif_b64([])[0]}).read())
+        assert changed_report["comparison"]["status"] == "changed_requires_owner_review"
+        assert raw_sarif not in json.dumps(changed_report)
+        assert len(json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}").read())["assessment"]["findings"]) == 1
         assert "provenance unverified" in json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}/report").read())["markdown"]
         monkeypatch.setattr("omnix.security_assessments.review_passive_https_headers", lambda target: {
             "target": target, "method": "HEAD", "status": 200,

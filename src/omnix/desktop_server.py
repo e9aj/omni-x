@@ -262,20 +262,15 @@ class Handler(BaseHTTPRequestHandler):
                         owner = item.get("owned_by")
                         if not isinstance(owner, str) or len(owner) > 100:
                             owner = "NVIDIA NIM"
-                        raw_capabilities = item.get("capabilities")
-                        safe_capabilities = ({key: value for key, value in raw_capabilities.items()
-                                              if isinstance(key, str) and len(key) <= 64 and isinstance(value, bool)}
-                                             if isinstance(raw_capabilities, dict) else {})
                         # NIM catalogue metadata is not sufficient to establish
                         # the exact inference schema; tool calling remains
                         # disabled until that model's official API is reviewed.
-                        safe_capabilities["function_calling"] = False
                         models.append({"id": model_id, "owned_by": owner,
                                        "free": False,
                                        "context_length": context_length,
                                        "capabilities": ({"function_calling": False, "reasoning": True, "streaming": True,
                                                          "structured_output": False, "text_input": True, "text_output": True}
-                                                        if nemotron else safe_capabilities)})
+                                                        if nemotron else {})})
                     self._json(200, {"reachable": True, "error": None,
                                      "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                                      "provider": settings.provider, "selected": settings.model,
@@ -712,6 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError(str(exc)) from None
                         if model not in allowed_models:
                             raise ValueError("model is not available for the selected ChatGPT account")
+                    elif settings.provider == "nvidia" and model != "nvidia/nemotron-3-ultra-550b-a55b":
+                        raise ValueError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
                     elif settings.mode == "FREE" and model not in settings.free_models and ":free" not in model.lower() and not model.lower().endswith("-free") and not model.lower().startswith("auto/"):
                         raise ValueError("FREE mode only permits a discovered free model")
                     settings.model = model.strip()
@@ -1250,10 +1247,11 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": ("bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
                                                    if directory_review else "verified_lpac_local_python_secret_candidate_review_no_network_or_credential_access"
                                                    if isolated else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
-                elif len(parts) == 6 and parts[5] in {"sarif-preview", "sarif-import"}:
+                elif len(parts) == 6 and parts[5] in {"sarif-preview", "sarif-import", "sarif-compare"}:
                     body = self._body()
                     preview = parts[5] == "sarif-preview"
-                    if not isinstance(body, dict) or set(body) != ({"target", "sarif_base64"} if preview else {"target", "sarif_base64", "expected_sha256"}):
+                    compare = parts[5] == "sarif-compare"
+                    if not isinstance(body, dict) or set(body) != ({"target", "sarif_base64"} if preview or compare else {"target", "sarif_base64", "expected_sha256"}):
                         raise ValueError("SARIF review requires an exact target, bounded report and reviewed digest")
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:
@@ -1267,6 +1265,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("a current report-import authorisation and exact allowlisted target are required")
                     from .security_assessments import import_sarif_base64
                     parsed = import_sarif_base64(body["sarif_base64"], body["target"])
+                    if compare:
+                        from .security_assessments import compare_saved_sarif_report
+                        comparison = compare_saved_sarif_report(self._store().security_report_assessment(assessment_id), parsed)
+                        self._json(200, {"comparison": comparison,
+                                         "execution": "read_only_saved_report_comparison_no_scanner_or_target_contact"})
+                        return
                     if preview:
                         self._json(200, {"preview": {"target": parsed["target"], "sha256": parsed["sha256"],
                                                      "results_seen": parsed["results_seen"], "findings_imported": len(parsed["findings"]),

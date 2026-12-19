@@ -1802,8 +1802,14 @@ def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(m
              "capabilities": {"function_calling": False, "reasoning": True, "streaming": True,
                               "structured_output": False, "text_input": True, "text_output": True}},
             {"id": "nvidia/unreviewed-model", "owned_by": "NVIDIA", "free": False, "context_length": None,
-             "capabilities": {"function_calling": False}},
+             "capabilities": {}},
         ]
+        unreviewed = urllib.request.Request(base + "/v1/settings", data=json.dumps({"model": "nvidia/unreviewed-model"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as blocked:
+            urllib.request.urlopen(unreviewed, timeout=2)
+        assert blocked.value.code == 400
+        with urllib.request.urlopen(current, timeout=2) as response:
+            assert json.loads(response.read())["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
         request = urllib.request.Request(base + "/v1/settings", data=json.dumps({"mode": "FREE"}).encode(), headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as strict_free:
             urllib.request.urlopen(request, timeout=2)

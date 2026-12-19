@@ -367,6 +367,8 @@ jobs:
           } catch { Write-Host "Startup host resource context unavailable ($($_.Exception.GetType().Name))" }
           $webviewStartOffsets = @()
           $webviewRoleOffsets = @()
+          $webviewRoleCpu = @()
+          $webviewRoleReadBytes = @()
           $webviewVersion = 'unavailable'
           $webviewUdfClass = 'unavailable'
           foreach ($id in $treeEnd.Keys) {
@@ -382,6 +384,13 @@ jobs:
                 if ($webviewProcess.CommandLine -match '(?:^|\s)--type=(renderer|gpu-process|utility|crashpad-handler)(?:\s|$)') { $role = $Matches[1] }
                 elseif ($webviewProcess.CommandLine -match '(?:^|\s)--type=') { $role = 'other-child' }
                 $webviewRoleOffsets += "$role=$offset"
+                # These are cumulative counters sampled after the unchanged
+                # cold-input measurement. They distinguish child CPU/IO work
+                # from waiting without perturbing the readiness deadline.
+                $webviewRoleCpu += "$role=$([math]::Round($treeEnd[$id].cpu * 1000))"
+                if ($null -ne $webviewProcess.ReadTransferCount) {
+                  $webviewRoleReadBytes += "$role=$([uint64]$webviewProcess.ReadTransferCount)"
+                }
                 if ($role -eq 'browser' -and $webviewProcess.CommandLine -match '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') {
                   try {
                     $udf = [IO.Path]::GetFullPath($(if ($Matches[1]) { $Matches[1] } else { $Matches[2] }))
@@ -401,6 +410,8 @@ jobs:
           }
           Write-Host "WebView process start offsets from desktop process (ms): $((@($webviewStartOffsets | Sort-Object)) -join ','); runtime_version=$webviewVersion (observed after cold probe, no path or command line logged)"
           Write-Host "WebView process roles and start offsets (ms): $((@($webviewRoleOffsets | Sort-Object)) -join ',') (fixed role labels only; observed after the unchanged cold input probe)"
+          Write-Host "WebView process cumulative CPU (ms): $((@($webviewRoleCpu | Sort-Object)) -join ',') (since each child launched; sampled after cold input)"
+          Write-Host "WebView process cumulative read transfers (bytes): $((@($webviewRoleReadBytes | Sort-Object)) -join ',') (CIM counters, not disk-only; sampled after cold input)"
           Write-Host "WebView user-data location class: $webviewUdfClass (fixed class only; sampled after the unchanged cold input probe)"
           foreach ($kind in @('desktop', 'backend', 'webview', 'other')) {
             $members = @($treeEnd.Keys | Where-Object {

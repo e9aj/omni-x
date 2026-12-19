@@ -1,5 +1,28 @@
 export type MeetingRecordReview = { path: string; content: string };
 
+/** Keep only a digest for ambiguous creates, not another transcript copy. */
+export type UnconfirmedMeetingRecord = { path: string; content_sha256: string };
+
+export async function meetingRecordDigest(content: string): Promise<string> {
+  if (!globalThis.crypto?.subtle || !content || content.length > 100_000) throw new Error("Local meeting note hashing is unavailable.");
+  const bytes = new TextEncoder().encode(content);
+  if (bytes.length > 500_000) throw new Error("Local meeting note exceeds its review limit.");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function meetingDestinationAvailable(path: string, uncertain: UnconfirmedMeetingRecord[]): boolean {
+  return !!path.trim() && uncertain.length < 5 && !uncertain.some((item) => item.path === path.trim());
+}
+
+export async function exactMeetingRecordReadback(note: UnconfirmedMeetingRecord, value: unknown): Promise<boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const result = value as Record<string, unknown>;
+  return result.path === note.path && typeof result.content === "string" &&
+    /^[a-f0-9]{64}$/.test(note.content_sha256) &&
+    await meetingRecordDigest(result.content) === note.content_sha256;
+}
+
 /** The transcript is inert source text in the saved Markdown, not a command or link. */
 export function renderMeetingRecord(title: string, transcript: string): string {
   if (typeof title !== "string" || !title.trim() || title.length > 100 || /[\u0000-\u001f\u007f]/.test(title) ||

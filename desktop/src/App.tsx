@@ -14,12 +14,12 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
-import { meetingRecordMatchesReview, renderMeetingRecord, MeetingRecordReview } from "./meeting-record";
+import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
 import { exactScreenNoteReadback, isExplicitMissingScreenNote, UnconfirmedScreenNote } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
-import { parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
+import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
 import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
@@ -953,6 +953,7 @@ export function App() {
   const [voiceMeetingReview, setVoiceMeetingReview] = useState<MeetingRecordReview | null>(null);
   const [voiceMeetingSaving, setVoiceMeetingSaving] = useState(false);
   const [voiceMeetingSavedPath, setVoiceMeetingSavedPath] = useState("");
+  const [voiceMeetingUnconfirmed, setVoiceMeetingUnconfirmed] = useState<UnconfirmedMeetingRecord[]>([]);
   const voiceMeetingSaveLockRef = useRef(false);
   const [voiceActions, setVoiceActions] = useState<string[]>([]);
   const [voiceActionStatus, setVoiceActionStatus] = useState("");
@@ -3632,6 +3633,11 @@ export function App() {
   function previewVoiceMeetingRecord() {
     const path = voiceMeetingNotePath.trim();
     if (voiceMeetingSaveLockRef.current || !path || path.length > 400) return;
+    if (!meetingDestinationAvailable(path, voiceMeetingUnconfirmed)) {
+      setVoiceMeetingReview(null);
+      setVoiceMeetingSaveStatus("This destination has an unconfirmed earlier create, or five outcomes need checking. Use the exact Brain readback controls below before another create.");
+      return;
+    }
     try {
       const content = renderMeetingRecord(voiceMeetingTitle, voiceText);
       setVoiceMeetingReview({ path, content });
@@ -3640,7 +3646,7 @@ export function App() {
   }
   async function saveVoiceTranscriptToBrain() {
     const review = voiceMeetingReview;
-    if (!status.connected || voiceMeetingSaveLockRef.current || !meetingRecordMatchesReview(review, voiceMeetingNotePath, voiceMeetingTitle, voiceText)) {
+    if (!status.connected || voiceMeetingSaveLockRef.current || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !meetingRecordMatchesReview(review, voiceMeetingNotePath, voiceMeetingTitle, voiceText)) {
       setVoiceMeetingReview(null);
       setVoiceMeetingSaveStatus("The reviewed note or destination changed. Preview the exact note again before saving. Nothing was created.");
       return;
@@ -3648,20 +3654,48 @@ export function App() {
     voiceMeetingSaveLockRef.current = true;
     setVoiceMeetingSaving(true);
     setVoiceMeetingSaveStatus("Creating and verifying the reviewed local Brain note…");
+    let contentSha256: string | null = null;
     try {
+      contentSha256 = await meetingRecordDigest(review!.content);
       const result = await invoke<{ path: string }>("backend_brain_create", { path: review!.path, content: review!.content });
       if (!result || result.path !== review!.path) throw new Error("The created note path did not match the reviewed destination.");
       const readback = await invoke<{ path: string; content: string }>("backend_brain_note", { path: review!.path });
-      if (!readback || readback.path !== review!.path || readback.content !== review!.content) throw new Error("The saved transcript did not match the exact reviewed note.");
+      if (!await exactMeetingRecordReadback({ path: review!.path, content_sha256: contentSha256 }, readback)) throw new Error("The saved transcript did not match the exact reviewed note.");
       noteListRevision.current++;
-      setNotes((items) => [...items.filter((item) => item.path !== review!.path), { path: review!.path, size: review!.content.length, updated: Date.now() / 1000 }]);
+      setNotes((items) => [...items.filter((item) => item.path !== review!.path), { path: review!.path, size: new TextEncoder().encode(review!.content).length, updated: Date.now() / 1000 }]);
       setVoiceMeetingReview(null);
       setVoiceMeetingSavedPath(review!.path);
       setVoiceMeetingSaveStatus(`Created and verified local Brain note ${review!.path}. The transcript remains here for review; no provider was called.`);
       void refreshBrainGraph().catch(() => setVoiceMeetingSaveStatus(`Saved and verified ${review!.path}; the Brain graph could not be refreshed.`));
-    } catch (error) {
+    } catch {
       setVoiceMeetingReview(null);
-      setVoiceMeetingSaveStatus(`The note was not confirmed as saved: ${String(error)} The reviewed transcript remains here. Check Brain before retrying; a create request may have succeeded, and existing notes are not overwritten.`);
+      if (contentSha256) {
+        setVoiceMeetingUnconfirmed((items) => items.some((item) => item.path === review!.path) ? items : [...items, { path: review!.path, content_sha256: contentSha256! }]);
+        setVoiceMeetingSaveStatus("The create outcome could not be confirmed. The exact destination is locked until an authenticated Brain read verifies the reviewed note or confirms it is absent. The transcript remains here; nothing was sent to a provider.");
+      } else setVoiceMeetingSaveStatus("The reviewed note could not be hashed locally. No create was attempted; preview it again after local hashing is available.");
+    } finally { voiceMeetingSaveLockRef.current = false; setVoiceMeetingSaving(false); }
+  }
+  async function inspectUnconfirmedMeetingRecord(note: UnconfirmedMeetingRecord) {
+    if (!status.connected || voiceMeetingSaveLockRef.current) return;
+    voiceMeetingSaveLockRef.current = true;
+    setVoiceMeetingSaving(true);
+    try {
+      const readback: unknown = await invoke("backend_brain_note", { path: note.path });
+      if (!await exactMeetingRecordReadback(note, readback)) throw new Error("The saved note differs from the reviewed meeting record.");
+      setVoiceMeetingUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+      setVoiceMeetingSavedPath(note.path);
+      noteListRevision.current++;
+      const confirmed = readback as { content: string };
+      setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: new TextEncoder().encode(confirmed.content).length, updated: Date.now() / 1000 }]);
+      setVoiceMeetingSaveStatus(`Authenticated Brain readback verified the exact reviewed meeting note at ${note.path}. No create was retried or provider called.`);
+      void refreshBrainGraph().catch(() => undefined);
+    } catch (error) {
+      if (isExplicitMissingScreenNote(error)) {
+        setVoiceMeetingUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+        setVoiceMeetingSaveStatus(`Authenticated Brain read found no note at ${note.path}. Re-preview this destination before a new create-only attempt.`);
+      } else {
+        setVoiceMeetingSaveStatus(`The note at ${note.path} could not be verified against the exact reviewed meeting record. The destination remains locked; inspect it manually or repeat this read-only check.`);
+      }
     } finally { voiceMeetingSaveLockRef.current = false; setVoiceMeetingSaving(false); }
   }
   function addCanvasNote(path: string) {
@@ -4913,6 +4947,26 @@ export function App() {
     } catch (error) { setSecurityNotice(`SARIF import was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
+  async function compareSecuritySarif(item: SecurityAssessment) {
+    if (!item.methods.includes("report_import") || !["authorised", "active"].includes(item.state)
+        || !item.authorization_expires || item.authorization_expires <= Date.now() / 1000
+        || !item.targets.includes(securityImportTarget)) {
+      setSecurityNotice("A current report-import authorisation and exact allowlisted target are required."); return;
+    }
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const encoded = await encodedSecuritySarif(securitySarifFileRef.current?.files?.[0]);
+      const response: unknown = await invoke("backend_security_workspace", {
+        action: "sarif_compare", assessmentId: item.id, findingId: null,
+        payload: { target: securityImportTarget, sarif_base64: encoded },
+      });
+      const data = parseSecuritySarifComparison(response, securityImportTarget);
+      setSecurityNotice(data.status === "unchanged"
+        ? `The selected report exactly matches the last saved import for this target (SHA-256 ${data.current_sha256}; ${data.current_results_seen} results). No findings changed.`
+        : `The selected report differs from the last saved import for this target (saved SHA-256 ${data.baseline_sha256}; selected SHA-256 ${data.current_sha256}; results ${data.baseline_results_seen} → ${data.current_results_seen}). Review the new report before any separate import. No findings changed.`);
+    } catch (error) { setSecurityNotice(`Saved SARIF comparison was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function runPassiveWebsiteReview(item: SecurityAssessment, target: string) {
     if (!item.methods.includes("website_passive") || !["authorised", "active"].includes(item.state)
         || item.authorization_expires == null || item.authorization_expires <= Date.now() / 1000
@@ -5411,6 +5465,7 @@ export function App() {
                     <label>Scanner report<input ref={securitySarifFileRef} aria-label="SARIF report file" name="sarifFile" type="file" accept=".sarif,.json,application/json" disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state)} onChange={() => setSecuritySarifPreview(null)} /></label>
                     <small>Maximum 600 KB; up to 500 results and 200 imported findings. Review the exact target, digest and counts before saving. This parses a limited SARIF subset without validating scanner claims. Raw messages, snippets, credentials and report content are discarded; no scanner runs and no target is contacted.</small>
                     <button type="submit" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Preview report metadata without saving</button>
+                    <button type="button" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000} onClick={() => void compareSecuritySarif(selectedSecurityAssessment)}>Compare selected report with last saved import</button>
                     {securitySarifPreview?.assessmentId === selectedSecurityAssessment.id && securitySarifPreview.updated === selectedSecurityAssessment.updated && securitySarifPreview.target === securityImportTarget && <section className="candidate" aria-label="SARIF import review">
                       <h5>Review unverified report metadata</h5>
                       <p>Target: {securitySarifPreview.target} · {securitySarifPreview.data.results_seen} result(s) · {securitySarifPreview.data.findings_imported} finding(s) will be saved.</p>
@@ -5689,7 +5744,7 @@ export function App() {
                   context {item.context_length ?? "unknown"}
                 </span>
                 {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Verified capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
-                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || provider === "nvidia") && (
+                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (provider === "nvidia" && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
                   <button
                     disabled={!status.connected}
                       onClick={() => {
@@ -5702,6 +5757,7 @@ export function App() {
                     {model === item.id ? "Selected" : "Select"}
                   </button>
                 )}
+                {provider === "nvidia" && item.id !== "nvidia/nemotron-3-ultra-550b-a55b" && <small>Catalogue entry only. This model's hosted inference contract has not been reviewed, so it cannot be selected here.</small>}
               </article>
             ))}
           </section>
@@ -5773,9 +5829,10 @@ export function App() {
               <p className="muted">Preview the exact note text and destination before creating a new Brain note. The transcript is kept as untrusted, inert text. This action never overwrites an existing note or calls a provider.</p>
               <label>Meeting note title<input aria-label="Meeting note title" maxLength={100} value={voiceMeetingTitle} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingTitle(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
               <label>New Brain note path<input aria-label="New Brain note path" maxLength={400} value={voiceMeetingNotePath} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingNotePath(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
-              <button type="button" disabled={voiceMeetingSaving || !voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !voiceMeetingNotePath.trim()} onClick={previewVoiceMeetingRecord}>Preview exact local note</button>
-              {voiceMeetingReview && <div className="candidate" role="group" aria-label="Review exact local meeting record"><p className="muted">New local destination: {voiceMeetingReview.path}. Review all text below, including the untrusted transcript. The source transcript remains in this window after saving.</p><textarea className="document-preview" aria-label="Exact meeting record note review" readOnly rows={12} value={voiceMeetingReview.content} /><button type="button" disabled={voiceMeetingSaving || !status.connected || !meetingRecordMatchesReview(voiceMeetingReview, voiceMeetingNotePath, voiceMeetingTitle, voiceText)} onClick={() => void saveVoiceTranscriptToBrain()}>{voiceMeetingSaving ? "Creating and verifying…" : "Create reviewed Brain note"}</button><button type="button" disabled={voiceMeetingSaving} onClick={() => { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus("Meeting note preview dismissed. No note was created."); }}>Cancel note creation</button></div>}
+              <button type="button" disabled={voiceMeetingSaving || !voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed)} onClick={previewVoiceMeetingRecord}>Preview exact local note</button>
+              {voiceMeetingReview && <div className="candidate" role="group" aria-label="Review exact local meeting record"><p className="muted">New local destination: {voiceMeetingReview.path}. Review all text below, including the untrusted transcript. The source transcript remains in this window after saving.</p><textarea className="document-preview" aria-label="Exact meeting record note review" readOnly rows={12} value={voiceMeetingReview.content} /><button type="button" disabled={voiceMeetingSaving || !status.connected || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !meetingRecordMatchesReview(voiceMeetingReview, voiceMeetingNotePath, voiceMeetingTitle, voiceText)} onClick={() => void saveVoiceTranscriptToBrain()}>{voiceMeetingSaving ? "Creating and verifying…" : "Create reviewed Brain note"}</button><button type="button" disabled={voiceMeetingSaving} onClick={() => { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus("Meeting note preview dismissed. No note was created."); }}>Cancel note creation</button></div>}
               {voiceMeetingSaveStatus && <p role="status" aria-live="polite">{voiceMeetingSaveStatus}</p>}
+              {voiceMeetingUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each destination stays locked in this window until an authenticated read confirms the exact reviewed note or a fixed missing-note response. Changing the transcript or title does not clear the lock; existing notes are never overwritten.</p>{voiceMeetingUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || voiceMeetingSaving} onClick={() => void inspectUnconfirmedMeetingRecord(note)}>Check exact meeting note {note.path}</button>)}</div>}
               {voiceMeetingSavedPath && <button type="button" disabled={!status.connected || voiceMeetingSaving} onClick={() => { navigateTo("Memory", "Brain"); void openNote(voiceMeetingSavedPath); }}>Open verified meeting note</button>}
             </section>
             <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>

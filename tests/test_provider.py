@@ -63,6 +63,13 @@ def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not
     assert captured[0][1]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
 
 
+def test_nvidia_unreviewed_catalogue_model_fails_before_credentials_or_network(monkeypatch):
+    monkeypatch.setattr("omnix.providers.get_secret", lambda _name: pytest.fail("unreviewed model opened credential store"))
+    monkeypatch.setattr("omnix.providers.urllib.request.build_opener", lambda *_args: pytest.fail("unreviewed model reached network"))
+    with pytest.raises(ProviderError, match="reviewed Nemotron 3 Ultra"):
+        ModelClient(Settings(provider="nvidia", model="nvidia/unreviewed-model", mode="SMART", allow_paid=True))
+
+
 def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_source(monkeypatch):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)

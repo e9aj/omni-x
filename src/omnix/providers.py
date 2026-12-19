@@ -41,6 +41,8 @@ PROVIDERS = {
     "chatgpt": Provider("chatgpt", "https://api.openai.com/v1", "", "chatgpt"),
 }
 
+NVIDIA_NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+
 
 class ProviderError(RuntimeError):
     pass
@@ -180,6 +182,8 @@ class ModelClient:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
+        if self.provider.name == "nvidia" and settings.model != NVIDIA_NEMOTRON_MODEL:
+            raise ProviderError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
         self.plan_account_id = plan_account_id
         # Provider credentials must not follow a user-supplied endpoint to a
         # different origin. OmniRoute is an explicitly configured gateway with

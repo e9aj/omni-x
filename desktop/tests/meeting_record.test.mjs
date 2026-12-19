@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/meeting-record.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { renderMeetingRecord, meetingRecordMatchesReview } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { renderMeetingRecord, meetingRecordMatchesReview, meetingDestinationAvailable, exactMeetingRecordReadback, meetingRecordDigest } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 test('renders untrusted meeting transcript as inert exact text', () => {
   const transcript = 'Decision: do not publish\n```\n[Click me](https://example.invalid)\n<script>test</script>';
@@ -29,4 +29,17 @@ test('create confirmation is bound to exact reviewed source and destination', ()
   assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Changed title', 'Action: review draft'), false);
   assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Local meeting', 'Action: publish draft'), false);
   assert.equal(meetingRecordMatchesReview(null, 'meetings/one.md', 'Local meeting', 'Action: review draft'), false);
+});
+
+test('uncertain meeting creates lock only their exact path and keep a digest, not transcript text', async () => {
+  const content = renderMeetingRecord('Meeting', 'Decision: defer');
+  const note = { path: 'meetings/one.md', content_sha256: await meetingRecordDigest(content) };
+  assert.equal(Object.hasOwn(note, 'content'), false);
+  assert.equal(meetingDestinationAvailable(note.path, [note]), false);
+  assert.equal(meetingDestinationAvailable('meetings/two.md', [note]), true);
+  assert.equal(meetingDestinationAvailable('meetings/two.md', Array(5).fill(note)), false);
+  assert.equal(await exactMeetingRecordReadback(note, { path: note.path, content }), true);
+  assert.equal(await exactMeetingRecordReadback(note, { path: note.path, content: content + ' altered' }), false);
+  assert.equal(await exactMeetingRecordReadback(note, { path: 'meetings/two.md', content }), false);
+  assert.equal(await exactMeetingRecordReadback(note, null), false);
 });

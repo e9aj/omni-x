@@ -81,10 +81,9 @@ def read_finding_history(db, assessment_id: str, finding_id: str, body: object) 
                             (assessment_id, finding_id, before)).fetchone()
         if not cursor or cursor["kind"] not in EVENT_KINDS:
             raise ValueError("finding history cursor is invalid")
-    placeholders = ",".join("?" for _ in EVENT_KINDS)
     rows = db.execute(
-        f"SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
-        f"AND kind IN ({placeholders}) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+        "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
+        "AND kind IN (?,?,?,?,?,?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
         (assessment_id, finding_id, *EVENT_KINDS, before, before, PAGE_SIZE + 1)).fetchall()
     events = [finding_history_event(dict(row)) for row in rows[:PAGE_SIZE]]
     return {"assessment_id": assessment_id, "finding_id": finding_id, "updated": updated,

@@ -9,7 +9,7 @@ import pytest
 
 from omnix.config import Settings
 from omnix.desktop_server import Handler
-from omnix.goal_result_check import check_goal_json_result
+from omnix.goal_result_check import check_goal_json_document, check_goal_json_result
 from omnix.store import Store
 from omnix.task_service import TaskService
 
@@ -38,6 +38,20 @@ def test_local_json_check(result, pointer, expected, status):
 def test_local_json_check_rejects_invalid_inputs(pointer, expected):
     with pytest.raises(ValueError):
         check_goal_json_result("{}", pointer, expected)
+
+
+@pytest.mark.parametrize(("actual", "expected", "status"), [
+    ("9007199254740993", "9007199254740992.0", "different"),
+    ("0.10000000000000001", "0.1", "different"),
+    ("1e-999", "0", "different"),
+    ("1.00", "1", "matched"),
+    ("true", "1.0", "different"),
+    ("1e999", "0", "not_valid_json"),
+])
+def test_goal_numbers_compare_without_float_rounding(actual, expected, status):
+    assert check_goal_json_result(actual, "", expected) == status
+    assert check_goal_json_document('{"value":' + actual + '}', "",
+                                    '{"value":' + expected + '}') == status
 
 
 def test_goal_json_check_is_authenticated_bound_and_read_only(tmp_path, monkeypatch):

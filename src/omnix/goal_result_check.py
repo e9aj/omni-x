@@ -6,7 +6,7 @@ import re
 from decimal import Decimal, DecimalException
 
 
-def _strict_json(text: str, *, decimal_numbers: bool = False):
+def _strict_json(text: str):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -18,14 +18,15 @@ def _strict_json(text: str, *, decimal_numbers: bool = False):
     def invalid_constant(_value):
         raise ValueError("non-finite JSON number")
 
-    def finite_float(value):
-        number = float(value)
-        if not math.isfinite(number):
+    def finite_decimal(value):
+        # Retain the existing finite-number boundary without rounding the
+        # value before comparing owner-specified acceptance criteria.
+        if not math.isfinite(float(value)):
             raise ValueError("non-finite JSON number")
-        return number
+        return Decimal(value)
 
     return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid_constant,
-                      parse_float=Decimal if decimal_numbers else finite_float)
+                      parse_float=finite_decimal)
 
 
 def check_goal_json_result(result: str, pointer: str, expected_json: str) -> str:
@@ -40,15 +41,14 @@ def check_goal_json_result(result: str, pointer: str, expected_json: str) -> str
         raise ValueError("JSON pointer exceeds the depth limit")
     try:
         expected = _strict_json(expected_json)
-    except (ValueError, RecursionError, OverflowError):
+    except (ValueError, RecursionError, OverflowError, DecimalException):
         raise ValueError("expected value must be a JSON scalar") from None
-    if (not (expected is None or type(expected) in (str, bool, int, float))
-            or isinstance(expected, str) and len(expected) > 500
-            or type(expected) is float and not math.isfinite(expected)):
+    if (not (expected is None or type(expected) in (str, bool, int, Decimal))
+            or isinstance(expected, str) and len(expected) > 500):
         raise ValueError("expected value must be a bounded JSON scalar")
     try:
         actual = _strict_json(result)
-    except (ValueError, RecursionError, OverflowError):
+    except (ValueError, RecursionError, OverflowError, DecimalException):
         return "not_valid_json"
     for raw in segments:
         key = raw.replace("~1", "/").replace("~0", "~")
@@ -58,7 +58,7 @@ def check_goal_json_result(result: str, pointer: str, expected_json: str) -> str
             actual = actual[int(key)]
         else:
             return "path_missing"
-    if type(expected) in (int, float) and type(actual) in (int, float):
+    if type(expected) in (int, Decimal) and type(actual) in (int, Decimal):
         return "matched" if actual == expected else "different"
     return "matched" if type(actual) is type(expected) and actual == expected else "different"
 
@@ -75,7 +75,7 @@ def _document_expected(expected_json: str):
         raise ValueError("expected JSON structure is invalid")
     try:
         value = _strict_json(expected_json)
-    except (ValueError, RecursionError, OverflowError):
+    except (ValueError, RecursionError, OverflowError, DecimalException):
         raise ValueError("expected JSON structure is invalid") from None
     if not isinstance(value, (dict, list)):
         raise ValueError("expected JSON must be an object or array")
@@ -116,7 +116,7 @@ def check_goal_json_document(result: str, pointer: str, expected_json: str) -> s
         raise ValueError("JSON result structure check parameters are invalid")
     try:
         actual = _strict_json(result)
-    except (ValueError, RecursionError, OverflowError):
+    except (ValueError, RecursionError, OverflowError, DecimalException):
         return "not_valid_json"
     for raw in pointer.split("/")[1:] if pointer else []:
         key = raw.replace("~1", "/").replace("~0", "~")
@@ -128,7 +128,7 @@ def check_goal_json_document(result: str, pointer: str, expected_json: str) -> s
             return "path_missing"
 
     def equal(left, right):
-        if type(left) in (int, float) and type(right) in (int, float):
+        if type(left) in (int, Decimal) and type(right) in (int, Decimal):
             return left == right
         if type(left) is not type(right):
             return False
@@ -146,7 +146,7 @@ def _numeric_range(expected_json: str) -> tuple[Decimal | int, Decimal | int]:
     if not isinstance(expected_json, str) or not expected_json.strip() or len(expected_json) > 1000:
         raise ValueError("expected numeric range is invalid")
     try:
-        value = _strict_json(expected_json, decimal_numbers=True)
+        value = _strict_json(expected_json)
     except (ValueError, RecursionError, OverflowError, DecimalException):
         raise ValueError("expected numeric range is invalid") from None
     if (not isinstance(value, dict) or set(value) != {"min", "max"}
@@ -171,7 +171,7 @@ def check_goal_json_range(result: str, pointer: str, expected_json: str) -> str:
     if status in {"not_valid_json", "path_missing"}:
         return status
     try:
-        actual = _strict_json(result, decimal_numbers=True)
+        actual = _strict_json(result)
     except (ValueError, RecursionError, OverflowError, DecimalException):
         return "not_valid_json"
     for raw in pointer.split("/")[1:] if pointer else []:

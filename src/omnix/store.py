@@ -1252,10 +1252,19 @@ class Store:
                 if generated_proposal is not None:
                     if generated_proposal["state"] != "approved" or generated_proposal["workforce_id"] != ident or generated_proposal["source_revision"] != expected_revision:
                         raise ValueError("approved improvement proposal is no longer valid for this Workforce revision")
-                    if not any(isinstance(item, dict) and item.get("agent_id") == generated_proposal["agent_id"]
-                            and item.get("role") == generated_proposal["agent_role"] and item.get("prompt") == generated_proposal["proposed_instruction"]
-                            for item in tasks):
+                    source = json.loads(row["definition_json"])
+                    source_tasks = source.get("tasks") if isinstance(source, dict) else None
+                    target = next((index for index, item in enumerate(source_tasks or [])
+                                   if isinstance(item, dict) and item.get("agent_id") == generated_proposal["agent_id"]
+                                   and item.get("role") == generated_proposal["agent_role"]), None)
+                    if target is None or not isinstance(source_tasks, list) or not all(isinstance(item, dict) for item in source_tasks):
                         raise ValueError("approved proposal must be applied to its exact saved agent")
+                    expected_tasks = [dict(item) for item in source_tasks]
+                    expected_tasks[target]["prompt"] = generated_proposal["proposed_instruction"]
+                    if (source_tasks[target].get("prompt") == generated_proposal["proposed_instruction"]
+                            or name != row["name"] or shared_context != source.get("shared_context")
+                            or tasks != expected_tasks):
+                        raise ValueError("apply the approved proposal as the only Workforce change; save other edits separately")
                 else:
                     review = self.db.execute("SELECT agent_role,instruction_proposal,state,evidence_json FROM task_learning WHERE id=?", (learning_proposal_id,)).fetchone()
                     if not review or review["state"] != "approved" or not review["instruction_proposal"]:

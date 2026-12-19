@@ -355,17 +355,22 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
       } catch { }
     }
     $fixtureAccepted = 'unavailable'
+    $fixtureRequestCount = 'unavailable'
     if ($queueProviderPort) {
-      try { $fixtureAccepted = [string]([bool](Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2).accepted) }
+      try {
+        $fixtureSnapshot = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+        $fixtureAccepted = [string]([bool]$fixtureSnapshot.accepted)
+        $fixtureRequestCount = [string]$fixtureSnapshot.request_count
+      }
       catch { }
     }
-    $firstTaskSeen = 'unavailable'
-    if ($queueAutoFirst) {
-      try { $firstTaskSeen = [string](@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -ceq $queueAutoFirst }).Count -gt 0) }
+    $firstChatUserSeen = 'unavailable'
+    if ($queueAutoFirst -and $QueueSessionId) {
+      try { $firstChatUserSeen = [string](@((Invoke-RestMethod -Uri "$Base/v1/sessions/$QueueSessionId" -Headers $Headers -TimeoutSec 3).messages | Where-Object { $_.role -ceq 'user' -and $_.content -ceq $queueAutoFirst }).Count -gt 0) }
       catch { }
     }
     $exactForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
-    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground; backend_count=$backendCount; backend_head=$backendHead; queue_stage=$script:QueueStartStage; fixture_accepted=$fixtureAccepted; first_task_seen=$firstTaskSeen"
+    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground; backend_count=$backendCount; backend_head=$backendHead; queue_stage=$script:QueueStartStage; fixture_accepted=$fixtureAccepted; fixture_request_count=$fixtureRequestCount; first_chat_user_seen=$firstChatUserSeen"
   }
   throw "Packaged desktop control unavailable: $name"
 }
@@ -3823,7 +3828,6 @@ Invoke-DesktopButton 'Load custom connections'
 Write-Host 'Packaged Provider Hub UI journey passed: strict-free .invalid connection configured and read back without network or OAuth'
 
 if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -and $QueueSecond) {
-  $beforeQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   Invoke-DesktopButton 'Chat'
   $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
   try { $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
@@ -3831,6 +3835,24 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   [void](Find-DesktopTextContaining 'Queued follow-ups' 10)
   [void](Find-DesktopTextContaining $QueueFirst 10)
   $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
+  $queueSessionUrl = "$Base/v1/sessions/$QueueSessionId"
+  function Get-QueueChatTurns {
+    $snapshot = Invoke-RestMethod -Uri $queueSessionUrl -Headers $Headers -TimeoutSec 3
+    if ($snapshot.session_id -cne $QueueSessionId -or $null -eq $snapshot.messages) { throw 'Packaged queued conversation readback was invalid' }
+    @($snapshot.messages | Where-Object { $_.role -in @('user', 'assistant') })
+  }
+  function Test-QueueChatTurns([string[]]$completedPrompts, [string]$inFlightPrompt = '') {
+    $turns = @(Get-QueueChatTurns)
+    $expectedCount = 2 * $completedPrompts.Count + [int](-not [string]::IsNullOrEmpty($inFlightPrompt))
+    if ($turns.Count -ne $expectedCount) { return $false }
+    for ($index = 0; $index -lt $completedPrompts.Count; $index++) {
+      if ($turns[2 * $index].role -cne 'user' -or $turns[2 * $index].content -cne $completedPrompts[$index] -or
+          $turns[2 * $index + 1].role -cne 'assistant' -or $turns[2 * $index + 1].content -cne 'fixture response') { return $false }
+    }
+    if ($inFlightPrompt -and ($turns[-1].role -cne 'user' -or $turns[-1].content -cne $inFlightPrompt)) { return $false }
+    return $true
+  }
+  if (-not (Test-QueueChatTurns -completedPrompts @())) { throw 'Synthetic queue conversation was not empty before the first send' }
   function Invoke-QueuedStartAtStage([string]$stage) {
     $script:QueueStartStage = $stage
     # Check the exact visible control and durable state before the one allowed
@@ -3915,8 +3937,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   $remainingQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($remainingQueue.queue.Count -ne 1 -or $remainingQueue.queue[0].dispatch_state -cne 'pending') { throw 'Reviewed queue fixture did not preserve the next pending item' }
   Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body (@{ action = 'remove'; id = $remainingQueue.queue[0].id } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
-  $afterQueueTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
-  if ($afterQueueTasks -ne $beforeQueueTasks) { throw 'Reviewing or staging a queued follow-up unexpectedly started a task' }
+  if (-not (Test-QueueChatTurns -completedPrompts @())) { throw 'Reviewing or staging a queued follow-up unexpectedly wrote a conversation turn' }
   Write-Host 'Packaged chat queue recovery passed: FIFO readback, reorder, explicit dispatch claim, duplicate-claim rejection, interrupted-send review on reopen, and no premature provider request'
 
   # Exercise the user-authorised FIFO continuation through the actual packaged
@@ -3930,7 +3951,6 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $body = @{ action = 'add'; content = $content } | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
   }
-  $queueAutoBeforeTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
   $queueConfigPath = Join-Path $env:OMNIX_DATA_DIR 'config.json'
   $queueOriginalConfigBytes = [System.IO.File]::ReadAllBytes($queueConfigPath)
   $queueProviderFixture = $null
@@ -3948,6 +3968,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
       } catch { Start-Sleep -Milliseconds 100 }
     }
     if (-not $queueFixtureReady) { throw 'Local queue provider fixture did not become ready' }
+    if ($fixtureStatus.request_count -ne 0 -or @($fixtureStatus.request_models).Count -ne 0) { throw 'Synthetic queue provider had a request before the owner started the FIFO head' }
     $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
     $queueConfig.provider = 'omniroute'; $queueConfig.model = 'fixture-free'; $queueConfig.base_url = "http://127.0.0.1:$queueProviderPort/v1"; $queueConfig.mode = 'FREE'; $queueConfig.allow_paid = $false; $queueConfig.max_cost_usd = 0; $queueConfig.free_models = @('fixture-free')
     $queueConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $queueConfigPath -Encoding utf8
@@ -3979,12 +4000,13 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     }
     if (-not $queueStreamWaiting) {
       $queueAfterStart = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $tasksAfterStart = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
       $firstQueueState = if ($queueAfterStart.queue.Count -gt 0) { $queueAfterStart.queue[0].dispatch_state } else { 'missing' }
-      $firstTaskSeen = @($tasksAfterStart | Where-Object { $_.prompt -ceq $queueAutoFirst }).Count -gt 0
+      $firstChatUserSeen = Test-QueueChatTurns -completedPrompts @() -inFlightPrompt $queueAutoFirst
       $startButtonStillVisible = [bool](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button) -Optional)
-      throw "The first queued request did not reach the gated local provider stream: fixture_accepted=$($fixtureStatus.accepted -eq $true); queue_count=$($queueAfterStart.queue.Count); first_queue_state=$firstQueueState; first_task_seen=$firstTaskSeen; start_button_visible=$startButtonStillVisible"
+      throw "The first queued request did not reach the gated local provider stream: fixture_accepted=$($fixtureStatus.accepted -eq $true); fixture_request_count=$($fixtureStatus.request_count); queue_count=$($queueAfterStart.queue.Count); first_queue_state=$firstQueueState; first_chat_user_seen=$firstChatUserSeen; start_button_visible=$startButtonStillVisible"
     }
+    if ($fixtureStatus.request_count -ne 1 -or @($fixtureStatus.request_models).Count -ne 1 -or $fixtureStatus.request_models[0] -cne 'fixture-free' -or
+        -not (Test-QueueChatTurns -completedPrompts @() -inFlightPrompt $queueAutoFirst)) { throw 'The first queued item did not produce one exact in-flight chat turn and one free local provider request' }
     # Change a later queued item while the first response is still streaming.
     # The batch must stop when its fresh FIFO snapshot no longer matches the
     # exact content the owner saw before authorising continuation.
@@ -3996,38 +4018,37 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $invalidated = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $firstTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFirst } | Select-Object -First 1)[0]
-      if ($firstTask -and $firstTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 2 -and
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ((Test-QueueChatTurns -completedPrompts @($queueAutoFirst)) -and $fixtureStatus.request_count -eq 1 -and
+          $currentQueue.queue.Count -eq 2 -and
           $currentQueue.queue[0].id -ceq $secondQueueId -and $currentQueue.queue[0].content -ceq $queueAutoSecondEdited -and
-          $currentQueue.queue[0].dispatch_state -ceq 'pending' -and $currentTasks.Count -eq 1) { $invalidated = $true; break }
+          $currentQueue.queue[0].dispatch_state -ceq 'pending') { $invalidated = $true; break }
       Start-Sleep -Milliseconds 250
     }
     if (-not $invalidated) {
-      $firstState = if ($firstTask) { $firstTask.state } else { 'missing' }
       $queueHeadState = if ($currentQueue.queue.Count -gt 0) { $currentQueue.queue[0].dispatch_state } else { 'missing' }
-      throw "The changed second message was not left pending after invalidating the original batch authorisation: first_state=$firstState; queue_count=$($currentQueue.queue.Count); queue_head_state=$queueHeadState; task_count=$($currentTasks.Count); edited_head=$($currentQueue.queue.Count -gt 0 -and $currentQueue.queue[0].id -ceq $secondQueueId -and $currentQueue.queue[0].content -ceq $queueAutoSecondEdited)"
+      throw "The changed second message was not left pending after invalidating the original batch authorisation: chat_turn_count=$(@(Get-QueueChatTurns).Count); fixture_request_count=$($fixtureStatus.request_count); queue_count=$($currentQueue.queue.Count); queue_head_state=$queueHeadState; edited_head=$($currentQueue.queue.Count -gt 0 -and $currentQueue.queue[0].id -ceq $secondQueueId -and $currentQueue.queue[0].content -ceq $queueAutoSecondEdited)"
     }
     [void](Find-DesktopTextContaining 'The queue changed after batch authorisation' 10)
-    $tasksAfterInvalidation = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-    if (@($tasksAfterInvalidation | Where-Object { $_.prompt -in @($queueAutoSecond, $queueAutoSecondEdited, $queueAutoThird) }).Count -ne 0) { throw 'An edited or later queue item was dispatched using stale batch authorisation' }
+    Start-Sleep -Seconds 1
+    $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+    if ($fixtureStatus.request_count -ne 1 -or -not (Test-QueueChatTurns -completedPrompts @($queueAutoFirst))) { throw 'An edited or later queue item was dispatched using stale batch authorisation' }
 
     # A fresh foreground start authorises the revised FIFO head and the next
     # unchanged pending item. Both run in order without another confirmation.
     Invoke-DesktopButton 'Refresh saved queue' -ForcePointer
     [void](Find-DesktopTextContaining $queueAutoSecondEdited 10)
     Invoke-QueuedStartAtStage 'revised-fifo-head'
-    $autoBatchResult = $null
+    $autoBatchComplete = $false
     for ($attempt = 0; $attempt -lt 240; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $batchTasks = @($currentTasks | Where-Object { $_.prompt -in @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird) } | Sort-Object { [double]$_.started })
-      if ($currentQueue.queue.Count -eq 0 -and $batchTasks.Count -eq 3 -and @($batchTasks | Where-Object { $_.state -ne 'completed' }).Count -eq 0) { $autoBatchResult = $batchTasks; break }
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ($currentQueue.queue.Count -eq 0 -and $fixtureStatus.request_count -eq 3 -and
+          (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird))) { $autoBatchComplete = $true; break }
       Start-Sleep -Milliseconds 250
     }
-    if (-not $autoBatchResult -or $autoBatchResult.Count -ne 3 -or
-        $autoBatchResult[0].prompt -cne $queueAutoFirst -or $autoBatchResult[1].prompt -cne $queueAutoSecondEdited -or $autoBatchResult[2].prompt -cne $queueAutoThird -or
-        @($autoBatchResult | Where-Object { $_.result -notmatch 'fixture response' }).Count -ne 0) { throw 'Strict Free FIFO batch did not dispatch the revised, unchanged messages in order with fixture results' }
+    if (-not $autoBatchComplete -or @($fixtureStatus.request_models).Count -ne 3 -or
+        @($fixtureStatus.request_models | Where-Object { $_ -cne 'fixture-free' }).Count -ne 0) { throw 'Strict Free FIFO batch did not dispatch the revised, unchanged messages in order with fixture results' }
 
     # Stopping while a fourth item is active prevents the fifth from inheriting
     # the earlier grant. The grant is foreground-only and never resumes.
@@ -4045,9 +4066,11 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $stoppedBatch = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $fourthTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFourth } | Select-Object -First 1)[0]
-      if ($fourthTask -and $fourthTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoFifth -and $currentQueue.queue[0].dispatch_state -ceq 'pending' -and @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFifth }).Count -eq 0) { $stoppedBatch = $true; break }
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ($fixtureStatus.request_count -eq 4 -and
+          (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth)) -and
+          $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoFifth -and
+          $currentQueue.queue[0].dispatch_state -ceq 'pending') { $stoppedBatch = $true; break }
       Start-Sleep -Milliseconds 250
     }
     if (-not $stoppedBatch) { throw 'Stopping automatic continuation did not leave the fifth message pending' }
@@ -4071,9 +4094,11 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $manualQueueReady = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $fifthTask = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoFifth } | Select-Object -First 1)[0]
-      if ($fifthTask -and $fifthTask.state -ceq 'completed' -and $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoSixth -and @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoSixth }).Count -eq 0) {
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ($fixtureStatus.request_count -eq 5 -and
+          (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth)) -and
+          $currentQueue.queue.Count -eq 1 -and $currentQueue.queue[0].content -ceq $queueAutoSixth -and
+          $currentQueue.queue[0].dispatch_state -ceq 'pending') {
         if (Find-DesktopControl 'Continue queued message' ([System.Windows.Automation.ControlType]::Button) -Optional) { $manualQueueReady = $true; break }
       }
       Start-Sleep -Milliseconds 250
@@ -4093,23 +4118,25 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
       Start-Sleep -Milliseconds 100
     }
     if (-not $queueMode -or $queueMode.model -cne 'fixture-free-alt' -or $queueMode.allow_paid -ne $false) { throw 'Synthetic provider did not expose the changed, free-compatible model policy' }
-    $manualQueueTasksBeforeReauth = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
     Invoke-DesktopButton 'Continue queued message' -ForcePointer
     [void](Find-DesktopTextContaining 'provider or routing policy changed' 10)
     if (-not (Find-DesktopTextContaining 'fixture-free-alt' 10)) { throw 'Manual queue reauthorization did not show the changed provider model' }
     $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-    $manualQueueTasksAfterChange = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-    if ($currentQueue.queue.Count -ne 1 -or $currentQueue.queue[0].content -cne $queueAutoSixth -or @($manualQueueTasksAfterChange | Where-Object { $_.prompt -ceq $queueAutoSixth }).Count -ne 0 -or $manualQueueTasksAfterChange.Count -ne $manualQueueTasksBeforeReauth.Count) { throw 'A queue item was dispatched without fresh review after its model policy changed' }
+    $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+    if ($currentQueue.queue.Count -ne 1 -or $currentQueue.queue[0].content -cne $queueAutoSixth -or
+        $currentQueue.queue[0].dispatch_state -cne 'pending' -or $fixtureStatus.request_count -ne 5 -or
+        -not (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth))) { throw 'A queue item was dispatched without fresh review after its model policy changed' }
     Invoke-DesktopButton 'Continue queued message' -ForcePointer
-    $manualQueueResult = $null
+    $manualQueueComplete = $false
     for ($attempt = 0; $attempt -lt 240; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $currentTasks = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      $manualQueueResult = @($currentTasks | Where-Object { $_.prompt -ceq $queueAutoSixth } | Select-Object -First 1)[0]
-      if ($manualQueueResult -and $manualQueueResult.state -ceq 'completed' -and $currentQueue.queue.Count -eq 0) { break }
+      $fixtureStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+      if ($fixtureStatus.request_count -eq 6 -and $currentQueue.queue.Count -eq 0 -and
+          (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth, $queueAutoSixth))) { $manualQueueComplete = $true; break }
       Start-Sleep -Milliseconds 250
     }
-    if (-not $manualQueueResult -or $manualQueueResult.state -cne 'completed' -or $manualQueueResult.result -notmatch 'fixture response' -or (Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Reauthorised manual queue continuation did not complete using the changed free model without paid use' }
+    if (-not $manualQueueComplete -or @($fixtureStatus.request_models).Count -ne 6 -or $fixtureStatus.request_models[5] -cne 'fixture-free-alt' -or
+        (Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Reauthorised manual queue continuation did not complete using the changed free model without paid use' }
     Write-Host 'Packaged FIFO queue passed: Strict Free exact-batch invalidation/stop, then per-item no-spend SMART continuation that refreshed and disclosed a changed model, required another click, and completed only after that renewed authorisation'
   } finally {
     if ($queueProviderFixture -and -not $queueProviderFixture.HasExited) {

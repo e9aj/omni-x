@@ -41,6 +41,31 @@ _WAIT_OBJECT_0 = 0
 _WAIT_TIMEOUT = 0x102
 
 
+def _read_image_mitigations(kernel, process: int) -> dict[str, bool]:
+    """Read fixed policy bits from the actual suspended worker, never set them."""
+    def flags(policy: int) -> int:
+        value = wintypes.DWORD()
+        if not kernel.GetProcessMitigationPolicy(process, policy, byref(value), sizeof(value)):
+            raise LpacUnavailable("suspended worker image mitigation policy is unavailable")
+        return value.value
+
+    # PROCESS_MITIGATION_POLICY values from winnt.h: DynamicCode=2,
+    # Signature=8 and ImageLoad=10. Each policy is one documented DWORD.
+    dynamic, signature, image = flags(2), flags(8), flags(10)
+    return {
+        "prohibit_dynamic_code": bool(dynamic & 0x1),
+        "dynamic_code_audit": bool(dynamic & 0x8),
+        "microsoft_signed_only": bool(signature & 0x1),
+        "store_signed_only": bool(signature & 0x2),
+        "signature_mitigation_opt_in": bool(signature & 0x4),
+        "signature_audit": bool(signature & 0x18),
+        "no_remote_images": bool(image & 0x1),
+        "no_low_mandatory_label_images": bool(image & 0x2),
+        "prefer_system32_images": bool(image & 0x4),
+        "image_load_audit": bool(image & 0x18),
+    }
+
+
 class _SecurityCapabilities(Structure):
     _fields_ = [("AppContainerSid", c_void_p), ("Capabilities", c_void_p),
                 ("CapabilityCount", wintypes.DWORD), ("Reserved", wintypes.DWORD)]
@@ -123,6 +148,8 @@ def _native():
     bind(kernel, "TerminateProcess", wintypes.BOOL, c_void_p, wintypes.DWORD)
     bind(kernel, "WaitForSingleObject", wintypes.DWORD, c_void_p, wintypes.DWORD)
     bind(kernel, "GetExitCodeProcess", wintypes.BOOL, c_void_p, POINTER(wintypes.DWORD))
+    bind(kernel, "GetProcessMitigationPolicy", wintypes.BOOL, c_void_p, wintypes.DWORD,
+         c_void_p, c_size_t)
     return kernel, advapi, userenv, ole32
 
 
@@ -188,7 +215,8 @@ class LpacWorker:
 
     def __init__(self, application: str | Path, arguments: tuple[str, ...] = (),
                  *, ipc_handles: tuple[int, int, int] | None = None,
-                 stage_binary: bool = False, stage_bundle: bool = False):
+                 stage_binary: bool = False, stage_bundle: bool = False,
+                 capture_image_mitigations: bool = False):
         if os.name != "nt":
             raise LpacUnavailable("Windows LPAC is unavailable on this platform")
         executable = Path(application)
@@ -206,6 +234,8 @@ class LpacWorker:
             raise ValueError("LPAC worker requires three distinct explicit IPC pipe handles")
         if type(stage_binary) is not bool or type(stage_bundle) is not bool or stage_binary and stage_bundle:
             raise ValueError("choose one LPAC staging mode")
+        if type(capture_image_mitigations) is not bool:
+            raise ValueError("LPAC mitigation diagnostic selection is invalid")
 
         self._kernel, self._advapi, self._userenv, self._ole32 = _native()
         self._name = "OMNIX-Worker-" + uuid.uuid4().hex
@@ -214,6 +244,8 @@ class LpacWorker:
         self._process = _ProcessInformation()
         self._closed = False
         self._profile_created = False
+        self._capture_image_mitigations = capture_image_mitigations
+        self.image_mitigations: dict[str, bool] | None = None
         self._staged_executable: Path | None = None
         self._staged_files: list[Path] = []
         self._staged_directories: list[Path] = []
@@ -389,6 +421,8 @@ class LpacWorker:
             in_job = wintypes.BOOL()
             _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
                      and bool(in_job.value), "LPAC worker Job Object membership is unverified")
+            if self._capture_image_mitigations:
+                self.image_mitigations = _read_image_mitigations(kernel, self._process.hProcess)
             _require(kernel.ResumeThread(self._process.hThread) != 0xFFFFFFFF,
                      "verified LPAC worker could not be resumed")
         finally:

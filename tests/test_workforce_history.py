@@ -342,6 +342,63 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     store.db.close()
 
 
+@pytest.mark.parametrize("extra_edit", ["name", "context", "other_prompt", "target_model", "target_tools", "target_extra", "reorder"])
+def test_generated_improvement_attribution_requires_only_the_approved_instruction_change(tmp_path: Path, extra_edit: str):
+    store = Store(tmp_path / f"proposal-exact-change-{extra_edit}.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Synthetic reviewers", [
+            {"role": "Reviewer", "prompt": "Original review", "model": None, "allowed_tools": []},
+            {"role": "Verifier", "prompt": "Original verification", "model": None, "allowed_tools": []},
+        ], "Original context")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        for index in range(3):
+            child = store.create_job(f"private synthetic prompt {index}", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, "failed", error="synthetic failure")
+        created = store.generate_workforce_improvement_proposals()
+        assert len(created) == 1
+        proposal = store.decide_workforce_improvement_proposal(created[0], "approved")
+        tasks = [dict(item) for item in team["tasks"]]
+        tasks[0]["prompt"] = proposal["proposed_instruction"]
+        name, context = team["name"], team["shared_context"]
+        if extra_edit == "name":
+            name = "Different team name"
+        elif extra_edit == "context":
+            context = "Different shared context"
+        elif extra_edit == "other_prompt":
+            tasks[1]["prompt"] = "Changed verification"
+        elif extra_edit == "target_model":
+            tasks[0]["model"] = "unreviewed-model"
+        elif extra_edit == "target_tools":
+            tasks[0]["allowed_tools"] = ["read_file"]
+        elif extra_edit == "target_extra":
+            tasks[0]["new_scope"] = "unexpected"
+        else:
+            tasks.reverse()
+
+        with pytest.raises(ValueError, match="only Workforce change"):
+            store.update_workforce(team_id, name, tasks, context, team["revision"], proposal["id"])
+        unchanged = next(item for item in store.workforce() if item["id"] == team_id)
+        assert unchanged["revision"] == team["revision"]
+        assert store.workforce_improvement_proposal(proposal["id"])["state"] == "approved"
+        assert all("private synthetic prompt" not in str(item) for item in store.workforce_history(team_id)["versions"])
+
+        exact_tasks = [dict(item) for item in team["tasks"]]
+        exact_tasks[0]["prompt"] = proposal["proposed_instruction"]
+        service.update_workforce(team_id, team["name"], exact_tasks, team["shared_context"], team["revision"], proposal["id"])
+        applied = next(item for item in store.workforce() if item["id"] == team_id)
+        assert applied["revision"] != team["revision"]
+        assert applied["tasks"][1] == team["tasks"][1]
+        assert store.workforce_improvement_proposal(proposal["id"])["state"] == "applied"
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_rollback(tmp_path: Path):
     store = Store(tmp_path / "efficiency-monitoring.sqlite3")
     service = TaskService(Settings(), store=store)

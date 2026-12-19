@@ -1355,6 +1355,13 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_lpac_python_pe.py
+      - name: Inspect actual packaged LPAC worker image mitigations
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_mitigations.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

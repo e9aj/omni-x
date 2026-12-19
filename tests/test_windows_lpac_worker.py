@@ -112,7 +112,16 @@ def test_lpac_launcher_verifies_policy_and_denies_file_network_process_and_child
     with pytest.raises(LpacUnavailable, match="safely staged"):
         LpacWorker(fixture, ("child", "ignored"), stage_bundle=True)
 
-    assert run("read", str(outside)) == 20
+    with LpacWorker(fixture, ("read", str(outside)), stage_binary=True,
+                    capture_image_mitigations=True) as worker:
+        assert worker.image_mitigations is not None
+        assert set(worker.image_mitigations) == {
+            "prohibit_dynamic_code", "dynamic_code_audit", "microsoft_signed_only",
+            "store_signed_only", "signature_mitigation_opt_in", "signature_audit",
+            "no_remote_images", "no_low_mandatory_label_images", "prefer_system32_images",
+            "image_load_audit",
+        }
+        assert worker.wait(10_000) == 20
     assert run("process", str(os.getpid())) == 40
     assert run("child", "ignored") == 60
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:

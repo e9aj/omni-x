@@ -13,10 +13,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/status":
             self.send_error(404)
             return
+        with self.server.request_lock:
+            request_count = self.server.request_count
+            request_models = list(self.server.request_models)
         payload = json.dumps({
             "fixture": "omnix-local-provider-v1",
             "accepted": self.server.accepted.is_set(),
             "waiting_for_release": self.server.waiting.is_set(),
+            "request_count": request_count,
+            "request_models": request_models,
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -35,6 +40,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         payload = json.loads(self.rfile.read(length))
+        if not isinstance(payload, dict):
+            self.send_error(400)
+            return
+        model = payload.get("model")
+        with self.server.request_lock:
+            self.server.request_count += 1
+            if isinstance(model, str) and len(model) <= 200 and len(self.server.request_models) < 16:
+                self.server.request_models.append(model)
         self.server.accepted.set()
         if not payload.get("stream"):
             response = {
@@ -96,6 +109,9 @@ def main() -> None:
     server.accepted = threading.Event()
     server.released = threading.Event()
     server.waiting = threading.Event()
+    server.request_lock = threading.Lock()
+    server.request_count = 0
+    server.request_models = []
     server.serve_forever()
 
 

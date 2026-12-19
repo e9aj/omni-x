@@ -39,6 +39,7 @@ import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportable
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
+import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
 import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
@@ -1059,6 +1060,13 @@ export function App() {
   const [migrationBatchReviewed, setMigrationBatchReviewed] = useState<MigrationReviewReceipt[]>([]);
   const [migrationSingleReviewed, setMigrationSingleReviewed] = useState<MigrationReviewReceipt | null>(null);
   const [migrationBatchFolder, setMigrationBatchFolder] = useState("imports/chatgpt-batch");
+  const [initialMigrationPlan] = useState(() => {
+    try { return { plan: readMigrationSelectionPlan(localStorage), issue: "" }; }
+    catch { return { plan: null, issue: "Saved selection plan could not be read. Clear it explicitly before saving another." }; }
+  });
+  const [migrationSelectionPlan, setMigrationSelectionPlan] = useState<MigrationSelectionPlan | null>(initialMigrationPlan.plan);
+  const [migrationPlanIssue, setMigrationPlanIssue] = useState(initialMigrationPlan.issue);
+  const [migrationPlanNotice, setMigrationPlanNotice] = useState("");
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
   const [migrationBatchImportedPaths, setMigrationBatchImportedPaths] = useState<string[]>([]);
@@ -3957,6 +3965,50 @@ export function App() {
   }
   function plannedBatchConversations() {
     return planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected);
+  }
+  function saveMigrationSelectionPlan() {
+    if (!migrationSourceVerified || migrationBusy || migrationPlanIssue || !plannedBatchConversations().length) return;
+    try {
+      const durable = readMigrationSelectionPlan(localStorage);
+      if (JSON.stringify(durable) !== JSON.stringify(migrationSelectionPlan)) throw new Error("The saved plan changed in another window. Restart OMNI-X to reload it.");
+      const plan = makeMigrationSelectionPlan(migrationSourceHash, migrationBatchFolder, migrationBatchSelected);
+      if (durable && !window.confirm("Replace the saved local selection plan? No Brain notes will change.")) return;
+      writeMigrationSelectionPlan(localStorage, plan);
+      setMigrationSelectionPlan(plan);
+      setMigrationPlanNotice("Selection positions and destination folder saved locally. Review marks and conversation text were not saved.");
+    } catch (error) { setMigrationPlanNotice(`Selection plan could not be saved: ${String(error)}`); }
+  }
+  function clearMigrationSelectionPlan() {
+    if (migrationBusy || !window.confirm("Clear the saved local selection plan? Source exports and Brain notes will remain unchanged.")) return;
+    try {
+      if (!migrationPlanIssue && JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) {
+        throw new Error("The saved plan changed in another window. Restart OMNI-X to reload it.");
+      }
+      if (migrationPlanIssue) {
+        let readable = false;
+        try { readMigrationSelectionPlan(localStorage); readable = true; } catch { /* Only clear an unreadable plan. */ }
+        if (readable) throw new Error("The saved plan changed. Restart OMNI-X to reload it.");
+      }
+      localStorage.removeItem(MIGRATION_SELECTION_PLAN_KEY);
+      setMigrationSelectionPlan(null); setMigrationPlanIssue(""); setMigrationPlanNotice("Saved selection plan cleared. No notes were changed.");
+    } catch (error) { setMigrationPlanNotice(`Selection plan could not be cleared: ${String(error)}`); }
+  }
+  async function restoreSavedMigrationSelectionPlan() {
+    const plan = migrationSelectionPlan, source = migrationSourceHash, path = migrationPath.trim();
+    if (!plan || !status.connected || !migrationSourceVerified || !path || migrationBusy || migrationImportInFlightRef.current || migrationPlanIssue) return;
+    if (source !== plan.source_sha256) { setMigrationPlanNotice("Inspect the exact export used for the saved plan first."); return; }
+    if (migrationBatchSelected.length && !window.confirm("Replace the current unsaved batch selection and review marks with the saved selection? All restored notes must be reviewed again.")) return;
+    setMigrationBusy(true);
+    try {
+      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed in another window.");
+      const selected = await restoreMigrationSelectionPlan(plan, source, (offset) =>
+        invoke<unknown>("backend_brain_import_conversations", { path, offset }));
+      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed while reading the export.");
+      setMigrationBatchSelected(selected); setMigrationBatchFolder(plan.folder); setMigrationBatchReviewed([]);
+      setMigrationBatchConfirming(false); setMigrationFullReview(undefined); setMigrationBatchImportedPaths([]);
+      setMigrationBatchStatus(""); setMigrationPlanNotice("Selection restored from the exact local export. Review every full note again before importing. No notes were created.");
+    } catch (error) { setMigrationPlanNotice(`Selection could not be restored: ${String(error)}. No notes were created.`); }
+    finally { setMigrationBusy(false); }
   }
   function journalMigrationNotes(notes: UnconfirmedMigrationNote[]) {
     const durable = readMigrationRecovery(localStorage);
@@ -7456,10 +7508,24 @@ export function App() {
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
               </section>}
+              {(migrationSelectionPlan || migrationPlanIssue) && <section className="candidate" aria-label="Saved migration selection plan">
+                <h4>Saved local selection plan</h4>
+                {migrationPlanIssue && <p role="alert">{migrationPlanIssue}</p>}
+                {migrationSelectionPlan && <>
+                  <p>Source SHA-256 {migrationSelectionPlan.source_sha256} · destination folder {migrationSelectionPlan.folder}</p>
+                  <p>Export positions: {migrationSelectionPlan.positions.map((position) => position + 1).join(", ")}</p>
+                  <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || migrationSourceHash !== migrationSelectionPlan.source_sha256} onClick={() => void restoreSavedMigrationSelectionPlan()}>Restore selection from exact export</button>
+                  <p className="muted">Inspect the same export first. Restoring reads its selected pages and requires fresh full-note reviews. No import is started.</p>
+                </>}
+                <button type="button" disabled={migrationBusy} onClick={clearMigrationSelectionPlan}>Clear saved selection plan</button>
+              </section>}
+              {migrationPlanNotice && <p role="status">{migrationPlanNotice}</p>}
               {(migrationItems.length > 0 || migrationBatchSelected.length > 0) && <details className="migration-batch">
                 <summary>Import several reviewed conversations (up to 10)</summary>
                 <p className="muted">Select conversations across pages, inspect each exact full bounded note, then mark it reviewed before batch import. Selections and review marks remain only while the exact export is unchanged. Generated filenames use only export position, not titles, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>
                 <label>New Brain folder for this batch<input aria-label="Batch conversation destination folder" maxLength={360} value={migrationBatchFolder} onChange={(event) => { setMigrationBatchFolder(event.target.value); setMigrationBatchConfirming(false); }} placeholder="imports/chatgpt-batch" /></label>
+                <button type="button" disabled={migrationBusy || !migrationSourceVerified || !!migrationPlanIssue || !plannedBatchConversations().length} onClick={saveMigrationSelectionPlan}>Save selection plan locally</button>
+                <p className="muted">An explicit save stores only the export digest, selected positions and destination folder in this WebView. Titles, conversation IDs, text and review marks are excluded.</p>
                 {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Selections or destination are invalid. Reinspect the unchanged export and use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
                 <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
                   const checked = migrationBatchSelected.some((selected) => selected.id === item.id);

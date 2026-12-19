@@ -902,7 +902,30 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
         assert incomplete["comparison"]["follow_up_token_tasks"] == 3
         assert incomplete["comparison"]["average_tokens_per_task_delta"] is None
 
-        restored = service.restore_workforce(team_id, team["revision"], revised["revision"])
+        # The owner may leave a confirmation dialog open while another task
+        # settles. A recommended restore must bind to the evidence reviewed,
+        # even when the same deterioration signal remains visible.
+        reviewed_digest = incomplete["rollback_review_sha256"]
+        later = store.create_job("private later task", parent_job_id=store.create_job("synthetic parent"),
+            policy={"agent_id": agent_id, "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": revised["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(later, "completed", result="private later result")
+        with pytest.raises(ValueError, match="evidence changed"):
+            service.restore_workforce(team_id, team["revision"], revised["revision"],
+                proposal["id"], reviewed_digest)
+        assert next(item for item in store.workforce() if item["id"] == team_id)["revision"] == revised["revision"]
+        assert store.workforce_improvement_proposal(proposal["id"])["state"] == "applied"
+
+        refreshed = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                         if item["id"] == proposal["id"])
+        assert refreshed["deterioration_signal"] is True
+        assert refreshed["rollback_review_sha256"] != reviewed_digest
+        with pytest.raises(ValueError, match="evidence changed"):
+            service.restore_workforce(team_id, team["revision"], revised["revision"],
+                proposal["id"], "0" * 64)
+        restored = service.restore_workforce(team_id, team["revision"], revised["revision"],
+            proposal["id"], refreshed["rollback_review_sha256"])
         assert restored["revision"] != revised["revision"]
         assert store.workforce_improvement_proposal(proposal["id"])["state"] == "rolled_back"
         after_rollback = next(item for item in store.workforce_learning_overview()["improvement_proposals"]

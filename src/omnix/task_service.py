@@ -781,7 +781,9 @@ class TaskService:
                 raise ValueError("approved proposal must be applied to its exact saved agent")
         self.store.update_workforce(ident, name.strip(), tasks, shared_context, expected_revision, learning_proposal_id)
 
-    def restore_workforce(self, ident: str, version_revision: str, expected_revision: str) -> dict:
+    def restore_workforce(self, ident: str, version_revision: str, expected_revision: str,
+                          rollback_proposal_id: str | None = None,
+                          rollback_review_sha256: str | None = None) -> dict:
         if not isinstance(version_revision, str) or len(version_revision) != 64 or any(c not in "0123456789abcdef" for c in version_revision):
             raise ValueError("invalid Workforce history revision")
         history = self.store.workforce_history(ident)
@@ -790,7 +792,10 @@ class TaskService:
             raise ValueError("Workforce history revision is unavailable")
         tasks, context, name = version.get("tasks"), version.get("shared_context"), version.get("name")
         self._validate_workforce(name, tasks, context)
-        self.store.update_workforce(ident, name, tasks, context, expected_revision, rollback_applied_proposals=True)
+        self.store.update_workforce(ident, name, tasks, context, expected_revision,
+            rollback_applied_proposals=True, rollback_proposal_id=rollback_proposal_id,
+            rollback_review_sha256=rollback_review_sha256,
+            rollback_source_revision=version_revision if rollback_proposal_id is not None else None)
         return next(item for item in self.store.workforce() if item["id"] == ident)
 
     def _external_specialist_connection(self, ident: str) -> dict:

@@ -2355,7 +2355,9 @@ class Store:
 
     @_locked
     def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str,
-                         learning_proposal_id: str | None = None, rollback_applied_proposals: bool = False) -> None:
+                         learning_proposal_id: str | None = None, rollback_applied_proposals: bool = False,
+                         rollback_proposal_id: str | None = None, rollback_review_sha256: str | None = None,
+                         rollback_source_revision: str | None = None) -> None:
         """Atomically reject stale edits, even across separate SQLite connections."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -2364,6 +2366,18 @@ class Store:
                 raise ValueError('Team not found; reload saved teams')
             if self._workforce_revision(row['name'], row['definition_json']) != expected_revision:
                 raise ValueError('Team changed since it was loaded; reload before updating')
+            if rollback_proposal_id is not None:
+                if not rollback_applied_proposals or not isinstance(rollback_review_sha256, str) or len(rollback_review_sha256) != 64:
+                    raise ValueError('recommended rollback review is invalid')
+                current = next((item for item in self.workforce_learning_overview()["improvement_proposals"]
+                                if item["id"] == rollback_proposal_id), None)
+                if (not current or current["workforce_id"] != ident or current["state"] != "applied"
+                        or current["applied_revision"] != expected_revision
+                        or current["source_revision"] != rollback_source_revision
+                        or current["active_on_current_revision"] is not True
+                        or current["deterioration_signal"] is not True
+                        or current["rollback_review_sha256"] != rollback_review_sha256):
+                    raise ValueError('recommended rollback evidence changed; refresh and review before restoring')
             generated_proposal = None
             if learning_proposal_id is not None:
                 generated_proposal = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (learning_proposal_id,)).fetchone()
@@ -3053,6 +3067,10 @@ class Store:
                 "average_provider_reported_tokens": round(token_total / len(usage_rows)) if usage_rows else None,
                 "provider_model_fingerprint": route_fingerprint,
                 "sample_truncated": len(items) > 100,
+                # A changed membership must invalidate an owner's rollback
+                # review even when the bounded aggregate happens to match.
+                "sample_task_ids_sha256": hashlib.sha256(json.dumps(
+                    [row["id"] for row in sample], separators=(",", ":")).encode()).hexdigest(),
             }
         return followups
 
@@ -3399,6 +3417,12 @@ class Store:
             comparison["deterioration_reasons"] = reasons
             proposal["comparison"] = comparison
             proposal["deterioration_signal"] = bool(reasons) and proposal["active_on_current_revision"]
+            # This binds the owner's suggested rollback to the exact observed
+            # outcomes. The restore path rechecks it under BEGIN IMMEDIATE.
+            review = {key: proposal[key] for key in ("id", "workforce_id", "source_revision",
+                "applied_revision", "state", "follow_up", "comparison", "deterioration_signal")}
+            proposal["rollback_review_sha256"] = hashlib.sha256(json.dumps(
+                review, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
         limitations = ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
                        "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
                        "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",

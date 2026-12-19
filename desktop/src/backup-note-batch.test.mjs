@@ -1,0 +1,21 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+const source = readFileSync(new URL("./backup-note-batch.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { runBackupNoteBatch: run } = module.exports;
+const items = ["a", "b", "c"].map((name) => ({ note: { path: name + ".md", sha256: "a".repeat(64), bytes: 1 }, destination: "new/" + name + ".md" }));
+const calls = [];
+assert.deepEqual(await run(items, async (paths) => { calls.push(paths); }, async (item) => {
+  calls.push(item.note.path);
+  if (item.note.path === "b.md") throw new Error("unconfirmed");
+}), { completed: 1, stopped: true });
+assert.deepEqual(calls, [items.map((item) => item.destination), "a.md", "b.md"]);
+let writes = 0;
+assert.deepEqual(await run(items, async () => { throw new Error("occupied"); }, async () => { ++writes; }), { completed: 0, stopped: true });
+assert.equal(writes, 0);
+assert.deepEqual(await run(items, async () => undefined, async () => undefined), { completed: 3, stopped: false });
+await assert.rejects(run([items[0], items[0]], async () => undefined, async () => undefined), /distinct/);
+console.log("backup note batch checks passed");

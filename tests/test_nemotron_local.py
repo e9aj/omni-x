@@ -48,7 +48,7 @@ def test_local_nemotron_pins_endpoint_and_never_uses_credentials(monkeypatch):
         client = ModelClient(settings)
         assert client.list_models()[0]["id"] == NVIDIA_NEMOTRON_MODEL
         assert client.complete([{"role": "user", "content": "hello"}])["choices"][0]["message"]["content"] == "ok"
-        assert seen == [("/v1/models", None), ("/v1/chat/completions", None)]
+        assert seen == [("/v1/models", None), ("/v1/models", None), ("/v1/chat/completions", None)]
         assert not supports_tool_calling("nemotron-local", NVIDIA_NEMOTRON_MODEL)
         with pytest.raises(ProviderError):
             client.complete([{"role": "user", "content": "hello"}], tools=[{"type": "function"}])
@@ -56,11 +56,21 @@ def test_local_nemotron_pins_endpoint_and_never_uses_credentials(monkeypatch):
             ModelClient(Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, base_url="https://example.org/v1"))
         with pytest.raises(ProviderError):
             Router(Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="FREE")).complete([{"role": "user", "content": "hello"}])
-        assert len(seen) == 2
+        assert len(seen) == 3
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_local_nemotron_missing_reviewed_model_never_sends_content(monkeypatch, method):
+    client = ModelClient(Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART"))
+    monkeypatch.setattr(client, "list_models", lambda: [{"id": "another-model"}])
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("content sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="does not list the reviewed Nemotron model"):
+        getattr(client, method)([{"role": "user", "content": "synthetic private text"}])
 
 
 def test_local_nemotron_refuses_redirect_and_invalid_catalogue(monkeypatch):

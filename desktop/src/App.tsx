@@ -7107,6 +7107,10 @@ export function App() {
                 {!status.connected ? "Connect the local runtime to load models." : modelsLoading ? "Loading models…" : "No models returned. Check your gateway and refresh."}
               </p>
             )}
+            {provider === "nemotron-local" && status.connected && !modelsLoading && !modelsError &&
+              !models.some((item) => item.id === "nvidia/nemotron-3-ultra-550b-a55b") && (
+              <p role="status">The local service does not list the reviewed Nemotron 3 Ultra model. Check its served model ID and refresh. Conversation content will not be sent.</p>
+            )}
             {models.map((item) => (
               <article className="candidate" key={item.id}>
                 <strong>{item.display_name || item.id}</strong>

@@ -232,6 +232,13 @@ class ModelClient:
                  any(key in body for key in ("tools", "tool_choice", "functions", "function_call"))))):
             raise ProviderError("Local Nemotron transport requires its approved loopback endpoint without credentials")
 
+    def _require_local_nemotron_model(self) -> None:
+        """Check the configured local catalogue before sending conversation content."""
+        if self.provider.name == "nemotron-local":
+            self._require_inference_admission()
+            if not any(item["id"] == self.settings.model for item in self.list_models()):
+                raise ProviderError("The local service does not list the reviewed Nemotron model; no conversation was sent")
+
     def _base_url(self) -> str:
         if self.provider.name == "nemotron-local":
             return self.local_nemotron_endpoint
@@ -258,6 +265,7 @@ class ModelClient:
             body["tool_choice"] = "auto"
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         self._require_inference_admission()
+        self._require_local_nemotron_model()
         result = self._post(url, body, self._auth_headers())
         if self.provider.name in {"nvidia", "nemotron-local"}:
             _nvidia_reject_tool_response(result)
@@ -293,6 +301,7 @@ class ModelClient:
             body.update({"tools": tools, "tool_choice": "auto"})
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         self._require_inference_admission()
+        self._require_local_nemotron_model()
         self._require_local_nemotron_transport(url, self._auth_headers(), body)
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._auth_headers()}, method="POST")
         chunks: list[str] = []

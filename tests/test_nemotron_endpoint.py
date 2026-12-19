@@ -87,7 +87,8 @@ def test_configured_endpoint_transport_is_pinned_and_free_blocks(monkeypatch):
         messages = [{"role": "user", "content": "hello"}]
         assert client.complete(messages)["choices"][0]["message"]["content"] == "ok"
         assert client.stream(messages)["choices"][0]["message"]["content"] == "ok"
-        assert seen == [("/v1/models", None), ("/v1/chat/completions", None), ("/v1/chat/completions", None)]
+        assert seen == [("/v1/models", None), ("/v1/models", None), ("/v1/chat/completions", None),
+                        ("/v1/models", None), ("/v1/chat/completions", None)]
         with pytest.raises(ProviderError):
             client._request_json(endpoint + "/models", {"Authorization": "Bearer fixture"})
         with pytest.raises(ProviderError):
@@ -101,7 +102,7 @@ def test_configured_endpoint_transport_is_pinned_and_free_blocks(monkeypatch):
             client.complete(messages)
         with pytest.raises(ProviderError, match="Strict Free"):
             client._request_json(endpoint + "/models", {})
-        assert len(seen) == 3
+        assert len(seen) == 5
 
 
 def test_endpoint_review_persists_without_network_and_survives_provider_switch(monkeypatch):

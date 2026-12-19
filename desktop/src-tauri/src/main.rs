@@ -164,7 +164,6 @@ struct BackendState {
     stopping: AtomicBool,
     exiting: AtomicBool,
     starting: AtomicBool,
-    initial_start_complete: AtomicBool,
     restart_attempts: AtomicU32,
     launched_at: Instant,
 }
@@ -184,6 +183,19 @@ fn should_restart(
     stopping: bool,
 ) -> bool {
     !stopping && (!child_present || (child_exited && !wait_failed))
+}
+
+fn retry_initial_backend_start(
+    mut start: impl FnMut(u32) -> bool,
+    mut pause: impl FnMut(Duration),
+) -> bool {
+    for attempt in 1..=3 {
+        if start(attempt) {
+            return true;
+        }
+        pause(Duration::from_millis(500));
+    }
+    false
 }
 
 #[derive(Serialize)]
@@ -3329,7 +3341,6 @@ fn main() {
         stopping: AtomicBool::new(false),
         exiting: AtomicBool::new(false),
         starting: AtomicBool::new(false),
-        initial_start_complete: AtomicBool::new(false),
         restart_attempts: AtomicU32::new(0),
         launched_at: Instant::now(),
     };
@@ -3345,112 +3356,105 @@ fn main() {
                     .elapsed()
                     .as_millis()
             ));
-            let handle = app.handle().clone();
-            // The frozen backend can become ready while WebView2 creates its
-            // processes. Keep both off each other's event loop; the window can
-            // still show its disconnected state if backend readiness is slow.
-            thread::spawn(move || loop {
-                thread::sleep(Duration::from_secs(2));
-                let state = handle.state::<BackendState>();
-                if state.stopping.load(Ordering::SeqCst) {
-                    break;
-                }
-                // Absence is not a crash while the first launch is still
-                // attempting to start alongside WebView construction. Never
-                // let recovery launch a competing initial backend.
-                if !state.initial_start_complete.load(Ordering::SeqCst) {
-                    continue;
-                }
-                let needs_restart = if state.starting.load(Ordering::SeqCst) {
-                    false
-                } else {
-                    let (child_present, child_exited, wait_failed) =
-                        if let Ok(mut child) = state.child.lock() {
-                            match child.as_mut() {
-                                Some(value) => match value.try_wait() {
-                                    Ok(Some(_)) => {
-                                        supervisor_log("owned backend exited; scheduling recovery");
-                                        *child = None;
-                                        (true, true, false)
-                                    }
-                                    Ok(None) => (true, false, false),
-                                    Err(_) => {
-                                        // Keep the owned handle. Treating an
-                                        // observation failure as process exit
-                                        // loses our only reliable cleanup path
-                                        // and can launch a competing backend.
-                                        supervisor_log("owned backend wait failed; retaining process ownership and deferring recovery");
-                                        (true, false, true)
-                                    }
-                                },
-                                None => (false, false, false),
-                            }
-                        } else {
-                            // A poisoned lock makes child ownership unknown;
-                            // fail closed instead of starting a second backend.
-                            (true, false, true)
-                        };
-                    should_restart(
-                        child_present,
-                        child_exited,
-                        wait_failed,
-                        state.stopping.load(Ordering::SeqCst),
-                    )
-                };
-                if needs_restart {
-                    let attempt = state.restart_attempts.fetch_add(1, Ordering::SeqCst) + 1;
-                    if attempt <= 3 {
-                        eprintln!("OMNI-X backend recovery attempt {attempt}/3");
-                        supervisor_log(&format!("recovery attempt={attempt}"));
-                        match start_backend(&handle, &state) {
-                            Ok(()) => {
-                                state.restart_attempts.store(0, Ordering::SeqCst);
-                                eprintln!("OMNI-X backend recovery succeeded");
-                                supervisor_log("recovery succeeded");
-                            }
-                            Err(error) => {
-                                eprintln!(
-                                    "OMNI-X backend recovery attempt {attempt} failed: {error}"
-                                );
-                                supervisor_log(&format!(
-                                    "recovery failed attempt={attempt}: {error}"
-                                ));
-                            }
-                        }
-                    } else {
-                        eprintln!("OMNI-X backend recovery stopped after 3 failed attempts");
-                        supervisor_log("recovery stopped after 3 attempts");
-                    }
-                }
-            });
             let startup_handle = app.handle().clone();
             supervisor_log(&format!(
                 "backend startup scheduled elapsed_ms={}",
                 app.state::<BackendState>().launched_at.elapsed().as_millis()
             ));
+            // One background thread owns initial startup and subsequent supervision.
+            // The first health check is due two seconds after scheduling. If
+            // startup takes longer, check immediately after it finishes.
             thread::spawn(move || {
-                for attempt in 1..=3 {
+                let first_check = Instant::now() + Duration::from_secs(2);
+                let started = retry_initial_backend_start(|attempt| {
                     let state = startup_handle.state::<BackendState>();
                     match start_backend(&startup_handle, &state) {
                         Ok(()) => {
-                            state.initial_start_complete.store(true, Ordering::SeqCst);
                             eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
-                            return;
+                            true
                         }
                         Err(error) => {
                             eprintln!("OMNI-X backend startup attempt {attempt} failed: {error}");
                             supervisor_log(&format!("startup attempt={attempt} failed: {error}"));
-                            thread::sleep(Duration::from_millis(500));
+                            false
                         }
                     }
+                }, thread::sleep);
+                if !started {
+                    supervisor_log(
+                        "backend startup exhausted bounded attempts; desktop remains available",
+                    );
                 }
-                supervisor_log(
-                    "backend startup exhausted bounded attempts; desktop remains available",
-                );
-                startup_handle
-                    .state::<BackendState>()
-                    .initial_start_complete
-                    .store(true, Ordering::SeqCst);
+                thread::sleep(first_check.saturating_duration_since(Instant::now()));
+                loop {
+                    let handle = &startup_handle;
+                    let state = handle.state::<BackendState>();
+                    if state.stopping.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let needs_restart = if state.starting.load(Ordering::SeqCst) {
+                        false
+                    } else {
+                        let (child_present, child_exited, wait_failed) =
+                            if let Ok(mut child) = state.child.lock() {
+                                match child.as_mut() {
+                                    Some(value) => match value.try_wait() {
+                                        Ok(Some(_)) => {
+                                            supervisor_log("owned backend exited; scheduling recovery");
+                                            *child = None;
+                                            (true, true, false)
+                                        }
+                                        Ok(None) => (true, false, false),
+                                        Err(_) => {
+                                            // Keep the owned handle. Treating an
+                                            // observation failure as process exit
+                                            // loses our only reliable cleanup path
+                                            // and can launch a competing backend.
+                                            supervisor_log("owned backend wait failed; retaining process ownership and deferring recovery");
+                                            (true, false, true)
+                                        }
+                                    },
+                                    None => (false, false, false),
+                                }
+                            } else {
+                                // A poisoned lock makes child ownership unknown;
+                                // fail closed instead of starting a second backend.
+                                (true, false, true)
+                            };
+                        should_restart(
+                            child_present,
+                            child_exited,
+                            wait_failed,
+                            state.stopping.load(Ordering::SeqCst),
+                        )
+                    };
+                    if needs_restart {
+                        let attempt = state.restart_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                        if attempt <= 3 {
+                            eprintln!("OMNI-X backend recovery attempt {attempt}/3");
+                            supervisor_log(&format!("recovery attempt={attempt}"));
+                            match start_backend(handle, &state) {
+                                Ok(()) => {
+                                    state.restart_attempts.store(0, Ordering::SeqCst);
+                                    eprintln!("OMNI-X backend recovery succeeded");
+                                    supervisor_log("recovery succeeded");
+                                }
+                                Err(error) => {
+                                    eprintln!(
+                                        "OMNI-X backend recovery attempt {attempt} failed: {error}"
+                                    );
+                                    supervisor_log(&format!(
+                                        "recovery failed attempt={attempt}: {error}"
+                                    ));
+                                }
+                            }
+                        } else {
+                            eprintln!("OMNI-X backend recovery stopped after 3 failed attempts");
+                            supervisor_log("recovery stopped after 3 attempts");
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(2));
+                }
             });
             // Use the same configured window and capabilities as automatic
             // creation while backend startup proceeds independently.
@@ -3838,7 +3842,6 @@ mod tests {
             stopping: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             starting: AtomicBool::new(false),
-            initial_start_complete: AtomicBool::new(false),
             restart_attempts: std::sync::atomic::AtomicU32::new(0),
             launched_at: Instant::now(),
         }
@@ -4123,6 +4126,33 @@ mod tests {
         assert!(!should_restart(true, false, false, false));
         assert!(!should_restart(true, false, true, false));
         assert!(!should_restart(false, true, false, true));
+    }
+
+    #[test]
+    fn initial_start_retries_only_until_success_or_the_fixed_limit() {
+        let mut attempts = Vec::new();
+        let mut pauses = Vec::new();
+        assert!(super::retry_initial_backend_start(
+            |attempt| {
+                attempts.push(attempt);
+                attempt == 2
+            },
+            |duration| pauses.push(duration),
+        ));
+        assert_eq!(attempts, [1, 2]);
+        assert_eq!(pauses, [Duration::from_millis(500)]);
+
+        attempts.clear();
+        pauses.clear();
+        assert!(!super::retry_initial_backend_start(
+            |attempt| {
+                attempts.push(attempt);
+                false
+            },
+            |duration| pauses.push(duration),
+        ));
+        assert_eq!(attempts, [1, 2, 3]);
+        assert_eq!(pauses, [Duration::from_millis(500); 3]);
     }
 
     #[test]

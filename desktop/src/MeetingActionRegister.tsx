@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MeetingActionsBrainRestore } from "./MeetingActionsBrainRestore";
 import { extractMeetingActionRegister, meetingActionTaskDraft, previewMeetingActionReconciliation, renderMeetingActionRegister,
   reviewedMeetingActions, validMeetingAction, type MeetingAction } from "./meeting-action-register";
 
@@ -44,6 +45,13 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
     setReconciliation(undefined);
     setNotice("Edited actions require another review.");
   }
+  function restore(restored: MeetingAction[]): boolean {
+    if (source && !window.confirm("Replace the current unsaved action review with the saved register? Existing Brain notes remain unchanged.")) return false;
+    setSource(transcript); setItems(restored.map(item => ({ ...item, reviewed: false })));
+    setOmitted(0); setReconciliation(undefined);
+    setNotice("Saved actions restored. Compare each current source line and review every action again.");
+    return true;
+  }
   function task(item: MeetingAction) {
     try { reviewedMeetingActions([item], source, transcript); onTask(meetingActionTaskDraft(item)); }
     catch { setNotice("Review the current action before preparing a task draft."); }
@@ -57,6 +65,7 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
     <h3>Review a local action register</h3>
     <p>Recognises explicit Action lines or bullets under Actions. Optional metadata uses “| Owner: name | Due: YYYY-MM-DD”. Missing details remain unspecified. No inference or provider request occurs.</p>
     <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start fresh action extraction" : "Extract structured actions locally"}</button>
+    <MeetingActionsBrainRestore transcript={transcript} onRestore={restore} />
     {source && !current && <p role="alert">The transcript changed. Preview reconciliation to retain unambiguous unchanged reviews, or start fresh.
       {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={previewReconciliation}>Preview action reconciliation</button></p>}
     {reconciliation && !current && reconciliation.previous === source && reconciliation.current === transcript &&

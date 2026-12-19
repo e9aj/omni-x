@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -60,6 +61,14 @@ def classify_snap(text: str) -> tuple[str, str] | None:
     module = next((name for name in _KNOWN if name in lowered),
                   "api_set" if "api-ms-win-" in lowered else "other_or_unavailable")
     return module, candidates[-1]
+
+
+def debug_string_bytes(length: int, unicode: bool) -> int:
+    """Windows reports the debug string length in bytes, including for UTF-16."""
+    if not 0 <= length <= 0xffff:
+        return 0
+    count = min(length, 8192)
+    return count - count % 2 if unicode else count
 
 
 @contextmanager
@@ -145,6 +154,7 @@ class LoaderCapture:
         self._threads: list[threading.Thread] = []
         self._results: Counter[tuple[str, str, str]] = Counter()
         self._errors: list[str] = []
+        self._events: Counter[str] = Counter()
 
     def attach(self, pid: int, process_handle: int) -> None:
         ready = threading.Event()
@@ -196,17 +206,25 @@ class LoaderCapture:
                         self._errors.append("unexpected_process")
                         break
                     if event.kind == 8:  # OUTPUT_DEBUG_STRING_EVENT
+                        self._events["debug_strings"] += 1
                         info = event.payload.output
-                        count = min(int(info.length) * (2 if info.unicode else 1), 8192)
+                        count = debug_string_bytes(int(info.length), bool(info.unicode))
                         if info.address and 0 < count <= 8192:
                             data = ctypes.create_string_buffer(count)
                             read = ctypes.c_size_t()
                             if kernel.ReadProcessMemory(process_handle, info.address, data, count, ctypes.byref(read)):
                                 raw = data.raw[:read.value]
                                 line = raw.decode("utf-16-le" if info.unicode else "ascii", errors="replace")
+                                self._events["strings_read"] += 1
+                                if "ldr" in line.lower():
+                                    self._events["loader_strings"] += 1
                                 result = classify_snap(line)
                                 if result is not None:
                                     self._results[(*result, classify_operation(line))] += 1
+                            else:
+                                self._events["string_read_failed"] += 1
+                        else:
+                            self._events["invalid_string_length"] += 1
                     elif event.kind in (3, 6):  # CREATE_PROCESS / LOAD_DLL image handle
                         handle = ctypes.c_void_p.from_buffer(event.payload.raw).value
                         if handle:
@@ -235,10 +253,36 @@ class LoaderCapture:
             worker.join(timeout=36)
         return {"worker_count": len(self._threads),
                 "capture_complete": all(not worker.is_alive() for worker in self._threads) and not self._errors,
+                "events": dict(sorted(self._events.items())),
                 "errors": sorted(set(self._errors)),
                 "statuses": [{"mentioned_module_class": module, "failure_status_candidate": status,
                               "operation_class": operation, "count": count}
                              for (module, status, operation), count in sorted(self._results.items())[:20]]}
+
+
+def verify_capture_control() -> dict[str, object]:
+    """Exercise the debugger with synthetic output before interpreting a loader trace."""
+    capture = LoaderCapture()
+    # The child waits for the debugger before producing a fixed, non-secret line.
+    code = ("import ctypes,sys; sys.stdin.buffer.read(1); "
+            "ctypes.windll.kernel32.OutputDebugStringW('LdrpMapDll - RETURN: Status: 0xc0000022')")
+    # Windows virtual environments may expose a redirector executable. Attach
+    # to the base interpreter so the emitting process is the debuggee.
+    executable = getattr(sys, "_base_executable", None) or sys.executable
+    child = subprocess.Popen([executable, "-c", code], stdin=subprocess.PIPE,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        capture.attach(child.pid, int(child._handle))
+        child.communicate(input=b"x", timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
+    summary = capture.finish()
+    return {"passed": child.returncode == 0 and summary["capture_complete"]
+            and any(item["failure_status_candidate"] == "0xc0000022" for item in summary["statuses"]),
+            "events": summary["events"], "errors": summary["errors"]}
 
 
 def run_hosted_diagnostic(bundle: Path) -> None:
@@ -258,6 +302,8 @@ def run_hosted_diagnostic(bundle: Path) -> None:
     guardian.LpacWorker = worker_factory
     failures = 0
     with temporary_image_loader_snaps():
+        # The hosted-only gate must succeed before the control is started.
+        control = verify_capture_control()
         for name, check in (("provider", provider.check_packaged_worker),
                             ("guardian", guardian.check_guardian_worker)):
             try:
@@ -269,8 +315,8 @@ def run_hosted_diagnostic(bundle: Path) -> None:
                 print(f"LPAC loader diagnostic {name}: exact packaged response passed")
     import json
     summary = capture.finish()
-    print("LPAC loader diagnostic summary: " + json.dumps(summary, sort_keys=True))
-    if (summary["worker_count"] != 2 or not summary["capture_complete"]
+    print("LPAC loader diagnostic summary: " + json.dumps({**summary, "control": control}, sort_keys=True))
+    if (not control["passed"] or summary["worker_count"] != 2 or not summary["capture_complete"]
             or failures and not summary["statuses"]):
         raise RuntimeError("hosted loader diagnostic did not identify a bounded loader status")
 

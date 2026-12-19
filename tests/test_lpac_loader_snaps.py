@@ -9,8 +9,18 @@ from scripts.lpac_loader_snaps import (
     _temporary_image_loader_flag,
     classify_operation,
     classify_snap,
+    debug_string_bytes,
     temporary_image_loader_snaps,
 )
+
+
+def test_debug_string_length_is_bytes_and_bounded():
+    assert debug_string_bytes(12, True) == 12
+    assert debug_string_bytes(13, True) == 12
+    assert debug_string_bytes(13, False) == 13
+    assert debug_string_bytes(65535, True) == 8192
+    assert debug_string_bytes(-1, True) == 0
+    assert debug_string_bytes(65536, False) == 0
 
 
 class FakeRegistry:

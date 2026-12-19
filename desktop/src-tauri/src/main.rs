@@ -2123,7 +2123,7 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_workforce_outcome_page(id: String, cohort: String, offset: u32, sha256: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-            || !matches!(cohort.as_str(), "baseline" | "follow_up") || offset >= 500 || offset % 20 != 0
+            || !matches!(cohort.as_str(), "baseline" | "follow_up") || offset >= 500 || !offset.is_multiple_of(20)
             || sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("invalid outcome review page".into());
         }

@@ -336,7 +336,13 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
       $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, "Queued sending is unavailable while $candidate. Saved messages remain in the queue.")
       if ($script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) { $reason = $candidate.Replace(' ', '_'); break }
     }
-    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason"
+    $visible = @{}
+    foreach ($label in @('Queued follow-up messages', 'Refresh saved queue', 'Message OMNI-X', 'Review and explicitly retry')) {
+      $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
+      $visible[$label] = [bool]$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    }
+    $exactForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
+    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground"
   }
   throw "Packaged desktop control unavailable: $name"
 }

@@ -547,6 +547,8 @@ button:disabled { cursor: not-allowed; }
 .matrix-totals ul { margin: 8px 0 0; padding-left: 18px; }
 @container workspace (max-width: 550px) { .matrix-criterion-head { grid-template-columns: minmax(0, 1fr); } }
 .migration-batch { margin-top: 18px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.migration-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
+.migration-pages span { color: var(--text-muted); font-size: 12px; }
 .migration-batch > summary { cursor: pointer; font-weight: 600; }
 .migration-batch > label { display: grid; gap: 6px; margin: 12px 0; }
 .migration-batch > label input { width: 100%; }

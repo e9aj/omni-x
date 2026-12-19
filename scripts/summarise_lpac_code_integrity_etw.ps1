@@ -35,4 +35,41 @@ $ids = @($workerEvents | Group-Object Id | Sort-Object Count -Descending | Selec
   ForEach-Object { "id=$([int]$_.Name) count=$($_.Count)" })
 Write-Host "LPAC Code Integrity ETW: worker_pids=$($workerPids.Count) events_read=$($events.Count) provider_events=$($providerEvents.Count) worker_header_pid_events=$($workerEvents.Count) capped=$($events.Count -ge 5000)"
 foreach ($item in $ids) { Write-Host "LPAC Code Integrity ETW worker event: $item" }
+function Get-FixedEventData($event, [string]$field) {
+  try {
+    $xml = [xml]$event.ToXml()
+    foreach ($node in $xml.SelectNodes('//*[local-name()="EventData"]/*[local-name()="Data"]')) {
+      if ($node.GetAttribute('Name') -ceq $field) { return [string]$node.InnerText }
+    }
+  } catch { }
+  return ''
+}
+$fileClasses = @{}
+$cacheStatuses = @{}
+foreach ($event in $workerEvents) {
+  if ($event.Id -eq 3040) {
+    $name = Get-FixedEventData $event 'FileNameBuffer'
+    $class = if ($name -match '(?i)[\\/]python313\.dll$') { 'python_runtime' }
+      elseif ($name -match '(?i)[\\/]omnix-backend\.exe$') { 'worker_executable' }
+      else { 'other_or_unavailable' }
+    $fileClasses[$class] = 1 + [int]$fileClasses[$class]
+  }
+  if ($event.Id -eq 3041) {
+    $raw = Get-FixedEventData $event 'Status'
+    $status = 'unavailable'
+    if ($raw -match '^0[xX][0-9a-fA-F]{1,8}$') {
+      try { $status = '0x{0:x8}' -f [Convert]::ToUInt32($raw.Substring(2), 16) } catch { }
+    } else {
+      $number = [uint32]0
+      if ([uint32]::TryParse($raw, [ref]$number)) { $status = '0x{0:x8}' -f $number }
+    }
+    $cacheStatuses[$status] = 1 + [int]$cacheStatuses[$status]
+  }
+}
+foreach ($class in @($fileClasses.Keys | Sort-Object)) {
+  Write-Host "LPAC Code Integrity ETW cache lookup: file_class=$class count=$($fileClasses[$class])"
+}
+foreach ($status in @($cacheStatuses.Keys | Sort-Object)) {
+  Write-Host "LPAC Code Integrity ETW cache result: status=$status count=$($cacheStatuses[$status])"
+}
 Write-Host 'An empty or unmatched trace does not prove that the Windows loader permitted the image.'

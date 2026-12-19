@@ -29,10 +29,60 @@ def exhaust(store):
     return goal["id"]
 
 
+def interrupt(store):
+    goal = store.create_goal("Private interrupted objective", ["Private checkpoint"],
+                             request_limit=5, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(job)
+    step = store.get_goal(goal["id"])["steps"][0]
+    store.recover_orphaned_jobs()
+    store.pause_interrupted_goal_job(goal["id"], 0, step["id"], job)
+    assert store.get_goal(goal["id"])["state"] == "paused"
+    return goal["id"]
+
+
+def test_restart_consent_is_separate_future_only_and_cannot_resume(store):
+    proactive_request(store, {"action": "consent", "enabled": True})
+    old_goal = interrupt(store)
+    assert proactive_request(store, {"action": "list"})["suggestions"] == []
+    proactive_request(store, {"action": "restart_consent", "enabled": True})
+    assert proactive_request(store, {"action": "list"})["suggestions"] == []
+    goal_id = interrupt(store)
+    suggestion, = proactive_request(store, {"action": "list"})["suggestions"]
+    assert suggestion["kind"] == "restart" and suggestion["goal_id"] == goal_id != old_goal
+    assert "Private" not in suggestion["draft"]
+    before, jobs = store.get_goal(goal_id), store.jobs(100)
+    assert proactive_request(store, {"action": "review", "event_id": suggestion["event_id"]})["suggestion"] == suggestion
+    proactive_request(store, {"action": "dismiss", "event_id": suggestion["event_id"]})
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == [suggestion]
+    proactive_request(store, {"action": "restore", "event_id": suggestion["event_id"]})
+    assert store.get_goal(goal_id) == before and store.jobs(100) == jobs
+    proactive_request(store, {"action": "restart_consent", "enabled": False})
+    assert proactive_request(store, {"action": "list"})["enabled"] is True
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "review", "event_id": suggestion["event_id"]})
+
+
+def test_restart_and_allowance_share_paging_but_not_consent(store):
+    proactive_request(store, {"action": "restart_consent", "enabled": True})
+    restart_goal = interrupt(store)
+    exhaust(store)
+    state = proactive_request(store, {"action": "list"})
+    assert not state["enabled"] and state["restart_enabled"]
+    assert [item["goal_id"] for item in state["suggestions"]] == [restart_goal]
+    proactive_request(store, {"action": "consent", "enabled": True})
+    exhaust(store)
+    state = proactive_request(store, {"action": "list", "before": None})
+    assert [item["kind"] for item in state["suggestions"]] == ["allowance", "restart"]
+    store.stop_goal(restart_goal, "cancelled")
+    assert [item["kind"] for item in proactive_request(store, {"action": "list"})["suggestions"]] == ["allowance"]
+
+
 def test_consent_is_opt_in_future_only_and_dismissal_is_durable(store):
     exhaust(store)
-    assert proactive_request(store, {"action": "list"}) == {"enabled": False, "suggestions": []}
-    assert proactive_request(store, {"action": "consent", "enabled": True}) == {"enabled": True, "suggestions": []}
+    assert proactive_request(store, {"action": "list"}) == {"enabled": False, "restart_enabled": False, "suggestions": []}
+    assert proactive_request(store, {"action": "consent", "enabled": True}) == {"enabled": True, "restart_enabled": False, "suggestions": []}
     goal_id = exhaust(store)
     state = proactive_request(store, {"action": "list"})
     suggestion, = state["suggestions"]
@@ -156,7 +206,7 @@ def test_local_endpoint_requires_authentication(monkeypatch, tmp_path):
         with pytest.raises(urllib.error.HTTPError) as invalid:
             send({"action": "consent", "enabled": True, "execute": True})
         assert invalid.value.code == 400
-        assert send({"action": "list"}) == {"enabled": False, "suggestions": []}
+        assert send({"action": "list"}) == {"enabled": False, "restart_enabled": False, "suggestions": []}
         assert send({"action": "consent", "enabled": True})["enabled"] is True
     finally:
         server.shutdown(); thread.join(timeout=5); server.server_close()

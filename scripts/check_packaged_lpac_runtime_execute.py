@@ -53,15 +53,35 @@ def check_runtime_execute(bundle: Path) -> str:
             raise RuntimeError("host positive control could not execute the staged Python DLL file")
         with LpacWorker(probe, ("runtime-execute-bundle", "python313.dll"), stage_bundle=True) as worker:
             code = worker.wait(15_000)
-        if code == 0:
-            return "staged Python DLL read and FILE_EXECUTE allowed; Python load denial lies beyond the file execute check"
         if code == 25:
             return "staged Python DLL read allowed but FILE_EXECUTE denied for the actual LPAC token"
         if code == 20:
             return "staged Python DLL read denied for the actual LPAC token"
         if code == 26:
             return "staged Python DLL FILE_EXECUTE failed for an unclassified reason"
-        raise RuntimeError("LPAC execute probe did not return a recognised diagnostic category")
+        if code != 0:
+            raise RuntimeError("LPAC execute probe did not return a recognised diagnostic category")
+        host_load = subprocess.run([str(probe), "runtime-load-bundle", "python313.dll"],
+                                   env=host_env, timeout=10, capture_output=True)
+        if host_load.returncode != 0:
+            raise RuntimeError("host positive control could not resolve the staged Python DLL dependencies")
+        with LpacWorker(probe, ("runtime-load-bundle", "python313.dll"), stage_bundle=True) as worker:
+            load_code = worker.wait(15_000)
+        outcomes = {
+            0: "ordinary LoadLibrary succeeded inside LPAC; packaged boot failure needs bootloader-specific diagnosis",
+            20: "staged Python DLL read failed during loader comparison",
+            25: "staged Python DLL FILE_EXECUTE failed during loader comparison",
+            31: "ordinary LoadLibrary denied but scoped DLL dependency search succeeded inside LPAC",
+            32: "ordinary LoadLibrary failed for another reason but scoped DLL dependency search succeeded inside LPAC",
+            33: "ordinary and scoped DLL dependency loads both returned access denied inside LPAC",
+            34: "ordinary load denied and scoped dependency load reported a missing module inside LPAC",
+            35: "ordinary load denied and scoped dependency load reported DLL initialisation failure inside LPAC",
+            36: "ordinary and scoped dependency loads both reported a missing module inside LPAC",
+            37: "ordinary and scoped dependency loads failed with another redacted error combination inside LPAC",
+        }
+        if load_code not in outcomes:
+            raise RuntimeError("LPAC loader comparison did not return a recognised diagnostic category")
+        return "staged Python DLL read and FILE_EXECUTE allowed; " + outcomes[load_code]
     finally:
         probe.unlink(missing_ok=True)
 

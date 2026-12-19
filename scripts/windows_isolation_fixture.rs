@@ -2,7 +2,7 @@
 //! The binary has no agent runtime, provider, credentials or external target.
 
 use std::{env, ffi::c_void, fs,
-    os::windows::{fs::OpenOptionsExt, process::CommandExt}, process::{self, Command}, ptr};
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt}, process::{self, Command}, ptr};
 
 #[repr(C)]
 struct DataBlob { length: u32, data: *mut u8 }
@@ -67,6 +67,9 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut std::ffi::c_void;
+    fn LoadLibraryW(path: *const u16) -> *mut c_void;
+    fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+    fn FreeLibrary(module: *mut c_void) -> i32;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
@@ -99,6 +102,37 @@ fn run() -> i32 {
                 Ok(_) => 0,
                 Err(error) if error.raw_os_error() == Some(5) => 25,
                 Err(_) => 26,
+            }
+        }
+        "runtime-load-bundle" => {
+            // Compare ordinary loader resolution with a scoped dependency
+            // search on the exact staged Python DLL. This runs only in the
+            // disposable LPAC diagnostic worker and grants no capability.
+            if args[2] != "python313.dll" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            if fs::File::open(&runtime).is_err() { return 20; }
+            if fs::OpenOptions::new().access_mode(0x20).open(&runtime).is_err() { return 25; }
+            let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let ordinary = LoadLibraryW(wide.as_ptr());
+                if !ordinary.is_null() { FreeLibrary(ordinary); return 0; }
+                let ordinary_error = GetLastError();
+                // Microsoft documents 0x100 as DLL_LOAD_DIR and 0x1000 as
+                // DEFAULT_DIRS. The exact DLL directory is used only for its
+                // dependencies; no global DLL search policy is changed.
+                let scoped = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                if !scoped.is_null() {
+                    FreeLibrary(scoped);
+                    return if ordinary_error == 5 { 31 } else { 32 };
+                }
+                match (ordinary_error, GetLastError()) {
+                    (5, 5) => 33,
+                    (5, 126) => 34,
+                    (5, 1114) => 35,
+                    (126, 126) => 36,
+                    _ => 37,
+                }
             }
         }
         "loopback" => {

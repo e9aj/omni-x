@@ -435,13 +435,18 @@ class TaskService:
                              "requested_tools": sorted({tool for member in team["tasks"]
                                                       for tool in member.get("allowed_tools") or []})}
         prior_evidence_issue = None
-        if isinstance(index, int) and index > 0:
-            for binding in self.store.goal_evidence_bindings(goal_id)[:index]:
+        # A completed goal's cursor remains on its final accepted milestone.
+        # Include that final link when checking whether a historical
+        # completion claim is still backed by the exact saved task result.
+        valid_index = isinstance(index, int) and not isinstance(index, bool)
+        evidence_end = index + 1 if valid_index and goal["state"] == "completed" else index
+        if valid_index and evidence_end > 0:
+            for binding in self.store.goal_evidence_bindings(goal_id)[:evidence_end]:
                 if binding["status"] != "current":
                     prior_evidence_issue = {"step_index": binding["step_index"],
                                             "status": binding["status"]}
                     break
-        if prior_evidence_issue and goal["state"] not in {"completed", "cancelled"}:
+        if prior_evidence_issue and goal["state"] != "cancelled":
             next_action = "review_checkpoint"
         settings = self.settings_provider()
         if not isinstance(settings, Settings):

@@ -70,6 +70,27 @@ def test_nvidia_unreviewed_catalogue_model_fails_before_credentials_or_network(m
         ModelClient(Settings(provider="nvidia", model="nvidia/unreviewed-model", mode="SMART", allow_paid=True))
 
 
+def test_nvidia_read_only_catalogue_rejects_malformed_or_duplicate_models(monkeypatch):
+    client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b"),
+                         credential_override="synthetic-local-fixture")
+    requests = []
+    def response(_self, url, _headers):
+        requests.append(url)
+        return {"data": [{"id": "nvidia/nemotron-3-ultra-550b-a55b"}]}
+    monkeypatch.setattr(ModelClient, "_request_json", response)
+    assert client.list_models() == [{"id": "nvidia/nemotron-3-ultra-550b-a55b"}]
+    assert requests == ["https://integrate.api.nvidia.com/v1/models"]
+    monkeypatch.setattr(ModelClient, "_request_json", lambda *_args: {})
+    with pytest.raises(ProviderError, match="catalogue response is invalid"):
+        client.list_models()
+    for rows in ({"id": "not-a-list"}, [{"id": "valid"}, {"id": "valid"}],
+                 [{"id": "bad\nmodel"}], [{"id": "x" * 201}], ["not-a-model"],
+                 [{"id": str(index)} for index in range(201)]):
+        monkeypatch.setattr(ModelClient, "_request_json", lambda *_args, rows=rows: {"data": rows})
+        with pytest.raises(ProviderError, match="catalogue response is invalid"):
+            client.list_models()
+
+
 def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_source(monkeypatch):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)

@@ -330,7 +330,19 @@ class ModelClient:
         if self.provider.kind == "anthropic":
             return []
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/models"
-        return self._request_json(url, self._auth_headers()).get("data", [])
+        response = self._request_json(url, self._auth_headers())
+        models = response.get("data", [])
+        if self.provider.name == "nvidia":
+            if "data" not in response or not isinstance(models, list) or len(models) > 200:
+                raise ProviderError("NVIDIA NIM catalogue response is invalid")
+            seen: set[str] = set()
+            for item in models:
+                ident = item.get("id") if isinstance(item, dict) else None
+                if (not isinstance(ident, str) or not 1 <= len(ident) <= 200 or
+                        any(ord(char) < 32 or ord(char) == 127 for char in ident) or ident in seen):
+                    raise ProviderError("NVIDIA NIM catalogue response is invalid")
+                seen.add(ident)
+        return models
 
     def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}

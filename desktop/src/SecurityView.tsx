@@ -8,6 +8,7 @@ import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { SecurityPlanReview } from "./SecurityPlanReview";
+import { SecurityRiskReview } from "./SecurityRiskReview";
 import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
@@ -395,23 +396,14 @@ export default function SecurityView({
                   {finding.state === "open" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
                   {finding.state === "triaged" && selectedSecurityAssessment.state !== "closed" && <SecurityPlanReview key={`plan-${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={securityBusy || !status.connected} onConfirm={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")} />}
                   {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Withdraw plan approval for revision</button>}
-                  {(["triaged", "remediation_approved"].includes(finding.state)) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`risk-${finding.id}-${finding.updated}`} aria-label={`Accept risk for ${finding.title}`} onSubmit={(event) => void acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
-                    <strong>Owner risk decision</strong>
-                    <label>Reason for accepting this risk<textarea name="rationale" aria-label={`Risk acceptance rationale for ${finding.title}`} minLength={20} maxLength={500} rows={3} required /></label>
-                    <label>Review again by<input name="review_due_date" aria-label={`Risk acceptance review date for ${finding.title}`} type="date" min={new Date().toISOString().slice(0, 10)} max={new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10)} required /></label>
-                    <small>This is an owner attestation, not a verified fix. Do not enter secrets or personal contact details. The decision and review date appear in the local report.</small>
-                    <button type="submit" disabled={securityBusy || !status.connected}>Record owner risk acceptance</button>
-                  </form>}
+                  {(["triaged", "remediation_approved"].includes(finding.state)) && selectedSecurityAssessment.state !== "closed" && <SecurityRiskReview
+                    key={`risk-${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} mode="accept"
+                    disabled={securityBusy || !status.connected} onConfirm={(event) => acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)} />}
                   {finding.state === "accepted" && <p role="note">{finding.risk_acceptance ? `Owner-attested risk: ${finding.risk_acceptance.rationale} · review by ${finding.risk_acceptance.review_due_date}` : "Legacy accepted state has no recorded rationale or review date; reopen and review it."}</p>}
                   {finding.state === "accepted" && finding.risk_acceptance && <p className="muted">Owner reviews renewed: {finding.risk_acceptance.review_count ?? 0}. This acceptance does not verify or resolve the finding.</p>}
-                  {finding.state === "accepted" && finding.risk_acceptance && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`risk-review-${finding.id}-${finding.updated}`} aria-label={`Renew risk review for ${finding.title}`} onSubmit={(event) => void renewSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
-                    <strong>Review accepted risk</strong>
-                    <label>Fresh owner rationale<textarea name="rationale" aria-label={`Updated risk rationale for ${finding.title}`} minLength={20} maxLength={500} rows={3} required defaultValue={finding.risk_acceptance.rationale} /></label>
-                    <label>Next review date<input name="review_due_date" aria-label={`Next risk review date for ${finding.title}`} type="date" min={new Date().toISOString().slice(0, 10)} max={new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10)} required /></label>
-                    <label><input name="owner_acknowledged" type="checkbox" required /> I reviewed the current finding and accept the remaining risk until the new review date.</label>
-                    <small>Change the rationale or date. This is an owner attestation, not proof that the issue was fixed. No external assessment is run.</small>
-                    <button type="submit" disabled={securityBusy || !status.connected}>Renew owner review</button>
-                  </form>}
+                  {finding.state === "accepted" && finding.risk_acceptance && selectedSecurityAssessment.state !== "closed" && <SecurityRiskReview
+                    key={`risk-review-${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} mode="renew"
+                    disabled={securityBusy || !status.connected} onConfirm={(event) => renewSecurityFindingRisk(event, selectedSecurityAssessment, finding)} />}
                   {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <SecurityFixReview key={`${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={securityBusy || !status.connected} onConfirm={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")} />}
                   {(finding.state === "fixed" || finding.state === "accepted") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`reopen-${finding.id}-${finding.updated}`} aria-label={`Reopen ${finding.title}`} onSubmit={(event) => void reopenSecurityFinding(event, selectedSecurityAssessment, finding)}>
                     <strong>Reopen for review</strong>

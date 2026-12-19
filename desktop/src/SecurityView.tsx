@@ -6,6 +6,7 @@ import type { SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
+import { SecurityFixReview } from "./SecurityFixReview";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -400,7 +401,7 @@ export default function SecurityView({
                     <small>Change the rationale or date. This is an owner attestation, not proof that the issue was fixed. No external assessment is run.</small>
                     <button type="submit" disabled={securityBusy || !status.connected}>Renew owner review</button>
                   </form>}
-                  {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
+                  {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <SecurityFixReview key={`${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={securityBusy || !status.connected} onConfirm={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")} />}
                   {(finding.state === "fixed" || finding.state === "accepted") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`reopen-${finding.id}-${finding.updated}`} aria-label={`Reopen ${finding.title}`} onSubmit={(event) => void reopenSecurityFinding(event, selectedSecurityAssessment, finding)}>
                     <strong>Reopen for review</strong>
                     <label>Reason category<select name="reopen_cause" aria-label={`Reopen category for ${finding.title}`} required><option value="suspected_regression">Suspected regression</option><option value="evidence_correction">Evidence correction</option><option value="risk_reassessment">Risk reassessment</option><option value="other">Other owner reason</option></select></label>

@@ -4799,6 +4799,11 @@ if (-not $ChatGPTOnly) {
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
   if ($finding.state -cne 'remediation_approved' -or $finding.remediation.owner -cne 'Synthetic security team' -or $finding.remediation.verification_note -cne 'Synthetic fixture regression passed after the controlled update.' -or $finding.remediation.verification_current -ne $true) { throw 'Packaged Guardian remediation form did not persist current bounded verification evidence' }
+  Invoke-DesktopButton 'Review saved fix evidence' -ForcePointer
+  $fixReviewToggle = Find-DesktopControlAfterRefresh 'Confirm independently checked saved fix evidence' ([System.Windows.Automation.ControlType]::CheckBox) 10
+  if ($fixReviewToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Guardian fix attestation was preselected' }
+  $fixReviewToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  Assert-DesktopCheckboxState 'Confirm independently checked saved fix evidence' ([System.Windows.Automation.ToggleState]::On)
   Invoke-DesktopButton 'Record user-verified fix' -ForcePointer
   Confirm-DesktopDialog 'OK'
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]

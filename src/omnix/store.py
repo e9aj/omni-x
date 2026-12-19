@@ -959,14 +959,17 @@ class Store:
 
     @_locked
     def record_security_dependency_review(self, assessment_id: str, review: dict) -> dict:
-        from .security_assessments import EMAIL, SECRET, _package_json_finding, _pyproject_finding, _redacted_review_path, _requirement_finding
+        from .security_assessments import EMAIL, SECRET, _npm_lock_finding, _package_json_finding, _pyproject_finding, _redacted_review_path, _requirement_finding
 
         fields = {"path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated", "findings"}
         rule_set = review.get("rule_set") if isinstance(review, dict) else None
-        structured = rule_set in {"omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1"}
+        lock_review = rule_set == "omnix-package-lock-corroboration-v1"
+        structured = rule_set in {"omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1", "omnix-package-lock-corroboration-v1"}
         filename = {"omnix-pyproject-heuristics-v1": "pyproject.toml",
-                    "omnix-package-json-heuristics-v1": "package.json"}.get(rule_set, "requirements.txt")
-        if not isinstance(review, dict) or set(review) != (fields | {"declaration_count"} if structured else fields):
+                    "omnix-package-json-heuristics-v1": "package.json",
+                    "omnix-package-lock-corroboration-v1": "package.json"}.get(rule_set, "requirements.txt")
+        expected_fields = fields | ({"declaration_count"} if structured else set()) | ({"lock_sha256", "lock_bytes"} if lock_review else set())
+        if not isinstance(review, dict) or set(review) != expected_fields:
             raise ValueError("requirements review evidence is invalid")
         path = review["path"]
         if (not isinstance(path, str) or not 1 <= len(path) <= 400 or path.startswith("/")
@@ -981,7 +984,10 @@ class Store:
                 or isinstance(review["line_count"], bool) or not isinstance(review["line_count"], int)
                 or not 0 <= review["line_count"] <= 10_000
                 or rule_set not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1",
-                                    "omnix-package-json-heuristics-v1"}
+                                    "omnix-package-json-heuristics-v1", "omnix-package-lock-corroboration-v1"}
+                or lock_review and (not isinstance(review["lock_sha256"], str)
+                                    or not re.fullmatch(r"[a-f0-9]{64}", review["lock_sha256"])
+                                    or type(review["lock_bytes"]) is not int or not 0 <= review["lock_bytes"] <= 2_000_000)
                 or isinstance(review["candidate_count"], bool) or not isinstance(review["candidate_count"], int)
                 or structured and (type(review["declaration_count"]) is not int
                                    or not 1 <= review["declaration_count"] <= 500)
@@ -998,7 +1004,8 @@ class Store:
                         or not previous_line < item["entry"] <= review["declaration_count"]):
                     raise ValueError("dependency manifest review finding is invalid")
                 try:
-                    fixed_finding = _pyproject_finding if rule_set == "omnix-pyproject-heuristics-v1" else _package_json_finding
+                    fixed_finding = (_pyproject_finding if rule_set == "omnix-pyproject-heuristics-v1" else
+                                     _npm_lock_finding if lock_review else _package_json_finding)
                     expected = fixed_finding(item.get("rule_id"), item.get("section"), item["entry"])
                 except (TypeError, ValueError):
                     raise ValueError("dependency manifest review finding is invalid") from None
@@ -1019,6 +1026,9 @@ class Store:
         detail = {key: review[key] for key in ("sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")}
         if structured:
             detail["declaration_count"] = review["declaration_count"]
+        if lock_review:
+            detail["lock_sha256"] = review["lock_sha256"]
+            detail["lock_bytes"] = review["lock_bytes"]
         detail["path"] = _redacted_review_path(path)
         detail["findings_recorded"] = len(review["findings"])
         with self.db:
@@ -1034,7 +1044,9 @@ class Store:
             previous = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind='dependency_review_completed' ORDER BY id DESC LIMIT 20", (assessment_id,)).fetchall()
             for event in previous:
                 earlier = json.loads(event["detail"])
-                if earlier.get("path") != detail["path"] or earlier.get("sha256") != detail["sha256"]:
+                if (earlier.get("path") != detail["path"] or earlier.get("sha256") != detail["sha256"]
+                        or earlier.get("rule_set") != rule_set
+                        or lock_review and earlier.get("lock_sha256") != detail["lock_sha256"]):
                     continue
                 if earlier != detail:
                     raise ValueError("matching requirements digest has inconsistent review evidence")

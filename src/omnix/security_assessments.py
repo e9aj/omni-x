@@ -756,6 +756,111 @@ def review_npm_package_json(root, relative_path: object, *, max_bytes: int = 512
             "truncated": candidates > len(findings), "findings": findings}
 
 
+_NPM_LOCK_RULES = {
+    "npm-lock.root-mismatch": ("medium", "Review the manifest and lockfile root declarations, then regenerate the lockfile through an approved local workflow."),
+    "npm-lock.package-missing": ("medium", "Review why this direct dependency has no package entry in the saved lockfile."),
+    "npm-lock.registry-metadata-missing": ("informational", "Review the locked registry package metadata; this check cannot establish artefact integrity."),
+    "npm-lock.non-registry-source": ("informational", "Review this non-registry source separately; registry integrity metadata is not expected here."),
+}
+
+
+def _npm_lock_finding(rule_id: str, section: str, entry: int) -> dict:
+    if (rule_id not in _NPM_LOCK_RULES or section not in _PACKAGE_JSON_SECTIONS
+            or type(entry) is not int or not 1 <= entry <= 500):
+        raise ValueError("package-lock review rule metadata is invalid")
+    severity, recommendation = _NPM_LOCK_RULES[rule_id]
+    return {"title": f"Potential {rule_id} configuration", "severity": severity,
+            "target": "workspace://current", "source": "OMNI-X local package-lock corroboration v1",
+            "summary": (f"Heuristic rule `{rule_id}` matched declaration {entry} in [{section}]. "
+                        "Package names, versions, URLs and file text were not retained. This is a static consistency signal, not proof of vulnerability or integrity."),
+            "recommendation": recommendation, "rule_id": rule_id, "section": section, "entry": entry}
+
+
+def review_npm_lockfile(root, manifest_path: object) -> dict:
+    """Corroborate one package.json with its neighbouring v2/v3 lockfile, read-only."""
+    from .document_intelligence import DocumentError, DocumentExtractor
+
+    if (not isinstance(manifest_path, str) or not 1 <= len(manifest_path) <= 400
+            or SECRET.search(manifest_path) or EMAIL.search(manifest_path)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in manifest_path)):
+        raise ValueError("package-lock review path is invalid or sensitive")
+    portable = manifest_path.replace("\\", "/")
+    if (portable.startswith("/") or ":" in portable or portable.split("/")[-1].casefold() != "package.json"
+            or any(part in {"", ".", ".."} for part in portable.split("/"))):
+        raise ValueError("package-lock review requires one workspace-relative package.json")
+    lock_path = "/".join(portable.split("/")[:-1] + ["package-lock.json"])
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("manifest or lockfile has duplicate keys")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("manifest or lockfile contains unsupported numeric data")
+
+    try:
+        reader = DocumentExtractor(Path(root))
+        manifest_raw = reader.read_bytes(portable, max_bytes=512_000)
+        lock_raw = reader.read_bytes(lock_path, max_bytes=2_000_000)
+        manifest_text, lock_text = manifest_raw.decode("utf-8-sig"), lock_raw.decode("utf-8-sig")
+        manifest = json.loads(manifest_text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+        lock = json.loads(lock_text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (DocumentError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("package manifest or lockfile is unavailable, redirected or invalid UTF-8 JSON") from exc
+    if (not isinstance(manifest, dict) or not isinstance(lock, dict)
+            or "\x00" in manifest_text or "\x00" in lock_text
+            or len(manifest_text.splitlines()) > 10_000 or len(lock_text.splitlines()) > 100_000
+            or type(lock.get("lockfileVersion")) is not int or lock["lockfileVersion"] not in {2, 3}
+            or not isinstance(lock.get("packages"), dict) or len(lock["packages"]) > 20_000
+            or not isinstance(lock["packages"].get(""), dict)):
+        raise ValueError("package-lock v2/v3 root metadata is invalid or exceeds the review limit")
+    root_entry = lock["packages"][""]
+    entries = []
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        declared = manifest.get(section, {})
+        locked = root_entry.get(section, {})
+        if (not isinstance(declared, dict) or not isinstance(locked, dict)
+                or len(declared) > 500 or len(locked) > 500):
+            raise ValueError("package-lock root dependency declarations are invalid or too numerous")
+        for name in sorted(declared):
+            spec = declared[name]
+            if (not isinstance(name, str) or not 1 <= len(name) <= 200
+                    or not isinstance(spec, str) or not 1 <= len(spec) <= 500
+                    or any(unicodedata.category(char) in {"Cc", "Cf"} for char in name + spec)):
+                raise ValueError("package manifest dependency declaration is invalid")
+            entries.append((section, name, spec, locked.get(name)))
+    if not 1 <= len(entries) <= 500:
+        raise ValueError("package manifest has no supported dependencies or exceeds the declaration limit")
+    findings = []
+    candidates = 0
+    for entry, (section, name, spec, locked_spec) in enumerate(entries, 1):
+        resolved = lock["packages"].get("node_modules/" + name)
+        non_registry = spec.startswith(("file:", "link:", "workspace:", "git+", "github:", "http:", "https:", "npm:")) or "://" in spec
+        if locked_spec != spec:
+            rule = "npm-lock.root-mismatch"
+        elif non_registry:
+            rule = "npm-lock.non-registry-source"
+        elif not isinstance(resolved, dict):
+            rule = "npm-lock.package-missing"
+        elif (not isinstance(resolved.get("version"), str) or not _NPM_EXACT_VERSION.fullmatch(resolved["version"])
+              or not isinstance(resolved.get("integrity"), str)
+              or not re.fullmatch(r"sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}", resolved["integrity"])):
+            rule = "npm-lock.registry-metadata-missing"
+        else:
+            continue
+        candidates += 1
+        if len(findings) < 50:
+            findings.append(_npm_lock_finding(rule, section, entry))
+    return {"path": portable, "sha256": hashlib.sha256(manifest_raw).hexdigest(), "bytes": len(manifest_raw),
+            "lock_sha256": hashlib.sha256(lock_raw).hexdigest(), "lock_bytes": len(lock_raw),
+            "line_count": len(manifest_text.splitlines()), "rule_set": "omnix-package-lock-corroboration-v1",
+            "declaration_count": len(entries), "candidate_count": candidates,
+            "truncated": candidates > len(findings), "findings": findings}
+
+
 def review_python_dependency_manifest(root, relative_path: object) -> dict:
     if isinstance(relative_path, str):
         filename = relative_path.replace("\\", "/").split("/")[-1].casefold()
@@ -773,15 +878,20 @@ def _dependency_review_provenance(event: dict) -> dict:
         raise ValueError("assessment dependency provenance is invalid") from None
     legacy_fields = {"path", "sha256", "bytes", "line_count", "rule_set",
                      "candidate_count", "truncated", "findings_recorded"}
+    lock_review = isinstance(review, dict) and review.get("rule_set") == "omnix-package-lock-corroboration-v1"
     structured = isinstance(review, dict) and review.get("rule_set") in {
-        "omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1"}
+        "omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1", "omnix-package-lock-corroboration-v1"}
     if (not isinstance(review, dict)
-            or set(review) != (legacy_fields | {"declaration_count"} if structured else legacy_fields)
+            or set(review) != (legacy_fields | ({"declaration_count"} if structured else set())
+                                   | ({"lock_sha256", "lock_bytes"} if lock_review else set()))
             or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
             or any(not char.isprintable() for char in review["path"])
             or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
             or review["rule_set"] not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1",
-                                          "omnix-package-json-heuristics-v1"}
+                                          "omnix-package-json-heuristics-v1", "omnix-package-lock-corroboration-v1"}
+            or lock_review and (not isinstance(review["lock_sha256"], str)
+                                or not re.fullmatch(r"[a-f0-9]{64}", review["lock_sha256"])
+                                or type(review["lock_bytes"]) is not int or not 0 <= review["lock_bytes"] <= 2_000_000)
             or type(review["truncated"]) is not bool
             or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
             or not 0 <= review["bytes"] <= 512_000
@@ -817,7 +927,7 @@ def compare_saved_requirements_review(root, assessment: dict, relative_path: obj
         if not isinstance(event, dict) or event.get("kind") != "dependency_review_completed":
             continue
         candidate = _dependency_review_provenance(event)
-        if candidate["path"] == current["path"]:
+        if candidate["path"] == current["path"] and candidate["rule_set"] == current["rule_set"]:
             baseline = candidate
             break
     if baseline is None:
@@ -834,6 +944,45 @@ def compare_saved_requirements_review(root, assessment: dict, relative_path: obj
             "status": "unchanged" if unchanged else "changed_requires_owner_review",
             "finding_states_changed": False,
             "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
+
+
+def compare_saved_npm_lockfile(root, assessment: dict, manifest_path: object) -> dict:
+    """Re-read both exact files against saved lock corroboration; never alter findings."""
+    if (not isinstance(assessment, dict) or assessment.get("engagement") != "internal"
+            or assessment.get("targets") != ["workspace://current"]
+            or not isinstance(assessment.get("methods"), list)
+            or "dependency_review" not in assessment["methods"]
+            or assessment.get("state") not in {"authorised", "active"}
+            or type(assessment.get("authorization_expires")) not in {int, float}
+            or not math.isfinite(assessment["authorization_expires"])
+            or assessment["authorization_expires"] <= time.time()):
+        raise ValueError("current internal workspace dependency-review authorisation is required")
+    if (not isinstance(assessment.get("report_events"), list)
+            or "dependency_review_completed" in assessment.get("report_events_truncated", [])):
+        raise ValueError("complete saved lockfile-review provenance is required")
+    current = review_npm_lockfile(root, manifest_path)
+    baseline = None
+    for event in reversed(assessment["report_events"]):
+        if not isinstance(event, dict) or event.get("kind") != "dependency_review_completed":
+            continue
+        candidate = _dependency_review_provenance(event)
+        if candidate["path"] == current["path"] and candidate["rule_set"] == current["rule_set"]:
+            baseline = candidate
+            break
+    if baseline is None:
+        raise ValueError("a saved lockfile review of this exact manifest is unavailable")
+    unchanged = (baseline["sha256"] == current["sha256"]
+                 and baseline["lock_sha256"] == current["lock_sha256"]
+                 and baseline["declaration_count"] == current["declaration_count"]
+                 and baseline["candidate_count"] == current["candidate_count"]
+                 and baseline["truncated"] == current["truncated"])
+    return {"path": current["path"], "rule_set": current["rule_set"],
+            "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
+            "baseline_lock_sha256": baseline["lock_sha256"], "current_lock_sha256": current["lock_sha256"],
+            "baseline_candidate_count": baseline["candidate_count"], "current_candidate_count": current["candidate_count"],
+            "status": "unchanged" if unchanged else "changed_requires_owner_review",
+            "finding_states_changed": False,
+            "provenance": "bounded_read_only_local_lockfile_comparison_not_integrity_or_fix_verification"}
 
 
 def _secret_candidate_finding(line: int, file: str | None = None) -> dict:
@@ -1492,11 +1641,12 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         for review in secret_reviews:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     if dependency_reviews:
-        lines.extend(["OMNI-X read one local requirements.txt, PEP 621 pyproject.toml or package.json per entry using bounded, read-only heuristics. It did not resolve or install packages, inspect lockfiles, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files and dynamic build output were not followed.", ""])
+        lines.extend(["OMNI-X read one local requirements.txt, PEP 621 pyproject.toml or package.json per entry using bounded, read-only heuristics. When explicitly requested, it also compared package.json with its neighbouring package-lock.json v2/v3 root and direct package metadata. It did not resolve or install packages, verify downloaded artefacts, evaluate version-range satisfaction, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are static configuration candidates, not confirmed vulnerabilities or CVEs; included files and dynamic build output were not followed.", ""])
         for review in dependency_reviews:
             partial = " · candidate list truncated to 50" if review["truncated"] else ""
             declarations = f" · {review['declaration_count']} declarations" if "declaration_count" in review else ""
-            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{declarations} · {review['candidate_count']} heuristic signals · {review['findings_recorded']} findings recorded{partial} · `{review['rule_set']}`")
+            lock = f" · neighbouring package-lock SHA-256 `{review['lock_sha256']}` · {review['lock_bytes']} bytes" if "lock_sha256" in review else ""
+            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{lock}{declarations} · {review['candidate_count']} heuristic signals · {review['findings_recorded']} findings recorded{partial} · `{review['rule_set']}`")
     if passive_reviews:
         lines.extend(["OMNI-X did not run a scanner or active test for these requests. It sent one unauthenticated HTTPS HEAD request per recorded origin, did not follow redirects, and did not read or retain a response body or header values. The result checks only fixed header presence on one root response; it is not a website/API security assessment.", ""])
         for review in passive_reviews:

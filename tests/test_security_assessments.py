@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, compare_saved_sarif_report, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, review_python_pyproject, review_npm_package_json, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_npm_lockfile, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, compare_saved_sarif_report, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, review_python_pyproject, review_npm_package_json, review_npm_lockfile, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -441,6 +441,70 @@ def test_package_json_review_scope_store_comparison_and_report(tmp_path):
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="authorisation"):
         compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)
+    store.db.close()
+
+
+def test_package_lock_corroboration_is_bounded_local_and_metadata_only(tmp_path):
+    folder = tmp_path / "desktop"
+    folder.mkdir()
+    manifest = folder / "package.json"
+    lockfile = folder / "package-lock.json"
+    manifest.write_text(json.dumps({"dependencies": {"fixed-private-name": "1.0.0", "mismatch-private-name": "^2.0.0",
+                                                     "missing-private-name": "^3.0.0", "source-private-name": "file:../private-source"}}), encoding="utf-8")
+    lockfile.write_text(json.dumps({"lockfileVersion": 3, "packages": {"": {"dependencies": {
+        "fixed-private-name": "1.0.0", "mismatch-private-name": "^1.0.0", "missing-private-name": "^3.0.0",
+        "source-private-name": "file:../private-source"}},
+        "node_modules/fixed-private-name": {"version": "1.0.0", "integrity": "sha512-abc="}}}), encoding="utf-8")
+    review = review_npm_lockfile(tmp_path, "desktop/package.json")
+    assert review["rule_set"] == "omnix-package-lock-corroboration-v1"
+    assert review["declaration_count"] == 4 and review["candidate_count"] == 3
+    assert [item["rule_id"] for item in review["findings"]] == [
+        "npm-lock.root-mismatch", "npm-lock.package-missing", "npm-lock.non-registry-source"]
+    assert not any(value in json.dumps(review) for value in (
+        "fixed-private-name", "mismatch-private-name", "missing-private-name", "source-private-name", "private-source"))
+    for invalid in ("../package.json", "C:/package.json", "other.json"):
+        with pytest.raises(ValueError):
+            review_npm_lockfile(tmp_path, invalid)
+    lockfile.write_text('{"lockfileVersion":1,"packages":{"":{}}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="v2/v3"):
+        review_npm_lockfile(tmp_path, "desktop/package.json")
+
+
+def test_package_lock_saved_provenance_comparison_and_report(tmp_path):
+    manifest = tmp_path / "package.json"
+    lockfile = tmp_path / "package-lock.json"
+    manifest.write_text('{"dependencies":{"private-package":"^1.0.0"}}', encoding="utf-8")
+    lockfile.write_text(json.dumps({"lockfileVersion": 3, "packages": {"": {"dependencies": {"private-package": "^1.0.0"}},
+        "node_modules/private-package": {"version": "1.1.0", "integrity": "sha512-abc="}}}), encoding="utf-8")
+    store = Store(tmp_path / "lock-review.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["dependency_review"])))
+    store.record_security_dependency_review(assessment["id"], review_npm_package_json(tmp_path, manifest.name))
+    review = review_npm_lockfile(tmp_path, manifest.name)
+    assert review["candidate_count"] == 0
+    for forged in (review | {"lock_sha256": "invalid"},
+                   review | {"findings": [{"title": "forged"}], "candidate_count": 1},
+                   review | {"lock_bytes": -1}, review | {"path": "other.json"}):
+        with pytest.raises(ValueError):
+            store.record_security_dependency_review(assessment["id"], forged)
+    saved = store.record_security_dependency_review(assessment["id"], review)
+    assert len(saved["findings"]) == 1
+    assert store.record_security_dependency_review(assessment["id"], review) == saved
+    assert "private-package" not in json.dumps(saved)
+    report = report_markdown(store.security_report_assessment(assessment["id"]))
+    assert "package-lock SHA-256" in report and "not confirmed vulnerabilities" in report
+    assert "private-package" not in report
+    same = compare_saved_npm_lockfile(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)
+    assert same["status"] == "unchanged"
+    assert compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)["status"] == "unchanged"
+    lockfile.write_text(json.dumps({"lockfileVersion": 3, "packages": {"": {"dependencies": {"private-package": "^2.0.0"}}}}), encoding="utf-8")
+    changed = compare_saved_npm_lockfile(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)
+    assert changed["status"] == "changed_requires_owner_review" and changed["finding_states_changed"] is False
+    assert store.security_assessment(assessment["id"]) == saved
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="authorisation"):
+        compare_saved_npm_lockfile(tmp_path, store.security_report_assessment(assessment["id"]), manifest.name)
     store.db.close()
 
 
@@ -1843,6 +1907,10 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
     (workspace / "desktop").mkdir()
     (workspace / "desktop" / "package.json").write_text(
         '{"dependencies":{"synthetic-ui":"^1.0.0","synthetic-fixed":"2.0.0"}}', encoding="utf-8")
+    (workspace / "desktop" / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 3, "packages": {"": {"dependencies": {"synthetic-ui": "^1.0.0", "synthetic-fixed": "2.0.0"}},
+            "node_modules/synthetic-ui": {"version": "1.2.0", "integrity": "sha512-abc="},
+            "node_modules/synthetic-fixed": {"version": "2.0.0", "integrity": "sha512-def="}}}), encoding="utf-8")
     server.tasks = SimpleNamespace(store=store, workspace=workspace)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -2108,6 +2176,24 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert npm_changed["comparison"]["finding_states_changed"] is False
         npm_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
         assert "desktop/package.json" in npm_report and "synthetic-ui" not in npm_report
+        lock_result = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "lockfile"}).read())
+        assert lock_result["execution"] == "bounded_read_only_local_package_lock_corroboration_no_resolution_or_network_execution"
+        assert lock_result["review"]["rule_set"] == "omnix-package-lock-corroboration-v1"
+        assert lock_result["review"]["declaration_count"] == 2 and lock_result["finding_count"] == 1
+        assert "synthetic-ui" not in json.dumps(lock_result)
+        npm_after_lock = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "compare"}).read())
+        assert npm_after_lock["comparison"]["status"] == "changed_requires_owner_review"
+        assert npm_after_lock["comparison"]["baseline_candidate_count"] == 1
+        lock_same = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "compare_lockfile"}).read())
+        assert lock_same["comparison"]["status"] == "unchanged"
+        assert lock_same["execution"] == "bounded_read_only_local_package_lock_comparison_no_write_or_network_execution"
+        (workspace / "desktop" / "package-lock.json").write_text(json.dumps({
+            "lockfileVersion": 3, "packages": {"": {"dependencies": {"synthetic-ui": "^2.0.0", "synthetic-fixed": "2.0.0"}}}}), encoding="utf-8")
+        lock_changed = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "compare_lockfile"}).read())
+        assert lock_changed["comparison"]["status"] == "changed_requires_owner_review"
+        assert lock_changed["comparison"]["finding_states_changed"] is False
+        lock_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
+        assert "package-lock SHA-256" in lock_report and "synthetic-ui" not in lock_report
         reopen_item = json.loads(call("POST", "/v1/security/assessments", assessment_payload()).read())["assessment"]
         reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings", finding_payload()).read())["finding"]
         reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings/{reopen_finding['id']}/state", {

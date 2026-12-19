@@ -5558,6 +5558,47 @@ export function App() {
     } catch (error) { setSecurityNotice(`Dependency manifest comparison was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
+  async function runSecurityLockReview(item: SecurityAssessment) {
+    const path = securityDependencyPath.trim();
+    if (path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() !== "package.json" ||
+        !window.confirm(`Compare ${path} with only its neighbouring package-lock.json and record fixed local consistency signals? No npm command, install, network or advisory lookup will run.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; rule_set: string; lock_sha256: string; lock_bytes: number; declaration_count: number; candidate_count: number; truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", {
+        action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path, mode: "lockfile" },
+      });
+      if (result?.assessment?.id !== item.id || result.execution !== "bounded_read_only_local_package_lock_corroboration_no_resolution_or_network_execution"
+          || result.review?.path !== path.replaceAll("\\", "/") || result.review.rule_set !== "omnix-package-lock-corroboration-v1"
+          || !/^[a-f0-9]{64}$/.test(result.review.lock_sha256) || !Number.isInteger(result.review.lock_bytes)
+          || !Number.isInteger(result.review.declaration_count) || !Number.isInteger(result.review.candidate_count)
+          || !Number.isInteger(result.finding_count) || typeof result.review.truncated !== "boolean") throw new Error("The local lockfile review acknowledgement was invalid.");
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice(`Static package-lock corroboration recorded ${result.finding_count} heuristic consistency signal(s) across ${result.review.declaration_count} direct declarations. Lockfile SHA-256: ${result.review.lock_sha256}.${result.review.truncated ? " The saved signal list is capped at 50; review the remainder manually." : ""} This does not verify package integrity, version-range satisfaction or vulnerabilities.`);
+    } catch (error) { setSecurityNotice(`Lockfile corroboration was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
+  async function compareSecurityLockReview(item: SecurityAssessment) {
+    const path = securityDependencyPath.trim();
+    if (path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() !== "package.json") return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ comparison: { path: string; rule_set: string; status: string; baseline_lock_sha256: string; current_lock_sha256: string; baseline_candidate_count: number; current_candidate_count: number; finding_states_changed: boolean; provenance: string }; execution: string }>("backend_security_workspace", {
+        action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path, mode: "compare_lockfile" },
+      });
+      const comparison = result?.comparison;
+      if (result.execution !== "bounded_read_only_local_package_lock_comparison_no_write_or_network_execution"
+          || comparison?.path !== path.replaceAll("\\", "/") || comparison.rule_set !== "omnix-package-lock-corroboration-v1"
+          || !["unchanged", "changed_requires_owner_review"].includes(comparison.status)
+          || !/^[a-f0-9]{64}$/.test(comparison.baseline_lock_sha256) || !/^[a-f0-9]{64}$/.test(comparison.current_lock_sha256)
+          || !Number.isInteger(comparison.baseline_candidate_count) || !Number.isInteger(comparison.current_candidate_count)
+          || comparison.finding_states_changed !== false
+          || comparison.provenance !== "bounded_read_only_local_lockfile_comparison_not_integrity_or_fix_verification") throw new Error("The lockfile comparison acknowledgement was invalid.");
+      setSecurityNotice(comparison.status === "unchanged"
+        ? `The current package.json and neighbouring package-lock.json match the saved local review digest (${comparison.current_candidate_count} heuristic signal(s)). This does not verify package integrity or a fix.`
+        : `The manifest, lockfile or consistency signals changed since the saved review: ${comparison.baseline_candidate_count} earlier signal(s), ${comparison.current_candidate_count} current signal(s). Existing findings were not changed; review both files before recording a new assessment.`);
+    } catch (error) { setSecurityNotice(`Lockfile comparison was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function runSecuritySecretReview(item: SecurityAssessment) {
     const path = securitySecretPath.trim();
     if (!path || !window.confirm(`Review exactly one local Python file for possible hard-coded secrets: ${path}? The file is read without execution; candidate values are never returned or saved, and no network or provider call occurs.`)) return;
@@ -6217,9 +6258,10 @@ export function App() {
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("dependency_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local dependency manifest" onSubmit={(event) => { event.preventDefault(); void runSecurityDependencyReview(selectedSecurityAssessment); }}>
                     <h4>Local dependency manifest review</h4>
                     <label>Workspace-relative requirements.txt, pyproject.toml or package.json path<input aria-label="Dependency manifest review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="desktop/package.json" /></label>
-                    <small>Reads one UTF-8 file of at most 512 KB. requirements.txt checks pins, direct references, index options and included files without following them. pyproject.toml checks PEP 621 project and build requirements; Poetry-specific and generated dependencies are not inspected. package.json checks direct, development and optional dependencies, without inspecting its lockfile or executing scripts. Package names, URLs and file text are discarded. These are limited configuration heuristics, not a vulnerability scan or CVE check.</small>
+                    <small>Reads one UTF-8 file of at most 512 KB. requirements.txt checks pins, direct references, index options and included files without following them. pyproject.toml checks PEP 621 project and build requirements; Poetry-specific and generated dependencies are not inspected. package.json checks direct, development and optional dependencies. Its separate lockfile action reads a neighbouring package-lock.json v2/v3 up to 2 MB and checks root declarations plus direct package metadata. No npm command, lockfile integrity verification, package resolution or advisory lookup runs. Package names, URLs and file text are discarded. These are limited configuration heuristics, not a vulnerability scan or CVE check.</small>
                     <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local dependency manifest</button>
                     <button type="button" onClick={() => void compareSecurityDependencyReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Check file against saved review</button>
+                    {securityDependencyPath.trim().replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() === "package.json" && <><button type="button" onClick={() => void runSecurityLockReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Corroborate neighbouring package-lock</button><button type="button" onClick={() => void compareSecurityLockReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Recheck saved package-lock review</button></>}
                   </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python file for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecuritySecretReview(selectedSecurityAssessment); }}><h4>Local secret-candidate review</h4><label>Workspace-relative Python path<input aria-label="Secret candidate review path" maxLength={400} value={securitySecretPath} onChange={(event) => setSecuritySecretPath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>Read-only, bounded and limited to one Python file. The assessment must explicitly authorise this method. Candidate values, source snippets and file content are never returned to the desktop or stored in findings. Results are heuristic and require manual verification.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review local secret candidates</button></form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python workspace for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSecretReview(selectedSecurityAssessment); }}><h4>Bounded workspace secret-candidate review</h4><label>Workspace-relative directory<input aria-label="Secret candidate review directory" maxLength={360} value={securitySecretDirectory} onChange={(event) => setSecuritySecretDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Only bounded Python source under this directory is read. Symlinks and generated folders are skipped; candidate values and source text are never stored. A truncated walk is reported as partial. This does not establish whether any credential is valid or exposed.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace secret candidates</button></form>}

@@ -25,3 +25,22 @@ export function reviewedStudioChecklist(preview: ChecklistPreview, title: string
   if (JSON.stringify(preview) !== JSON.stringify(checked)) throw new Error("The checklist changed. Preview it again.");
   return checked;
 }
+
+/** Accept only the exact format produced by the checklist renderer. */
+export function parseStudioChecklistMarkdown(text: string): { title: string; items: ChecklistItem[] } {
+  if (typeof text !== "string" || text.length > 100_000) throw new Error("Choose a valid Studio checklist snapshot.");
+  const lines = text.split("\n");
+  if (lines.length < 6 || !lines[0].startsWith("# ") || lines[1] !== "" || lines[3] !== "" || lines.at(-1) !== "") {
+    throw new Error("This is not an unchanged Studio checklist snapshot.");
+  }
+  const unescape = (value: string) => value.replace(/\\(.)/g, "$1")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const title = unescape(lines[0].slice(2));
+  const items = lines.slice(4, -1).map((line): ChecklistItem => {
+    const match = /^- \[([ x])\] (.+)$/.exec(line);
+    if (!match) throw new Error("This is not an unchanged Studio checklist snapshot.");
+    return { text: unescape(match[2]), done: match[1] === "x" };
+  });
+  if (previewStudioChecklist(title, items).text !== text) throw new Error("This is not an unchanged Studio checklist snapshot.");
+  return { title, items };
+}

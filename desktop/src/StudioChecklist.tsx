@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { previewStudioChecklist, reviewedStudioChecklist, type ChecklistItem, type ChecklistPreview } from "./studio-checklist";
+import { StudioChecklistImport } from "./StudioChecklistImport";
+import { studioMarkdownFilename } from "./studio-local-markdown";
 
-export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onStage: (content: string, title: string) => void }) {
+export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onStage: (content: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Local checklist");
   const [items, setItems] = useState<ChecklistItem[]>([{ text: "", done: false }]);
   const [preview, setPreview] = useState<ChecklistPreview>();
@@ -16,13 +18,31 @@ export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onSt
     if (!preview || disabled) return;
     try {
       const checked = reviewedStudioChecklist(preview, title, items);
-      onStage(checked.text, checked.title);
-      setNotice("Checklist offered to the Studio editor as an unsaved draft.");
+      if (onStage(checked.text, checked.title)) setNotice("Checklist staged in the Studio editor as an unsaved draft.");
     } catch (error) { setPreview(undefined); setNotice(String(error)); }
+  }
+  function download() {
+    if (!preview || disabled) return;
+    try {
+      const checked = reviewedStudioChecklist(preview, title, items);
+      const url = URL.createObjectURL(new Blob([checked.text], { type: "text/markdown;charset=utf-8" }));
+      try {
+        const link = document.createElement("a");
+        link.href = url; link.download = studioMarkdownFilename(checked.title); link.click();
+      } finally { URL.revokeObjectURL(url); }
+      setNotice("Download requested for the reviewed checklist.");
+    } catch (error) { setPreview(undefined); setNotice(String(error)); }
+  }
+  function restore(next: { title: string; items: ChecklistItem[] }) {
+    if (disabled) return false;
+    const hasEdits = title !== "Local checklist" || items.length !== 1 || !!items[0].text || items[0].done;
+    if (hasEdits && !window.confirm("Replace the current checklist controls? The current controls will be lost unless you have staged or downloaded them.")) return false;
+    setTitle(next.title); setItems(next.items); setPreview(undefined); setNotice("");
+    return true;
   }
   return <section className="studio-matrix" aria-label="Interactive local checklist">
     <p className="eyebrow">Interactive local artefact</p><h3>Checklist</h3>
-    <p>Track items in this view, then review a Markdown snapshot. The checklist is kept in this view only until you stage and save it in Studio.</p>
+    <p>Track items in this view, then review a Markdown snapshot. Stage it in Studio or download it to restore the controls later.</p>
     <label>Checklist title<input maxLength={100} value={title} disabled={disabled} onChange={(event) => { setTitle(event.target.value); setPreview(undefined); setNotice(""); }} /></label>
     <p role="status">{completed} of {items.length} items marked complete</p>
     {items.map((item, index) => <fieldset key={index} disabled={disabled}>
@@ -34,7 +54,9 @@ export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onSt
     <button type="button" disabled={disabled || items.length >= 30} onClick={() => change([...items, { text: "", done: false }])}>Add checklist item</button>
     <button type="button" disabled={disabled} onClick={review}>Preview checklist Markdown</button>
     {preview && <><label>Exact checklist draft<textarea className="document-preview" readOnly rows={10} value={preview.text} /></label>
-      <button type="button" disabled={disabled} onClick={stage}>Stage reviewed checklist in Studio</button></>}
+      <button type="button" disabled={disabled} onClick={stage}>Stage reviewed checklist in Studio</button>
+      <button type="button" disabled={disabled} onClick={download}>Download reviewed checklist</button></>}
     <p role="status">{notice}</p>
+    <StudioChecklistImport disabled={disabled} onReplace={restore} />
   </section>;
 }

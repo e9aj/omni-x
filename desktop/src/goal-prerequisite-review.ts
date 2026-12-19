@@ -1,4 +1,4 @@
-type GoalStep = { id: string; state: string; criterion_ids: string[]; job_id?: string | null; attempts: number;
+type GoalStep = { id: string; state: string; criterion_ids: string[]; depends_on?: string[]; job_id?: string | null; attempts: number;
   evidence?: string | null; accepted_at?: number | null; prior_job_ids?: string[];
   recovery_review?: object; replan_count?: number };
 type Goal = { state: string; current_step: number; steps: GoalStep[];
@@ -23,9 +23,11 @@ export function goalPrerequisiteReceiptMatches(before: Goal, after: Goal, target
       after.acceptance_criteria.length !== before.acceptance_criteria.length + 1) return false;
   const originalIds = before.steps.map((step) => step.id);
   const inserted = after.steps[position];
+  const target = after.steps[position + 1];
   const insertedCriterion = after.acceptance_criteria[position];
   return inserted?.state === "pending" && inserted.job_id == null && inserted.attempts === 0 &&
     inserted.id !== targetId && !originalIds.includes(inserted.id) &&
+    target?.id === targetId && target.depends_on?.includes(inserted.id) === true &&
     inserted.criterion_ids.length === 1 && inserted.criterion_ids[0] === insertedCriterion?.id &&
     insertedCriterion.text === criterion.trim() &&
     after.steps.filter((_, index) => index !== position).map((step) => step.id).join(":") === originalIds.join(":") &&

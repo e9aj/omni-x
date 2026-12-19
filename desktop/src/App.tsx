@@ -158,7 +158,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; depends_on?: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; checkpoint_unavailable?: boolean; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalListPage = { goals: GoalItem[]; older_cursor: string | null; page_limit: number };
 function requireGoalListPage(result: GoalListPage): GoalListPage {
@@ -7352,6 +7352,7 @@ export function App() {
                     return <details key={item.id} open={index === goal.current_step || waitingForEvidence}>
                     <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}{item.replan_count ? ` · recovery plan ${item.replan_count}` : ""}</summary>
                       <p>{item.prompt}</p>
+                      {Boolean(item.depends_on?.length) && <p className="muted" role="note">Requires accepted evidence for {item.depends_on?.map((id) => { const dependencyIndex = goal.steps.findIndex((step) => step.id === id); return dependencyIndex < 0 ? "an unavailable milestone" : `milestone ${dependencyIndex + 1}: ${goal.steps[dependencyIndex].title}`; }).join(" · ")}.</p>}
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}

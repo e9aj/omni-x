@@ -54,6 +54,26 @@ def _goal_criterion_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _valid_goal_dependency_order(steps: object) -> bool:
+    """Require explicit prerequisites to precede their dependants.
+
+    Older plans have no explicit edges and retain their sequential behaviour.
+    """
+    if not isinstance(steps, list):
+        return False
+    seen: set[str] = set()
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("id"), str):
+            return False
+        dependencies = step.get("depends_on", [])
+        if (not isinstance(dependencies, list) or len(dependencies) > 9
+                or any(not isinstance(item, str) or item not in seen for item in dependencies)
+                or len(set(dependencies)) != len(dependencies) or step["id"] in seen):
+            return False
+        seen.add(step["id"])
+    return True
+
+
 def _valid_goal_checkpoint_shape(steps: object, criteria: object, cursor: object) -> bool:
     """Validate structural links before a persisted active goal can run again."""
     if (not isinstance(cursor, int) or isinstance(cursor, bool)
@@ -78,7 +98,7 @@ def _valid_goal_checkpoint_shape(steps: object, criteria: object, cursor: object
             return False
         step_ids.add(step_id)
         criterion_ids.add(criterion_id)
-    return True
+    return _valid_goal_dependency_order(steps)
 
 
 def _locked(method):
@@ -390,6 +410,8 @@ class Store:
             steps = json.loads(row["steps_json"])
             criteria = json.loads(row["acceptance_json"])
             cursor = int(row["current_step"])
+            if not _valid_goal_checkpoint_shape(steps, criteria, cursor):
+                raise ValueError("goal dependency checkpoint is invalid; owner review required")
             if step_index < cursor or step_index >= len(steps):
                 raise ValueError("only the current or a future milestone can be replanned")
             step = steps[step_index]
@@ -434,8 +456,13 @@ class Store:
             if expected_job_id:
                 prior_jobs = [*prior_jobs, expected_job_id]
             was_rejected = step.get("state") == "rejected"
+            revised_step_id = str(uuid.uuid4())
+            for dependant in steps:
+                if "depends_on" in dependant:
+                    dependant["depends_on"] = [revised_step_id if dependency == expected_step_id else dependency
+                                               for dependency in dependant["depends_on"]]
             step.update({
-                "id": str(uuid.uuid4()), "title": revised_criterion.strip()[:100],
+                "id": revised_step_id, "title": revised_criterion.strip()[:100],
                 "prompt": (f"Objective: {row['objective']}\n\nWork only on this milestone: {revised_criterion.strip()}\n\n"
                            "Use the existing OMNI-X permissions, provider and budget controls. Do not claim completion without describing verifiable evidence. "
                            "Do not perform actions outside this milestone or weaken security policy."),
@@ -479,6 +506,8 @@ class Store:
                 raise ValueError("only a started, unfinished goal can be reordered")
             steps = json.loads(row["steps_json"])
             cursor = int(row["current_step"])
+            if not _valid_goal_dependency_order(steps):
+                raise ValueError("goal dependency checkpoint is invalid; owner review required")
             current_ids = [step.get("id") for step in steps]
             if cursor != expected_current_step or current_ids != expected_step_ids:
                 raise ValueError("goal milestone order changed; reload before reordering")
@@ -496,6 +525,8 @@ class Store:
                 raise ValueError("executed or reviewed milestones cannot be reordered")
             ordered = {step["id"]: step for step in future}
             revised = [*steps[:cursor + 1], *(ordered[step_id] for step_id in ordered_future_step_ids)]
+            if not _valid_goal_dependency_order(revised):
+                raise ValueError("future milestone order would place a dependency after its dependant")
             criteria = json.loads(row["acceptance_json"])
             criterion_map = {item["id"]: item for item in criteria}
             criterion_ids = [item["criterion_ids"][0] for item in revised
@@ -569,6 +600,7 @@ class Store:
                                        "Do not perform actions outside this milestone or weaken security policy."),
                             "criterion_ids": [criterion_id], "state": "pending", "job_id": None,
                             "evidence": None, "accepted_at": None, "attempts": 0}
+            target["depends_on"] = [*target.get("depends_on", []), prerequisite["id"]]
             steps.insert(position, prerequisite)
             criteria.insert(position, {"id": criterion_id, "text": criterion})
             now = time.time()
@@ -1731,6 +1763,9 @@ class Store:
             if not row or row["state"] != "active" or row["current_step"] != step_index:
                 raise ValueError("goal is not ready to queue this milestone")
             steps = json.loads(row["steps_json"])
+            criteria = json.loads(row["acceptance_json"])
+            if not _valid_goal_checkpoint_shape(steps, criteria, row["current_step"]):
+                raise ValueError("goal dependency checkpoint is invalid; owner review required")
             if any(prior.get("state") != "accepted" for prior in steps[:step_index]):
                 raise ValueError("owner evidence is required before the next goal milestone")
             self._require_prior_goal_bindings_locked(ident, step_index)

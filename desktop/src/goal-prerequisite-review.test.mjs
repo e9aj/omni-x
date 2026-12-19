@@ -20,10 +20,11 @@ test("prerequisite review offers only untouched milestones in a paused bounded p
 test("prerequisite receipt retains exact saved order and inserts one new criterion", () => {
   const inserted = pending("new-prerequisite", "new-criterion");
   const after = { ...paused,
-    steps: [accepted, inserted, paused.steps[1], paused.steps[2]],
+    steps: [accepted, inserted, { ...paused.steps[1], depends_on: [inserted.id] }, paused.steps[2]],
     acceptance_criteria: [paused.acceptance_criteria[0], { id: "new-criterion", text: "Check attribution" },
       paused.acceptance_criteria[1], paused.acceptance_criteria[2]] };
   assert.equal(goalPrerequisiteReceiptMatches(paused, after, "second", "Check attribution"), true);
+  assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, steps: [accepted, inserted, paused.steps[1], paused.steps[2]] }, "second", "Check attribution"), false);
   assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, state: "active" }, "second", "Check attribution"), false);
   assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, steps: [accepted, inserted, paused.steps[2], paused.steps[1]] }, "second", "Check attribution"), false);
   assert.equal(goalPrerequisiteReceiptMatches(paused, { ...after, acceptance_criteria: [paused.acceptance_criteria[0], { id: "new-criterion", text: "Changed" }, paused.acceptance_criteria[1], paused.acceptance_criteria[2]] }, "second", "Check attribution"), false);

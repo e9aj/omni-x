@@ -1,0 +1,107 @@
+"""Synthetic tests only: never alter Windows image debug settings here."""
+from __future__ import annotations
+
+import pytest
+import runpy
+from pathlib import Path
+
+from scripts.lpac_loader_snaps import (
+    _temporary_image_loader_flag,
+    classify_snap,
+    temporary_image_loader_snaps,
+)
+
+
+class FakeRegistry:
+    HKEY_LOCAL_MACHINE = object()
+    KEY_READ = 1
+    KEY_WRITE = 2
+    KEY_WOW64_64KEY = 4
+    REG_DWORD = 4
+
+    def __init__(self, values=None):
+        self.exists = values is not None
+        self.values = dict(values or {})
+        self.deleted = False
+
+    def OpenKey(self, *_args):
+        if not self.exists:
+            raise FileNotFoundError
+        return self
+
+    def CreateKeyEx(self, *_args):
+        self.exists = True
+        return self
+
+    def QueryValueEx(self, _key, name):
+        if name not in self.values:
+            raise FileNotFoundError
+        return self.values[name]
+
+    def SetValueEx(self, _key, name, _reserved, kind, value):
+        self.values[name] = (value, kind)
+
+    def DeleteValue(self, _key, name):
+        del self.values[name]
+
+    def CloseKey(self, _key):
+        pass
+
+    def DeleteKeyEx(self, *_args):
+        if self.values:
+            raise OSError("not empty")
+        self.exists = False
+        self.deleted = True
+
+
+def test_loader_snap_classifier_never_returns_raw_paths_or_debug_text():
+    private = r"LDR: c:\owner\private\python313.dll failed with status 0xC0000022 token=private-value"
+    assert classify_snap(private) == ("python313.dll", "0xc0000022")
+    assert classify_snap("LDR: python313.dll status 0x00000000 failed with 0xc0000022") == ("python313.dll", "0xc0000022")
+    assert classify_snap("LDR: D:\\secret\\unknown.dll error 0xC0000135") == ("other_or_unavailable", "0xc0000135")
+    assert classify_snap("LDR: python313.dll loaded 0x00000000") is None
+    assert classify_snap(private * 100) is None
+
+
+def test_image_flag_restores_existing_value_even_after_diagnostic_failure():
+    fake = FakeRegistry({"GlobalFlag": (0x100, FakeRegistry.REG_DWORD)})
+    with pytest.raises(RuntimeError, match="synthetic"):
+        with _temporary_image_loader_flag(fake):
+            assert fake.values["GlobalFlag"] == (0x102, FakeRegistry.REG_DWORD)
+            raise RuntimeError("synthetic")
+    assert fake.values == {"GlobalFlag": (0x100, FakeRegistry.REG_DWORD)}
+    assert fake.exists and not fake.deleted
+
+
+def test_image_flag_removes_only_value_and_key_it_created():
+    fake = FakeRegistry()
+    with _temporary_image_loader_flag(fake):
+        assert fake.values == {"GlobalFlag": (2, FakeRegistry.REG_DWORD)}
+    assert not fake.exists and fake.deleted and fake.values == {}
+
+
+def test_existing_image_debugger_prevents_diagnostic_without_change():
+    original = {"Debugger": ("protected", 1), "GlobalFlag": (0x100, FakeRegistry.REG_DWORD)}
+    fake = FakeRegistry(original)
+    with pytest.raises(RuntimeError, match="existing image debugger"):
+        with _temporary_image_loader_flag(fake):
+            pytest.fail("diagnostic entered with an existing image debugger")
+    assert fake.values == original
+
+
+def test_loader_diagnostic_is_inert_without_explicit_hosted_gate(monkeypatch):
+    monkeypatch.delenv("OMNIX_LPAC_DIAGNOSTIC_APPROVED", raising=False)
+    with pytest.raises(RuntimeError, match="explicit approval"):
+        with temporary_image_loader_snaps():
+            pytest.fail("host setting changed without the explicit gate")
+
+
+def test_entry_point_hides_unexpected_failure_details(monkeypatch, capsys):
+    monkeypatch.delenv("OMNIX_LPAC_ONEDIR", raising=False)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "lpac_loader_snaps.py"
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(script), run_name="__main__")
+    captured = capsys.readouterr()
+    assert stopped.value.code == 1
+    assert captured.out == ""
+    assert captured.err == "LPAC loader diagnostic unavailable; no raw trace was emitted.\n"

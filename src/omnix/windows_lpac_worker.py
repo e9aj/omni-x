@@ -16,6 +16,7 @@ import uuid
 from ctypes import POINTER, Structure, byref, c_size_t, c_void_p, create_string_buffer, create_unicode_buffer, sizeof
 from ctypes import wintypes
 from pathlib import Path
+from typing import Callable
 
 from .brain import _windows_open_pinned_regular_file
 from .native_browser import _windows_final_path
@@ -223,7 +224,8 @@ class LpacWorker:
     def __init__(self, application: str | Path, arguments: tuple[str, ...] = (),
                  *, ipc_handles: tuple[int, int, int] | None = None,
                  stage_binary: bool = False, stage_bundle: bool = False,
-                 capture_image_mitigations: bool = False):
+                 capture_image_mitigations: bool = False,
+                 diagnostic_attach: Callable[[int, int], None] | None = None):
         if os.name != "nt":
             raise LpacUnavailable("Windows LPAC is unavailable on this platform")
         executable = Path(application)
@@ -243,6 +245,9 @@ class LpacWorker:
             raise ValueError("choose one LPAC staging mode")
         if type(capture_image_mitigations) is not bool:
             raise ValueError("LPAC mitigation diagnostic selection is invalid")
+        if diagnostic_attach is not None and (not callable(diagnostic_attach) or not stage_bundle
+                                              or os.environ.get("OMNIX_LPAC_LOADER_DIAGNOSTIC") != "1"):
+            raise ValueError("LPAC diagnostic attach requires the explicit packaged test gate")
 
         self._kernel, self._advapi, self._userenv, self._ole32 = _native()
         self._name = "OMNIX-Worker-" + uuid.uuid4().hex
@@ -252,6 +257,7 @@ class LpacWorker:
         self._closed = False
         self._profile_created = False
         self._capture_image_mitigations = capture_image_mitigations
+        self._diagnostic_attach = diagnostic_attach
         self.image_mitigations: dict[str, bool] | None = None
         self._staged_executable: Path | None = None
         self._staged_files: list[Path] = []
@@ -430,6 +436,11 @@ class LpacWorker:
                      and bool(in_job.value), "LPAC worker Job Object membership is unverified")
             if self._capture_image_mitigations:
                 self.image_mitigations = _read_image_mitigations(kernel, self._process.hProcess)
+            if self._diagnostic_attach is not None:
+                # A disposable test debugger attaches only after the actual
+                # LPAC token and one-process Job have been verified. The
+                # callback has no production route and cannot change policy.
+                self._diagnostic_attach(self.pid, self._process.hProcess)
             _require(kernel.ResumeThread(self._process.hThread) != 0xFFFFFFFF,
                      "verified LPAC worker could not be resumed")
         finally:

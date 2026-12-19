@@ -1,0 +1,260 @@
+"""Opt-in, disposable hosted diagnostic for the actual packaged LPAC workers.
+
+Never call this from a product route. It changes only the exact image's IFEO
+loader-snap bit for the duration of two synthetic worker checks, restores the
+previous value, and emits fixed categories rather than debugger text.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import sys
+import threading
+import time
+from collections import Counter
+from contextlib import contextmanager
+from ctypes import wintypes
+from pathlib import Path
+
+
+_IMAGE = "omnix-backend.exe"
+_SLS = 0x2
+_STATUS = re.compile(r"\b0x[0-9a-fA-F]{8}\b")
+_KNOWN = ("python313.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+          "ucrtbase.dll", "kernel32.dll", "kernelbase.dll", "ntdll.dll")
+
+
+def classify_snap(text: str) -> tuple[str, str] | None:
+    """Reduce one loader line to a mentioned module and failure candidate."""
+    if not isinstance(text, str) or len(text) > 8192 or "ldr" not in text.lower():
+        return None
+    candidates = [value.lower() for value in _STATUS.findall(text)
+                  if int(value, 16) & 0xC0000000 == 0xC0000000]
+    if not candidates or not any(word in text.lower() for word in ("fail", "error", "denied")):
+        return None
+    lowered = text.lower()
+    module = next((name for name in _KNOWN if name in lowered),
+                  "api_set" if "api-ms-win-" in lowered else "other_or_unavailable")
+    return module, candidates[-1]
+
+
+@contextmanager
+def temporary_image_loader_snaps():
+    """Set and restore only the per-image SLS bit on a disposable hosted VM."""
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("OMNIX_LPAC_LOADER_DIAGNOSTIC") != "1"
+            or os.environ.get("OMNIX_LPAC_DIAGNOSTIC_APPROVED") != "1"
+            or not os.environ.get("RUNNER_TEMP")):
+        raise RuntimeError("hosted loader diagnostic requires explicit approval and opt-in")
+    import winreg
+    with _temporary_image_loader_flag(winreg):
+        yield
+
+
+@contextmanager
+def _temporary_image_loader_flag(winreg):
+    """Injectable registry boundary for synthetic restoration tests."""
+    path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" + "\\" + _IMAGE
+    access = winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY
+    created = False
+    try:
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, access)
+    except FileNotFoundError:
+        key = winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, path, 0, access)
+        created = True
+    original = None
+    try:
+        try:
+            original = winreg.QueryValueEx(key, "GlobalFlag")
+        except FileNotFoundError:
+            pass
+        if original is not None and original[1] != winreg.REG_DWORD:
+            raise RuntimeError("existing image debug flag has an unexpected type")
+        if original is not None and original[0] & _SLS:
+            raise RuntimeError("loader snaps were already enabled for this image")
+        # Never replace an existing image debugger or alter any other IFEO value.
+        try:
+            winreg.QueryValueEx(key, "Debugger")
+        except FileNotFoundError:
+            pass
+        else:
+            raise RuntimeError("existing image debugger prevents bounded diagnostic")
+        winreg.SetValueEx(key, "GlobalFlag", 0, winreg.REG_DWORD,
+                          (original[0] if original else 0) | _SLS)
+        try:
+            yield
+        finally:
+            if original is None:
+                winreg.DeleteValue(key, "GlobalFlag")
+            else:
+                winreg.SetValueEx(key, "GlobalFlag", 0, original[1], original[0])
+    finally:
+        winreg.CloseKey(key)
+        if created:
+            try:
+                winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, path, winreg.KEY_WOW64_64KEY)
+            except OSError:
+                # Preserve unrelated values if another actor used the key.
+                pass
+
+
+class _OutputDebugString(ctypes.Structure):
+    _fields_ = [("address", ctypes.c_void_p), ("unicode", wintypes.WORD),
+                ("length", wintypes.WORD)]
+
+
+class _DebugPayload(ctypes.Union):
+    _fields_ = [("output", _OutputDebugString), ("raw", ctypes.c_byte * 160)]
+
+
+class _DebugEvent(ctypes.Structure):
+    _fields_ = [("kind", wintypes.DWORD), ("pid", wintypes.DWORD),
+                ("tid", wintypes.DWORD), ("payload", _DebugPayload)]
+
+
+class LoaderCapture:
+    """Attach from one thread and drain only bounded debug events."""
+
+    def __init__(self):
+        self._threads: list[threading.Thread] = []
+        self._results: Counter[tuple[str, str]] = Counter()
+        self._errors: list[str] = []
+
+    def attach(self, pid: int, process_handle: int) -> None:
+        ready = threading.Event()
+        state: list[str] = []
+        worker = threading.Thread(target=self._drain, args=(pid, process_handle, ready, state), daemon=True)
+        worker.start()
+        if not ready.wait(5) or state:
+            raise RuntimeError("bounded LPAC debugger could not attach")
+        self._threads.append(worker)
+
+    def _drain(self, pid: int, process_handle: int, ready: threading.Event, state: list[str]) -> None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.DebugActiveProcess.argtypes = [wintypes.DWORD]
+        kernel.DebugActiveProcess.restype = wintypes.BOOL
+        kernel.DebugActiveProcessStop.argtypes = [wintypes.DWORD]
+        kernel.DebugActiveProcessStop.restype = wintypes.BOOL
+        kernel.DebugSetProcessKillOnExit.argtypes = [wintypes.BOOL]
+        kernel.DebugSetProcessKillOnExit.restype = wintypes.BOOL
+        kernel.WaitForDebugEventEx.argtypes = [ctypes.POINTER(_DebugEvent), wintypes.DWORD]
+        kernel.WaitForDebugEventEx.restype = wintypes.BOOL
+        kernel.ContinueDebugEvent.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+        kernel.ContinueDebugEvent.restype = wintypes.BOOL
+        kernel.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                             ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+        kernel.ReadProcessMemory.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        attached = False
+        try:
+            if not kernel.DebugActiveProcess(pid):
+                state.append("attach_unavailable")
+                return
+            attached = True
+            if not kernel.DebugSetProcessKillOnExit(False):
+                state.append("detach_policy_unavailable")
+                return
+            ready.set()
+            deadline = time.monotonic() + 35
+            for _ in range(20_000):
+                if time.monotonic() >= deadline:
+                    self._errors.append("deadline")
+                    break
+                event = _DebugEvent()
+                if not kernel.WaitForDebugEventEx(ctypes.byref(event), 500):
+                    continue
+                disposition = 0x00010002  # DBG_CONTINUE
+                try:
+                    if event.pid != pid:
+                        self._errors.append("unexpected_process")
+                        break
+                    if event.kind == 8:  # OUTPUT_DEBUG_STRING_EVENT
+                        info = event.payload.output
+                        count = min(int(info.length) * (2 if info.unicode else 1), 8192)
+                        if info.address and 0 < count <= 8192:
+                            data = ctypes.create_string_buffer(count)
+                            read = ctypes.c_size_t()
+                            if kernel.ReadProcessMemory(process_handle, info.address, data, count, ctypes.byref(read)):
+                                raw = data.raw[:read.value]
+                                line = raw.decode("utf-16-le" if info.unicode else "ascii", errors="replace")
+                                result = classify_snap(line)
+                                if result is not None:
+                                    self._results[result] += 1
+                    elif event.kind in (3, 6):  # CREATE_PROCESS / LOAD_DLL image handle
+                        handle = ctypes.c_void_p.from_buffer(event.payload.raw).value
+                        if handle:
+                            kernel.CloseHandle(handle)
+                    elif event.kind == 1:  # EXCEPTION_DEBUG_EVENT
+                        code = wintypes.DWORD.from_buffer(event.payload.raw).value
+                        if code != 0x80000003:  # initial debugger breakpoint
+                            disposition = 0x80010001  # DBG_EXCEPTION_NOT_HANDLED
+                    elif event.kind == 5:  # EXIT_PROCESS_DEBUG_EVENT
+                        break
+                finally:
+                    kernel.ContinueDebugEvent(event.pid, event.tid, disposition)
+            else:
+                self._errors.append("event_limit")
+        except Exception:
+            self._errors.append("capture_unavailable")
+            if not ready.is_set():
+                state.append("capture_unavailable")
+        finally:
+            ready.set()
+            if attached:
+                kernel.DebugActiveProcessStop(pid)
+
+    def finish(self) -> dict:
+        for worker in self._threads:
+            worker.join(timeout=36)
+        return {"worker_count": len(self._threads),
+                "capture_complete": all(not worker.is_alive() for worker in self._threads) and not self._errors,
+                "errors": sorted(set(self._errors)),
+                "statuses": [{"mentioned_module_class": module, "failure_status_candidate": status, "count": count}
+                             for (module, status), count in sorted(self._results.items())[:20]]}
+
+
+def run_hosted_diagnostic(bundle: Path) -> None:
+    # These are the existing actual packaged checks, with only a pre-resume
+    # debugger attach injected. They retain their exact response assertions.
+    import check_packaged_lpac_worker as provider
+    import check_packaged_lpac_guardian as guardian
+    from omnix.windows_lpac_worker import LpacWorker
+
+    capture = LoaderCapture()
+
+    def worker_factory(*args, **kwargs):
+        kwargs["diagnostic_attach"] = capture.attach
+        return LpacWorker(*args, **kwargs)
+
+    provider.LpacWorker = worker_factory
+    guardian.LpacWorker = worker_factory
+    failures = 0
+    with temporary_image_loader_snaps():
+        for name, check in (("provider", provider.check_packaged_worker),
+                            ("guardian", guardian.check_guardian_worker)):
+            try:
+                check(bundle)
+            except Exception:
+                failures += 1
+                print(f"LPAC loader diagnostic {name}: exact packaged response failed")
+            else:
+                print(f"LPAC loader diagnostic {name}: exact packaged response passed")
+    import json
+    summary = capture.finish()
+    print("LPAC loader diagnostic summary: " + json.dumps(summary, sort_keys=True))
+    if (summary["worker_count"] != 2 or not summary["capture_complete"]
+            or failures and not summary["statuses"]):
+        raise RuntimeError("hosted loader diagnostic did not identify a bounded loader status")
+
+
+if __name__ == "__main__":
+    try:
+        selected = os.environ.get("OMNIX_LPAC_ONEDIR")
+        if not selected:
+            raise RuntimeError("missing packaged onedir selection")
+        run_hosted_diagnostic(Path(selected).resolve(strict=True))
+    except BaseException:
+        print("LPAC loader diagnostic unavailable; no raw trace was emitted.", file=sys.stderr)
+        raise SystemExit(1) from None

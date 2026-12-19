@@ -1,4 +1,5 @@
 import { ChangeEvent, CSSProperties, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -3847,7 +3848,9 @@ export function App() {
     catch (error) { setModelsError(String(error)); }
   }
   async function cancelWorkflow(runId: string, workflowId: string) {
-    setWorkflowCancelling((items) => ({ ...items, [runId]: true }));
+    // Commit the disabled, labelled Stop state before the cancellation bridge
+    // can return and the run-history refresh replaces the running row.
+    flushSync(() => setWorkflowCancelling((items) => ({ ...items, [runId]: true })));
     try {
       await invoke("backend_workflow_cancel", { runId });
       await loadWorkflowRuns(workflowId);

@@ -13,6 +13,15 @@ internal static class Program
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
         private readonly Dictionary<ulong, string> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
+        public int TotalCreates { get; private set; }
+        public int TotalCompletions { get; private set; }
+        public int UnknownPidCreates { get; private set; }
+        public int TotalRegistryEvents { get; private set; }
+        public int WorkerRegistryEvents { get; private set; }
+        public int UnknownPidRegistryEvents { get; private set; }
+        public int WorkerImageLoads { get; private set; }
+        public bool PythonImageLoaded { get; private set; }
         public int WorkerCreates { get; private set; }
         public int CandidateCreates { get; private set; }
         public int MatchedCompletions { get; private set; }
@@ -20,10 +29,12 @@ internal static class Program
 
         public void Create(int pid, ulong irp, string? path)
         {
+            TotalCreates++;
+            if (pid < 0) UnknownPidCreates++;
             if (!workerPids.Contains(pid)) return;
             WorkerCreates++;
             if (irp == 0 || string.IsNullOrWhiteSpace(path)) return;
-            string basename;
+            string? basename;
             try { basename = Path.GetFileName(path); }
             catch (ArgumentException) { return; }
             if (string.IsNullOrEmpty(basename) || !DllName.IsMatch(basename)) return;
@@ -33,6 +44,7 @@ internal static class Program
 
         public void End(ulong irp, int ntStatus)
         {
+            TotalCompletions++;
             if (!pending.Remove(irp, out var basename)) return;
             MatchedCompletions++;
             var status = unchecked((uint)ntStatus);
@@ -42,11 +54,45 @@ internal static class Program
             failures[key] = failures.GetValueOrDefault(key) + 1;
         }
 
+        public void Registry(int pid, string operation, int status, string? keyName)
+        {
+            TotalRegistryEvents++;
+            if (pid < 0) UnknownPidRegistryEvents++;
+            if (!workerPids.Contains(pid)) return;
+            WorkerRegistryEvents++;
+            if (status == 0) return;
+            // The registry key is never printed, stored or hashed. Categories
+            // are fixed OS/runtime labels; everything else stays 'other'.
+            var category = keyName switch
+            {
+                null => "unavailable",
+                string key when key.Contains(@"\KnownDlls", StringComparison.OrdinalIgnoreCase) => "KnownDlls",
+                string key when key.Contains(@"\SideBySide", StringComparison.OrdinalIgnoreCase) => "SideBySide",
+                string key when key.Contains(@"\PythonCore", StringComparison.OrdinalIgnoreCase) => "PythonCore",
+                string key when key.Contains(@"\Image File Execution Options", StringComparison.OrdinalIgnoreCase) => "ImageFileExecutionOptions",
+                string key when key.Contains(@"\AppCompatFlags", StringComparison.OrdinalIgnoreCase) => "AppCompatFlags",
+                _ => "other",
+            };
+            var label = $"operation={operation} category={category} status=0x{unchecked((uint)status):x8}";
+            registryStatuses[label] = registryStatuses.GetValueOrDefault(label) + 1;
+        }
+
+        public void Image(int pid, string? path)
+        {
+            if (!workerPids.Contains(pid)) return;
+            WorkerImageLoads++;
+            if (path is not null && string.Equals(Path.GetFileName(path), "python313.dll", StringComparison.OrdinalIgnoreCase))
+                PythonImageLoaded = true;
+        }
+
         public void Print(int workerCount)
         {
-            Console.WriteLine($"LPAC TraceEvent summary: worker_pids={workerCount} worker_creates={WorkerCreates} candidate_creates={CandidateCreates} matched_completions={MatchedCompletions} matched_statuses={MatchedStatuses} candidate_failure_kinds={failures.Count}");
+            Console.WriteLine($"LPAC TraceEvent summary: worker_pids={workerCount} total_creates={TotalCreates} total_completions={TotalCompletions} unknown_pid_creates={UnknownPidCreates} worker_creates={WorkerCreates} candidate_creates={CandidateCreates} matched_completions={MatchedCompletions} matched_statuses={MatchedStatuses} candidate_failure_kinds={failures.Count}");
             foreach (var failure in failures.OrderByDescending(item => item.Value).Take(30))
                 Console.WriteLine($"LPAC TraceEvent candidate: {failure.Key} count={failure.Value}");
+            Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
+            foreach (var status in registryStatuses.OrderByDescending(item => item.Value).Take(20))
+                Console.WriteLine($"LPAC TraceEvent registry status: {status.Key} count={status.Value}");
             Console.WriteLine("Unmatched or missing events do not establish a sufficient LPAC capability or a loader cause.");
         }
     }
@@ -60,6 +106,8 @@ internal static class Program
             fixture.End(10, unchecked((int)0xC0000022U));
             fixture.Create(4, 11, @"C:\private\should-not-appear.dll");
             fixture.End(11, unchecked((int)0xC0000022U));
+            fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
+            fixture.Image(4242, @"C:\private\python313.dll");
             if (fixture.WorkerCreates != 1 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 1)
                 return 2;
             fixture.Print(1);
@@ -87,6 +135,13 @@ internal static class Program
             // OperationEnd's event-header PID may differ from the initiating
             // worker; only a matching request pointer admits its status.
             source.Kernel.FileIOOperationEnd += data => correlator.End(data.IrpPtr, data.NtStatus);
+            source.Kernel.ImageLoad += data => correlator.Image(data.ProcessID, data.FileName);
+            source.Kernel.RegistryCreate += data => correlator.Registry(data.ProcessID, "Create", data.Status, data.KeyName);
+            source.Kernel.RegistryOpen += data => correlator.Registry(data.ProcessID, "Open", data.Status, data.KeyName);
+            source.Kernel.RegistryQuery += data => correlator.Registry(data.ProcessID, "Query", data.Status, data.KeyName);
+            source.Kernel.RegistryQueryValue += data => correlator.Registry(data.ProcessID, "QueryValue", data.Status, data.KeyName);
+            source.Kernel.RegistryEnumerateKey += data => correlator.Registry(data.ProcessID, "EnumerateKey", data.Status, data.KeyName);
+            source.Kernel.RegistryEnumerateValueKey += data => correlator.Registry(data.ProcessID, "EnumerateValue", data.Status, data.KeyName);
             source.Process();
             correlator.Print(workers.Count);
             return 0;

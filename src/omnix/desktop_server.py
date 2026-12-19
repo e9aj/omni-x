@@ -23,15 +23,10 @@ from .council import CouncilConfig, CouncilService, ModelRef
 from .discovery import discover_omniroute
 from .brain import MarkdownVault
 from .task_service import TaskService
-from .skills_manager import SkillsManager
-from .integrations import IntegrationRegistry
-from .integration_catalog import register_researched_integrations
 from .connection_catalog import validate_connection
 from .voice import VoiceService
 from .store import Store
 from .semantic_index import search_current_notes
-from .chatgpt_oauth import manager as chatgpt_oauth_manager
-from .openrouter_oauth import OpenRouterOAuthManager
 from .ephemeral_sessions import EphemeralSessions
 from .public_page import PublicPageSources
 
@@ -2039,14 +2034,30 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class _lazy_desktop_service:
+    """Initialise optional services once, on first use, across request threads."""
+
+    def __init__(self, factory):
+        self.factory = factory
+        self.name = factory.__name__
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        with instance._service_lock:
+            if self.name not in instance.__dict__:
+                instance.__dict__[self.name] = self.factory(instance)
+            return instance.__dict__[self.name]
+
+
 class DesktopServer(ThreadingHTTPServer):
     allow_reuse_address = False
 
     def __init__(self, address: tuple[str, int], handler: type[Handler]) -> None:
         super().__init__(address, handler)
         self.state = DesktopState()
-        self.chatgpt_oauth = chatgpt_oauth_manager()
-        self.openrouter_oauth = OpenRouterOAuthManager()
+        self._service_lock = threading.RLock()
+        self._workspace = Path.cwd()
         self.approvals = ApprovalManager()
         self.browser_lock = threading.Lock()
         self.browser_requests: dict[str, threading.Event] = {}
@@ -2060,10 +2071,28 @@ class DesktopServer(ThreadingHTTPServer):
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
                                  cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline),
                                  settings_provider=current_task_settings)
-        self.skills = SkillsManager(Path.cwd())
-        # Reuse the authoritative task store: constructing a second Store also
-        # reruns schema checks and opens another SQLite handle during startup.
-        self.integrations = register_researched_integrations(IntegrationRegistry(self.tasks.store))
+
+    @_lazy_desktop_service
+    def chatgpt_oauth(self):
+        from .chatgpt_oauth import manager
+        return manager()
+
+    @_lazy_desktop_service
+    def openrouter_oauth(self):
+        from .openrouter_oauth import OpenRouterOAuthManager
+        return OpenRouterOAuthManager()
+
+    @_lazy_desktop_service
+    def skills(self):
+        from .skills_manager import SkillsManager
+        return SkillsManager(self._workspace)
+
+    @_lazy_desktop_service
+    def integrations(self):
+        from .integrations import IntegrationRegistry
+        from .integration_catalog import register_researched_integrations
+        # The task service remains the sole owner of the shared store.
+        return register_researched_integrations(IntegrationRegistry(self.tasks.store))
 
     def server_close(self) -> None:
         with self.state.lock:

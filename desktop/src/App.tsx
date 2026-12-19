@@ -122,6 +122,7 @@ const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
+const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -7255,6 +7256,11 @@ export function App() {
               {markdownMigrationPreview && <>
                 <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. {markdownSelectionMode ? "Import copies only the selected pages." : "Import copies the complete file, including pages you have not viewed."}</p>
                 <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
+                <FeatureLoadBoundary feature="Markdown excerpt review"><Suspense fallback={<p role="status">Loading Markdown excerpt review…</p>}>
+                  <MarkdownSourceExcerpt key={`${markdownMigrationPreview.source_sha256}:${markdownMigrationPreview.offset}`}
+                    source={{ source_sha256: markdownMigrationPreview.source_sha256, page: markdownMigrationPreview.offset / 8_000 + 1, text: markdownMigrationPreview.preview }}
+                    disabled={markdownMigrationBusy || studioSaving} onStage={stageReviewedLocalDraft} />
+                </Suspense></FeatureLoadBoundary>
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
                 <Suspense fallback={<p role="status">Loading page selection…</p>}><MarkdownPageSelection key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}`}
                   path={markdownMigrationPath.trim()} sourceSha256={markdownMigrationPreview.source_sha256}

@@ -21,6 +21,60 @@ def approve_current_improvement(store: Store, proposal_id: str) -> dict:
     return store.decide_workforce_improvement_proposal(proposal_id, "approved", reviewed["evidence_sha256"])
 
 
+def test_improvement_comparison_binds_exact_source_and_rejects_tampered_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "comparison-fixture-token")
+    store = Store(tmp_path / "proposal-comparison.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Fixture team", [{"role": "Reviewer", "prompt": "Review the local report"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("Fixture parent")
+        for index in range(3):
+            child = store.create_job(f"Private fixture {index}", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]}, delegation_role="Reviewer")
+            store.finish_job(child, "failed", result="Private fixture result")
+        proposal_id = store.generate_workforce_improvement_proposals()[0]
+        proposal = store.workforce_improvement_proposal(proposal_id)
+        comparison = store.workforce_improvement_comparison(proposal_id)
+        assert comparison["source_instruction"] == "Review the local report"
+        assert comparison["proposed_instruction"] == proposal["proposed_instruction"]
+        assert comparison["proposed_instruction"] == comparison["source_instruction"] + "\n\n" + comparison["added_instruction"]
+        assert comparison["source_is_current"] and not comparison["policy_changed"]
+        assert comparison["evidence_sha256"] == proposal["evidence_sha256"]
+        assert "Private fixture" not in json.dumps(comparison)
+        assert store.workforce_improvement_proposal(proposal_id)["state"] == "pending"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.tasks = service
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/v1/workforce/learning/proposals/{proposal_id}/comparison"
+            headers = {"Authorization": "Bearer comparison-fixture-token", "Origin": "tauri://localhost"}
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(url, timeout=5)
+            assert denied.value.code == 401
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5) as response:
+                assert json.load(response)["comparison"] == comparison
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(urllib.request.Request(url + "?extra=1", headers=headers), timeout=5)
+            assert invalid.value.code == 409
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=5)
+        with store.db:
+            store.db.execute("UPDATE workforce_improvement_proposals SET proposed_instruction=? WHERE id=?", ("Unrelated replacement", proposal_id))
+        with pytest.raises(ValueError, match="does not match"):
+            store.workforce_improvement_comparison(proposal_id)
+        with store.db:
+            store.db.execute("UPDATE workforce_improvement_proposals SET proposed_instruction=? WHERE id=?", (proposal["proposed_instruction"], proposal_id))
+            store.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision=?", (team_id, team["revision"]))
+        with pytest.raises(ValueError, match="source Workforce revision"):
+            store.workforce_improvement_comparison(proposal_id)
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_workforce_versions_migrate_with_backup_and_backfill(tmp_path: Path):
     path = tmp_path / "history.sqlite3"
     store = Store(path)

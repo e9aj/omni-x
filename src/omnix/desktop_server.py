@@ -466,11 +466,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] != "history" or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
-                    query = parse_qs(urlsplit(self.path).query)
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if parts[6] == "comparison":
+                        if query:
+                            raise ValueError("improvement comparison does not accept parameters")
+                        self._json(200, {"comparison": self.server.tasks.store.workforce_improvement_comparison(parts[5])})
+                        return
                     if set(query) - {"before"} or len(query.get("before", [])) > 1:
                         raise ValueError("improvement history cursor is invalid")
                     value = query.get("before", [None])[0]

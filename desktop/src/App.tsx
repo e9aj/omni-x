@@ -884,6 +884,8 @@ export function App() {
   const [workforceProposalHistory, setWorkforceProposalHistory] = useState<Record<string, WorkforceProposalHistory>>({});
   const [workforceProposalHistoryBusy, setWorkforceProposalHistoryBusy] = useState<string>();
   const [workforceProposalHistoryError, setWorkforceProposalHistoryError] = useState<Record<string, string>>({});
+  const [workforceProposalComparison, setWorkforceProposalComparison] = useState<{ proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean } | null>(null);
+  const [workforceComparisonBusy, setWorkforceComparisonBusy] = useState(false);
   const [improvementInbox, setImprovementInbox] = useState<ImprovementInboxPage | null>(null);
   const [improvementInboxBusy, setImprovementInboxBusy] = useState(false);
   const [improvementInboxNotice, setImprovementInboxNotice] = useState("");
@@ -4891,6 +4893,35 @@ export function App() {
       if (decision === "withdraw") setWorkforceLearningStatus("Approval withdrawn. The proposal can no longer be staged or applied; saved evidence and decisions remain available.");
     } catch { setWorkforceLearningStatus("The proposal evidence or team changed. Refresh the learning history before deciding again."); }
   }
+  async function compareWorkforceProposal(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction">) {
+    if (!status.connected || workforceComparisonBusy) return;
+    setWorkforceComparisonBusy(true); setWorkforceProposalComparison(null);
+    try {
+      const response = await invoke<{ comparison: { proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean; policy_changed: boolean; provenance: string } }>("backend_workforce_proposal_comparison", { id: proposal.id });
+      const value = response?.comparison;
+      if (value?.proposal_id !== proposal.id || value.source_revision !== proposal.source_revision || value.evidence_sha256 !== proposal.evidence_sha256 ||
+          value.proposed_instruction !== proposal.proposed_instruction || typeof value.source_instruction !== "string" || value.source_instruction.length > 10_000 ||
+          typeof value.added_instruction !== "string" || value.proposed_instruction !== `${value.source_instruction}\n\n${value.added_instruction}` ||
+          typeof value.source_is_current !== "boolean" || value.policy_changed !== false || value.provenance !== "exact_saved_revision_and_deterministic_proposal_no_execution") {
+        throw new Error("The exact saved instruction comparison changed. Refresh the proposal before reviewing it.");
+      }
+      setWorkforceProposalComparison(value);
+    } catch (error) { setWorkforceLearningStatus(String(error)); }
+    finally { setWorkforceComparisonBusy(false); }
+  }
+  function renderWorkforceProposalComparison(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction">) {
+    const comparison = workforceProposalComparison;
+    const visible = comparison?.proposal_id === proposal.id && comparison.source_revision === proposal.source_revision && comparison.evidence_sha256 === proposal.evidence_sha256 && comparison.proposed_instruction === proposal.proposed_instruction;
+    return <div><button type="button" disabled={!status.connected || workforceComparisonBusy} onClick={() => void compareWorkforceProposal(proposal)}>Compare exact saved instructions</button>
+      {visible && <section className="candidate" aria-label="Exact Workforce instruction comparison">
+        <p role="status">{comparison.source_is_current ? "Source revision is current." : "Source revision is historical. Review the current team before applying any change."} The proposal adds procedure guidance only. Tools, model, permissions and budgets remain unchanged.</p>
+        <label>Original saved instruction<textarea readOnly rows={6} value={comparison.source_instruction} /></label>
+        <label>Proposed instruction<textarea readOnly rows={8} value={comparison.proposed_instruction} /></label>
+        <p className="muted">The comparison checks the saved instruction change. It does not run a trial or establish improved quality.</p>
+        <button type="button" onClick={() => setWorkforceProposalComparison(null)}>Clear instruction comparison</button>
+      </section>}
+    </div>;
+  }
   async function loadWorkforceProposalHistory(proposalId: string, before?: number) {
     if (!status.connected || workforceProposalHistoryBusy) return;
     setWorkforceProposalHistoryBusy(proposalId);
@@ -7398,6 +7429,7 @@ export function App() {
                   <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
                   <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · {proposal.evidence.average_settled_attempts ?? "n/a"} average attempts per settled task · {proposal.evidence.average_duration_seconds ?? "n/a"} s average settled duration · {proposal.evidence.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per task with usage</span>
                   <pre>{proposal.proposed_instruction}</pre>
+                  {renderWorkforceProposalComparison(proposal)}
                   <small>{proposal.evidence.comparison_note}</small>
                   {(proposal.state === "pending" || proposal.state === "approved") && proposal.evidence_current === false && <p role="alert">Saved outcome evidence changed after this proposal was measured. Refresh it if the signal remains, or withdraw an earlier approval. Review any new evidence before staging an instruction.</p>}
                   {proposal.deterioration_signal && <p role="alert">Later revision outcomes show a possible deterioration signal. Differences are not proof the change caused it. Review version history before restoring.</p>}
@@ -7441,6 +7473,7 @@ export function App() {
                       <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
                       <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · owner rating {proposal.evidence.average_user_rating ?? "unavailable"}/5 across {proposal.evidence.rating_count} review{proposal.evidence.rating_count === 1 ? "" : "s"}</span>
                       <pre>{proposal.proposed_instruction}</pre>
+                      {renderWorkforceProposalComparison(proposal)}
                       <small>{proposal.evidence.comparison_note} This saved baseline is observational and does not prove the proposed instruction will improve outcomes.</small>
                       {!proposal.evidence_current && <p role="alert">Outcome evidence or the exact team revision changed. Refresh the saved evidence for a new owner review, or withdraw an old approval.</p>}
                       <button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "refresh")}>Refresh saved outcome evidence</button>

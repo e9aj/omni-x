@@ -2020,6 +2020,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_proposal_comparison(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+            return Err("invalid improvement proposal identifier".into());
+        }
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/comparison"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_proposal_inbox(before: Option<String>) state {
         if before.as_ref().is_some_and(|value| value.len() != 36 ||
             !value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')) {
@@ -3123,6 +3132,7 @@ fn main() {
             backend_workforce_learning_analyze,
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
+            backend_workforce_proposal_comparison,
             backend_workforce_proposal_inbox,
             backend_goals,
             backend_goals_page,

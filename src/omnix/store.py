@@ -3780,6 +3780,35 @@ class Store:
         return value
 
     @_locked
+    def workforce_improvement_comparison(self, ident: str) -> dict:
+        """Compare the exact saved instruction and generated proposal without applying it."""
+        if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
+            raise ValueError("improvement proposal identifier is invalid")
+        proposal = self.workforce_improvement_proposal(ident)
+        if not proposal:
+            raise KeyError("improvement proposal not found")
+        source = self.goal_workforce_version(proposal["workforce_id"], proposal["source_revision"])
+        if not source or not isinstance(source.get("tasks"), list):
+            raise ValueError("the exact source Workforce revision is unavailable")
+        members = [member for member in source["tasks"] if isinstance(member, dict)
+                   and member.get("agent_id") == proposal["agent_id"] and member.get("role") == proposal["agent_role"]]
+        if len(members) != 1:
+            raise ValueError("the exact source specialist is unavailable")
+        member = members[0]
+        original = member.get("prompt")
+        expected = _improved_specialist_prompt(member, proposal["signal"], source.get("shared_context", ""))
+        if (not isinstance(original, str) or not expected or expected != proposal["proposed_instruction"]
+                or _LEARNING_SECRET_MARKERS.search(expected)):
+            raise ValueError("the proposal does not match the verified bounded instruction change")
+        current = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
+        current_revision = self._workforce_revision(current["name"], current["definition_json"]) if current else None
+        return {"proposal_id": ident, "workforce_id": proposal["workforce_id"], "agent_id": proposal["agent_id"],
+                "source_revision": proposal["source_revision"], "source_is_current": current_revision == proposal["source_revision"],
+                "evidence_sha256": proposal["evidence_sha256"], "source_instruction": original,
+                "proposed_instruction": expected, "added_instruction": expected[len(original):].strip(),
+                "policy_changed": False, "provenance": "exact_saved_revision_and_deterministic_proposal_no_execution"}
+
+    @_locked
     def workforce_improvement_history(self, ident: str, limit: int = 100, before: int | None = None) -> dict:
         """Project a bounded, metadata-only history for one generated proposal."""
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):

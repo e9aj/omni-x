@@ -1761,7 +1761,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         revised_criterion=body["revised_criterion"])
-                elif action in {"configure_json_check", "configure_json_document_check"}:
+                elif action in {"configure_json_check", "configure_json_document_check", "configure_json_range_check"}:
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_criterion_id", "check_pointer", "check_expected_json"}:
                         raise ValueError("goal JSON verification fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],

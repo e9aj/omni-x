@@ -3,9 +3,10 @@
 import json
 import math
 import re
+from decimal import Decimal, DecimalException
 
 
-def _strict_json(text: str):
+def _strict_json(text: str, *, decimal_numbers: bool = False):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -23,7 +24,8 @@ def _strict_json(text: str):
             raise ValueError("non-finite JSON number")
         return number
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid_constant, parse_float=finite_float)
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid_constant,
+                      parse_float=Decimal if decimal_numbers else finite_float)
 
 
 def check_goal_json_result(result: str, pointer: str, expected_json: str) -> str:
@@ -139,11 +141,52 @@ def check_goal_json_document(result: str, pointer: str, expected_json: str) -> s
     return "matched" if equal(actual, expected) else "different"
 
 
+def _numeric_range(expected_json: str) -> tuple[Decimal | int, Decimal | int]:
+    """Validate an explicitly reviewed inclusive numeric interval."""
+    if not isinstance(expected_json, str) or not expected_json.strip() or len(expected_json) > 1000:
+        raise ValueError("expected numeric range is invalid")
+    try:
+        value = _strict_json(expected_json, decimal_numbers=True)
+    except (ValueError, RecursionError, OverflowError, DecimalException):
+        raise ValueError("expected numeric range is invalid") from None
+    if (not isinstance(value, dict) or set(value) != {"min", "max"}
+            or any(type(value[k]) not in (int, Decimal) or not -10**15 <= value[k] <= 10**15 for k in ("min", "max"))
+            or value["min"] > value["max"]):
+        raise ValueError("expected numeric range requires finite ordered min and max")
+    return value["min"], value["max"]
+
+
+def goal_json_range_criterion(pointer: str, expected_json: str) -> str:
+    _numeric_range(expected_json)
+    if not isinstance(pointer, str):
+        raise ValueError("invalid goal JSON pointer")
+    return f"JSON result number at {json.dumps(pointer, ensure_ascii=False)} is within the inclusive range {expected_json.strip()}."
+
+
+def check_goal_json_range(result: str, pointer: str, expected_json: str) -> str:
+    """Check a bounded numeric value without returning the observed value."""
+    lower, upper = _numeric_range(expected_json)
+    # Validate pointer and result limits through the scalar check first.
+    status = check_goal_json_result(result, pointer, "0")
+    if status in {"not_valid_json", "path_missing"}:
+        return status
+    try:
+        actual = _strict_json(result, decimal_numbers=True)
+    except (ValueError, RecursionError, OverflowError, DecimalException):
+        return "not_valid_json"
+    for raw in pointer.split("/")[1:] if pointer else []:
+        key = raw.replace("~1", "/").replace("~0", "~")
+        actual = actual[key] if isinstance(actual, dict) else actual[int(key)]
+    return "matched" if type(actual) in (int, Decimal) and lower <= actual <= upper else "different"
+
+
 def configured_goal_json_check(result: str, config: dict) -> str:
     if set(config) == {"criterion_id", "pointer", "expected_json"}:
         return check_goal_json_result(result, config["pointer"], config["expected_json"])
     if set(config) == {"criterion_id", "pointer", "expected_json", "kind"} and config["kind"] == "structured_exact_v1":
         return check_goal_json_document(result, config["pointer"], config["expected_json"])
+    if set(config) == {"criterion_id", "pointer", "expected_json", "kind"} and config["kind"] == "numeric_range_v1":
+        return check_goal_json_range(result, config["pointer"], config["expected_json"])
     raise ValueError("unknown goal JSON check")
 
 
@@ -151,8 +194,10 @@ def configured_goal_json_criterion(config: dict) -> str:
     if not isinstance(config, dict) or set(config) not in (
             {"criterion_id", "pointer", "expected_json"}, {"criterion_id", "pointer", "expected_json", "kind"}):
         raise ValueError("unknown goal JSON check")
-    if "kind" in config and config["kind"] != "structured_exact_v1":
+    if "kind" in config and config["kind"] not in {"structured_exact_v1", "numeric_range_v1"}:
         raise ValueError("unknown goal JSON check")
+    if config.get("kind") == "numeric_range_v1":
+        return goal_json_range_criterion(config["pointer"], config["expected_json"])
     if config.get("kind") == "structured_exact_v1":
         return goal_json_document_criterion(config["pointer"], config["expected_json"])
     return goal_json_check_criterion(config["pointer"], config["expected_json"])

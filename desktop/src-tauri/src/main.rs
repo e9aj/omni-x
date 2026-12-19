@@ -1672,7 +1672,7 @@ blocking_backend_command! {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) {
             return Err("choose a bounded ChatGPT conversations.json or export ZIP path".into());
         }
-        if offset > 10_000 || offset % 200 != 0 {
+        if offset > 10_000 || !offset.is_multiple_of(200) {
             return Err("conversation preview page is invalid".into());
         }
         request(&state, "GET", &format!("/v1/brain/import/conversations?path={}&offset={offset}", encode_query(&path)), None)
@@ -1683,7 +1683,7 @@ blocking_backend_command! {
     backend_brain_search_conversations(path: String, source_sha256: String, query: String, offset: usize) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
-            !(2..=80).contains(&query.trim().chars().count()) || query.chars().any(char::is_control) || offset > 10_000 || offset % 50 != 0 {
+            !(2..=80).contains(&query.trim().chars().count()) || query.chars().any(char::is_control) || offset > 10_000 || !offset.is_multiple_of(50) {
             return Err("conversation title search request is invalid".into());
         }
         request(&state, "POST", "/v1/brain/import/conversations/search", Some(json!({
@@ -1716,7 +1716,7 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_brain_inspect_markdown_page(path: String, offset: u32, source_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md") ||
-            offset > 5_000_000 || offset % 8_000 != 0 ||
+            offset > 5_000_000 || !offset.is_multiple_of(8_000) ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("Markdown review page is invalid".into());
         }
@@ -2192,7 +2192,7 @@ blocking_backend_command! {
         let mut body = json!({"name": name, "description": description, "instructions": instructions});
         if let Some(source) = source_workforce {
             let outcome = source.get("outcome_sha256").and_then(Value::as_str).ok_or("skill candidate outcome digest is invalid")?;
-            if source.as_object().map_or(true, |fields| fields.len() != 4)
+            if source.as_object().is_none_or(|fields| fields.len() != 4)
                 || outcome.len() != 64 || !outcome.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
                 return Err("skill candidate source is invalid".into());
             }
@@ -2202,7 +2202,7 @@ blocking_backend_command! {
             let id = source.get("workflow_id").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
             let digest = source.get("sha256").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
             let outcome = source.get("outcome_sha256").and_then(Value::as_str).ok_or("workflow skill candidate outcome digest is invalid")?;
-            if source.as_object().map_or(true, |fields| fields.len() != 3)
+            if source.as_object().is_none_or(|fields| fields.len() != 3)
                 || id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
                 || [digest, outcome].iter().any(|value| value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))) {
                 return Err("workflow skill candidate source is invalid".into());

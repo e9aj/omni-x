@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from collections import defaultdict
+from .usage_evidence import unreported_usage_tasks
 
 _TOOLS = {"read_file", "list_directory", "search_text", "write_file"}
 
@@ -26,6 +27,7 @@ def _rows(db, proposal: dict, revision: str, limit: int):
 
 def _groups(db, rows):
     ids = json.dumps([row["id"] for row in rows])
+    incomplete = unreported_usage_tasks(db, (row["id"] for row in rows))
     usage = defaultdict(list)
     for row in db.execute("""SELECT task_id,provider,model,input_tokens,output_tokens FROM usage
             WHERE task_id IN (SELECT value FROM json_each(?))""", (ids,)):
@@ -34,6 +36,8 @@ def _groups(db, rows):
         "SELECT task_id,rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))", (ids,))}
     groups = defaultdict(list)
     for row in rows:
+        if row["id"] in incomplete:
+            continue
         try:
             policy = json.loads(row["policy_json"] or "{}")
             tools = policy["specialist_tools"]

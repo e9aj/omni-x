@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from .usage_evidence import unreported_usage_tasks
 
 
 def _revision(name: str, definition: str) -> str:
@@ -43,6 +44,7 @@ def _observations(db, proposal: dict, revision: str) -> dict | None:
     truncated, rows = len(rows) > 100, rows[:100]
     ids = [row["id"] for row in rows]
     encoded_ids = json.dumps(ids, separators=(",", ":"))
+    incomplete = unreported_usage_tasks(db, ids)
     ratings = [int(row["rating"]) for row in db.execute(
         "SELECT rating FROM task_learning WHERE rating BETWEEN 1 AND 5 AND task_id IN (SELECT value FROM json_each(?))",
         (encoded_ids,))]
@@ -56,6 +58,8 @@ def _observations(db, proposal: dict, revision: str) -> dict | None:
     routes = set()
     for row in db.execute("""SELECT task_id,provider,model,input_tokens,output_tokens FROM usage
                              WHERE task_id IN (SELECT value FROM json_each(?))""", (encoded_ids,)):
+        if row["task_id"] in incomplete:
+            continue
         total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
         usage[row["task_id"]] = usage.get(row["task_id"], 0) + total
         routes.add((row["provider"], row["model"]))

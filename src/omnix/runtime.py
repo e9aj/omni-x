@@ -16,6 +16,7 @@ from .skills_manager import SkillsManager
 from .hermes_bridge import TOOL_CALL_CONTRACT
 from .agent_backend import AgentExecutionBackend
 from .governor import UsageGovernor
+from .usage_evidence import reported_usage
 from .ephemeral_sessions import EphemeralStoreView, EphemeralSessions
 
 
@@ -218,7 +219,11 @@ class AgentRuntime:
             raise
 
     def _record_usage(self, task_id: str, route: Route, usage: dict, latency_ms: float) -> None:
-        self.store.record_usage(task_id, route.provider, route.model, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)), 0.0)
+        tokens = reported_usage(usage)
+        if tokens is None:
+            self.store.event(task_id, "provider_usage_unavailable", "Provider did not report a complete token count")
+        else:
+            self.store.record_usage(task_id, route.provider, route.model, *tokens, 0.0)
         self.store.event(task_id, "provider_call", f"{route.provider}/{route.model} latency_ms={latency_ms:.1f}")
 
     def _record_tool_result(self, settings: Settings, route: Route, success: bool) -> None:

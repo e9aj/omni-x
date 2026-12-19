@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+from .usage_evidence import unreported_usage_tasks
 
 MAX_TASKS = 128
 MAX_USAGE_ROWS = 4096
@@ -68,16 +69,17 @@ def recovery_tree_snapshot(db, goal_id, step):
     records = [{**{k: r[k] for k in ("id", "parent_job_id", "state", "started", "finished", "updated")},
                 "content_sha256": _digest([r["policy_json"], r["result"], r["error"]])} for r in rows]
     usage_records = [dict(r) for r in usage]
+    incomplete = unreported_usage_tasks(db, by_id)
     return {
         "version": 1,
-        "sha256": _digest([roots, records, usage_records]),
+        "sha256": _digest([roots, records, usage_records, sorted(incomplete)]),
         "prior_attempts": len(prior),
         "specialist_tasks": len(rows) - len(roots),
         "completed": sum(r["state"] == "completed" for r in rows),
         "failed": sum(r["state"] == "failed" for r in rows),
         "cancelled": sum(r["state"] == "cancelled" for r in rows),
         "started": sum(r["started"] is not None for r in rows),
-        "tasks_without_usage": len(rows) - len({r["task_id"] for r in usage}),
+        "tasks_without_usage": len(rows) - len({r["task_id"] for r in usage} - incomplete),
         "usage_records": len(usage),
         "input_tokens": sum(r["input_tokens"] for r in usage),
         "output_tokens": sum(r["output_tokens"] for r in usage),

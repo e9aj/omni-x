@@ -15,6 +15,7 @@ from functools import wraps
 from pathlib import Path
 
 from .config import data_dir
+from .usage_evidence import unreported_usage_tasks
 
 _DB_LOCKS: dict[str, threading.RLock] = {}
 _DB_LOCKS_GUARD = threading.Lock()
@@ -3689,10 +3690,13 @@ class Store:
             # sample. SQLite filters before rows cross into Python, even when
             # unrelated task/usage history is large.
             selected_json = json.dumps(sorted(selected_ids))
+            incomplete_usage = unreported_usage_tasks(self.db, selected_ids)
             for row in self.db.execute(
                 "SELECT task_id,provider,model,input_tokens,output_tokens FROM usage "
                 "WHERE task_id IN (SELECT value FROM json_each(?))", (selected_json,)
             ):
+                if row["task_id"] in incomplete_usage:
+                    continue
                 total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
                 item = usage.setdefault(row["task_id"], [0, 0])
                 item[0] += total
@@ -3804,7 +3808,9 @@ class Store:
                        MAX(CASE WHEN input_tokens>0 OR output_tokens>0 THEN 1 ELSE 0 END) AS reported
                   FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id""",
             (json.dumps(ids),)).fetchall()
-        reported = [max(0, int(row["tokens"] or 0)) for row in usage if row["reported"]]
+        incomplete_usage = unreported_usage_tasks(self.db, ids)
+        reported = [max(0, int(row["tokens"] or 0)) for row in usage
+                    if row["reported"] and row["task_id"] not in incomplete_usage]
         routes = self.db.execute(
             "SELECT DISTINCT provider,model FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) LIMIT 2",
             (json.dumps(ids),)).fetchall()
@@ -3874,6 +3880,7 @@ class Store:
                WHERE j.parent_job_id IS NOT NULL
                ORDER BY j.updated DESC,j.id DESC LIMIT ?""", (safe_limit, safe_limit)
         ).fetchall()
+        incomplete_usage = unreported_usage_tasks(self.db, (row["id"] for row in rows))
         groups: dict[str, dict] = {}
         agent_groups: dict[tuple[str, str, str], dict] = {}
         for row in rows:
@@ -3897,8 +3904,9 @@ class Store:
             if row["rating"] is not None:
                 item["rating_total"] += int(row["rating"])
                 item["rating_samples"] += 1
-            item["reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
-            item["usage_samples"] += max(0, int(row["usage_samples"] or 0))
+            if row["id"] not in incomplete_usage:
+                item["reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
+                item["usage_samples"] += max(0, int(row["usage_samples"] or 0))
             if row["review_state"] == "approved" and row["instruction_proposal"]:
                 item["manual_use_approved"] += 1
             elif row["review_state"] == "rejected" and row["instruction_proposal"]:
@@ -3934,8 +3942,8 @@ class Store:
                 if row["rating"] is not None:
                     agent["ratings_total"] += int(row["rating"])
                     agent["rating_count"] += 1
-                agent["provider_reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
-                agent["provider_reported_token_samples"] += max(0, int(row["usage_samples"] or 0))
+                agent["provider_reported_tokens"] += 0 if row["id"] in incomplete_usage else max(0, int(row["reported_tokens"] or 0))
+                agent["provider_reported_token_samples"] += 0 if row["id"] in incomplete_usage else max(0, int(row["usage_samples"] or 0))
         result = []
         for item in groups.values():
             result.append({

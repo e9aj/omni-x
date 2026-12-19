@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+from .usage_evidence import unreported_usage_tasks
 
 
 def _digest(ids: list[str]) -> str:
@@ -12,6 +13,7 @@ def _digest(ids: list[str]) -> str:
 
 def _cohort(db, rows, limit: int, truncated: bool) -> dict:
     ids = [row["id"] for row in rows]
+    incomplete = unreported_usage_tasks(db, ids)
     ratings = {row["task_id"]: row["rating"] for row in db.execute(
         "SELECT task_id,rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))",
         (json.dumps(ids),))}
@@ -29,7 +31,7 @@ def _cohort(db, rows, limit: int, truncated: bool) -> dict:
         measured = usage.get(row["id"])
         entries.append({"task_id": row["id"], "state": row["state"], "attempts": max(0, int(row["attempts"] or 0)),
                         "duration_seconds": duration, "owner_rating": ratings.get(row["id"]),
-                        "provider_reported_tokens": max(0, int(measured["tokens"] or 0)) if measured and measured["reported"] else None})
+                        "provider_reported_tokens": max(0, int(measured["tokens"] or 0)) if measured and measured["reported"] and row["id"] not in incomplete else None})
     review_digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"sample_count": len(rows), "sample_sha256": _digest(ids), "sample_truncated": truncated,
             "review_sha256": review_digest, "entries": entries[:limit], "entries_truncated": len(rows) > limit}

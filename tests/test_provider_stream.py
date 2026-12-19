@@ -36,6 +36,23 @@ def test_stream_delivers_deltas_and_reassembles_tool_calls(monkeypatch):
     assert deltas == ["Hello ", "world"]
     assert result["choices"][0]["message"]["tool_calls"][0]["function"] == {"name": "read_file", "arguments": '{"path":"x"}'}
     assert result["usage"]["prompt_tokens"] == 2
+    assert "stream_options" not in sent[0]
+
+
+def test_openai_stream_requests_and_retains_final_usage(monkeypatch):
+    payload = (event({"choices": [{"delta": {"content": "Hello"}}], "usage": None})
+               + event({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}})
+               + b"data: [DONE]\n\n")
+    sent = []
+    def open_stream(request, timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(payload)
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=open_stream))
+    client = ModelClient(Settings(provider="openai", model="gpt-5.2"), credential_override="synthetic-fixture")
+    result = client.stream([{"role": "user", "content": "synthetic"}])
+    assert sent[0]["stream_options"] == {"include_usage": True}
+    assert result["choices"][0]["message"]["content"] == "Hello"
+    assert result["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 
 
 def test_stream_rejects_truncation_and_honours_cancellation(monkeypatch):

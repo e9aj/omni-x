@@ -30,3 +30,11 @@ test("legacy link review includes completed final milestone but never changed or
   assert.equal(goalLegacyResultCanBeLinked(goal, 1, "legacy_owner_evidence"), false);
   assert.equal(goalLegacyResultCanBeLinked(goal, 0, "legacy_owner_evidence"), true);
 });
+
+test("impact warnings identify only accepted or currently completed milestones", () => {
+  assert.equal(goalPreviewEvidenceIssueMatches({ step_index: 0, status: "upstream_review_required" }, goal, "review_checkpoint"), true);
+  assert.equal(goalPreviewEvidenceIssueMatches({ step_index: 1, status: "upstream_review_required" }, goal, "review_checkpoint"), true);
+  assert.equal(goalPreviewEvidenceIssueMatches({ step_index: 1, status: "changed_or_missing" }, goal, "review_checkpoint"), false);
+  assert.equal(goalPreviewEvidenceIssueMatches({ step_index: 1, status: "upstream_review_required" },
+    { ...goal, steps: [{ state: "accepted" }, { state: "pending" }] }, "review_checkpoint"), false);
+});

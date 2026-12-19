@@ -80,6 +80,17 @@ def goal_evidence_repair(service, body):
                 step["result_binding"] = {"method": "exact_result_excerpt", "job_id": body["job_id"],
                     "result_sha256": body["result_sha256"], "excerpt_sha256": _sha(body["excerpt"]),
                     "excerpt_start": position, "excerpt_length": len(body["excerpt"])}
+                # Later results may have used the previous evidence in their
+                # handoff. Keep their bindings intact and require an ordered
+                # owner review of the impact before acceptance or dispatch.
+                for later in steps[index + 1:]:
+                    if later.get("state") not in {"accepted", "completed"}:
+                        continue
+                    impacts = later.get("dependency_impact", [])
+                    if not isinstance(impacts, list) or len(impacts) > 10 or any(not isinstance(item, dict) or not isinstance(item.get("step_id"), str) for item in impacts):
+                        raise ValueError("The downstream impact checkpoint is invalid.")
+                    later["dependency_impact"] = [item for item in impacts if item["step_id"] != step["id"]] + [
+                        {"step_id": step["id"], "result_sha256": body["result_sha256"]}]
                 db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, body["goal_id"]))
                 db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_rereviewed',?,?)",
                            (body["goal_id"], f"Owner re-reviewed changed result for milestone {index + 1}; prior evidence retained", now))

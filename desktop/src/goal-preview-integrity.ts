@@ -5,9 +5,11 @@ type EvidenceIssue = { step_index: number; status: string } | null;
 export function goalPreviewEvidenceIssueMatches(issue: EvidenceIssue, goal: SavedGoal, nextAction: string): boolean {
   if (issue === null) return true;
   const lastAccepted = goal.state === "completed" ? goal.current_step : goal.current_step - 1;
-  return Number.isSafeInteger(issue?.step_index) && issue.step_index >= 0 && issue.step_index <= lastAccepted &&
-    goal.steps[issue.step_index]?.state === "accepted" &&
-    ["legacy_owner_evidence", "changed_or_missing"].includes(issue.status) &&
+  const currentImpact = issue.status === "upstream_review_required" && issue.step_index === goal.current_step &&
+    goal.steps[issue.step_index]?.state === "completed";
+  return Number.isSafeInteger(issue?.step_index) && issue.step_index >= 0 &&
+    (currentImpact || issue.step_index <= lastAccepted && goal.steps[issue.step_index]?.state === "accepted") &&
+    ["legacy_owner_evidence", "changed_or_missing", "upstream_review_required"].includes(issue.status) &&
     nextAction === "review_checkpoint";
 }
 

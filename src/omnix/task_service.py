@@ -452,8 +452,11 @@ class TaskService:
         # completion claim is still backed by the exact saved task result.
         valid_index = isinstance(index, int) and not isinstance(index, bool)
         evidence_end = index + 1 if valid_index and goal["state"] == "completed" else index
-        if valid_index and evidence_end > 0:
-            for binding in self.store.goal_evidence_bindings(goal_id)[:evidence_end]:
+        if valid_index:
+            bindings = self.store.goal_evidence_bindings(goal_id)
+            if index < len(bindings) and bindings[index]["status"] == "upstream_review_required":
+                evidence_end = max(evidence_end, index + 1)
+            for binding in bindings[:evidence_end]:
                 if binding["status"] != "current":
                     prior_evidence_issue = {"step_index": binding["step_index"],
                                             "status": binding["status"]}

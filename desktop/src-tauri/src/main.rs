@@ -1935,6 +1935,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_dependency_impact(request_body: Value) state {
+        let valid = request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "inspect" | "preview" | "save"))
+                && ["goal_id", "step_id", "job_id"].iter().all(|key| body.get(*key).and_then(Value::as_str)
+                    .is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')))
+                && body.get("step_index").and_then(Value::as_u64).is_some_and(|index| index < 10)
+        });
+        if !valid || request_body.to_string().len() > 16000 { return Err("goal dependency review is invalid".into()); }
+        request(&state, "POST", "/v1/goal-dependency-impact", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_evidence_repair(request_body: Value) state {
         let valid = request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
@@ -3488,6 +3501,7 @@ fn main() {
             backend_goals,
             backend_goals_page,
             backend_goal_evidence_bindings,
+            backend_goal_dependency_impact,
             backend_goal_evidence_repair,
             backend_goal_replan_suggestion,
             backend_goal_result_review,

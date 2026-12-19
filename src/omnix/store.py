@@ -2162,6 +2162,8 @@ class Store:
             step = steps[step_index]
             if step_index != int(row["current_step"]):
                 raise ValueError("only the current milestone can be accepted")
+            if "dependency_impact" in step:
+                raise ValueError("review changed upstream evidence before accepting this milestone")
             if step.get("state") != "completed":
                 raise ValueError("milestone must be completed and not already reviewed")
             job = self.db.execute("SELECT state,result,policy_json,parent_job_id FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
@@ -2317,6 +2319,11 @@ class Store:
                                         status = "changed_or_missing"
                                 except (ValueError, TypeError, KeyError, IndexError):
                                     status = "changed_or_missing"
+            # A corrected earlier result may invalidate downstream assumptions
+            # even when this result's own digest still matches. Preserve the
+            # original binding while requiring a separate owner impact review.
+            if "dependency_impact" in step and (status == "current" or step.get("state") == "completed"):
+                status = "upstream_review_required"
             statuses.append({"step_index": index, "step_id": step.get("id"), "status": status})
         return statuses
 

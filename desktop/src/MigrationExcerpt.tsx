@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { migrationExcerptMatches, previewMigrationExcerptRanges, type MigrationExcerpt, type MigrationExcerptRange, type MigrationExcerptSource } from "./migration-excerpt";
+import MigrationRedactedDraft from "./MigrationRedactedDraft";
 
 export default function MigrationExcerpt({ source: rawSource, disabled, onStage, onImport }: {
-  source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => void;
+  source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
   onImport: (preview: MigrationExcerpt, destination: string) => Promise<void>;
 }) {
   // Textareas normalise line endings. The importer uses the same UTF-16 offsets.
@@ -38,7 +39,9 @@ export default function MigrationExcerpt({ source: rawSource, disabled, onStage,
     setConfirming(false);
     void onImport(current, destination.trim());
   }
-  return <details className="candidate">
+  return <>
+  <MigrationRedactedDraft key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} />
+  <details className="candidate">
     <summary>Prepare a smaller conversation excerpt</summary>
     <p className="muted">Select up to ten passages totalling 8,000 characters from the inspected note, excluding the source footer. Preview the exact excerpt before creating a new Brain note or opening Studio. Unselected text and the source path are omitted.</p>
     <fieldset disabled={disabled}>
@@ -60,5 +63,5 @@ export default function MigrationExcerpt({ source: rawSource, disabled, onStage,
         <button type="button" onClick={() => setPreview(null)}>Discard excerpt preview</button></>}
     </fieldset>
     {message && <p role="status">{message}</p>}
-  </details>;
+  </details></>;
 }

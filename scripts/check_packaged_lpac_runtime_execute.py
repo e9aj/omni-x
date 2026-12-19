@@ -94,6 +94,30 @@ def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
     return tuple(names)
 
 
+def classify_loader_context(mode: str, host_code: int, lpac_code: int) -> str:
+    """Reduce a bounded native probe to fixed labels without logging paths."""
+    outcomes = {
+        "runtime-current-directory": {
+            0: "current-directory reopen allowed inside LPAC",
+            70: "inherited current directory unavailable inside LPAC",
+            71: "inherited current-directory reopen denied inside LPAC",
+            72: "inherited current-directory reopen failed for another reason inside LPAC",
+        },
+        "runtime-known-dlls": {
+            0: "KnownDlls query/traverse allowed inside LPAC",
+            73: "KnownDlls query/traverse denied inside LPAC",
+            74: "KnownDlls query/traverse failed for another reason inside LPAC",
+        },
+    }
+    if mode not in outcomes:
+        raise ValueError("unknown loader-context diagnostic")
+    if host_code != 0:
+        return f"{mode} host positive control inconclusive"
+    if lpac_code not in outcomes[mode]:
+        raise RuntimeError("LPAC loader-context probe returned an unrecognised category")
+    return outcomes[mode][lpac_code]
+
+
 def check_runtime_execute(bundle: Path) -> str:
     bundle = bundle.resolve(strict=True)
     runtime = bundle / "_internal" / "python313.dll"
@@ -255,6 +279,18 @@ def check_runtime_execute(bundle: Path) -> str:
                             detail += f"; thread NTSTATUS after load=0x{native_code & 0xffffffff:08x}"
                         else:
                             detail += "; thread NTSTATUS unavailable or load succeeded on repeat"
+                    # The File I/O trace found no denied DLL file. Check two
+                    # non-file loader resources without changing any host or
+                    # child policy. These results narrow candidates only;
+                    # access denial here is not proof of the LoadLibrary cause.
+                    for context_mode in ("runtime-current-directory", "runtime-known-dlls"):
+                        context_args = (context_mode, "python313.dll")
+                        host_context = subprocess.run([str(probe), *context_args], env=host_env,
+                                                      cwd=bundle, timeout=10, capture_output=True)
+                        with LpacWorker(probe, context_args, stage_bundle=True) as worker:
+                            context_code = worker.wait(15_000)
+                        detail += "; " + classify_loader_context(context_mode, host_context.returncode,
+                                                                  context_code)
                 return detail
             raise RuntimeError("LPAC direct-import probe did not return a recognised diagnostic category")
         return detail

@@ -10,6 +10,15 @@ struct DataBlob { length: u32, data: *mut u8 }
 #[repr(C)]
 struct SockAddrIn { family: u16, port: u16, address: [u8; 4], zero: [u8; 8] }
 
+#[repr(C)]
+struct UnicodeString { length: u16, maximum_length: u16, buffer: *const u16 }
+
+#[repr(C)]
+struct ObjectAttributes {
+    length: u32, root_directory: *mut c_void, object_name: *const UnicodeString,
+    attributes: u32, security_descriptor: *mut c_void, security_quality_of_service: *mut c_void,
+}
+
 #[link(name = "ws2_32")]
 extern "system" {
     fn WSAStartup(version: u16, data: *mut c_void) -> i32;
@@ -73,6 +82,7 @@ extern "system" {
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    fn SetCurrentDirectoryW(path: *const u16) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -80,6 +90,8 @@ extern "system" {
     // Diagnostic only. This thread-local value can distinguish loader NTSTATUS
     // values collapsed into the same Win32 error; it is not a permission grant.
     fn RtlGetLastNtStatus() -> i32;
+    fn NtOpenDirectoryObject(handle: *mut *mut c_void, access: u32,
+        attributes: *const ObjectAttributes) -> i32;
 }
 
 fn run() -> i32 {
@@ -110,6 +122,44 @@ fn run() -> i32 {
                 Err(error) if error.raw_os_error() == Some(5) => 25,
                 Err(_) => 26,
             }
+        }
+        "runtime-current-directory" => {
+            // A loader may fail before any DLL file request if its current
+            // directory cannot be opened. Re-open the exact inherited CWD;
+            // never change it to a broader host path.
+            if args[2] != "python313.dll" { return 92; }
+            let Ok(directory) = env::current_dir() else { return 70; };
+            let wide: Vec<u16> = directory.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                if SetCurrentDirectoryW(wide.as_ptr()) != 0 { 0 }
+                else if GetLastError() == 5 { 71 } else { 72 }
+            }
+        }
+        "runtime-known-dlls" => {
+            // Query/traverse access to the fixed OS object directory used by
+            // the loader's KnownDLLs path. This is read-only and does not open
+            // or enumerate any named object or change the LPAC token.
+            if args[2] != "python313.dll" { return 92; }
+            let name: Vec<u16> = "\\KnownDlls".encode_utf16().collect();
+            let unicode = UnicodeString {
+                length: (name.len() * 2) as u16,
+                maximum_length: (name.len() * 2) as u16,
+                buffer: name.as_ptr(),
+            };
+            let attributes = ObjectAttributes {
+                length: std::mem::size_of::<ObjectAttributes>() as u32,
+                root_directory: ptr::null_mut(), object_name: &unicode,
+                attributes: 0x40, security_descriptor: ptr::null_mut(),
+                security_quality_of_service: ptr::null_mut(),
+            };
+            let mut handle = ptr::null_mut();
+            let status = unsafe { NtOpenDirectoryObject(&mut handle, 0x0003, &attributes) };
+            if status >= 0 {
+                unsafe { CloseHandle(handle); }
+                0
+            } else if status == -1073741790 { // STATUS_ACCESS_DENIED 0xC0000022
+                73
+            } else { 74 }
         }
         "runtime-load-bundle" => {
             // Compare ordinary loader resolution with a scoped dependency

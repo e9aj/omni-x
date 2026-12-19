@@ -4,7 +4,21 @@ import struct
 
 import pytest
 
-from scripts.check_packaged_lpac_runtime_execute import direct_runtime_imports
+from scripts.check_packaged_lpac_runtime_execute import classify_loader_context, direct_runtime_imports
+
+
+def test_loader_context_redacts_and_preserves_inconclusive_controls():
+    assert classify_loader_context("runtime-current-directory", 0, 71) == (
+        "inherited current-directory reopen denied inside LPAC")
+    assert classify_loader_context("runtime-known-dlls", 0, 73) == (
+        "KnownDlls query/traverse denied inside LPAC")
+    assert classify_loader_context("runtime-known-dlls", 74, 73) == (
+        "runtime-known-dlls host positive control inconclusive")
+    import pytest
+    with pytest.raises(RuntimeError, match="unrecognised category"):
+        classify_loader_context("runtime-known-dlls", 0, 99)
+    with pytest.raises(ValueError, match="unknown loader-context"):
+        classify_loader_context("custom-path", 0, 73)
 
 
 def _synthetic_pe(import_name: bytes) -> bytes:

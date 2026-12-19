@@ -2395,12 +2395,8 @@ class Store:
         replans = step.get("replan_count", 0)
         if isinstance(replans, bool) or not isinstance(replans, int) or not 0 <= replans <= 3:
             raise ValueError("goal recovery state is invalid")
-        active = self.db.execute(
-            "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
-            "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
-            (job_id,)).fetchone()
-        if active:
-            raise ValueError("specialist tasks must settle before recovery review")
+        from .goal_recovery_tree import recovery_tree_snapshot
+        reconciliation = recovery_tree_snapshot(self.db, ident, step)
         request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
         token = self.db.execute("SELECT limit_count,reserved,reported,unreported FROM token_budgets WHERE id=?", (ident,)).fetchone()
         if not request or not token:
@@ -2425,6 +2421,7 @@ class Store:
                     "replan_count": replans, "retry_available": retry_available,
                     "failure_category": failure_category,
                     "execution_started": job["started"] is not None,
+                    "task_reconciliation": reconciliation,
                     "request_budget": {"limit": request["limit_count"], "used": request["used"]},
                     "token_budget": {"limit": token["limit_count"], "reserved": token["reserved"],
                                      "reported": token["reported"], "unreported": token["unreported"]}}

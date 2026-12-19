@@ -141,7 +141,8 @@ def test_title_search_finds_later_page_without_returning_message_text_and_reject
     assert found == {"source_sha256": digest, "matches": [{
         "id": "conversation-200@200", "title": "Project decision", "message_count": 2,
         "import_truncated": False, "page_offset": 200,
-    }], "title_matches": 1, "limit": 50, "truncated": False}
+    }], "title_matches": 1, "offset": 0, "limit": 50,
+        "next_offset": None, "truncated": False}
     assert "private chain of thought" not in json.dumps(found)
     assert "Review the proposal" not in json.dumps(found)
     page = inspect_export(extractor, export.name, found["matches"][0]["page_offset"])
@@ -152,13 +153,54 @@ def test_title_search_finds_later_page_without_returning_message_text_and_reject
     assert (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8") == full["content"]
     assert "private chain of thought" not in full["content"]
     assert search_export_titles(extractor, export.name, digest, "other")["limit"] == 50
+    second_page = search_export_titles(extractor, export.name, digest, "other", 50)
+    assert second_page["offset"] == 50 and second_page["next_offset"] == 100
+    assert second_page["title_matches"] == 200 and len(second_page["matches"]) == 50
+    assert second_page["matches"][0]["id"] == "conversation-50@50"
+    last_page = search_export_titles(extractor, export.name, digest, "other", 150)
+    assert last_page["next_offset"] is None and last_page["matches"][-1]["id"] == "conversation-199@199"
+    assert "Review the proposal" not in json.dumps(second_page)
     for invalid in ("", "x", "a" * 81, "x\nsecret"):
         with pytest.raises(ConversationImportError, match="title search"):
             search_export_titles(extractor, export.name, digest, invalid)
+    for invalid_offset in (-50, 1, 10_050, True):
+        with pytest.raises(ConversationImportError, match="page is invalid"):
+            search_export_titles(extractor, export.name, digest, "other", invalid_offset)
     payload[200]["title"] = "Changed project decision"
     export.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ConversationImportError, match="export changed"):
         search_export_titles(extractor, export.name, digest, "project")
+
+
+def test_title_search_pages_only_parse_bounded_matching_titles(monkeypatch, tmp_path):
+    import omnix.conversation_migration as migration
+
+    payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(121)]
+    for index, conversation in enumerate(payload):
+        conversation["id"] = f"conversation-{index}"
+        conversation["title"] = "Needle title"
+    payload[75]["mapping"] = {}
+    export = tmp_path / "conversations.json"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    digest = inspect_export(extractor, export.name)["source_sha256"]
+    original = migration._parse_conversation
+    parsed_positions = []
+
+    def counted(item, index):
+        parsed_positions.append(index)
+        return original(item, index)
+
+    monkeypatch.setattr(migration, "_parse_conversation", counted)
+    page = search_export_titles(extractor, export.name, digest, "needle", 50)
+    assert parsed_positions == list(range(50, 100))
+    assert page["title_matches"] == 121 and len(page["matches"]) == 49
+    assert page["next_offset"] == 100 and page["truncated"] is True
+    assert all("mapping" not in match and "preview" not in match for match in page["matches"])
+    parsed_positions.clear()
+    last = search_export_titles(extractor, export.name, digest, "needle", 100)
+    assert parsed_positions == list(range(100, 121))
+    assert len(last["matches"]) == 21 and last["next_offset"] is None
 
 
 def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, tmp_path):
@@ -181,15 +223,30 @@ def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, t
         assert page["offset"] == 200 and page["total_conversations"] == 201
         assert page["conversations"][0]["id"].endswith("@200")
         search_url = f"http://127.0.0.1:{server.server_port}/v1/brain/import/conversations/search"
-        search_body = json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic"}).encode()
+        search_body = json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic", "offset": 0}).encode()
         with urllib.request.urlopen(urllib.request.Request(search_url, data=search_body, headers={**headers, "Content-Type": "application/json"}), timeout=2) as response:
             searched = json.loads(response.read())
         assert searched["source_sha256"] == page["source_sha256"]
         assert len(searched["matches"]) == 50 and searched["title_matches"] == 201
+        assert searched["next_offset"] == 50
+        later_search_body = json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic", "offset": 200}).encode()
+        with urllib.request.urlopen(urllib.request.Request(search_url, data=later_search_body, headers={**headers, "Content-Type": "application/json"}), timeout=2) as response:
+            later_search = json.loads(response.read())
+        assert later_search["matches"][0]["id"].endswith("@200") and later_search["next_offset"] is None
+        full_url = (f"http://127.0.0.1:{server.server_port}/v1/brain/import/conversations/full"
+                    f"?path=conversations.json&conversation_id={page['conversations'][0]['id']}"
+                    f"&source_sha256={page['source_sha256']}")
+        with urllib.request.urlopen(urllib.request.Request(full_url, headers=headers), timeout=2) as response:
+            full = json.loads(response.read())
+        assert full["conversation_id"] == page["conversations"][0]["id"]
+        assert full["source_sha256"] == page["source_sha256"]
+        assert full["message_count"] == page["conversations"][0]["message_count"]
+        assert "Review the proposal" in full["content"]
+        assert "private chain of thought" not in full["content"]
         assert set(searched["matches"][0]) == {"id", "title", "message_count", "import_truncated", "page_offset"}
         with pytest.raises(urllib.error.HTTPError) as extra_field:
             urllib.request.urlopen(urllib.request.Request(search_url,
-                data=json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic", "preview": "not allowed"}).encode(),
+                data=json.dumps({"path": "conversations.json", "source_sha256": page["source_sha256"], "query": "Synthetic", "offset": 0, "preview": "not allowed"}).encode(),
                 headers={**headers, "Content-Type": "application/json"}), timeout=2)
         assert extra_field.value.code == 400
         with pytest.raises(urllib.error.HTTPError) as unauthorised_search:

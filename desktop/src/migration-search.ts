@@ -10,20 +10,25 @@ export type MigrationTitleSearch = {
   source_sha256: string;
   matches: MigrationTitleMatch[];
   title_matches: number;
+  offset: number;
   limit: 50;
+  next_offset: number | null;
   truncated: boolean;
 };
 
 const exactKeys = (value: Record<string, unknown>, keys: string[]) =>
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 
-export function parseMigrationTitleSearch(value: unknown, expectedHash: string): MigrationTitleSearch {
+export function parseMigrationTitleSearch(value: unknown, expectedHash: string, expectedOffset: number): MigrationTitleSearch {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Conversation title search response was invalid.");
   const result = value as Record<string, unknown>;
-  if (!exactKeys(result, ["source_sha256", "matches", "title_matches", "limit", "truncated"]) ||
+  if (!exactKeys(result, ["source_sha256", "matches", "title_matches", "offset", "limit", "next_offset", "truncated"]) ||
       result.source_sha256 !== expectedHash || !Array.isArray(result.matches) || result.matches.length > 50 ||
-      !Number.isInteger(result.title_matches) || (result.title_matches as number) < result.matches.length || (result.title_matches as number) > 10_000 ||
-      result.limit !== 50 || result.truncated !== ((result.title_matches as number) > result.matches.length)) {
+      !Number.isInteger(result.title_matches) || (result.title_matches as number) < 0 || (result.title_matches as number) > 10_000 ||
+      result.offset !== expectedOffset || !Number.isInteger(expectedOffset) || expectedOffset < 0 || expectedOffset > 10_000 || expectedOffset % 50 !== 0 ||
+      result.limit !== 50 || result.matches.length > Math.min(50, Math.max(0, (result.title_matches as number) - expectedOffset)) ||
+      result.next_offset !== (expectedOffset + 50 < (result.title_matches as number) ? expectedOffset + 50 : null) ||
+      result.truncated !== (result.next_offset !== null)) {
     throw new Error("Conversation title search response was invalid.");
   }
   const seen = new Set<string>();

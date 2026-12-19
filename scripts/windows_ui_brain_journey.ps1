@@ -2237,6 +2237,7 @@ try {
 } finally {
   Remove-Item -LiteralPath $laterSourcePath -Force -ErrorAction SilentlyContinue
 }
+Write-FocusCheckpoint 'after-later-page-import'
 
 # Import a user-selected Markdown/Obsidian note into a new project folder. The
 # preview hash is checked again at import time and the exact stored note is
@@ -2252,10 +2253,12 @@ $markdownDestination = 'projects/ui-markdown-' + [guid]::NewGuid().ToString('N')
 $markdownHash = (Get-FileHash -LiteralPath $markdownSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $markdownTaskCountBefore = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 Set-DesktopValueWithKeyboard 'Markdown source path' $markdownSourceName
+Write-FocusCheckpoint 'after-markdown-path-edit'
 # A hosted Windows session may keep SearchHost in the foreground. Exercise
 # the accessible semantic button action first; the exact preview control and
 # source hash below prove that the UI action actually took effect.
 Invoke-DesktopButton 'Inspect Markdown source'
+Write-FocusCheckpoint 'after-markdown-preview-invoke'
 $markdownPreview = $null
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
   try {
@@ -2286,10 +2289,12 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 }
 if (-not $secondMarkdownPageVisible) { throw 'Markdown review did not show the exact second page through the packaged UI' }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
+Write-FocusCheckpoint 'after-markdown-destination-edit'
 # Invoke once: a write action must not be repeated as a pointer fallback when
 # the semantic action's delivery is uncertain. The saved note and task count
 # checks below remain the acceptance gate.
 Invoke-DesktopButton 'Import Markdown into Brain'
+Write-FocusCheckpoint 'after-markdown-write-invoke'
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3

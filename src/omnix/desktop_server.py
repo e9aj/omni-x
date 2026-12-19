@@ -771,10 +771,10 @@ class Handler(BaseHTTPRequestHandler):
                 from .conversation_migration import search_export_titles
                 from .document_intelligence import DocumentExtractor
                 body = self._body()
-                if set(body) != {"path", "source_sha256", "query"}:
+                if set(body) != {"path", "source_sha256", "query", "offset"}:
                     raise ValueError("conversation title search request is invalid")
                 self._json(200, search_export_titles(DocumentExtractor(workspace_dir()),
-                                                     body["path"], body["source_sha256"], body["query"]))
+                                                     body["path"], body["source_sha256"], body["query"], body["offset"]))
             elif self.path == "/v1/brain/import/conversations/batch":
                 from .conversation_migration import import_conversation_batch
                 from .document_intelligence import DocumentExtractor

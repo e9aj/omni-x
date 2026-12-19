@@ -172,12 +172,15 @@ def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> 
             "truncated": end < len(conversations)}
 
 
-def search_export_titles(extractor: DocumentExtractor, path: str, expected_sha256: str, query: str) -> dict:
+def search_export_titles(extractor: DocumentExtractor, path: str, expected_sha256: str, query: str,
+                         offset: int = 0) -> dict:
     """Find bounded title metadata in an already inspected, unchanged local export."""
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         raise ConversationImportError("export preview is invalid; inspect the file again")
     if not isinstance(query, str) or not 2 <= len(query.strip()) <= 80 or re.search(r"[\x00-\x1f\x7f]", query):
         raise ConversationImportError("enter a title search of 2–80 characters")
+    if type(offset) is not int or offset < 0 or offset > MAX_CONVERSATIONS or offset % MAX_SEARCHED_CONVERSATIONS:
+        raise ConversationImportError("conversation title search page is invalid")
     payload, digest = _load_export(extractor, path)
     if digest != expected_sha256:
         raise ConversationImportError("export changed since preview; inspect it again before searching")
@@ -189,16 +192,19 @@ def search_export_titles(extractor: DocumentExtractor, path: str, expected_sha25
         title = _conversation_title(item, index)
         if needle not in title.casefold():
             continue
+        hit_index = title_matches
         title_matches += 1
-        if len(matches) >= MAX_SEARCHED_CONVERSATIONS:
+        if not offset <= hit_index < offset + MAX_SEARCHED_CONVERSATIONS:
             continue
         parsed = _parse_conversation(item, index)
         if parsed:
             matches.append({"id": parsed.id, "title": parsed.title, "message_count": parsed.message_count,
                             "import_truncated": parsed.import_truncated,
                             "page_offset": index // MAX_LISTED_CONVERSATIONS * MAX_LISTED_CONVERSATIONS})
+    next_offset = offset + MAX_SEARCHED_CONVERSATIONS if offset + MAX_SEARCHED_CONVERSATIONS < title_matches else None
     return {"source_sha256": digest, "matches": matches, "title_matches": title_matches,
-            "limit": MAX_SEARCHED_CONVERSATIONS, "truncated": title_matches > len(matches)}
+            "offset": offset, "limit": MAX_SEARCHED_CONVERSATIONS,
+            "next_offset": next_offset, "truncated": next_offset is not None}
 
 
 def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:

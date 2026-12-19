@@ -898,6 +898,17 @@ class Handler(BaseHTTPRequestHandler):
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body["path"], body["conversation_id"],
                                              body["source_sha256"], body["destination"], body["reviewed_sha256"])
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/excerpt":
+                from .conversation_excerpt import import_conversation_excerpt
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "conversation_id", "source_sha256", "start", "end", "note_sha256", "destination"}:
+                    raise ValueError("conversation excerpt import request is invalid")
+                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_conversation_excerpt(DocumentExtractor(workspace_dir()), vault, body["path"],
+                    body["conversation_id"], body["source_sha256"], body["start"], body["end"],
+                    body["note_sha256"], body["destination"])
+                self._json(201, result)
             elif self.path == "/v1/brain/import/conversations/duplicates":
                 from .migration_duplicates import find_exact_conversation_notes
                 from .document_intelligence import DocumentExtractor

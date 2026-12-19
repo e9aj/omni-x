@@ -74,7 +74,7 @@ export function planMigrationBatch(folderInput: string, inspectedSourceHash: str
   }));
 }
 
-async function noteDigest(content: string): Promise<string> {
+export async function noteDigest(content: string): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error("Local review hashing is unavailable. No import was made.");
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");

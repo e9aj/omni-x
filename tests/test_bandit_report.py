@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from omnix.bandit_report import import_bandit_base64
+from omnix.bandit_report import compare_saved_bandit_report, import_bandit_base64
 from omnix.desktop_server import Handler
 from omnix.security_assessments import report_markdown, validate_create
 from omnix.store import Store
@@ -82,6 +82,9 @@ def test_bandit_import_is_scoped_create_only_and_digest_bound(tmp_path, monkeypa
         assert scope.value.code == 400
         preview = call("/bandit-preview", body)["preview"]
         assert preview["sha256"] == digest and store.security_assessment(item["id"])["findings"] == []
+        with pytest.raises(urllib.error.HTTPError) as missing_baseline:
+            call("/bandit-compare", body)
+        assert missing_baseline.value.code == 400
         with pytest.raises(urllib.error.HTTPError) as changed:
             call("/bandit-import", body | {"expected_sha256": "0" * 64})
         assert changed.value.code == 400
@@ -90,6 +93,19 @@ def test_bandit_import_is_scoped_create_only_and_digest_bound(tmp_path, monkeypa
         saved = store.security_assessment(item["id"])
         assert len(saved["findings"]) == 1 and saved["findings"][0]["state"] == "open"
         assert "synthetic-private" not in json.dumps(saved)
+        comparison = call("/bandit-compare", body)["comparison"]
+        assert comparison["status"] == "unchanged" and comparison["findings_changed"] is False
+        changed_data, changed_digest = encoded(fixture_report() | {"generated_at": "2026-02-01T00:00:00Z"})
+        changed_comparison = call("/bandit-compare", body | {"bandit_base64": changed_data})["comparison"]
+        assert changed_comparison["status"] == "changed_requires_owner_review"
+        assert changed_comparison["current_sha256"] == changed_digest
+        assert store.security_assessment(item["id"]) == saved
+        with pytest.raises(urllib.error.HTTPError) as wrong_scope:
+            call("/bandit-compare", body | {"target": "https://outside.example"})
+        assert wrong_scope.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            call("/bandit-compare", body, False)
+        assert unauthenticated.value.code == 401
         markdown = report_markdown(saved)
         assert "Bandit JSON SHA-256" in markdown and "REPORTED HIGH" in markdown
         assert "synthetic-private" not in markdown
@@ -105,3 +121,23 @@ def test_bandit_import_is_scoped_create_only_and_digest_bound(tmp_path, monkeypa
             store.record_security_bandit_import(no_method["id"], parsed)
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=5); store.db.close()
+
+
+def test_bandit_comparison_fails_closed_on_expired_or_incomplete_history(tmp_path):
+    store = Store(tmp_path / "comparison.sqlite3")
+    try:
+        item = assessment(store)
+        parsed = import_bandit_base64(encoded(fixture_report())[0], "workspace://current")
+        store.record_security_bandit_import(item["id"], parsed)
+        saved = store.security_report_assessment(item["id"])
+        assert compare_saved_bandit_report(saved, parsed)["status"] == "unchanged"
+        for invalid in (saved | {"authorization_expires": 0}, saved | {"state": "paused"},
+                        saved | {"methods": ["source_review"]}, saved | {"targets": ["other"]},
+                        saved | {"report_events_truncated": True}, saved | {"report_events": []},
+                        saved | {"report_events": [{"kind": "bandit_imported", "detail": "invalid"}]}):
+            with pytest.raises(ValueError):
+                compare_saved_bandit_report(invalid, parsed)
+        with pytest.raises(ValueError):
+            compare_saved_bandit_report(saved, parsed | {"results_seen": True})
+    finally:
+        store.db.close()

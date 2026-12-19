@@ -1557,10 +1557,11 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": ("bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
                                                    if directory_review else "verified_lpac_local_python_secret_candidate_review_no_network_or_credential_access"
                                                    if isolated else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
-                elif len(parts) == 6 and parts[5] in {"bandit-preview", "bandit-import"}:
+                elif len(parts) == 6 and parts[5] in {"bandit-preview", "bandit-import", "bandit-compare"}:
                     body = self._body()
                     preview = parts[5] == "bandit-preview"
-                    if not isinstance(body, dict) or set(body) != ({"target", "bandit_base64"} if preview else {"target", "bandit_base64", "expected_sha256"}):
+                    compare = parts[5] == "bandit-compare"
+                    if not isinstance(body, dict) or set(body) != ({"target", "bandit_base64"} if preview or compare else {"target", "bandit_base64", "expected_sha256"}):
                         raise ValueError("Bandit review requires an exact target, bounded report and reviewed digest")
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment or (assessment["state"] not in {"authorised", "active"}
@@ -1569,6 +1570,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("a current report-import authorisation and exact allowlisted target are required")
                     from .bandit_report import import_bandit_base64
                     parsed = import_bandit_base64(body["bandit_base64"], body["target"])
+                    if compare:
+                        from .bandit_report import compare_saved_bandit_report
+                        comparison = compare_saved_bandit_report(self._store().security_report_assessment(assessment_id), parsed)
+                        self._json(200, {"comparison": comparison,
+                                         "execution": "read_only_saved_report_comparison_no_scanner_or_target_contact"})
+                        return
                     if preview:
                         self._json(200, {"preview": {"target": parsed["target"], "sha256": parsed["sha256"],
                                                      "results_seen": parsed["results_seen"], "findings_imported": len(parsed["findings"]),

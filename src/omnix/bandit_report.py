@@ -4,7 +4,9 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
+import time
 
 from .security_assessments import normalize_target
 
@@ -68,3 +70,51 @@ def import_bandit_base64(encoded: object, target: object) -> dict:
         # Report text, code, paths, URLs and other fields are deliberately discarded.
         findings.append(_finding(clean_target, rule, severity, confidence, line))
     return {"sha256": hashlib.sha256(raw).hexdigest(), "target": clean_target, "results_seen": len(results), "findings": findings}
+
+
+def compare_saved_bandit_report(assessment: dict, parsed: dict) -> dict:
+    """Compare local report metadata with the last saved import for this exact target."""
+    if (not isinstance(assessment, dict) or not isinstance(parsed, dict)
+            or assessment.get("state") not in {"authorised", "active"}
+            or type(assessment.get("authorization_expires")) not in {int, float}
+            or not math.isfinite(assessment["authorization_expires"])
+            or assessment["authorization_expires"] <= time.time()
+            or "report_import" not in assessment.get("methods", [])
+            or parsed.get("target") not in assessment.get("targets", [])):
+        raise ValueError("current exact-target report-import authorisation is required")
+    if (not isinstance(parsed.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", parsed["sha256"])
+            or type(parsed.get("results_seen")) is not int or not 0 <= parsed["results_seen"] <= 200
+            or not isinstance(parsed.get("findings"), list) or len(parsed["findings"]) != parsed["results_seen"]):
+        raise ValueError("selected Bandit report metadata is invalid")
+    events = assessment.get("report_events")
+    if not isinstance(events, list) or len(events) > 1000 or assessment.get("report_events_truncated"):
+        raise ValueError("saved report import history is incomplete")
+    baseline = None
+    for event in reversed(events):
+        if not isinstance(event, dict):
+            raise ValueError("saved report import metadata is invalid")
+        if event.get("kind") != "bandit_imported":
+            continue
+        try:
+            candidate = json.loads(event["detail"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("saved report import metadata is invalid") from None
+        if not isinstance(candidate, dict):
+            raise ValueError("saved report import metadata is invalid")
+        if candidate.get("target") != parsed["target"]:
+            continue
+        if (set(candidate) != {"sha256", "target", "results_seen", "findings_imported", "provenance"}
+                or not isinstance(candidate["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", candidate["sha256"])
+                or type(candidate["results_seen"]) is not int or not 0 <= candidate["results_seen"] <= 200
+                or type(candidate["findings_imported"]) is not int
+                or candidate["findings_imported"] != candidate["results_seen"] or candidate["provenance"] != "unverified"):
+            raise ValueError("saved report import metadata is invalid")
+        baseline = candidate
+        break
+    if baseline is None:
+        raise ValueError("no saved Bandit import exists for this exact target")
+    unchanged = baseline["sha256"] == parsed["sha256"] and baseline["results_seen"] == parsed["results_seen"]
+    return {"target": parsed["target"], "baseline_sha256": baseline["sha256"], "current_sha256": parsed["sha256"],
+            "baseline_results_seen": baseline["results_seen"], "current_results_seen": parsed["results_seen"],
+            "status": "unchanged" if unchanged else "changed_requires_owner_review", "findings_changed": False,
+            "provenance": "unverified_external_report_read_only_comparison"}

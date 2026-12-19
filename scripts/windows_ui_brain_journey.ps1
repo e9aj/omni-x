@@ -3744,23 +3744,24 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   [void](Find-DesktopTextContaining $QueueFirst 10)
   $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
   function Invoke-QueuedStartAtStage([string]$stage) {
-    try { Invoke-DesktopButton 'Send next queued message' -ForcePointer }
-    catch {
-      $missingControl = [string]$_.Exception.Message -like '*Packaged desktop control unavailable: Send next queued message*'
-      Write-Host "Queued start failure stage=$stage missing_control=$missingControl exception_type=$($_.Exception.GetType().Name)"
-      if (-not $missingControl) { throw }
-      # A missing control is a failed product acceptance check. This reads only
-      # current UI/API state and never sends through another path.
-      Refresh-DesktopWindow
-      $queueAtFailure = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $headState = if ($queueAtFailure.queue.Count -gt 0) { $queueAtFailure.queue[0].dispatch_state } else { 'missing' }
-      $named = {
-        param([string]$name)
-        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-        [bool]$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-      }
-      throw "Queued start unavailable at $stage`: queue_count=$($queueAtFailure.queue.Count); head_state=$headState; queue_panel=$(& $named 'Queued follow-up messages'); refresh_control=$(& $named 'Refresh saved queue'); start_control=$(& $named 'Send next queued message'); review_control=$(& $named 'Review and explicitly retry'); chat_input=$(& $named 'Message OMNI-X')"
+    # Check the exact visible control and durable state before the one allowed
+    # click. A missing control is a failed product acceptance check; no retry
+    # or alternate dispatch path follows it.
+    Refresh-DesktopWindow
+    $queueAtStart = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $headState = if ($queueAtStart.queue.Count -gt 0) { $queueAtStart.queue[0].dispatch_state } else { 'missing' }
+    $named = {
+      param([string]$name)
+      $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+      $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     }
+    $startControl = & $named 'Send next queued message'
+    $startEnabled = $false
+    if ($startControl) { try { $startEnabled = [bool]$startControl.Current.IsEnabled } catch { } }
+    if (-not $startControl -or -not $startEnabled) {
+      throw "Queued start unavailable at $stage`: queue_count=$($queueAtStart.queue.Count); head_state=$headState; queue_panel=$([bool](& $named 'Queued follow-up messages')); refresh_control=$([bool](& $named 'Refresh saved queue')); start_control=$([bool]$startControl); start_enabled=$startEnabled; review_control=$([bool](& $named 'Review and explicitly retry')); chat_input=$([bool](& $named 'Message OMNI-X'))"
+    }
+    Invoke-DesktopButton 'Send next queued message' -ForcePointer
   }
   $initialQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($initialQueue.queue.Count -ne 2 -or $initialQueue.queue[0].content -cne $QueueFirst -or $initialQueue.queue[1].content -cne $QueueSecond) { throw 'Packaged chat queue did not show its durable FIFO fixture' }

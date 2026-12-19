@@ -1298,6 +1298,23 @@ jobs:
           ./scripts/test_lpac_fileio_summary.ps1
           ./scripts/summarise_lpac_fileio_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
           ./scripts/summarise_lpac_registry_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
+      - name: Decode worker file requests with Microsoft TraceEvent
+        if: always() && env.OMNIX_LPAC_TRACE_ACTIVE == '1'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $project = 'scripts/lpac_trace_probe/LpacTraceProbe.csproj'
+          dotnet build $project --configuration Release --nologo --verbosity quiet
+          if ($LASTEXITCODE -ne 0) { throw 'LPAC TraceEvent diagnostic could not be built' }
+          $selfTest = @(dotnet run --project $project --configuration Release --no-build -- --self-test)
+          if ($LASTEXITCODE -ne 0 -or ($selfTest -join "`n") -notmatch 'python313\.dll status=0xc0000022' -or ($selfTest -join "`n") -match 'private|should-not-appear') {
+            throw 'LPAC TraceEvent synthetic correlation or redaction check failed'
+          }
+          Write-Host 'LPAC TraceEvent synthetic correlation and redaction passed'
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-fileio.etl'
+          $workerPids = Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt'
+          dotnet run --project $project --configuration Release --no-build -- $trace $workerPids
+          if ($LASTEXITCODE -ne 0) { throw 'LPAC TraceEvent decoder did not complete on this runner' }
       - name: Summarise scoped LPAC Code Integrity events
         if: always() && env.OMNIX_LPAC_TRACE_START != ''
         shell: pwsh

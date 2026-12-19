@@ -4540,6 +4540,13 @@ export function App() {
     navigateTo("Studio", "Studio");
     return true;
   }
+  function stageGuardianTask(text: string): boolean {
+    if (!text || text.length > 2000) return false;
+    if (!window.confirm(taskPrompt.trim() ? "Replace the unsent Task Queue draft with this reviewed Guardian metadata? Nothing will be queued or sent." : "Place this reviewed Guardian metadata in the Task Queue editor? Nothing will be queued or sent.")) return false;
+    setTaskPrompt(text); setTaskScheduleExpression(""); setModelsError(undefined);
+    navigateTo("Tasks", "Task Queue");
+    return true;
+  }
   function prepareMeetingActionTask(action: string, index: number) {
     const reviewed = action.trim();
     if (!reviewed || reviewed.length > 500 || !voiceActions.includes(action) || index < 0 || index >= voiceActions.length) return;
@@ -6797,7 +6804,7 @@ export function App() {
               setSecurityNotice, setSecurityRenewalAcknowledged, setSecurityRenewalExpiry, setSecurityRenewalNote, setSecurityReportPreview,
               setSecuritySarifPreview, setSecuritySecretDirectory, setSecuritySecretPath, setSecuritySourceDirectory, setSecuritySourcePath,
               setSecurityTargets, setSecurityTitle, setSecurityWorklist, status
-            }} /></Suspense></FeatureLoadBoundary>
+            }} stageGuardianTask={stageGuardianTask} /></Suspense></FeatureLoadBoundary>
         ) : section === "Council" ? (
           <section className="panel panel-council">
             <p className="eyebrow">Free-first inference</p>

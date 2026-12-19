@@ -75,3 +75,34 @@ def test_universal_search_rejects_empty_and_unsearchable_queries(tmp_path: Path)
         else:
             raise AssertionError(f"invalid query was accepted: {query!r}")
     store.db.close()
+
+
+def test_search_previews_show_late_matches_without_exposing_credentials(tmp_path: Path):
+    store = Store(tmp_path / "search-excerpts.sqlite3")
+    session = store.new_session("Example")
+    secret = "synthetic-sensitive-value"
+    content = "Earlier text. " * 60 + f"api_key={secret} distinctive evidence " + "Later text. " * 40
+    store.add_message(session, "user", content)
+    task = store.create_job(content)
+    suggestion = store.add_memory_suggestion("example", content)
+    store.decide_memory_suggestion(suggestion, "approved")
+    found = store.search_records("distinctive")
+    for entity, reference in (("conversation", session), ("task", task), ("memory", "example")):
+        item = next(row for row in found["results"] if row["entity"] == entity and row["reference"] == reference)
+        assert "distinctive" in item["snippet"]
+        assert secret not in item["snippet"]
+        assert len(item["snippet"]) <= 240
+    store.db.close()
+
+
+def test_conversation_search_limits_distinct_sessions_not_messages(tmp_path: Path):
+    store = Store(tmp_path / "search-distinct.sqlite3")
+    first = store.new_session("Shared phrase")
+    second = store.new_session("Shared phrase")
+    for _ in range(30):
+        store.add_message(first, "user", "Shared phrase")
+    store.add_message(second, "user", "Shared phrase")
+    found = store.search_records("Shared phrase", per_type=2)
+    assert {item["reference"] for item in found["results"] if item["entity"] == "conversation"} == {first, second}
+    assert found["truncated"] is False
+    store.db.close()

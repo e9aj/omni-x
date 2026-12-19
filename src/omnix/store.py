@@ -4815,6 +4815,14 @@ class Store:
             text = re.sub(r"\s+", " ", str(value or "")).strip()
             return _LEARNING_SECRET_MARKERS.sub("[redacted]", text)[:size]
 
+        def excerpt(value: object, size: int = 240) -> str:
+            # Redact the complete value before selecting a matching window.
+            text = re.sub(r"\s+", " ", _LEARNING_SECRET_MARKERS.sub("[redacted]", str(value or ""))).strip()
+            positions = [match.start() for term in terms
+                         if (match := re.search(re.escape(term), text, re.IGNORECASE))]
+            start = max(0, min(positions, default=0) - size // 3)
+            return text[start:start + size]
+
         # Keep user text out of SQL construction altogether. The temporary
         # matcher is removed after each query so a search term is not retained.
         def search_rows(sql: str, parameters: tuple) -> list:
@@ -4828,12 +4836,16 @@ class Store:
 
         # Keep SQL text static and bind the result limit.
         session_rows = search_rows(
-            """SELECT s.id, s.title, s.updated, m.content, m.role
-                FROM sessions s LEFT JOIN messages m ON m.session_id=s.id
-                WHERE omnix_local_search_match(s.title || ' ' || COALESCE(m.content,''))
-                ORDER BY omnix_local_search_match(s.title || ' ' || COALESCE(m.content,'')) DESC,
-                         s.updated DESC, m.id DESC LIMIT ?""",
-            (limit * 4 + 1,),
+            """WITH candidates AS (
+                   SELECT s.id, s.title, s.updated, m.content,
+                          omnix_local_search_match(s.title || ' ' || COALESCE(m.content,'')) AS score,
+                          ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY
+                              omnix_local_search_match(s.title || ' ' || COALESCE(m.content,'')) DESC, m.id DESC) AS position
+                   FROM sessions s LEFT JOIN messages m ON m.session_id=s.id
+                   WHERE omnix_local_search_match(s.title || ' ' || COALESCE(m.content,''))
+               ) SELECT id,title,updated,content FROM candidates WHERE position=1
+                 ORDER BY score DESC, updated DESC, id LIMIT ?""",
+            (limit + 1,),
         )
         seen_sessions: set[str] = set()
         for row in session_rows:
@@ -4841,7 +4853,7 @@ class Store:
                 continue
             seen_sessions.add(row["id"])
             results.append({"entity": "conversation", "reference": row["id"], "title": preview(row["title"], 160),
-                            "snippet": preview(row["content"] or row["title"]), "updated": float(row["updated"]),
+                            "snippet": excerpt(row["content"] or row["title"]), "updated": float(row["updated"]),
                             "matched_terms": matches(row["title"], row["content"])})
             if len(seen_sessions) >= limit:
                 break
@@ -4853,7 +4865,7 @@ class Store:
         )
         for row in jobs[:limit]:
             results.append({"entity": "task", "reference": row["id"], "title": f"Task · {row['state']}",
-                            "snippet": preview(row["prompt"] if matches(row["prompt"]) else row["result"]),
+                            "snippet": excerpt(row["prompt"] if matches(row["prompt"]) else row["result"]),
                             "updated": float(row["updated"]), "matched_terms": matches(row["prompt"], row["result"])})
 
         memories = search_rows(
@@ -4863,7 +4875,7 @@ class Store:
         )
         for row in memories[:limit]:
             results.append({"entity": "memory", "reference": row["key"], "title": preview(row["key"], 160),
-                            "snippet": preview(row["value"]), "updated": float(row["updated"]),
+                            "snippet": excerpt(row["value"]), "updated": float(row["updated"]),
                             "matched_terms": matches(row["key"], row["value"])})
 
         workflows = search_rows(
@@ -4873,7 +4885,7 @@ class Store:
         )
         for row in workflows[:limit]:
             results.append({"entity": "workflow", "reference": row["id"], "title": preview(row["name"], 160),
-                            "snippet": preview(row["definition_json"]), "updated": float(row["updated"]),
+                            "snippet": excerpt(row["definition_json"]), "updated": float(row["updated"]),
                             "matched_terms": matches(row["name"], row["definition_json"])})
 
         team_count = int(self.db.execute("SELECT COUNT(*) FROM workforce").fetchone()[0])
@@ -4889,7 +4901,7 @@ class Store:
             for index, item in enumerate(tasks):
                 if matches(item.get("role"), item.get("prompt")):
                     results.append({"entity": "agent", "reference": row["id"], "title": preview(f"{item.get('role', 'Specialist')} · {row['name']}", 160),
-                                    "snippet": preview(item.get("prompt")), "updated": float(row["created"]),
+                                    "snippet": excerpt(item.get("prompt")), "updated": float(row["created"]),
                                     "matched_terms": matches(item.get("role"), item.get("prompt")), "agent_index": index})
             if sum(item["entity"] == "workforce" for item in results) >= limit:
                 break

@@ -320,7 +320,9 @@ type WorkflowRun = { id: string; state: string; error?: string | null; result?: 
 type NavigationItem = { label: string; section: string; icon: string };
 type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; due_change_reason?: string | null; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean; due_change_reason_recorded?: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number; reviewed_at?: number; review_count?: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
-type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming" }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
+const SECURITY_NEXT_ACTIONS = { triage: "Review new finding", prepare_plan: "Prepare remediation plan", approve_plan: "Review plan for approval", review_approval: "Withdraw incomplete plan approval", record_verification: "Record verification evidence", review_fix: "Review recorded fix evidence", review_risk: "Review accepted risk", monitor_risk: "Monitor accepted risk", closed_record: "Inspect closed record" } as const;
+type SecurityNextAction = keyof typeof SECURITY_NEXT_ACTIONS;
+type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming"; next_action: SecurityNextAction }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled"; next_action: SecurityNextAction }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   { label: "Workspace", items: [
     { label: "Chat", section: "Chat", icon: "chat" },
@@ -641,6 +643,7 @@ export function App() {
   const [securityBusy, setSecurityBusy] = useState(false);
   const [securityReportPreview, setSecurityReportPreview] = useState<{ assessmentId: string; updated: number; markdown: string } | null>(null);
   const [securityWorklist, setSecurityWorklist] = useState<{ updated: number; data: SecurityRemediationWorklist } | null>(null);
+  const [securityActionFilter, setSecurityActionFilter] = useState<SecurityNextAction | "all">("all");
   const [securityComparison, setSecurityComparison] = useState<{ assessmentId: string; updated: number; kind: "source" | "secret"; data: SecurityReviewComparison } | null>(null);
   const [securityDirectoryComparison, setSecurityDirectoryComparison] = useState<{ assessmentId: string; updated: number; kind: "source" | "secret"; data: SecurityDirectoryReviewComparison } | null>(null);
   const [securitySarifPreview, setSecuritySarifPreview] = useState<{ assessmentId: string; updated: number; target: string; data: SecuritySarifPreview } | null>(null);
@@ -6021,10 +6024,19 @@ export function App() {
     setSecurityBusy(true); setSecurityNotice(""); setSecurityWorklist(null);
     try {
       const data = await invoke<SecurityRemediationWorklist>("backend_security_workspace", { action: "remediation_worklist", assessmentId: item.id, findingId: null, payload: null });
-      if (data?.assessment_id !== item.id || data.provenance !== "saved_assessor_records_not_independently_verified" || !Array.isArray(data.items) || data.items.length > 1000 || data.unresolved_count !== data.items.length) throw new Error("Remediation worklist response is invalid.");
+      if (data?.assessment_id !== item.id || data.provenance !== "saved_assessor_records_not_independently_verified" || !Array.isArray(data.items) || data.items.length > 1000 || data.unresolved_count !== data.items.length ||
+          !Array.isArray(data.accepted_reviews) || data.accepted_reviews.length > 1000 ||
+          ![...data.items, ...data.accepted_reviews].every((row) => row && Object.hasOwn(SECURITY_NEXT_ACTIONS, row.next_action))) throw new Error("Remediation worklist response is invalid.");
       setSecurityWorklist({ updated: item.updated, data });
+      setSecurityActionFilter("all");
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
+  }
+  function focusSecurityFinding(id: string) {
+    const finding = document.getElementById(`security-finding-${id}`);
+    if (!finding) { setSecurityNotice("The finding changed. Refresh the assessment and review the worklist again."); return; }
+    finding.focus({ preventScroll: true });
+    finding.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   async function saveSecurityRemediationWorklist(item: SecurityAssessment) {
     const preview = securityWorklist;
@@ -6424,10 +6436,13 @@ export function App() {
                     <button type="button" disabled={!status.connected || securityBusy} onClick={() => void saveSecurityRemediationWorklist(selectedSecurityAssessment)}>Save reviewed metadata worklist CSV</button>
                     <p>{securityWorklist.data.unresolved_count} unresolved · {securityWorklist.data.overdue_count} overdue · {securityWorklist.data.critical_or_high_count} critical or high</p>
                     <p className="muted">As of {securityWorklist.data.as_of_utc} UTC. Derived from saved assessor records; findings and remediation are not independently verified.</p>
-                    {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
+                    <label>Filter by next review action<select aria-label="Filter remediation worklist by next action" value={securityActionFilter} onChange={(event) => setSecurityActionFilter(event.target.value as SecurityNextAction | "all")}><option value="all">All actions</option>{(Object.keys(SECURITY_NEXT_ACTIONS) as SecurityNextAction[]).map((action) => <option key={action} value={action}>{SECURITY_NEXT_ACTIONS[action]}</option>)}</select></label>
+                    <p className="muted">Suggested actions use the saved state and current plan or verification record. Open a finding to review it and make any change explicitly. The CSV includes the full worklist regardless of this filter.</p>
+                    {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.filter((entry) => securityActionFilter === "all" || entry.next_action === securityActionFilter).map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} · {SECURITY_NEXT_ACTIONS[entry.next_action]} <button type="button" onClick={() => focusSecurityFinding(entry.finding_id)}>View finding</button></li>)}</ol>}
                     <h5>Accepted risks needing review</h5>
                     <p>{securityWorklist.data.accepted_reviews_due_count} due or missing a date · {securityWorklist.data.accepted_review_count} accepted risks</p>
-                    {securityWorklist.data.accepted_reviews.length === 0 ? <p>No accepted risks.</p> : <ol>{securityWorklist.data.accepted_reviews.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.timing.replace("_", " ")}{entry.review_due_date ? ` · review by ${entry.review_due_date}` : " · review date missing"} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
+                    {securityWorklist.data.accepted_reviews.length === 0 ? <p>No accepted risks.</p> : <ol>{securityWorklist.data.accepted_reviews.filter((entry) => securityActionFilter === "all" || entry.next_action === securityActionFilter).map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.timing.replace("_", " ")}{entry.review_due_date ? ` · review by ${entry.review_due_date}` : " · review date missing"} · {SECURITY_NEXT_ACTIONS[entry.next_action]} <button type="button" onClick={() => focusSecurityFinding(entry.finding_id)}>View finding</button></li>)}</ol>}
+                    {securityActionFilter !== "all" && ![...securityWorklist.data.items, ...securityWorklist.data.accepted_reviews].some((entry) => entry.next_action === securityActionFilter) && <p role="status">No findings match this action.</p>}
                   </section>}
                   {securityReportPreview?.assessmentId === selectedSecurityAssessment.id && securityReportPreview.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Security report preview">
                     <h4>Report preview</h4>
@@ -6459,7 +6474,7 @@ export function App() {
                   <small>Do not paste credentials, personal data, exploit payloads or raw logs. Common credential formats are rejected server-side; evidence is stored in local SQLite.</small>
                   <button type="submit" disabled={!status.connected || securityBusy || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000 || !securityFindingTitle.trim() || !securityFindingTarget || !securityFindingSummary.trim() || !securityFindingRecommendation.trim()}>Save finding locally</button>
                 </form>}
-                <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} key={finding.id}>
+                <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} tabIndex={-1} aria-label={`Finding: ${finding.title}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
                   {finding.remediation?.due_change_reason && <p className="muted">Current due-date change reason: {finding.remediation.due_change_reason}</p>}

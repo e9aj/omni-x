@@ -1568,7 +1568,7 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     assert accepted["risk_acceptance"]["review_due_date"] == due
     assert accepted["risk_acceptance"]["rationale"] == decision["rationale"]
     review = remediation_worklist(store.security_assessment(assessment["id"]), as_of=date.fromisoformat(due))
-    assert review["accepted_reviews"] == [{"finding_id": finding["id"], "severity": "medium", "review_due_date": due, "timing": "due_today"}]
+    assert review["accepted_reviews"] == [{"finding_id": finding["id"], "severity": "medium", "review_due_date": due, "timing": "due_today", "next_action": "review_risk"}]
     assert review["accepted_reviews_due_count"] == 1
     assert decision["rationale"] not in json.dumps(review)
     assert "Owner-attested risk rationale" in report_markdown(store.security_assessment(assessment["id"]))
@@ -1706,13 +1706,63 @@ def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
     assert worklist["unresolved_count"] == 4 and worklist["overdue_count"] == 1
     assert worklist["critical_or_high_count"] == 2
     assert worklist["provenance"] == "saved_assessor_records_not_independently_verified"
-    assert worklist["accepted_reviews"] == [{"finding_id": "accepted", "severity": "critical", "review_due_date": None, "timing": "missing"}]
+    assert worklist["accepted_reviews"] == [{"finding_id": "accepted", "severity": "critical", "review_due_date": None, "timing": "missing", "next_action": "review_risk"}]
     assert worklist["accepted_review_count"] == 1 and worklist["accepted_reviews_due_count"] == 1
-    assert all(word not in json.dumps(worklist) for word in ("private", "owner", "plan", "note"))
+    assert all(value not in json.dumps(worklist) for value in ("private finding title", "private summary", "private owner", "private plan", "private note"))
     with pytest.raises(ValueError, match="date is invalid"):
         remediation_worklist({"id": "fixture", "findings": [finding("bad", "high", "open", "2026-02-30")]})
     with pytest.raises(ValueError, match="finding limit"):
         remediation_worklist({"id": "fixture", "findings": assessment["findings"] * 167})
+
+
+def test_remediation_worklist_guides_only_current_saved_review_actions():
+    def finding(ident, state, remediation=None, acceptance=None):
+        return {"id": ident, "severity": "high", "state": state,
+                "remediation": remediation, "risk_acceptance": acceptance}
+
+    plan = {"owner": "private team", "plan": "private plan", "due_date": "2027-01-01"}
+    findings = [finding("new", "open"), finding("needs-plan", "triaged"), finding("approve", "triaged", plan),
+                finding("legacy", "remediation_approved"),
+                finding("stale", "remediation_approved", plan | {"verification_note": "old", "verification_current": False}),
+                finding("current", "remediation_approved", plan | {"verification_note": "checked", "verification_current": True}),
+                finding("due", "accepted", acceptance={"review_due_date": "2026-12-19"}),
+                finding("later", "accepted", acceptance={"review_due_date": "2027-01-01"})]
+    assessment = {"id": "fixture", "state": "active", "findings": findings}
+    worklist = remediation_worklist(assessment, as_of=date(2026, 12, 19))
+    actions = {entry["finding_id"]: entry["next_action"] for entry in worklist["items"] + worklist["accepted_reviews"]}
+    assert actions == {"new": "triage", "needs-plan": "prepare_plan", "approve": "approve_plan", "legacy": "review_approval",
+                       "stale": "record_verification", "current": "review_fix", "due": "review_risk", "later": "monitor_risk"}
+    assert "private team" not in json.dumps(worklist) and "private plan" not in json.dumps(worklist)
+    closed = remediation_worklist(assessment | {"state": "closed"}, as_of=date(2026, 12, 19))
+    assert all(entry["next_action"] == "closed_record" for entry in closed["items"] + closed["accepted_reviews"])
+
+
+def test_remediation_action_queue_tracks_real_owner_review_lifecycle(tmp_path):
+    store = Store(tmp_path / "action-queue.sqlite3")
+    try:
+        assessment = store.create_security_assessment(validate_create(assessment_payload()))
+        finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+
+        def action():
+            saved = store.security_assessment(assessment["id"])
+            return remediation_worklist(saved)["items"][0]["next_action"]
+
+        assert action() == "triage"
+        finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+        assert action() == "prepare_plan"
+        plan = {"owner": "Fixture team", "due_date": None, "plan": "Update the controlled fixture", "verification_note": ""}
+        finding = store.record_security_remediation(assessment["id"], finding["id"], plan | {"expected_updated": finding["updated"]})
+        assert action() == "approve_plan"
+        finding = transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
+        assert action() == "record_verification"
+        finding = store.record_security_remediation(assessment["id"], finding["id"], plan | {
+            "verification_note": "Owner checked the synthetic fixture", "expected_updated": finding["updated"]})
+        assert action() == "review_fix"
+        finding = transition_finding(store, assessment["id"], finding["id"], "fixed", "remediation_approved")
+        assert remediation_worklist(store.security_assessment(assessment["id"]))["items"] == []
+        assert finding["state"] == "fixed"
+    finally:
+        store.db.close()
 
 
 def test_report_counts_legacy_accepted_risk_without_review_date_as_due(tmp_path):
@@ -2115,7 +2165,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         private_worklist.value.close()
         worklist = json.loads(call("GET", worklist_path).read())
         assert worklist["assessment_id"] == item["id"] and worklist["unresolved_count"] == 1
-        assert worklist["items"] == [{"finding_id": finding["id"], "severity": "medium", "state": "triaged", "due_date": None, "timing": "unscheduled"}]
+        assert worklist["items"] == [{"finding_id": finding["id"], "severity": "medium", "state": "triaged", "due_date": None, "timing": "unscheduled", "next_action": "approve_plan"}]
         assert "Fix fixture" not in json.dumps(worklist) and "Team" not in json.dumps(worklist)
         reschedule_path = f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation"
         next_due = (date.today() + timedelta(days=30)).isoformat()

@@ -1747,7 +1747,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
 
 
 def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict:
-    """Summarise unresolved saved findings without free-text evidence or plans."""
+    """Summarise saved findings and their next review action without free text."""
     today = as_of if as_of is not None else datetime.now(timezone.utc).date()
     if type(today) is not date or not isinstance(assessment, dict) or not isinstance(assessment.get("id"), str):
         raise ValueError("remediation worklist input is invalid")
@@ -1777,7 +1777,9 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
                     raise ValueError("accepted risk review date is invalid") from exc
                 timing = "overdue" if parsed < today else "due_today" if parsed == today else "upcoming"
             accepted_reviews.append({"finding_id": finding["id"], "severity": finding["severity"],
-                                     "review_due_date": due, "timing": timing})
+                                     "review_due_date": due, "timing": timing,
+                                     "next_action": "closed_record" if assessment.get("state") == "closed" else
+                                                    "monitor_risk" if timing == "upcoming" else "review_risk"})
             continue
         if finding["state"] == "fixed":
             continue
@@ -1795,8 +1797,20 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
             except ValueError as exc:
                 raise ValueError("remediation worklist date is invalid") from exc
             timing = "overdue" if parsed < today else "due_today" if parsed == today else "upcoming"
+        if assessment.get("state") == "closed":
+            action = "closed_record"
+        elif finding["state"] == "open":
+            action = "triage"
+        elif finding["state"] == "triaged":
+            action = "approve_plan" if remediation and remediation.get("owner") and remediation.get("plan") else "prepare_plan"
+        else:
+            if not remediation or not remediation.get("owner") or not remediation.get("plan"):
+                action = "review_approval"
+            else:
+                action = ("review_fix" if remediation.get("verification_note")
+                          and remediation.get("verification_current") is True else "record_verification")
         items.append({"finding_id": finding["id"], "severity": finding["severity"],
-                      "state": finding["state"], "due_date": due, "timing": timing})
+                      "state": finding["state"], "due_date": due, "timing": timing, "next_action": action})
     items.sort(key=lambda item: (due_order[item["timing"]], item["due_date"] or "9999-12-31",
                                  severity_order[item["severity"]], item["finding_id"]))
     accepted_order = {"missing": 0, "overdue": 1, "due_today": 2, "upcoming": 3}

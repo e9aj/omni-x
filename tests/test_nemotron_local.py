@@ -20,13 +20,19 @@ def test_local_nemotron_pins_endpoint_and_never_uses_credentials(monkeypatch):
             seen.append((self.path, self.headers.get("Authorization")))
             payload = json.dumps({"data": [{"id": NVIDIA_NEMOTRON_MODEL}]}).encode()
             self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 
         def do_POST(self):
+            # Consume the request before closing the connection. Windows can
+            # reset a socket with unread request bytes during fixture teardown.
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            assert json.loads(body)["messages"][0]["content"] == "hello"
             seen.append((self.path, self.headers.get("Authorization")))
             payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}).encode()
             self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 

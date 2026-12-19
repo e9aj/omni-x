@@ -182,7 +182,11 @@ def check_runtime_execute(bundle: Path) -> str:
                 if 0 <= index < len(names):
                     return detail + f"; direct import {names[index]}: {category} inside LPAC"
             if import_code == 0:
-                return detail + "; all direct Python imports loaded inside LPAC; investigate transitive imports or loader initialisation"
+                return detail + "; preloading all direct Python imports allowed the primary DLL to load inside LPAC"
+            if import_code in {300, 301, 302, 303}:
+                category = {300: "access denied", 301: "missing module", 302: "initialisation failed",
+                            303: "another redacted load failure"}[import_code]
+                return detail + f"; all direct imports loaded, but primary DLL still reported {category}"
             raise RuntimeError("LPAC direct-import probe did not return a recognised diagnostic category")
         return detail
     finally:

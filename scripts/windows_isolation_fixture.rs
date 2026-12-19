@@ -153,6 +153,7 @@ fn run() -> i32 {
                     || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
             }) { return 92; }
             let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let mut imported = Vec::with_capacity(names.len());
             for (index, name) in names.iter().enumerate() {
                 let staged = std::path::Path::new(&root).join("_internal").join(name);
                 let (path, flags) = if staged.is_file() { (staged, 0x1100) }
@@ -168,10 +169,22 @@ fn run() -> i32 {
                             _ => 250 + index as i32,
                         };
                     }
-                    FreeLibrary(module);
+                    imported.push(module);
                 }
             }
-            0
+            // Retain the direct imports while loading the primary image. A
+            // success here isolates search/activation ordering; a failure
+            // leaves resource access or Python DLL initialisation unresolved.
+            let runtime = std::path::Path::new(&root).join("_internal").join("python313.dll");
+            let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let primary = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                let result = if primary.is_null() { match GetLastError() {
+                    5 => 300, 126 => 301, 1114 => 302, _ => 303,
+                }} else { FreeLibrary(primary); 0 };
+                for module in imported.into_iter().rev() { FreeLibrary(module); }
+                result
+            }
         }
         "loopback" => {
             let Ok(port) = args[2].parse::<u16>() else { return 92; };

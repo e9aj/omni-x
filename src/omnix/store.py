@@ -90,12 +90,13 @@ class Store:
             has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
             has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
             has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
+            has_queue_attachment = bool(has_session_queue and any(row["name"] == "attachment_json" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
             has_security_assessments = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessments'").fetchone())
             has_security_findings = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_findings'").fetchone())
             has_security_events = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_events'").fetchone())
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_security_assessments or not has_security_findings or not has_security_events):
+            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_findings or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -138,7 +139,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS task_learning (id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, agent_role TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), feedback TEXT NOT NULL, instruction_proposal TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), evidence_json TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS workforce_improvement_proposals (id TEXT PRIMARY KEY, workforce_id TEXT NOT NULL REFERENCES workforce(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, source_revision TEXT NOT NULL, agent_role TEXT NOT NULL, signal TEXT NOT NULL CHECK(signal IN ('repeated_failures','retry_pressure','low_user_ratings')), proposed_instruction TEXT NOT NULL, evidence_json TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','applied','rolled_back')), applied_revision TEXT, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(workforce_id,agent_id,source_revision,signal));
             CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, objective TEXT NOT NULL, acceptance_json TEXT NOT NULL, steps_json TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')), paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1)), workforce_id TEXT, workforce_revision TEXT, state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled','completed')), current_step INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, UNIQUE(session_id,position));
+            CREATE TABLE IF NOT EXISTS session_message_queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, content TEXT NOT NULL, position INTEGER NOT NULL CHECK(position >= 0), created REAL NOT NULL, attachment_json TEXT, UNIQUE(session_id,position));
             CREATE TABLE IF NOT EXISTS security_assessments (id TEXT PRIMARY KEY, title TEXT NOT NULL, engagement TEXT NOT NULL CHECK(engagement IN ('internal','authorised_test')), targets_json TEXT NOT NULL, methods_json TEXT NOT NULL, authorization_expires REAL, state TEXT NOT NULL CHECK(state IN ('draft','authorised','active','paused','closed')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_findings (id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, title TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical','high','medium','low','informational')), target TEXT NOT NULL, source TEXT NOT NULL, summary TEXT NOT NULL, recommendation TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','triaged','remediation_approved','fixed','accepted')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_events (id INTEGER PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, finding_id TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
@@ -168,6 +169,8 @@ class Store:
             queue_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(session_message_queue)")}
             if "dispatch_state" not in queue_columns:
                 self.db.execute("ALTER TABLE session_message_queue ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'pending' CHECK(dispatch_state IN ('pending','dispatching','review'))")
+            if "attachment_json" not in queue_columns:
+                self.db.execute("ALTER TABLE session_message_queue ADD COLUMN attachment_json TEXT")
             goal_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")}
             if "paid_authorized" not in goal_columns:
                 self.db.execute("ALTER TABLE goals ADD COLUMN paid_authorized INTEGER NOT NULL DEFAULT 0 CHECK(paid_authorized IN (0,1))")
@@ -3875,10 +3878,14 @@ class Store:
             raise ValueError("session id is invalid")
         if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
             raise ValueError("session was not found")
-        return [dict(row) for row in self.db.execute(
-            "SELECT id,content,position,created,dispatch_state FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
+        rows = self.db.execute(
+            "SELECT id,content,position,created,dispatch_state,attachment_json FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
             (session_id,),
-        ).fetchall()]
+        ).fetchall()
+        return [{"id": row["id"], "content": row["content"], "position": row["position"],
+                 "created": row["created"], "dispatch_state": row["dispatch_state"],
+                 "attachment": json.loads(row["attachment_json"]) if row["attachment_json"] else None}
+                for row in rows]
 
     @_locked
     def recover_interrupted_queue_dispatches(self) -> int:
@@ -3890,8 +3897,17 @@ class Store:
         return cursor.rowcount
 
     @_locked
-    def add_queued_message(self, session_id: str, content: str) -> dict:
+    def add_queued_message(self, session_id: str, content: str, attachment: dict | None = None) -> dict:
         content = self._validate_queued_text(content)
+        if attachment is not None and (not isinstance(attachment, dict)
+                or set(attachment) != {"path", "sha256", "bytes"}
+                or not isinstance(attachment["path"], str) or not 1 <= len(attachment["path"]) <= 400
+                or _LEARNING_SECRET_MARKERS.search(attachment["path"])
+                or not isinstance(attachment["sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", attachment["sha256"])
+                or isinstance(attachment["bytes"], bool) or not isinstance(attachment["bytes"], int)
+                or not 1 <= attachment["bytes"] <= 4000):
+            raise ValueError("queued Brain note reference is invalid")
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
@@ -3900,8 +3916,11 @@ class Store:
             if count >= 50:
                 raise ValueError("conversation queue is full")
             ident, created = str(uuid.uuid4()), time.time()
-            self.db.execute("INSERT INTO session_message_queue (id,session_id,content,position,created,dispatch_state) VALUES (?,?,?,?,?,'pending')", (ident, session_id, content, count, created))
-        return {"id": ident, "content": content, "position": count, "created": created, "dispatch_state": "pending"}
+            self.db.execute("INSERT INTO session_message_queue (id,session_id,content,position,created,dispatch_state,attachment_json) VALUES (?,?,?,?,?,'pending',?)",
+                            (ident, session_id, content, count, created,
+                             json.dumps(attachment, sort_keys=True) if attachment else None))
+        return {"id": ident, "content": content, "position": count, "created": created,
+                "dispatch_state": "pending", "attachment": attachment}
 
     @_locked
     def claim_queued_message(self, session_id: str, ident: str, expected_content: str, *, reviewed_retry: bool = False) -> dict:

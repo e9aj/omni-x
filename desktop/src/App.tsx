@@ -26,6 +26,7 @@ import { parseSecurityClosureReview, SecurityClosureReview } from "./security-cl
 import { securityAuditSummary } from "./security-audit-summary";
 import { reviewedSecurityWorklistCsv } from "./security-worklist-export";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
+import { queuedNoteDraft, verifyQueuedNoteAttachment, type QueuedNoteAttachment } from "./queued-note-attachment";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
@@ -73,7 +74,7 @@ type ChatResult = {
   } | null;
 };
 type Message = { role: "user" | "assistant" | "error"; content: string; activity?: string[] };
-type QueuedMessage = { id: string; content: string; position: number; created: number; dispatch_state: "pending" | "dispatching" | "review" };
+type QueuedMessage = { id: string; content: string; position: number; created: number; dispatch_state: "pending" | "dispatching" | "review"; attachment: QueuedNoteAttachment | null };
 type ChatSession = { id: string; title: string; updated: number };
 type SavedPrompt = { id: string; name: string; text: string };
 type Approval = { id: string; action: string; expires_at: number };
@@ -724,6 +725,8 @@ export function App() {
   const [matrixStatus, setMatrixStatus] = useState("");
   const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const [queuedNotePath, setQueuedNotePath] = useState("");
+  const [queuedNoteReview, setQueuedNoteReview] = useState<{ itemId: string; draft: string; attachment: QueuedNoteAttachment } | null>(null);
   const queueReadRevisionRef = useRef(0);
   const queueShownSessionRef = useRef<string | null>(null);
   const [queueRefreshBusy, setQueueRefreshBusy] = useState(false);
@@ -1891,7 +1894,7 @@ export function App() {
       });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession]);
-  useEffect(() => { setQueuedDraftId(undefined); setQueueRefreshStatus(""); }, [sessionId]);
+  useEffect(() => { setQueuedDraftId(undefined); setQueuedNoteReview(null); setQueuedNotePath(""); setQueueRefreshStatus(""); }, [sessionId]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running) return;
     let current = true;
@@ -2346,20 +2349,26 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
 
-  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete", item?: QueuedMessage, content?: string, position?: number): Promise<boolean> {
+  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete", item?: QueuedMessage, content?: string, position?: number, attachmentPath?: string): Promise<boolean> {
     if (!sessionId || temporarySession || !status.connected) return false;
     try {
       const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean; claimed?: boolean; updated?: boolean }>("backend_session_queue", {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
+        attachmentPath: action === "add" ? attachmentPath ?? null : null,
       });
       if (sessionIdRef.current !== sessionId) return false;
       if (action === "add") {
         if (!result.item || typeof result.item.id !== "string" || !result.item.id ||
             result.item.content !== content || result.item.dispatch_state !== "pending" ||
-            queuedMessages.some((entry) => entry.id === result.item?.id)) {
+            queuedMessages.some((entry) => entry.id === result.item?.id) ||
+            (attachmentPath ? result.item.attachment?.path !== attachmentPath ||
+              !/^[a-f0-9]{64}$/.test(result.item.attachment.sha256) ||
+              !Number.isInteger(result.item.attachment.bytes) || result.item.attachment.bytes < 1 ||
+              result.item.attachment.bytes > 4000 : result.item.attachment !== null)) {
           throw new Error("Saved queue acknowledgement was invalid; refresh before retrying.");
         }
         setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
+        if (attachmentPath) { setQueuedNotePath(""); stopQueueContinuation(); }
         queueReadRevisionRef.current++;
         return true;
       }
@@ -2409,9 +2418,30 @@ export function App() {
 
   async function loadQueuedMessage(item: QueuedMessage) {
     setQueueDraftError("");
-    setPrompt(item.content);
-    setQueuedDraftId(item.id);
-    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
+    setQueuedNoteReview(null);
+    const selectedSession = sessionId;
+    try {
+      if (item.attachment) {
+        const readback = await invoke<{ path: string; content: string }>("backend_brain_note", { path: item.attachment.path });
+        if (sessionIdRef.current !== selectedSession || !readback || readback.path !== item.attachment.path ||
+            !await verifyQueuedNoteAttachment(item.attachment, readback.content)) {
+          throw new Error("The queued Brain note changed or is unavailable. Nothing was sent; remove and queue a fresh reference after reviewing the note.");
+        }
+        const draft = queuedNoteDraft(item.content, item.attachment, readback.content);
+        setQueuedNoteReview({ itemId: item.id, draft, attachment: item.attachment });
+        setPrompt(draft);
+        setQueuedDraftId(item.id);
+        setQueueDraftError("Review the complete attached note in the composer, then press Send explicitly. This attachment cannot continue automatically.");
+      } else {
+        setPrompt(item.content);
+        setQueuedDraftId(item.id);
+      }
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
+    } catch (error) {
+      setQueuedNoteReview(null);
+      setQueuedDraftId(undefined);
+      setQueueDraftError(error instanceof Error ? error.message : "The queued Brain note could not be opened. Nothing was sent.");
+    }
   }
 
   function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false) {
@@ -2479,11 +2509,16 @@ export function App() {
         setQueueDraftError("The queue changed before dispatch. Nothing was sent; review the current FIFO head and start it again.");
         return;
       }
-      const useStrictFreeBatch = autoContinueQueueRef.current && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
+      if (head.attachment) {
+        stopQueueContinuation();
+        await loadQueuedMessage(head);
+        return;
+      }
+      const useStrictFreeBatch = autoContinueQueueRef.current && !current.queue.some((entry) => entry.attachment) && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
       if (useStrictFreeBatch) {
         const authorised: Array<{ id: string; content: string }> = [];
         for (const queued of current.queue) {
-          if (authorised.length >= 5 || queued.dispatch_state !== "pending") break;
+          if (authorised.length >= 5 || queued.dispatch_state !== "pending" || queued.attachment) break;
           authorised.push({ id: queued.id, content: queued.content });
         }
         if (!authorised.length || authorised[0].id !== head.id || authorised[0].content !== head.content) throw new Error("The queued batch could not be authorised against the current FIFO order.");
@@ -2536,7 +2571,8 @@ export function App() {
       publishQueuedMessages(current.queue);
       setPendingQueueContinuation(undefined);
       setQueueDraftError("");
-      stageQueuedMessage(next);
+      if (next.attachment) { stopQueueContinuation(); await loadQueuedMessage(next); }
+      else stageQueuedMessage(next);
     } catch {
       autoQueueRemainingRef.current = 0;
       setPendingQueueContinuation(undefined);
@@ -2569,7 +2605,19 @@ export function App() {
     if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false;
     if (queuedDraftId) {
       try {
-        requireExactQueuedDraft(text, queuedDraftId, queuedMessages);
+        const saved = queuedMessages.find((item) => item.id === queuedDraftId);
+        if (!saved) throw new Error("The queued message is unavailable. Refresh before sending.");
+        if (saved.attachment) {
+          if (!queuedNoteReview || queuedNoteReview.itemId !== saved.id ||
+              queuedNoteReview.attachment.path !== saved.attachment.path ||
+              queuedNoteReview.attachment.sha256 !== saved.attachment.sha256 ||
+              text !== queuedNoteReview.draft) throw new Error("The reviewed attached draft changed. Nothing was sent; reload the saved queue item.");
+          const note = await invoke<{ path: string; content: string }>("backend_brain_note", { path: saved.attachment.path });
+          if (note?.path !== saved.attachment.path || !await verifyQueuedNoteAttachment(saved.attachment, note.content) ||
+              queuedNoteDraft(saved.content, saved.attachment, note.content) !== text) {
+            throw new Error("The attached Brain note changed before sending. Nothing was sent; queue a fresh reference.");
+          }
+        } else requireExactQueuedDraft(text, queuedDraftId, queuedMessages);
         setQueueDraftError("");
       } catch (error) {
         stopQueueContinuation();
@@ -2589,7 +2637,9 @@ export function App() {
         setQueueDraftError("This draft is already saved in the queue. Edit that item or wait for the active response before sending it.");
         return;
       }
-      if (await changeQueuedMessage("add", undefined, text)) { setPrompt(""); setQueuedDraftId(undefined); }
+      if (await changeQueuedMessage("add", undefined, text, undefined, queuedNotePath || undefined)) {
+        setPrompt(""); setQueuedDraftId(undefined); setQueuedNoteReview(null);
+      }
       return;
     }
     const selectedPlanAccount = provider === "chatgpt" ? chatGPTAccounts.find((account) => account.active) : undefined;
@@ -2619,7 +2669,7 @@ export function App() {
       try {
         const claim = await invoke<{ claimed?: boolean; queue?: QueuedMessage[] }>("backend_session_queue", {
           sessionId: sendingQueueSessionId, action: sendingQueueItem?.dispatch_state === "review" ? "retry" : "claim",
-          itemId: sendingQueuedId, content: text, position: null,
+          itemId: sendingQueuedId, content: sendingQueueItem?.content ?? text, position: null,
         });
         if (!claim?.claimed) throw new Error("Queued message could not be claimed for sending.");
         queuedClaimed = true;
@@ -2703,6 +2753,7 @@ export function App() {
           setQueueDraftError("The message was sent, but OMNI-X could not update its saved queue. Check the conversation before retrying.");
         }
         setQueuedDraftId(undefined);
+        setQueuedNoteReview(null);
       }
       setSessionId(result.session_id);
       if (!temporarySession) setSessionRestoreUnavailable(!rememberSession(result.session_id));
@@ -2795,7 +2846,7 @@ export function App() {
                 const next = current.queue?.[0];
                 const authorised = batch.items[0];
                 publishQueuedMessages(current.queue ?? []);
-                if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending") {
+                if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending" || next.attachment) {
                   autoQueueRemainingRef.current = 0;
                   autoQueueBatchRef.current = null;
                   setQueueDraftError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
@@ -2831,6 +2882,7 @@ export function App() {
               if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
               const next = current.queue?.[0];
               if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
+              if (next.attachment) { stopQueueContinuation(); publishQueuedMessages(current.queue); setQueueDraftError("Automatic continuation stopped at a Brain note attachment. Open and review it before sending explicitly."); return; }
               publishQueuedMessages(current.queue);
               setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next, provider: policy.provider, model: policy.model, mode: policy.mode });
             } catch {
@@ -5949,21 +6001,23 @@ export function App() {
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
               <p className="muted">Saved locally in FIFO order. Items remain unsent until you start them. In Strict Free mode only, enabling continuation and starting the FIFO head authorises a foreground batch of up to five unchanged items shown below; every send rechecks current runtime policy and permissions. Edits, reordering, errors, cancellation, provider changes or restart stop the batch. Other modes keep per-message review.</p>
               {(running || sessionLoading || !status.connected) && <p role="status">Queued sending is unavailable while {running ? "a response is active" : sessionLoading ? "the conversation is loading" : "the local backend is disconnected"}. Saved messages remain in the queue.</p>}
-              <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue} onChange={(event) => {
+              <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue && !queuedMessages.some((item) => item.attachment)} disabled={queuedMessages.some((item) => item.attachment)} onChange={(event) => {
                 const enabled = event.currentTarget.checked;
                 autoContinueQueueRef.current = enabled;
                 setAutoContinueQueue(enabled);
                 if (!enabled) stopQueueContinuation();
               }} /> After I start the FIFO head, continue through the exact queued messages shown below (up to five, Strict Free only)</label>
+              {queuedMessages.some((item) => item.attachment) && <p className="muted">Automatic continuation is unavailable while this queue contains a Brain note attachment. Open and review each attached note before sending.</p>}
               {autoContinueQueue && <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>}
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>
+                {item.attachment && <p className="muted">Brain note attachment: {item.attachment.path} · {item.attachment.bytes} UTF-8 bytes · SHA-256 {item.attachment.sha256}. Only this reference is queued; the note is read and shown again before an explicit send.</p>}
                 {item.dispatch_state === "dispatching" && !running && <button type="button" onClick={() => {
                   if (window.confirm("This item was being sent when the app stopped. Check the conversation history first. Mark it for review without retrying?")) void changeQueuedMessage("review", item);
                 }}>Review interrupted send</button>}
                 <div className="queue-actions">
                   {item.dispatch_state === "pending" && <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>}
-                  {index === 0 && item.dispatch_state !== "dispatching" && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>{item.dispatch_state === "review" ? "Review and explicitly retry" : "Send next queued message"}</button>}
+                  {index === 0 && item.dispatch_state !== "dispatching" && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>{item.attachment ? "Review attached note before send" : item.dispatch_state === "review" ? "Review and explicitly retry" : "Send next queued message"}</button>}
                   {item.dispatch_state === "pending" && <button type="button" disabled={running} onClick={() => void editQueuedMessage(item)}>Edit</button>}
                   <button type="button" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0 || item.dispatch_state !== "pending" || queuedMessages.some((entry) => entry.dispatch_state === "dispatching")} onClick={() => void changeQueuedMessage("move", item, undefined, index - 1)}>↑</button>
                   <button type="button" aria-label={`Move queued message ${index + 1} down`} disabled={index === queuedMessages.length - 1 || item.dispatch_state !== "pending" || queuedMessages.some((entry) => entry.dispatch_state === "dispatching")} onClick={() => void changeQueuedMessage("move", item, undefined, index + 1)}>↓</button>
@@ -5989,6 +6043,7 @@ export function App() {
                 rows={2}
               />
               {(screenChatDraftError || (screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText))) && <p className="error-notice" role="alert">{screenChatDraftError || "The reviewed screenshot text or its staged Chat block changed. Update or remove it before sending."} <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review screenshot text</button></p>}
+              {running && !temporarySession && <label>Attach one saved Brain note to this queued follow-up (optional)<select aria-label="Brain note for queued follow-up" value={queuedNotePath} onChange={(event) => setQueuedNotePath(event.target.value)}><option value="">No attachment</option>{notes.filter((note) => note.size > 0 && note.size <= 4000).map((note) => <option key={note.path} value={note.path}>{note.path}</option>)}</select><small>Only the path, size and digest are queued. The note must still match when you review and explicitly send it. Its text enters the Chat history and provider request only after Send.</small></label>}
               {queueDraftError && <p className="error-notice" role="alert">{queueDraftError}</p>}
               <div className="composer-footer">
                 <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>

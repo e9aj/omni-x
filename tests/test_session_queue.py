@@ -12,6 +12,7 @@ from omnix.desktop_server import Handler
 from omnix.config import Settings
 from omnix.store import Store
 from omnix.task_service import TaskService
+from omnix.brain import MarkdownVault
 
 
 def test_queue_is_persistent_fifo_editable_reorderable_and_session_scoped(tmp_path):
@@ -213,3 +214,85 @@ def test_backend_startup_quarantines_interrupted_queue_send(tmp_path):
     finally:
         service.close()
         recovered.db.close()
+
+
+def test_queued_brain_note_reference_survives_restart_and_rejects_changed_note(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "queued-note-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("review.md", "# Reviewed local evidence\nNo external target.\n")
+    store = Store()
+    session = store.new_session("Queued note")
+    store.db.close()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/sessions/{session}/queue"
+    headers = {"Authorization": "Bearer queued-note-fixture-token", "Origin": "tauri://localhost"}
+
+    def post(body):
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return json.load(response)
+
+    try:
+        for bad_path in ("../outside.md", "missing.md"):
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                post({"action": "add", "content": "Unsafe reference", "attachment_path": bad_path})
+            assert invalid.value.code == 400
+            invalid.value.close()
+        item = post({"action": "add", "content": "Summarise this reviewed note", "attachment_path": "review.md"})["item"]
+        assert item["attachment"]["path"] == "review.md"
+        assert item["attachment"]["bytes"] == len(vault.read("review.md").encode("utf-8"))
+        assert len(item["attachment"]["sha256"]) == 64
+        with sqlite3.connect(tmp_path / "data" / "omnix.sqlite3") as db:
+            row = db.execute("SELECT content,attachment_json FROM session_message_queue WHERE id=?", (item["id"],)).fetchone()
+            assert "Reviewed local evidence" not in str(row)
+        vault.write("review.md", "# Note changed after queueing\n")
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            post({"action": "claim", "id": item["id"], "content": item["content"]})
+        assert stale.value.code == 400
+        stale.value.close()
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as response:
+            queued = json.load(response)["queue"]
+        assert queued[0]["dispatch_state"] == "pending"
+        assert queued[0]["attachment"] == item["attachment"]
+        assert post({"action": "remove", "id": item["id"]})["removed"] is True
+        fresh = post({"action": "add", "content": item["content"], "attachment_path": "review.md"})["item"]
+        assert fresh["attachment"]["sha256"] != item["attachment"]["sha256"]
+        assert post({"action": "claim", "id": fresh["id"], "content": fresh["content"]})["claimed"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+    reopened = Store(tmp_path / "data" / "omnix.sqlite3")
+    try:
+        recovered = reopened.queued_messages(session)
+        assert recovered[0]["attachment"] == fresh["attachment"]
+        assert recovered[0]["dispatch_state"] == "dispatching"
+        assert reopened.recover_interrupted_queue_dispatches() == 1
+        assert reopened.queued_messages(session)[0]["dispatch_state"] == "review"
+    finally:
+        reopened.db.close()
+
+
+def test_queue_attachment_column_migration_backs_up_existing_text(tmp_path):
+    path = tmp_path / "legacy-attachment-column.sqlite3"
+    store = Store(path)
+    session = store.new_session("Existing text queue")
+    item = store.add_queued_message(session, "Preserve exact unsent text")
+    store.db.execute("ALTER TABLE session_message_queue DROP COLUMN attachment_json")
+    store.db.commit()
+    store.db.close()
+    migrated = Store(path)
+    try:
+        assert migrated.queued_messages(session)[0] == {**item, "attachment": None}
+        backups = list(tmp_path.glob("legacy-attachment-column.sqlite3.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert backup.execute("SELECT content FROM session_message_queue").fetchone()[0] == item["content"]
+            assert "attachment_json" not in {column[1] for column in backup.execute("PRAGMA table_info(session_message_queue)")}
+    finally:
+        migrated.db.close()

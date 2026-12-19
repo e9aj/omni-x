@@ -2615,6 +2615,7 @@ async fn backend_session_queue(
     item_id: Option<String>,
     content: Option<String>,
     position: Option<u64>,
+    attachment_path: Option<String>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if session_id.is_empty() || session_id.len() > 64
@@ -2626,6 +2627,7 @@ async fn backend_session_queue(
     }
     if content.as_ref().is_some_and(|value| value.chars().count() > 8000)
         || item_id.as_ref().is_some_and(|value| value.len() > 64)
+        || attachment_path.as_ref().is_some_and(|value| value.len() > 400)
         || position.is_some_and(|value| value >= 50) {
         return Err("queue action parameters are invalid".into());
     }
@@ -2639,6 +2641,7 @@ async fn backend_session_queue(
             if let Some(id) = item_id { body.insert("id".into(), json!(id)); }
             if let Some(text) = content { body.insert("content".into(), json!(text)); }
             if let Some(index) = position { body.insert("position".into(), json!(index)); }
+            if let Some(path) = attachment_path { body.insert("attachment_path".into(), json!(path)); }
             request(&state, "POST", &format!("/v1/sessions/{session_id}/queue"), Some(Value::Object(body)))
         }
     })

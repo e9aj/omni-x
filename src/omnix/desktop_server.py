@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -33,6 +34,20 @@ from .chatgpt_oauth import manager as chatgpt_oauth_manager
 from .openrouter_oauth import OpenRouterOAuthManager
 from .ephemeral_sessions import EphemeralSessions
 from .public_page import PublicPageSources
+
+
+def _queued_brain_note_reference(path: str) -> dict:
+    if not isinstance(path, str) or not path or len(path) > 400:
+        raise ValueError("queued Brain note path is invalid")
+    vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+    try:
+        content = vault.read(path)
+    except (ValueError, FileNotFoundError, UnicodeError) as exc:
+        raise ValueError("queued Brain note is unavailable") from exc
+    data = content.encode("utf-8")
+    if not 1 <= len(data) <= 4000:
+        raise ValueError("queued Brain note must contain 1 to 4000 UTF-8 bytes")
+    return {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
 class DesktopState:
@@ -627,8 +642,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 store = self._store()
                 action = body.get("action")
-                if action == "add" and set(body) == {"action", "content"}:
-                    result = {"item": store.add_queued_message(session_id, body["content"])}
+                if action == "add" and set(body) in ({"action", "content"}, {"action", "content", "attachment_path"}):
+                    attachment = (_queued_brain_note_reference(body["attachment_path"])
+                                  if "attachment_path" in body else None)
+                    result = {"item": store.add_queued_message(session_id, body["content"], attachment)}
                 elif action == "update" and set(body) == {"action", "id", "content"}:
                     result = {"queue": store.update_queued_message(session_id, body["id"], body["content"])}
                 elif action == "remove" and set(body) == {"action", "id"}:
@@ -636,8 +653,16 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == "move" and set(body) == {"action", "id", "position"}:
                     result = {"queue": store.move_queued_message(session_id, body["id"], body["position"])}
                 elif action == "claim" and set(body) == {"action", "id", "content"}:
+                    head = store.queued_messages(session_id)[0:1]
+                    if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
+                        if _queued_brain_note_reference(head[0]["attachment"]["path"]) != head[0]["attachment"]:
+                            raise ValueError("queued Brain note changed; review and queue a fresh attachment")
                     result = store.claim_queued_message(session_id, body["id"], body["content"])
                 elif action == "retry" and set(body) == {"action", "id", "content"}:
+                    head = store.queued_messages(session_id)[0:1]
+                    if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
+                        if _queued_brain_note_reference(head[0]["attachment"]["path"]) != head[0]["attachment"]:
+                            raise ValueError("queued Brain note changed; review and queue a fresh attachment")
                     result = store.claim_queued_message(session_id, body["id"], body["content"], reviewed_retry=True)
                 elif action == "review" and set(body) == {"action", "id"}:
                     result = store.mark_queued_message_for_review(session_id, body["id"])

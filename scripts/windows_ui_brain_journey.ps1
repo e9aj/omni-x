@@ -301,15 +301,17 @@ function Find-DesktopControlAfterRefresh([string]$name, $type, [int]$attempts = 
   throw "Packaged desktop control unavailable after refreshed UIA polling: $name"
 }
 
-function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
+function Find-DesktopControl([string]$name, $type, [int]$attempts = 100, [switch]$Optional) {
   $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
   $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
   $condition = [System.Windows.Automation.AndCondition]::new($byName, $byType)
-  for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+  $polls = if ($Optional) { 1 } else { $attempts }
+  for ($attempt = 0; $attempt -lt $polls; $attempt++) {
     $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     if ($element -and $element.Current.IsEnabled) { return $element }
-    Start-Sleep -Milliseconds 100
+    if (-not $Optional) { Start-Sleep -Milliseconds 100 }
   }
+  if ($Optional) { return $null }
   if ($name -eq 'Jump to custom connection form') {
     $candidates = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition)

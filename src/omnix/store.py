@@ -2657,15 +2657,23 @@ class Store:
         usage: dict[str, list[int]] = {}
         ratings: dict[str, int] = {}
         if selected_ids:
-            for row in self.db.execute("SELECT task_id,input_tokens,output_tokens FROM usage WHERE task_id IS NOT NULL"):
-                if row["task_id"] in selected_ids:
-                    total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
-                    item = usage.setdefault(row["task_id"], [0, 0])
-                    item[0] += total
-                    item[1] = max(item[1], int(total > 0))
-            for row in self.db.execute("SELECT task_id,rating FROM task_learning WHERE rating IS NOT NULL"):
-                if row["task_id"] in selected_ids:
-                    ratings[row["task_id"]] = int(row["rating"])
+            # Keep monitoring proportional to its bounded exact-revision
+            # sample. SQLite filters before rows cross into Python, even when
+            # unrelated task/usage history is large.
+            selected_json = json.dumps(sorted(selected_ids))
+            for row in self.db.execute(
+                "SELECT task_id,input_tokens,output_tokens FROM usage "
+                "WHERE task_id IN (SELECT value FROM json_each(?))", (selected_json,)
+            ):
+                total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
+                item = usage.setdefault(row["task_id"], [0, 0])
+                item[0] += total
+                item[1] = max(item[1], int(total > 0))
+            for row in self.db.execute(
+                "SELECT task_id,rating FROM task_learning "
+                "WHERE rating IS NOT NULL AND task_id IN (SELECT value FROM json_each(?))", (selected_json,)
+            ):
+                ratings[row["task_id"]] = int(row["rating"])
         followups = {}
         for key, items in buckets.items():
             sample = items[:100]

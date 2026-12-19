@@ -599,6 +599,7 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
             unrelated = store.create_job(f"unrelated private task {index}", parent_job_id=unrelated_parent,
                                          delegation_role="Other specialist")
             assert store.finish_job(unrelated, "completed", result="unrelated private result")
+            store.record_usage(unrelated, "synthetic", "local", 1000, 200)
         crowded = store.workforce_learning_overview()
         assert crowded["sampled_tasks"] == crowded["sampled_task_limit"] == 500
         assert not any(agent["workforce_revision"] == revised["revision"] for agent in crowded["agents"])

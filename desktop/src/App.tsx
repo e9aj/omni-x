@@ -25,6 +25,7 @@ import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
+import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationReviewAllowed, reconcileMigrationReinspection } from "./migration-recovery";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
@@ -405,7 +406,7 @@ const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", desc
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
 function loadWorkspaceProfiles(): WorkspaceProfile[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem("omnix-workspace-profiles") ?? "[]");
+    const value: unknown = JSON.parse(localStorage.getItem(WORKSPACE_PROFILES_KEY) ?? "[]");
     if (!Array.isArray(value)) return [];
     const profiles = value.flatMap((entry): WorkspaceProfile[] => {
       if (!entry || typeof entry !== "object") return [];
@@ -1018,7 +1019,6 @@ export function App() {
   }, [section, settingsTab]);
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
-  useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
   useEffect(() => {
     const id = newlyImportedProfileIdRef.current;
     if (!id || settingsTab !== "Appearance" || workspaceProfileImportOpen) return;
@@ -2757,9 +2757,13 @@ export function App() {
       workflowId: selectedWorkflowId ?? "",
       brainNotePath: selectedNote,
     };
-    setWorkspaceProfiles((items) => [...items, item]);
-    setWorkspaceProfileName("");
-    setWorkspaceProfileNotice(`Saved “${name}” on this device.`);
+    try {
+      const next = [...workspaceProfiles, item];
+      persistWorkspaceProfiles(localStorage, next);
+      setWorkspaceProfiles(next);
+      setWorkspaceProfileName("");
+      setWorkspaceProfileNotice(`Saved “${name}” on this device; local persistence confirmed.`);
+    } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "Profile persistence is unconfirmed."); }
   }
   function exportWorkspaceProfile(item: WorkspaceProfile) {
     const payload = JSON.stringify(exportableWorkspaceProfile(item), null, 2);
@@ -2783,16 +2787,26 @@ export function App() {
       if (!workspaceProfileImportReview) throw new Error("Review the profile before importing.");
       const portable = confirmWorkspaceProfileImport(workspaceProfileImportReview, workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      newlyImportedProfileIdRef.current = id;
       // Keep the new profile and its actions immediately after the import
       // result, even when the owner has several older saved profiles.
-      setWorkspaceProfiles((items) => [{ id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative", workforceId: "", workflowId: "", brainNotePath: "" }, ...items]);
+      const next = [{ id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative" as const, workforceId: "", workflowId: "", brainNotePath: "" }, ...workspaceProfiles];
+      persistWorkspaceProfiles(localStorage, next);
+      newlyImportedProfileIdRef.current = id;
+      setWorkspaceProfiles(next);
       ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfileImport("");
       setWorkspaceProfileImportReview(undefined);
       setWorkspaceProfileImportOpen(false);
-      setWorkspaceProfileNotice(`Imported “${portable.name}”. Provider, account, paths and team references were not imported.`);
+      setWorkspaceProfileNotice(`Imported “${portable.name}” and confirmed local persistence. Provider, account, paths and team references were not imported.`);
     } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
+  }
+  function deleteWorkspaceProfile(item: WorkspaceProfile) {
+    try {
+      const next = workspaceProfiles.filter((saved) => saved.id !== item.id);
+      persistWorkspaceProfiles(localStorage, next);
+      setWorkspaceProfiles(next);
+      setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`);
+    } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "Profile persistence is unconfirmed."); }
   }
   async function loadWorkspaceProfileFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
@@ -6789,7 +6803,7 @@ export function App() {
                     </>}
                   </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => deleteWorkspaceProfile(item)}>Delete</button></div></article>)}
                 </section>
               </div>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">

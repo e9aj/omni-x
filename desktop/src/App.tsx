@@ -2560,7 +2560,6 @@ export function App() {
     try {
       const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean; claimed?: boolean; updated?: boolean }>("backend_session_queue", {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
-        attachmentPath: null,
         attachmentPaths: action === "add" && attachmentPaths?.length ? attachmentPaths : null,
       });
       if (sessionIdRef.current !== sessionId) return false;

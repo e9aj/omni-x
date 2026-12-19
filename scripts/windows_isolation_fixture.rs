@@ -87,12 +87,55 @@ extern "system" {
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    fn GetModuleFileNameW(module: *mut c_void, path: *mut u16, size: u32) -> u32;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn SetCurrentDirectoryW(path: *const u16) -> i32;
     fn CreateActCtxW(context: *const ActCtx) -> *mut c_void;
     fn ReleaseActCtx(context: *mut c_void);
+}
+
+// The fixture is staged beside _internal. LOCALAPPDATA points to the host's
+// profile under LPAC, and does not identify the protected runtime directory.
+fn staged_internal() -> Option<std::path::PathBuf> {
+    let executable = env::current_exe().ok()?;
+    Some(executable.parent()?.join("_internal"))
+}
+
+// Fixed hosted diagnostic only. The load scope is limited to the DLL's own
+// directory and System32 for this call. Verify the returned image path so a
+// previously loaded same-name module cannot be mistaken for the staged file.
+fn probe_staged_vcruntime() -> i32 {
+    let Some(internal) = staged_internal() else { return 91; };
+    let image = internal.join("vcruntime140.dll");
+    match fs::File::open(&image) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 89,
+        Err(error) if error.raw_os_error() == Some(5) => return 80,
+        Err(_) => return 91,
+    }
+    let wide: Vec<u16> = image.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x0900);
+        if module.is_null() {
+            let error = GetLastError();
+            return if error == 127 { 88 } else { diagnostic_load_error(error) };
+        }
+        let mut actual = vec![0u16; 32768];
+        let length = GetModuleFileNameW(module, actual.as_mut_ptr(), actual.len() as u32) as usize;
+        let result = if length == 0 || length >= actual.len() { 98 } else {
+            use std::os::windows::ffi::OsStringExt;
+            let actual_path = std::path::PathBuf::from(std::ffi::OsString::from_wide(&actual[..length]));
+            match (fs::canonicalize(&image), fs::canonicalize(actual_path)) {
+                (Ok(expected), Ok(loaded)) if expected == loaded => 0,
+                (Ok(_), Ok(_)) => 97,
+                _ => 98,
+            }
+        };
+        FreeLibrary(module);
+        result
+    }
 }
 
 // Diagnostic only. Create and release a context for one fixed embedded
@@ -242,6 +285,7 @@ fn run() -> i32 {
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
         "runtime-actctx-external" => probe_external_activation_context(&args[2]),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
+        "runtime-load-staged-vcruntime" if args[2] == "vcruntime140.dll" => probe_staged_vcruntime(),
         "runtime-load-socket-dependency" => {
             // Hosted-only fixed dependency names. No caller-selected path or
             // search directory is accepted, and no Python initializer is run.
@@ -265,8 +309,8 @@ fn run() -> i32 {
             }
             let (root, name, flags) = match args[2].as_str() {
                 "python313.dll" | "vcruntime140.dll" | "vcruntime140_1.dll" => {
-                    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-                    (std::path::Path::new(&root).join("_internal"), args[2].as_str(), 0x1100)
+                    let Some(internal) = staged_internal() else { return 93; };
+                    (internal, args[2].as_str(), 0x1100)
                 }
                 "kernel32.dll" | "kernelbase.dll" | "ntdll.dll" | "ws2_32.dll" | "ucrtbase.dll" |
                 "advapi32.dll" | "bcrypt.dll" | "crypt32.dll" | "msvcrt.dll" => {

@@ -50,22 +50,51 @@ def test_probe_requires_host_control_and_uses_only_fixed_names(tmp_path, monkeyp
         return SimpleNamespace(returncode=80 if args[-1] == "kernel32.dll" else 0)
     class Worker:
         def __init__(self, _path, args, **options):
-            assert args == ("runtime-load-socket-dependency", "python313.dll")
+            assert args in (("runtime-load-socket-dependency", "python313.dll"),
+                            ("runtime-load-staged-vcruntime", "vcruntime140.dll"))
+            self.args = args
             assert options == {"stage_bundle": True, "immutable_runtime": True}
         def __enter__(self): return self
         def __exit__(self, *_): pass
-        def wait(self, _ms): return 81
+        def wait(self, _ms): return 81 if self.args[-1] == "python313.dll" else 0
     monkeypatch.setattr(dependencies.subprocess, "run", run)
     monkeypatch.setattr(dependencies, "LpacWorker", Worker)
     lines = dependencies.probe(tmp_path, "rustc", "C:/Windows")
     assert lines == ["LPAC dependency: name=kernel32.dll origin=core host=access_denied lpac=not_run",
                      "LPAC dependency: name=python313.dll origin=socket host=loaded lpac=module_missing",
+                     "LPAC staged vcruntime: host=loaded lpac=loaded",
                      "LPAC dependency unprobed count=1"]
     assert "private.dll" not in str(calls) + str(lines)
 
 
+@pytest.mark.parametrize("host_code", [89, 91, 97, 98, 80])
+def test_staged_runtime_requires_exact_host_control(tmp_path, monkeypatch, host_code):
+    monkeypatch.setattr(dependencies, "inspect_python_pe", lambda *_a, **_k: {"imports": ["kernel32.dll"]})
+    def run(args, **_kw):
+        if args[0] == "rustc": return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=host_code if args[-2] == "runtime-load-staged-vcruntime" else 80)
+    class NoWorker:
+        def __init__(self, *_a, **_k): raise AssertionError("unexpected LPAC launch")
+    monkeypatch.setattr(dependencies.subprocess, "run", run)
+    monkeypatch.setattr(dependencies, "LpacWorker", NoWorker)
+    assert f"LPAC staged vcruntime: host={dependencies.STAGED_CODES[host_code]} lpac=not_run" in dependencies.probe(tmp_path, "rustc", "C:/Windows")
+
+
+def test_staged_runtime_rejects_unknown_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(dependencies, "inspect_python_pe", lambda *_a, **_k: {"imports": ["kernel32.dll"]})
+    monkeypatch.setattr(dependencies.subprocess, "run", lambda args, **_k:
+                        SimpleNamespace(returncode=0 if args[0] == "rustc" else
+                                        123 if args[-2] == "runtime-load-staged-vcruntime" else 80))
+    monkeypatch.setattr(dependencies, "LpacWorker", object)
+    with pytest.raises(ValueError, match="staged runtime host control"):
+        dependencies.probe(tmp_path, "rustc", "C:/Windows")
+
+
 @pytest.mark.parametrize("output,expected", [
-    (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=module_missing\nLPAC dependency unprobed count=0\n", True),
+    (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=module_missing\nLPAC staged vcruntime: host=loaded lpac=loaded\nLPAC dependency unprobed count=0\n", True),
+    (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=loaded\nLPAC dependency unprobed count=0\n", False),
+    (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=loaded\nLPAC staged vcruntime: host=module_missing lpac=loaded\nLPAC dependency unprobed count=0\n", False),
+    (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=loaded\n" + b"LPAC staged vcruntime: host=loaded lpac=loaded\n" * 2 + b"LPAC dependency unprobed count=0\n", False),
     (b"LPAC dependency: name=private.dll origin=socket host=loaded lpac=loaded\nLPAC dependency unprobed count=0\n", False),
     (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=not_run\nLPAC dependency unprobed count=0\n", False),
     (b"LPAC dependency: name=python313.dll origin=socket host=loaded lpac=loaded\n" * 2 + b"LPAC dependency unprobed count=0\n", False),

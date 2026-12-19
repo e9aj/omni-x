@@ -193,10 +193,10 @@ def check_socket_extension(destination: Path, environment: dict[str, str]) -> bo
 def check_socket_dependencies(destination: Path, environment: dict[str, str]) -> bool:
     """Forward fixed dependency observations only, never raw process output."""
     try:
-        from .check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES
+        from .check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES, STAGED_CODES
         from .check_lpac_extension_load import LOAD_CODES
     except ImportError:
-        from check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES
+        from check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES, STAGED_CODES
         from check_lpac_extension_load import LOAD_CODES
     env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
     try:
@@ -214,13 +214,18 @@ def check_socket_dependencies(destination: Path, environment: dict[str, str]) ->
                    for host in LOAD_CODES.values() if host != "loaded")
     observations = [line for line in lines if line.startswith(b"LPAC dependency:")]
     counts = [line for line in lines if line.startswith(b"LPAC dependency unprobed count=")]
+    staged = [line for line in lines if line.startswith(b"LPAC staged vcruntime:")]
+    staged_allowed = {f"LPAC staged vcruntime: host={host} lpac={lpac}".encode("ascii")
+                      for host in STAGED_CODES.values()
+                      for lpac in (STAGED_CODES.values() if host == "loaded" else ("not_run",))}
     names = [line.split(b" ")[2] for line in observations if line in allowed]
     if (result.returncode != 0 or not 1 <= len(observations) <= MAX_PROBES
             or any(line not in allowed for line in observations) or len(set(names)) != len(observations)
+            or len(staged) != 1 or staged[0] not in staged_allowed
             or len(counts) != 1 or counts[0] not in {f"LPAC dependency unprobed count={n}".encode("ascii") for n in range(257)}):
         print("LPAC dependency observation: unavailable")
         return False
-    for line in [*observations, *counts]:
+    for line in [*observations, *staged, *counts]:
         print(line.decode("ascii"))
     return True
 

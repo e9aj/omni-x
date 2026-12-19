@@ -1431,33 +1431,6 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_protocol_boundaries.py
-      - name: Check synthetic boundaries in separately packaged instrumented workers
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_worker_boundary_diagnostic) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-worker-boundary-diagnostic]'))) }}
-        shell: pwsh
-        timeout-minutes: 15
-        env:
-          OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC: '1'
-        run: |
-          # The instrumented executable never enters the product build or installer.
-          $root = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
-          $dir = Join-Path $root ('omnix-boundary-diagnostic-' + [guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          $resolved = (Resolve-Path -LiteralPath $dir).Path
-          if (-not $resolved.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Diagnostic directory is outside runner temporary storage'
-          }
-          try {
-            pyinstaller --clean --noconfirm --noupx --onedir --name omnix-backend --paths src --distpath (Join-Path $dir 'dist') --workpath (Join-Path $dir 'work') --specpath (Join-Path $dir 'spec') scripts/lpac_boundary_entry.py
-            if ($LASTEXITCODE -ne 0) { throw 'Instrumented worker build failed' }
-            $env:OMNIX_LPAC_ONEDIR = Join-Path $dir 'dist/omnix-backend'
-            python scripts/check_packaged_worker_boundaries.py
-            if ($LASTEXITCODE -ne 0) { throw 'Instrumented worker boundary checks failed' }
-          } finally {
-            $actual = (Resolve-Path -LiteralPath $dir).Path
-            if ($actual -eq $resolved -and $actual.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-              Remove-Item -LiteralPath $actual -Recurse -Force
-            } else { throw 'Diagnostic cleanup path changed' }
-          }
       - name: Summarise bounded LPAC side-by-side loader trace
         if: always() && env.OMNIX_LPAC_SXS_TRACE_ACTIVE == '1'
         shell: pwsh
@@ -1583,6 +1556,33 @@ jobs:
             ${{ runner.temp }}/omnix-layout-*.png
             ${{ runner.temp }}/omnix-laptop-*.png
           if-no-files-found: warn
+      - name: Check synthetic boundaries in separately packaged instrumented workers
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_worker_boundary_diagnostic) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-worker-boundary-diagnostic]'))) }}
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC: '1'
+        run: |
+          # The instrumented executable never enters the product build or installer.
+          $root = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+          $dir = Join-Path $root ('omnix-boundary-diagnostic-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $resolved = (Resolve-Path -LiteralPath $dir).Path
+          if (-not $resolved.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Diagnostic directory is outside runner temporary storage'
+          }
+          try {
+            pyinstaller --clean --noconfirm --noupx --onedir --name omnix-backend --paths src --distpath (Join-Path $dir 'dist') --workpath (Join-Path $dir 'work') --specpath (Join-Path $dir 'spec') scripts/lpac_boundary_entry.py
+            if ($LASTEXITCODE -ne 0) { throw 'Instrumented worker build failed' }
+            $env:OMNIX_LPAC_ONEDIR = Join-Path $dir 'dist/omnix-backend'
+            python scripts/check_packaged_worker_boundaries.py
+            if ($LASTEXITCODE -ne 0) { throw 'Instrumented worker boundary checks failed' }
+          } finally {
+            $actual = (Resolve-Path -LiteralPath $dir).Path
+            if ($actual -eq $resolved -and $actual.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+              Remove-Item -LiteralPath $actual -Recurse -Force
+            } else { throw 'Diagnostic cleanup path changed' }
+          }
       - name: Experimental pinned CPython LPAC worker comparison
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_cpython_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-cpython-experiment]'))) }}
         shell: pwsh

@@ -55,3 +55,12 @@ def test_invalid_requests_fail_before_any_os_probe(monkeypatch, changes):
     with pytest.raises(ValueError):
         probe.probe(request)
     process.assert_not_called()
+
+
+def test_instrumented_build_runs_after_loader_traces_stop():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    build = workflow.index("- name: Check synthetic boundaries in separately packaged instrumented workers")
+    for stop in ("- name: Summarise bounded LPAC side-by-side loader trace",
+                 "- name: Stop bounded LPAC Code Integrity ETW trace",
+                 "- name: Stop bounded LPAC loader File I/O trace"):
+        assert workflow.index(stop) < build

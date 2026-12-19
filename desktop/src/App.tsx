@@ -673,6 +673,8 @@ export function App() {
   const [matrixStatus, setMatrixStatus] = useState("");
   const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const [queueRefreshBusy, setQueueRefreshBusy] = useState(false);
+  const [queueRefreshStatus, setQueueRefreshStatus] = useState("");
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
   const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
@@ -1299,7 +1301,7 @@ export function App() {
       .catch(() => { if (current) setQueuedMessages([]); });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession]);
-  useEffect(() => { setQueuedDraftId(undefined); }, [sessionId]);
+  useEffect(() => { setQueuedDraftId(undefined); setQueueRefreshStatus(""); }, [sessionId]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running) return;
     let current = true;
@@ -1764,6 +1766,31 @@ export function App() {
       else if (result.queue) setQueuedMessages(result.queue);
       return action !== "remove" && action !== "complete" || result.removed === true;
     } catch (error) { setModelsError(String(error)); return false; }
+  }
+
+  async function refreshQueuedMessages() {
+    const selectedSession = sessionId;
+    if (!selectedSession || temporarySession || !status.connected || runningRef.current || queueRefreshBusy) return;
+    setQueueRefreshBusy(true);
+    setQueueRefreshStatus("");
+    try {
+      const result = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
+        sessionId: selectedSession, action: "list", itemId: null, content: null, position: null,
+      });
+      if (sessionIdRef.current !== selectedSession || runningRef.current) return;
+      if (!Array.isArray(result?.queue) || result.queue.length > 50 ||
+          !result.queue.every((item) => item && typeof item.id === "string" &&
+            typeof item.content === "string" && ["pending", "dispatching", "review"].includes(item.dispatch_state))) {
+        throw new Error("Saved queue readback was invalid.");
+      }
+      if (autoQueueBatchRef.current || pendingQueueContinuation) stopQueueContinuation();
+      setQueuedMessages(result.queue);
+      setQueueRefreshStatus(`Saved queue refreshed: ${result.queue.length} item${result.queue.length === 1 ? "" : "s"}. Nothing was sent.`);
+    } catch {
+      if (sessionIdRef.current === selectedSession) setQueueRefreshStatus("Could not refresh the saved queue. Nothing was sent; try again before starting a message.");
+    } finally {
+      setQueueRefreshBusy(false);
+    }
   }
 
   async function editQueuedMessage(item: QueuedMessage) {
@@ -4214,6 +4241,7 @@ export function App() {
                 </article>
               )}
             </div>
+            {!temporarySession && sessionId && <div className="queue-refresh-controls"><button type="button" disabled={running || sessionLoading || queueRefreshBusy || !status.connected} onClick={() => void refreshQueuedMessages()}>{queueRefreshBusy ? "Refreshing saved queue…" : "Refresh saved queue"}</button>{queueRefreshStatus && <p role="status" aria-live="polite">{queueRefreshStatus}</p>}</div>}
             {!temporarySession && queuedMessages.length > 0 && <section className="queued-message-panel" aria-label="Queued follow-up messages">
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
               <p className="muted">Saved locally in FIFO order. Items remain unsent until you start them. In Strict Free mode only, enabling continuation and starting the FIFO head authorises a foreground batch of up to five unchanged items shown below; every send rechecks current runtime policy and permissions. Edits, reordering, errors, cancellation, provider changes or restart stop the batch. Other modes keep per-message review.</p>

@@ -3919,6 +3919,8 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
 
     # A fresh foreground start authorises the revised FIFO head and the next
     # unchanged pending item. Both run in order without another confirmation.
+    Invoke-DesktopButton 'Refresh saved queue' -ForcePointer
+    [void](Find-DesktopTextContaining $queueAutoSecondEdited 10)
     Invoke-DesktopButton 'Send next queued message' -ForcePointer
     $autoBatchResult = $null
     for ($attempt = 0; $attempt -lt 240; $attempt++) {
@@ -3940,6 +3942,9 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
       $body = @{ action = 'add'; content = $content } | ConvertTo-Json -Compress
       Invoke-RestMethod -Method Post -Uri $queueUrl -Headers $Headers -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
     }
+    Invoke-DesktopButton 'Refresh saved queue' -ForcePointer
+    [void](Find-DesktopTextContaining $queueAutoFourth 10)
+    [void](Find-DesktopTextContaining $queueAutoFifth 10)
     Invoke-DesktopButton 'Send next queued message' -ForcePointer
     Invoke-DesktopButton 'Stop automatic continuation' -ForcePointer
     $stoppedBatch = $false

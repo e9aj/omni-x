@@ -14,7 +14,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Iterable
 
-from .store import Store
+from .store import Store, _LEARNING_SECRET_MARKERS
 
 _TOKEN = re.compile(r"[\w][\w'-]{1,63}", re.UNICODE)
 
@@ -118,10 +118,13 @@ def search_current_notes(vault, query: str) -> dict[str, object]:
         if not matched:
             continue
         score = len(matched) + sum(term in title_words for term in matched)
-        folded_content = content.casefold()
+        # Redact the complete note before selecting a snippet. Redacting after
+        # slicing can expose fragments of a credential crossing the boundary.
+        safe_content = _LEARNING_SECRET_MARKERS.sub("[redacted]", content)
+        folded_content = safe_content.casefold()
         positions = [folded_content.find(term) for term in matched]
         first = min((position for position in positions if position >= 0), default=0)
         start = max(0, first - 100)
-        ranked.append({"path": path, "snippet": content[start:start + 300], "matched_terms": len(matched), "score": score})
+        ranked.append({"path": path, "snippet": safe_content[start:start + 300], "matched_terms": len(matched), "score": score})
     ranked.sort(key=lambda result: (-result["score"], result["path"].casefold(), result["path"]))
-    return {"results": ranked[:20], "method": "local-keyword-ranking", "truncated": truncated, "skipped": skipped}
+    return {"results": ranked[:20], "method": "local-keyword-ranking", "truncated": truncated or len(ranked) > 20, "skipped": skipped}

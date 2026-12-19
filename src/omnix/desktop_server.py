@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "snippet": item["snippet"], "updated": 0, "score": item["score"]}
                                for item in notes["results"])
                 results.sort(key=lambda item: (-int(item.get("score", 0)), -float(item.get("updated", 0)), str(item["entity"]), str(item["title"]).casefold()))
-                self._json(200, {"results": results[:50], "truncated": bool(stored["truncated"] or notes["truncated"]),
+                self._json(200, {"results": results[:50], "truncated": bool(stored["truncated"] or notes["truncated"] or len(results) > 50), "notes_skipped": notes["skipped"],
                                  "searched_at": stored["searched_at"], "method": "local-keyword-search"})
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})

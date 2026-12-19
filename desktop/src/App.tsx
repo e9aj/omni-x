@@ -962,6 +962,7 @@ export function App() {
   });
   const brainGraphRevision = useRef(0);
   const [brainQuery, setBrainQuery] = useState("");
+  const brainSearchRevision = useRef(0);
   const [brainResults, setBrainResults] = useState<UniversalSearchResult[]>([]);
   const [brainSearchSummary, setBrainSearchSummary] = useState("");
   const [searchTaskDetail, setSearchTaskDetail] = useState<UniversalTaskDetail>();
@@ -5429,19 +5430,26 @@ export function App() {
   }
   async function searchBrain(event: FormEvent) {
     event.preventDefault();
-    if (!brainQuery.trim()) return;
+    const query = brainQuery.trim();
+    if (!query || query.length > 200) return;
+    const revision = ++brainSearchRevision.current;
+    setBrainResults([]);
+    setBrainSearchSummary("Searching local records…");
     try {
       const result = await invoke<{
         results: UniversalSearchResult[];
-        truncated: boolean;
-      }>("backend_brain_universal_search", { query: brainQuery });
+        truncated: boolean; notes_skipped?: number;
+      }>("backend_brain_universal_search", { query });
+      if (revision !== brainSearchRevision.current) return;
       if (!result || !Array.isArray(result.results) || !result.results.every((item) => item && ["conversation", "task", "memory", "workflow", "workforce", "agent", "note"].includes(item.entity) && typeof item.reference === "string" && typeof item.title === "string" && typeof item.snippet === "string" && Number.isFinite(item.updated) && Number.isFinite(item.score))) throw new Error("Universal search returned invalid results.");
       setBrainResults(result.results.slice(0, 50));
       const counts = new Map<string, number>();
       for (const item of result.results) counts.set(item.entity, (counts.get(item.entity) ?? 0) + 1);
       const sources = [...counts.entries()].map(([kind, count]) => `${count} ${kind}${count === 1 ? "" : "s"}`).join(" · ");
-      setBrainSearchSummary(`${result.results.length} local result${result.results.length === 1 ? "" : "s"}${sources ? ` · ${sources}` : ""}${result.truncated ? " · more matches omitted by the result limit" : ""}`);
+      const skipped = Number.isSafeInteger(result.notes_skipped) && (result.notes_skipped ?? 0) > 0 ? ` · ${result.notes_skipped} unreadable notes skipped` : "";
+      setBrainSearchSummary(`${result.results.length} local result${result.results.length === 1 ? "" : "s"}${sources ? ` · ${sources}` : ""}${result.truncated ? " · results may be incomplete due to search limits" : ""}${skipped}`);
     } catch (error) {
+      if (revision !== brainSearchRevision.current) return;
       setBrainSearchSummary("");
       setModelsError(String(error));
     }
@@ -6929,7 +6937,13 @@ export function App() {
               <input
                 aria-label="Search all OMNI-X data"
                 value={brainQuery}
-                onChange={(event) => setBrainQuery(event.target.value)}
+                maxLength={200}
+                onChange={(event) => {
+                  brainSearchRevision.current++;
+                  setBrainQuery(event.target.value);
+                  setBrainResults([]);
+                  setBrainSearchSummary("");
+                }}
                 placeholder="Search conversations, notes, tasks…"
               />
               <button type="submit" disabled={!status.connected || !brainQuery.trim()}>Search all</button>

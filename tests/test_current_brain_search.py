@@ -119,3 +119,28 @@ def test_current_search_reports_skipped_notes_and_scan_limit():
     assert result["truncated"] is True
     assert result["skipped"] == 1
     assert len(result["results"]) == 20
+
+def test_current_and_universal_search_redact_note_credentials_before_slicing(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
+    vault = MarkdownVault(tmp_path / "vault")
+    vault.write("fixture.md", "Project release " + "x" * 180 + " api_key=synthetic-sensitive-value " + "y" * 100)
+    direct = search_current_notes(vault, "project release")["results"][0]["snippet"]
+    assert "synthetic-sensitive-value" not in direct
+    assert "[redacted]" in direct
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1/brain/universal-search?q=project%20release"
+        request = urllib.request.Request(url, headers={"Authorization": "Bearer synthetic-token", "Origin": "tauri://localhost"})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.load(response)
+        note = next(item for item in payload["results"] if item["entity"] == "note")
+        assert "[redacted]" in note["snippet"]
+        assert "synthetic-sensitive-value" not in json.dumps(payload)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

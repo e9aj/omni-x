@@ -805,3 +805,9 @@ Deferring the Workforce outcome validator until review is requested reduced init
 ### Startup asset follow-up
 
 The Workforce comparison, proposal history and inbox, migration title search, and screenshot OCR validators now load only when requested. The same bc02a79 checkout measured 823,957 initial JS/CSS bytes before these changes and 808,154 after, with gzip decreasing from 224,446 to 220,521 bytes. The production build and type checking passed. This is an asset reduction, with no measured OS-cold startup claim.
+
+## IMP-156 - request-local context preparation
+
+Exact repeated tool results now compute their SHA-256 marker only when a duplicate exists, reusing it within the request. Full text equality still determines duplication, and no cross-task cache is introduced. Eight focused tests passed, including Unicode and tool identity equivalence. Bandit found no medium or high issues.
+
+The fixed synthetic unique-result benchmark (150 runs per invocation, same host and fixture SHA-256 260c699924bd363ae252a1e9dfd466c2ee0392030bfd7ba4a42f34b010c4d241) measured median preparation times of 0.915, 0.935 and 0.853 ms before, and 0.280, 0.313 and 0.297 ms after. Estimated prompt tokens remained 80,285. This is local CPU timing; no provider tokens or billing were measured.

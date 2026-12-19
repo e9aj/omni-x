@@ -49,7 +49,9 @@ class UsageGovernor:
         # point back to the first result. No response cache or cross-task state
         # is retained. Small results are left untouched because a pointer costs
         # more than they save.
-        seen: dict[tuple[str, int, str], list[tuple[str, str]]] = {}
+        # Dictionary equality checks the complete text. Compute the public
+        # SHA-256 marker only for a duplicate, and reuse it within this call.
+        seen: dict[tuple[str, str], tuple[str, str | None]] = {}
         prepared: list[dict[str, Any]] = []
         duplicates = 0
         for source in messages:
@@ -57,17 +59,20 @@ class UsageGovernor:
             if item.get("role") == "tool" and isinstance(item.get("name"), str):
                 content = item.get("content")
                 if isinstance(content, str) and len(content) >= 256:
-                    digest = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
-                    key = (item["name"], len(content), digest)
-                    prior = next((call_id for prior_content, call_id in seen.get(key, ()) if prior_content == content), None)
+                    key = (item["name"], content)
+                    prior = seen.get(key)
                     if prior is not None:
+                        call_id, digest = prior
+                        if digest is None:
+                            digest = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
+                            seen[key] = (call_id, digest)
                         item["content"] = (
-                            f"[Exact duplicate of tool result {prior}; original result remains in this conversation. "
+                            f"[Exact duplicate of tool result {call_id}; original result remains in this conversation. "
                             f"SHA-256 {digest}; {len(content)} characters.]"
                         )
                         duplicates += 1
                     else:
-                        seen.setdefault(key, []).append((content, str(item.get("tool_call_id", "unknown"))[:128]))
+                        seen[key] = (str(item.get("tool_call_id", "unknown"))[:128], None)
             prepared.append(item)
         # With no replacements the serialised request is unchanged. Avoid a
         # second full JSON encoding on the common path, including tool schemas.

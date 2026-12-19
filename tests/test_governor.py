@@ -84,3 +84,49 @@ def test_unchanged_context_is_encoded_once(monkeypatch):
     assert decision.messages == messages
     assert decision.original_prompt_tokens == decision.estimated_prompt_tokens
     assert decision.estimated_tokens_saved == 0
+
+
+def test_only_exact_repeated_results_are_digested_once(monkeypatch):
+    import omnix.governor as module
+
+    original = module.hashlib.sha256
+    calls = []
+
+    def counted(data):
+        calls.append(data)
+        return original(data)
+
+    monkeypatch.setattr(module.hashlib, "sha256", counted)
+    text = "synthetic café " * 100
+    messages = [{"role": "tool", "name": "read", "tool_call_id": str(index), "content": value}
+                for index, value in enumerate((text, text + "different", text, text))]
+    result = module.UsageGovernor().prepare(messages)
+    assert calls == [text.encode("utf-8")]
+    assert result.duplicate_tool_results == 2
+    assert result.messages[1]["content"] == text + "different"
+    assert result.messages[2]["content"] == result.messages[3]["content"]
+    assert original(text.encode()).hexdigest() in result.messages[2]["content"]
+
+
+def test_duplicate_markers_preserve_tool_identity_and_unicode_encoding():
+    import hashlib
+    import random
+
+    randomizer = random.Random(42)
+    contents = ["x" * 255, "y" * 256, "caf\u00e9" * 100, "\ud800" * 300, "\ufffd" * 300]
+    messages = [{"role": "tool", "name": randomizer.choice(("read", "search")),
+                 "tool_call_id": str(index), "content": randomizer.choice(contents)} for index in range(80)]
+    expected, first = [], {}
+    for message in messages:
+        item = dict(message)
+        content = item["content"]
+        key = (item["name"], content)
+        if len(content) >= 256 and key in first:
+            digest = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
+            item["content"] = (f"[Exact duplicate of tool result {first[key]}; original result remains in this conversation. "
+                               f"SHA-256 {digest}; {len(content)} characters.]")
+        elif len(content) >= 256:
+            first[key] = item["tool_call_id"]
+        expected.append(item)
+    decision = UsageGovernor(context_token_budget=100_000).prepare(messages)
+    assert decision.messages == expected

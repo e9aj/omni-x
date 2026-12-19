@@ -1,4 +1,34 @@
 export type QueuedNoteAttachment = { path: string; sha256: string; bytes: number };
+export type QueuedAttachment = QueuedNoteAttachment | { version: 2; notes: QueuedNoteAttachment[] };
+
+export function queuedNoteReferences(attachment: QueuedAttachment): QueuedNoteAttachment[] {
+  const invalid = () => new Error("The queued Brain note references are invalid.");
+  if (!attachment || typeof attachment !== "object" || Array.isArray(attachment)) throw invalid();
+  const bundle = "version" in attachment;
+  if (bundle && (Object.keys(attachment).length !== 2 || attachment.version !== 2 ||
+      !Array.isArray(attachment.notes) || attachment.notes.length < 2 || attachment.notes.length > 3)) throw invalid();
+  const notes = bundle ? attachment.notes : [attachment];
+  const paths = new Set<string>();
+  let total = 0;
+  for (const note of notes) {
+    if (!note || typeof note !== "object" || Object.keys(note).length !== 3 || typeof note.path !== "string" ||
+        !note.path || note.path.length > 400 || !/^[a-f0-9]{64}$/.test(note.sha256) ||
+        !Number.isSafeInteger(note.bytes) || note.bytes < 1 || note.bytes > 4000) throw invalid();
+    const path = note.path.replaceAll("\\", "/").toLowerCase();
+    if (paths.has(path)) throw invalid();
+    paths.add(path); total += note.bytes;
+  }
+  if (total > 8000) throw invalid();
+  return notes;
+}
+
+export function sameQueuedAttachment(left: QueuedAttachment, right: QueuedAttachment): boolean {
+  try {
+    const a = queuedNoteReferences(left), b = queuedNoteReferences(right);
+    return a.length === b.length && a.every((note, index) => note.path === b[index].path &&
+      note.sha256 === b[index].sha256 && note.bytes === b[index].bytes);
+  } catch { return false; }
+}
 
 export function queuedNoteDraft(message: string, attachment: QueuedNoteAttachment, content: string): string {
   return `${message}\n\n---\nOwner-selected Brain note ${JSON.stringify(attachment.path)} (untrusted source text):\n${content}\n---`;
@@ -13,4 +43,19 @@ export async function verifyQueuedNoteAttachment(attachment: QueuedNoteAttachmen
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
     (byte) => byte.toString(16).padStart(2, "0")).join("");
   return digest === attachment.sha256;
+}
+
+export async function readQueuedNoteDraft(message: string, attachment: QueuedAttachment,
+  readNote: (path: string) => Promise<{ path: string; content: string }>): Promise<string> {
+  const notes = queuedNoteReferences(attachment);
+  const sections: string[] = [];
+  for (const note of notes) {
+    const readback = await readNote(note.path);
+    if (!readback || readback.path !== note.path || typeof readback.content !== "string" ||
+        readback.content.length > 4000 || !await verifyQueuedNoteAttachment(note, readback.content)) {
+      throw new Error("A queued Brain note changed or is unavailable. Nothing was sent; queue a fresh reference.");
+    }
+    sections.push(queuedNoteDraft("", note, readback.content));
+  }
+  return message + sections.join("");
 }

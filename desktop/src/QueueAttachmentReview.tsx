@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { reviewQueueAttachment, sameQueueAttachmentItem, type QueueAttachmentItem } from "./queue-attachment-review";
+import type { QueuedAttachment } from "./queued-note-attachment";
 
 export default function QueueAttachmentReview({ sessionId, item, disabled, onLoad }: {
   sessionId: string; item: QueueAttachmentItem; disabled: boolean; onLoad: () => void;
@@ -14,7 +15,7 @@ export default function QueueAttachmentReview({ sessionId, item, disabled, onLoa
 
   async function review() {
     if (disabled || busy || !item.attachment || item.dispatch_state !== "pending") return;
-    const snapshot = { ...item, attachment: { ...item.attachment } };
+    const snapshot = { ...item, attachment: JSON.parse(JSON.stringify(item.attachment)) as QueuedAttachment };
     const matches = () => !current.current.disabled && current.current.sessionId === sessionId &&
       sameQueueAttachmentItem(snapshot, current.current.item);
     setBusy(true); setPreview(undefined); setNotice("");
@@ -34,8 +35,8 @@ export default function QueueAttachmentReview({ sessionId, item, disabled, onLoa
   return <div className="queue-attachment-review">
     <button type="button" disabled={disabled || busy} onClick={() => void review()}>{busy ? "Verifying attachment…" : "Preview exact attached draft"}</button>
     {visible && <div className="candidate">
-      <p className="muted">Read-only preview of the saved message and its verified Brain note. Loading opens the composer for another check and explicit Send.</p>
-      <pre aria-label="Exact queued draft with attached Brain note">{visible.draft}</pre>
+      <p className="muted">Read-only preview of the saved message and its verified Brain notes. Loading opens the composer for another check and explicit Send.</p>
+      <pre aria-label="Exact queued draft with attached Brain notes">{visible.draft}</pre>
       <button type="button" disabled={disabled} onClick={() => { setPreview(undefined); onLoad(); }}>Load for explicit send</button>
       <button type="button" onClick={() => setPreview(undefined)}>Close preview</button>
     </div>}

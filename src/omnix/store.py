@@ -4802,6 +4802,7 @@ class Store:
 
     @_locked
     def queued_messages(self, session_id: str) -> list[dict]:
+        from .queued_attachments import queued_note_references
         if not isinstance(session_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", session_id):
             raise ValueError("session id is invalid")
         if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
@@ -4810,6 +4811,9 @@ class Store:
             "SELECT id,content,position,created,dispatch_state,attachment_json FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
             (session_id,),
         ).fetchall()
+        for row in rows:
+            if row["attachment_json"]:
+                queued_note_references(json.loads(row["attachment_json"]))
         return [{"id": row["id"], "content": row["content"], "position": row["position"],
                  "created": row["created"], "dispatch_state": row["dispatch_state"],
                  "attachment": json.loads(row["attachment_json"]) if row["attachment_json"] else None}
@@ -4826,16 +4830,11 @@ class Store:
 
     @_locked
     def add_queued_message(self, session_id: str, content: str, attachment: dict | None = None) -> dict:
+        from .queued_attachments import queued_note_references
         content = self._validate_queued_text(content)
-        if attachment is not None and (not isinstance(attachment, dict)
-                or set(attachment) != {"path", "sha256", "bytes"}
-                or not isinstance(attachment["path"], str) or not 1 <= len(attachment["path"]) <= 400
-                or _LEARNING_SECRET_MARKERS.search(attachment["path"])
-                or not isinstance(attachment["sha256"], str)
-                or not re.fullmatch(r"[0-9a-f]{64}", attachment["sha256"])
-                or isinstance(attachment["bytes"], bool) or not isinstance(attachment["bytes"], int)
-                or not 1 <= attachment["bytes"] <= 4000):
-            raise ValueError("queued Brain note reference is invalid")
+        if attachment is not None and any(_LEARNING_SECRET_MARKERS.search(note["path"])
+                                          for note in queued_note_references(attachment)):
+            raise ValueError("queued Brain note path appears to contain a credential")
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():

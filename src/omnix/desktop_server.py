@@ -714,9 +714,13 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 store = self._store()
                 action = body.get("action")
-                if action == "add" and set(body) in ({"action", "content"}, {"action", "content", "attachment_path"}):
-                    attachment = (_queued_brain_note_reference(body["attachment_path"])
-                                  if "attachment_path" in body else None)
+                if action == "add" and set(body) in ({"action", "content"}, {"action", "content", "attachment_path"},
+                                                       {"action", "content", "attachment_paths"}):
+                    from .queued_attachments import resolve_queued_notes
+                    paths = [body["attachment_path"]] if "attachment_path" in body else body.get("attachment_paths")
+                    if "attachment_paths" in body and paths is None:
+                        raise ValueError("select one to three queued Brain notes")
+                    attachment = resolve_queued_notes(paths, _queued_brain_note_reference) if paths is not None else None
                     result = {"item": store.add_queued_message(session_id, body["content"], attachment)}
                 elif action == "update" and set(body) == {"action", "id", "content"}:
                     result = {"queue": store.update_queued_message(session_id, body["id"], body["content"])}
@@ -725,16 +729,16 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == "move" and set(body) == {"action", "id", "position"}:
                     result = {"queue": store.move_queued_message(session_id, body["id"], body["position"])}
                 elif action == "claim" and set(body) == {"action", "id", "content"}:
+                    from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        if _queued_brain_note_reference(head[0]["attachment"]["path"]) != head[0]["attachment"]:
-                            raise ValueError("queued Brain note changed; review and queue a fresh attachment")
+                        verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
                     result = store.claim_queued_message(session_id, body["id"], body["content"])
                 elif action == "retry" and set(body) == {"action", "id", "content"}:
+                    from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        if _queued_brain_note_reference(head[0]["attachment"]["path"]) != head[0]["attachment"]:
-                            raise ValueError("queued Brain note changed; review and queue a fresh attachment")
+                        verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
                     result = store.claim_queued_message(session_id, body["id"], body["content"], reviewed_retry=True)
                 elif action == "review" and set(body) == {"action", "id"}:
                     result = store.mark_queued_message_for_review(session_id, body["id"])

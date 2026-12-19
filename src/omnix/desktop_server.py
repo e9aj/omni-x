@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import Settings, config_path, load_settings, save_settings, workspace_dir
+from .config import Settings, config_path, data_dir, load_settings, save_settings, workspace_dir
 from .runtime import AgentRuntime, writing_style_instruction
 from .council import CouncilConfig, CouncilService, ModelRef
 from .discovery import discover_omniroute
@@ -638,7 +638,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/chat/temporary/start":
+            if self.path == "/v1/backup/review":
+                from .backup_review import review_backup
+                vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+                self._json(200, review_backup(self._body(), data_dir() / "omnix.sqlite3", vault))
+            elif self.path == "/v1/chat/temporary/start":
                 body = self._body()
                 idle_seconds = body.get("expires_after_seconds", EphemeralSessions.IDLE_SECONDS)
                 if isinstance(idle_seconds, bool) or idle_seconds not in EphemeralSessions.IDLE_OPTIONS:

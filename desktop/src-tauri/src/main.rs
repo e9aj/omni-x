@@ -1451,6 +1451,31 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_review(
+        archive: String,
+        stage: String,
+        passphrase: String,
+        rollback: Option<String>,
+        rollback_passphrase: Option<String>,
+    ) state {
+        if archive.is_empty() || archive.len() > 400 || stage.is_empty() || stage.len() > 400
+            || !(12..=1024).contains(&passphrase.chars().count())
+            || rollback.as_ref().is_some_and(|s| s.is_empty() || s.len() > 400)
+            || rollback_passphrase.as_ref().is_some_and(|s| !(12..=1024).contains(&s.chars().count()))
+            || rollback.is_some() != rollback_passphrase.is_some()
+        {
+            return Err("invalid recovery review".into());
+        }
+        let mut body = json!({"archive": archive, "stage": stage, "passphrase": passphrase});
+        if let (Some(path), Some(secret)) = (rollback, rollback_passphrase) {
+            body["rollback"] = json!(path);
+            body["rollback_passphrase"] = json!(secret);
+        }
+        request(&state, "POST", "/v1/backup/review", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_notes() state {
         request(&state, "GET", "/v1/brain/notes", None)
     }
@@ -2990,6 +3015,7 @@ fn main() {
             backend_provider_credential_action,
             backend_set_mode,
             backend_set_workspace_runtime,
+            backend_backup_review,
             backend_brain_notes,
             backend_brain_graph,
             backend_brain_canvas,

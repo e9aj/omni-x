@@ -114,6 +114,7 @@ type MigrationConversation = { id: string; title: string; preview: string; messa
 type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const StudioView = lazy(() => import("./StudioView"));
+const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 class StudioLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -7947,6 +7948,7 @@ export function App() {
                 </section>
               </div>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">
+              <Suspense fallback={<p role="status">Loading recovery review...</p>}><BackupReview connected={status.connected} /></Suspense>
               <section><h3>Local diagnostics</h3><p className="muted">Refresh on demand. The export contains a runtime version, a database quick-check result and operational counts. It excludes prompts, results, credentials, paths, logs and account details. Counts may still reveal recent activity.</p>
                 <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>
                 {diagnosticsError && <p role="alert">{diagnosticsError}</p>}

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { requireOutcomePage, type CandidateComparison, type OutcomeCohort, type OutcomePage, type WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { WorkforceAppliedMonitor, WorkforceRestoredMonitor } from "./WorkforceAppliedMonitor";
 import { WorkforceMatchedEvidence } from "./WorkforceMatchedEvidence";
+import { WorkforceReconsideration } from "./WorkforceReconsideration";
 
 function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateComparison }) {
   const explanations: Record<Exclude<CandidateComparison["status"], "observational">, string> = {
@@ -75,10 +76,13 @@ function OutcomeCohortView({ title, cohort, sample, review }: { title: string; c
   </>}</section>;
 }
 
-export function WorkforceOutcomeReviewView({ review }: { review: WorkforceOutcomeReview }) {
+export function WorkforceOutcomeReviewView({ review, canReconsider, onReopened }: {
+  review: WorkforceOutcomeReview; canReconsider: boolean; onReopened: () => void;
+}) {
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
     <HistoricalCandidateReview comparison={review.candidate_comparison} />
+    {canReconsider && <WorkforceReconsideration proposalId={review.proposal_id} onReopened={onReopened} />}
     {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} proposalId={review.proposal_id} />}
     {review.applied_monitor?.status === "observational" && review.applied_monitor.matched?.status === "matched" &&
       review.applied_monitor.source_revision && review.applied_monitor.revision && <WorkforceMatchedEvidence

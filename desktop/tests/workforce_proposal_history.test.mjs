@@ -58,6 +58,19 @@ test('retains an honest legacy and truncated-history disclosure', () => {
   assert.equal(result.historical_baseline_recorded, false);
 });
 
+test('accepts bounded cohort digests for a reopened rejection without exposing task data', () => {
+  const aggregate = { ...evidence, sampled_task_ids_sha256: digest, provider_model_fingerprint: null,
+    rating_corrections_sha256: digest };
+  const page = { proposal_id: id, truncated: false, older_cursor: null, historical_baseline_recorded: true,
+    events: [{ id: 2, kind: 'reopened', created: 20, evidence_sha256: digest,
+      previous_evidence_sha256: digest, approval_revoked: false, evidence: aggregate }] };
+  const result = parseWorkforceProposalHistory(page, id);
+  assert.equal(result.events[0].kind, 'reopened');
+  assert.equal('sampled_task_ids_sha256' in result.events[0].evidence, false);
+  assert.throws(() => parseWorkforceProposalHistory({ ...page, events: [
+    { ...page.events[0], evidence: { ...aggregate, sampled_task_ids_sha256: 'invalid' } }] }, id), /aggregate is invalid/);
+});
+
 test('older saved decisions require a complete ordered page and exact cursor', () => {
   const events = Array.from({ length: 100 }, (_, index) => ({ id: index + 2, kind: 'approved', created: index + 2, evidence_sha256: digest }));
   const page = { proposal_id: id, truncated: true, older_cursor: 2,

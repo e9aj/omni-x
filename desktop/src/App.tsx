@@ -5394,7 +5394,7 @@ export function App() {
     } catch (error) { setWorkforceLearningStatus(String(error)); }
     finally { setWorkforceComparisonBusy(false); }
   }
-  function renderWorkforceProposalComparison(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction"> & { applied_revision?: string | null }) {
+  function renderWorkforceProposalComparison(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction" | "state"> & { applied_revision?: string | null }) {
     const comparison = workforceProposalComparison;
     const visible = comparison?.proposal_id === proposal.id && comparison.source_revision === proposal.source_revision && comparison.evidence_sha256 === proposal.evidence_sha256 && comparison.proposed_instruction === proposal.proposed_instruction && comparison.outcome_review.applied_revision === (proposal.applied_revision ?? null);
     return <div><button type="button" disabled={!status.connected || workforceComparisonBusy} onClick={() => void compareWorkforceProposal(proposal)}>Compare exact saved instructions</button>
@@ -5403,7 +5403,10 @@ export function App() {
         <label>Original saved instruction<textarea readOnly rows={6} value={comparison.source_instruction} /></label>
         <label>Proposed instruction<textarea readOnly rows={8} value={comparison.proposed_instruction} /></label>
         <p className="muted">The comparison checks the saved instruction change. It does not run a trial or establish improved quality.</p>
-        <FeatureLoadBoundary feature="Workforce outcome review"><Suspense fallback={<p role="status">Loading outcome review…</p>}><WorkforceOutcomeReviewView review={comparison.outcome_review} /></Suspense></FeatureLoadBoundary>
+        <FeatureLoadBoundary feature="Workforce outcome review"><Suspense fallback={<p role="status">Loading outcome review…</p>}><WorkforceOutcomeReviewView review={comparison.outcome_review} canReconsider={proposal.state === "rejected"} onReopened={() => {
+          setWorkforceProposalComparison(null);
+          void refreshWorkforceLearning();
+        }} /></Suspense></FeatureLoadBoundary>
         <button type="button" onClick={() => setWorkforceProposalComparison(null)}>Clear instruction comparison</button>
       </section>}
     </div>;

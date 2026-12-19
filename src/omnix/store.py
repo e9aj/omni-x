@@ -3774,7 +3774,7 @@ class Store:
 
     def _record_improvement_event(self, ident: str, kind: str, detail: dict, created: float) -> None:
         """Write a fixed local audit event in the caller's proposal transaction."""
-        if kind not in {"generated", "refreshed", "approved", "rejected", "withdrawn", "applied", "rolled_back"}:
+        if kind not in {"generated", "refreshed", "reopened", "approved", "rejected", "withdrawn", "applied", "rolled_back"}:
             raise ValueError("improvement audit event is invalid")
         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                         (ident, f"workforce_improvement_{kind}", json.dumps(detail, sort_keys=True), created))
@@ -4335,7 +4335,7 @@ class Store:
         safe_limit = max(1, min(int(limit), 100))
         rows = self.db.execute(
             "SELECT id,kind,detail,created FROM events WHERE task_id=? AND id<? AND kind IN "
-            "('workforce_improvement_generated','workforce_improvement_refreshed','workforce_improvement_approved',"
+            "('workforce_improvement_generated','workforce_improvement_refreshed','workforce_improvement_reopened','workforce_improvement_approved',"
             "'workforce_improvement_rejected','workforce_improvement_withdrawn','workforce_improvement_applied','workforce_improvement_rolled_back') "
             "ORDER BY id DESC LIMIT ?", (ident, before if before is not None else 9223372036854775807, safe_limit + 1)).fetchall()
         events = []
@@ -4348,7 +4348,7 @@ class Store:
             if not isinstance(detail, dict):
                 raise ValueError("improvement history contains invalid event metadata")
             fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
-                      {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind == "refreshed" else
+                      {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind in {"refreshed", "reopened"} else
                       {"evidence_sha256"} if kind in {"approved", "withdrawn"} else
                       {"evidence_sha256", "reason_category"} if kind == "rejected" and "reason_category" in detail else
                       {"evidence_sha256"} if kind == "rejected" else
@@ -4359,7 +4359,7 @@ class Store:
             for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision", "restored_revision"):
                 if key in detail and (not isinstance(detail[key], str) or not re.fullmatch(r"[0-9a-f]{64}", detail[key])):
                     raise ValueError("improvement history contains invalid event metadata")
-            if kind == "refreshed" and not isinstance(detail["approval_revoked"], bool):
+            if kind in {"refreshed", "reopened"} and not isinstance(detail["approval_revoked"], bool):
                 raise ValueError("improvement history contains invalid event metadata")
             if kind == "rejected" and "reason_category" in detail and (
                     not isinstance(detail["reason_category"], str) or detail["reason_category"] not in {

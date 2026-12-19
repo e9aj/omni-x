@@ -5,7 +5,7 @@ export type WorkforceProposalHistory = {
   historical_baseline_recorded: boolean;
   events: Array<{
     id: number;
-    kind: "generated" | "refreshed" | "approved" | "rejected" | "withdrawn" | "applied" | "rolled_back";
+    kind: "generated" | "refreshed" | "reopened" | "approved" | "rejected" | "withdrawn" | "applied" | "rolled_back";
     created: number;
     evidence_sha256?: string;
     previous_evidence_sha256?: string;
@@ -43,7 +43,7 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
     const kind = row.kind;
     const base = ["id", "kind", "created"];
     const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
-      kind === "refreshed" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
+      kind === "refreshed" || kind === "reopened" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
       kind === "approved" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
       kind === "rejected" ? [...base, "evidence_sha256", ...("reason_category" in row ? ["reason_category"] : [])] :
       kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
@@ -53,20 +53,24 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
         ("evidence_sha256" in row && !digest(row.evidence_sha256)) ||
         ("previous_evidence_sha256" in row && !digest(row.previous_evidence_sha256)) ||
         ("applied_revision" in row && !digest(row.applied_revision)) ||
-        (kind === "refreshed" && typeof row.approval_revoked !== "boolean") ||
+        ((kind === "refreshed" || kind === "reopened") && typeof row.approval_revoked !== "boolean") ||
         (kind === "rejected" && "reason_category" in row && !["unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"].includes(String(row.reason_category)))) {
       throw new Error("Proposal history event is invalid.");
     }
     let evidence: WorkforceProposalHistory["events"][number]["evidence"];
-    if (kind === "generated" || kind === "refreshed") {
+    if (kind === "generated" || kind === "refreshed" || kind === "reopened") {
       if (!row.evidence || typeof row.evidence !== "object" || Array.isArray(row.evidence)) {
         throw new Error("Proposal history aggregate is invalid.");
       }
       const source = row.evidence as Record<string, unknown>;
-      if (!exactKeys(source, ["signal", "source_revision", "settled_tasks", "failed_tasks", "failed_rate",
+      const evidenceKeys = ["signal", "source_revision", "settled_tasks", "failed_tasks", "failed_rate",
           "average_settled_attempts", "average_duration_seconds", "duration_samples", "average_user_rating",
           "rating_count", "low_rating_signal", "average_provider_reported_tokens",
-          "provider_reported_token_samples", "comparison_note"]) ||
+          "provider_reported_token_samples", "comparison_note"];
+      const optionalDigests = ["sampled_task_ids_sha256", "rating_corrections_sha256", "provider_model_fingerprint"];
+      if (!exactKeys(source, [...evidenceKeys, ...optionalDigests.filter(key => Object.hasOwn(source, key))]) ||
+          optionalDigests.some(key => Object.hasOwn(source, key) && !digest(source[key]) &&
+            !(key === "provider_model_fingerprint" && source[key] === null)) ||
           !["repeated_failures", "retry_pressure", "low_user_ratings"].includes(String(source.signal)) ||
           !digest(source.source_revision) || source.comparison_note !==
             "Observational baseline; task mix and provider conditions are uncontrolled." ||

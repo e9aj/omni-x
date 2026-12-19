@@ -2300,6 +2300,24 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_reconsider(id: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid proposal identifier".into());
+        }
+        let path = format!("/v1/workforce/learning/proposals/{id}/reconsider");
+        if review_sha256.is_none() && confirmed.is_none() {
+            return request(&state, "GET", &path, None);
+        }
+        let digest = review_sha256.ok_or("reconsideration review is required")?;
+        if confirmed != Some(true) || digest.len() != 64 ||
+            !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err("invalid reconsideration confirmation".into());
+        }
+        request(&state, "POST", &path, Some(json!({"review_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_matched_page(id: String, comparison: String, offset: u32, sha256: String) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
             || !matches!(comparison.as_str(), "applied" | "restored") || offset >= 100
@@ -3647,6 +3665,7 @@ fn main() {
             backend_workforce_monitor_decision,
             backend_workforce_outcome_page,
             backend_workforce_matched_page,
+            backend_workforce_reconsider,
             backend_workforce_proposal_inbox,
             backend_goals,
             backend_goals_page,

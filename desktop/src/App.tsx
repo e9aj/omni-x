@@ -17,7 +17,7 @@ import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
-import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, screenNoteDestinationAvailable, UnconfirmedScreenNote } from "./screen-note-recovery";
+import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
@@ -616,7 +616,13 @@ export function App() {
   const [screenNotePath, setScreenNotePath] = useState("imports/reviewed-screenshot.md");
   const [screenNoteSaving, setScreenNoteSaving] = useState(false);
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
-  const [screenNoteUnconfirmed, setScreenNoteUnconfirmed] = useState<UnconfirmedScreenNote[]>([]);
+  const [initialScreenNoteRecovery] = useState(() => {
+    try { return { notes: readScreenNoteRecovery(localStorage), issue: "" }; }
+    catch { return { notes: [] as UnconfirmedScreenNote[], issue: "Screen note recovery metadata could not be read. Review Brain before clearing it; new Screen note creation is paused." }; }
+  });
+  const [screenNoteUnconfirmed, setScreenNoteUnconfirmed] = useState<UnconfirmedScreenNote[]>(initialScreenNoteRecovery.notes);
+  const [screenNoteRecoveryIssue, setScreenNoteRecoveryIssue] = useState(initialScreenNoteRecovery.issue);
+  const screenNoteInFlightRef = useRef(false);
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
@@ -1586,38 +1592,56 @@ export function App() {
 
   async function saveReviewedScreenshotText() {
     const path = screenNotePath.trim();
-    if (!status.connected || screenNoteSaving || screenResizeBusy || !screenNoteDestinationAvailable(path, screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5) return;
+    if (!status.connected || screenNoteInFlightRef.current || screenNoteSaving || screenResizeBusy || screenNoteRecoveryIssue || !screenNoteDestinationAvailable(path, screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5) return;
     let content: string;
     try { content = renderReviewedScreenText(screenOcrText); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
+    screenNoteInFlightRef.current = true;
     setScreenNoteSaving(true);
     setClipboardImageStatus("Creating and verifying a local Brain note from the reviewed text…");
-    let attempt: UnconfirmedScreenNote | null = null;
+    let writeStarted = false;
     try {
       const noteFingerprint = await fingerprintScreenNote(path, content);
-      attempt = noteFingerprint;
+      // Record the uncertain destination before sending the create-only request.
+      // A crash after this point leaves a checkable lock rather than an unknown retry.
+      try {
+        const durable = readScreenNoteRecovery(localStorage);
+        if (!screenNoteRecoveryMatches(durable, screenNoteUnconfirmed) || !screenNoteDestinationAvailable(path, durable, screenNoteSavedPath)) {
+          throw new Error("Screen note recovery changed in another window.");
+        }
+        writeScreenNoteRecovery(localStorage, [...durable, noteFingerprint]);
+      }
+      catch { setScreenNoteRecoveryIssue("Screen note recovery could not be saved locally. Creation was stopped; inspect local storage before trying again."); throw new Error("Screen note recovery could not be saved. No Brain note creation was attempted."); }
+      setScreenNoteUnconfirmed((items) => [...items, noteFingerprint]);
+      writeStarted = true;
       const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
       if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
       const readback = await invoke<{ content: string }>("backend_brain_note", { path });
       if (!(await exactScreenNoteReadback(noteFingerprint, readback))) throw new Error("The reviewed text could not be verified by readback.");
+      try {
+        const durable = readScreenNoteRecovery(localStorage);
+        if (!screenNoteRecoveryMatches(durable, [...screenNoteUnconfirmed, noteFingerprint])) throw new Error("Screen note recovery changed in another window.");
+        writeScreenNoteRecovery(localStorage, screenNoteUnconfirmed);
+      }
+      catch { setScreenNoteRecoveryIssue("Screen note recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Screen note recovery cleanup failed."); }
+      setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== path));
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: noteFingerprint.note_bytes, updated: Date.now() / 1000 }]);
       setScreenNoteSavedPath(path);
       setClipboardImageStatus(`Created and verified Brain note ${path}. The screenshot image was not saved or sent.`);
       void refreshBrainGraph().catch(() => setClipboardImageStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
     } catch (error) {
-      if (attempt) {
-        const uncertainAttempt = attempt;
-        setScreenNoteUnconfirmed((items) => screenNoteDestinationAvailable(path, items, "") ? [...items, uncertainAttempt] : items);
-        setClipboardImageStatus("The note outcome is unconfirmed. Inspect its exact path below before a create-only retry; no provider was called.");
+      if (writeStarted) {
+        setClipboardImageStatus("The note outcome or recovery cleanup is unconfirmed. Inspect its exact path below; no create is retried and no provider was called.");
       } else {
         setClipboardImageStatus(String(error));
       }
-    } finally { setScreenNoteSaving(false); }
+    } finally { screenNoteInFlightRef.current = false; setScreenNoteSaving(false); }
   }
 
   async function inspectUnconfirmedScreenshotNote(note: UnconfirmedScreenNote) {
-    if (!status.connected || screenNoteSaving) return;
+    if (!status.connected || screenNoteInFlightRef.current || screenNoteSaving) return;
+    screenNoteInFlightRef.current = true;
     setScreenNoteSaving(true);
     try {
       const readback = await invoke<unknown>("backend_brain_note", { path: note.path });
@@ -1625,6 +1649,12 @@ export function App() {
         setClipboardImageStatus(`A Brain note exists at ${note.path}, but it differs from the attempted reviewed text. Inspect it manually; this path remains locked against another create.`);
         return;
       }
+      try {
+        const durable = readScreenNoteRecovery(localStorage);
+        if (!screenNoteRecoveryMatches(durable, screenNoteUnconfirmed)) throw new Error("Screen note recovery changed in another window.");
+        writeScreenNoteRecovery(localStorage, durable.filter((item) => item.path !== note.path));
+      }
+      catch { setScreenNoteRecoveryIssue("Screen note recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Screen note recovery cleanup failed."); }
       setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
       setScreenNoteSavedPath(note.path);
       setClipboardImageStatus(`The exact Brain note at ${note.path} was read back and verified. The screenshot image was not saved or sent.`);
@@ -1633,12 +1663,32 @@ export function App() {
       void refreshBrainGraph().catch(() => undefined);
     } catch (error) {
       if (isExplicitMissingScreenNote(error)) {
-        setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
-        setClipboardImageStatus(`The authenticated Brain read found no note at ${note.path}. A new create-only attempt at this path is available; the reviewed text remains here.`);
+        try {
+          const durable = readScreenNoteRecovery(localStorage);
+          if (!screenNoteRecoveryMatches(durable, screenNoteUnconfirmed)) throw new Error("Screen note recovery changed in another window.");
+          writeScreenNoteRecovery(localStorage, durable.filter((item) => item.path !== note.path));
+          setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+          setClipboardImageStatus(`The authenticated Brain read found no note at ${note.path}. A new create-only attempt at this path is available; the reviewed text remains here.`);
+        } catch {
+          setScreenNoteRecoveryIssue("Screen note recovery could not be updated locally. Creation remains paused until storage is restored.");
+          setClipboardImageStatus(`The note at ${note.path} was absent, but its recovery lock could not be cleared.`);
+        }
       } else {
         setClipboardImageStatus(`The note at ${note.path} could not be checked. Its destination remains locked; check the local backend and try inspection again.`);
       }
-    } finally { setScreenNoteSaving(false); }
+    } finally { screenNoteInFlightRef.current = false; setScreenNoteSaving(false); }
+  }
+
+  function discardUnreadableScreenNoteRecovery() {
+    if (!screenNoteRecoveryIssue || screenNoteInFlightRef.current || screenNoteSaving || !window.confirm("Discard local Screen note recovery metadata? First inspect Brain for any note created before the interruption. This does not delete Brain notes.")) return;
+    try {
+      localStorage.removeItem(SCREEN_NOTE_RECOVERY_KEY);
+      setScreenNoteUnconfirmed([]);
+      setScreenNoteRecoveryIssue("");
+      setClipboardImageStatus("Local Screen note recovery metadata was discarded. Existing Brain notes were not changed; inspect destinations before new creates.");
+    } catch {
+      setClipboardImageStatus("Local Screen note recovery metadata could not be removed. New Screen note creation remains paused.");
+    }
   }
 
   function mergeWorkflowRunHistory(workflowId: string, runs: WorkflowRun[]) {
@@ -6988,14 +7038,15 @@ export function App() {
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
-              {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked after clearing or replacing a screenshot. An exact destination stays locked until an authenticated read proves the note exists with the attempted text or is absent. No import is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
+              {screenNoteRecoveryIssue && <div className="candidate" role="alert"><p>{screenNoteRecoveryIssue}</p><button type="button" disabled={screenNoteSaving || screenNoteInFlightRef.current} onClick={discardUnreadableScreenNoteRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
+              {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
               {clipboardImageUrl && <>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => setScreenOcrText(event.target.value)} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
                 <label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => setScreenNotePath(event.target.value)} /></label>
-                <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText.trim() || !screenNoteDestinationAvailable(screenNotePath.trim(), screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
+                <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !!screenNoteRecoveryIssue || !screenOcrText.trim() || !screenNoteDestinationAvailable(screenNotePath.trim(), screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
               </>}
             </section>}
             <h3>Pending approvals</h3>

@@ -8,7 +8,7 @@ const source = readFileSync(new URL("./screen-note-recovery.ts", import.meta.url
 const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { fingerprintScreenNote, exactScreenNoteReadback, isExplicitMissingScreenNote, screenNoteDestinationAvailable } = module.exports;
+const { fingerprintScreenNote, exactScreenNoteReadback, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, writeScreenNoteRecovery } = module.exports;
 
 const path = "screen/review.md";
 const content = "# Synthetic review\n\nPrivate-looking text λ must not remain in the recovery lock.\n";
@@ -32,4 +32,25 @@ assert.equal(screenNoteDestinationAvailable("SCREEN/REVIEW.MD", [], path), false
 assert.equal(screenNoteDestinationAvailable("cafe\u0301.md", [{ ...note, path: "café.md" }], ""), false);
 assert.equal(isExplicitMissingScreenNote(new Error("Brain note not found")), true);
 assert.equal(isExplicitMissingScreenNote(new Error("Network failed")), false);
+const values = new Map();
+const store = {
+  getItem: (key) => values.get(key) ?? null,
+  setItem: (key, value) => values.set(key, value),
+  removeItem: (key) => values.delete(key),
+};
+assert.deepEqual(readScreenNoteRecovery(store), []);
+writeScreenNoteRecovery(store, [note]); // durable lock before any create-only call
+assert.equal(values.get(SCREEN_NOTE_RECOVERY_KEY).includes("Private-looking"), false);
+assert.deepEqual(readScreenNoteRecovery(store), [note]); // fresh application process
+assert.equal(screenNoteRecoveryMatches(readScreenNoteRecovery(store), [note]), true);
+assert.equal(screenNoteRecoveryMatches(readScreenNoteRecovery(store), []), false);
+assert.equal(screenNoteRecoveryMatches(readScreenNoteRecovery(store), [{ ...note, note_bytes: note.note_bytes + 1 }]), false);
+assert.equal(screenNoteDestinationAvailable("SCREEN/REVIEW.MD", readScreenNoteRecovery(store), ""), false);
+writeScreenNoteRecovery(store, []); // only after exact readback or explicit missing-note result
+assert.equal(store.getItem(SCREEN_NOTE_RECOVERY_KEY), null);
+values.set(SCREEN_NOTE_RECOVERY_KEY, JSON.stringify({ version: 1, notes: [{ ...note, content }] }));
+assert.throws(() => readScreenNoteRecovery(store), /unreadable/);
+values.set(SCREEN_NOTE_RECOVERY_KEY, JSON.stringify({ version: 1, notes: [note, { ...note, path: "SCREEN/REVIEW.MD" }] }));
+assert.throws(() => readScreenNoteRecovery(store), /unreadable/);
+assert.throws(() => writeScreenNoteRecovery({ ...store, setItem: () => { throw new Error("quota"); } }, [note]), /quota/);
 console.log("screen note recovery checks passed");

@@ -1450,6 +1450,13 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                     raise ValueError("goal fields are invalid")
                 self._json(200, {"goal": self.server.tasks.create_goal(body["objective"], body["acceptance_criteria"], body["priority"], body["request_limit"], body["token_limit"], body["paid_authorized"], body["workforce_id"], body["workforce_revision"])})
+            elif self.path.startswith("/v1/goals/") and self.path.endswith("/result-review"):
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or set(body) != {"step_id", "job_id", "offset", "expected_sha256"}:
+                    raise ValueError("goal result review fields are invalid")
+                self._json(200, self._store().goal_result_review_page(
+                    parts[3], body["step_id"], body["job_id"], body["offset"], body["expected_sha256"]))
             elif self.path.startswith("/v1/goals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

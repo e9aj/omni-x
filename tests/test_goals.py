@@ -55,6 +55,57 @@ def review_failed_goal_recovery(store, goal_id):
     return proposal
 
 
+def test_goal_result_review_pages_are_bound_to_the_saved_milestone(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-goal-review-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        store = server.tasks.store
+        goal = store.create_goal("Review a local result", ["Check the final evidence"])
+        store.set_goal_state(goal["id"], "active")
+        job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        result = "α" * 4000 + " Evidence in the second page."
+        assert store.finish_job(job, "completed", result=result)
+        current = store.advance_goal_after_completed_job(job)
+        step = current["steps"][0]
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}/result-review"
+        headers = {"Authorization": "Bearer synthetic-goal-review-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+
+        def request(body, authenticated=True):
+            req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                         headers=headers if authenticated else {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return json.load(response)
+
+        body = {"step_id": step["id"], "job_id": job, "offset": 0, "expected_sha256": None}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            request(body, authenticated=False)
+        assert denied.value.code == 401
+        first = request(body)
+        digest = hashlib.sha256(result.encode()).hexdigest()
+        assert first["text"] == result[:4000] and first["next_offset"] == 4000
+        assert first["result_sha256"] == digest and first["total_characters"] == len(result)
+        second = request(body | {"offset": first["next_offset"], "expected_sha256": digest})
+        assert second["text"] == result[4000:] and second["next_offset"] is None
+        for invalid in ({"step_id": str(uuid.uuid4())}, {"job_id": str(uuid.uuid4())},
+                        {"offset": 4000}, {"offset": -1}, {"offset": len(result), "expected_sha256": digest},
+                        {"offset": 4000, "expected_sha256": "0" * 64}, {"offset": True}):
+            with pytest.raises(urllib.error.HTTPError) as rejected:
+                request(body | invalid)
+            assert rejected.value.code == 400
+        assert store.get_goal(goal["id"])["steps"][0]["state"] == "completed"
+        assert len(store.jobs(10)) == 1
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", (result + " changed", job))
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            request(body | {"offset": 4000, "expected_sha256": digest})
+        assert stale.value.code == 400
+    finally:
+        server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
 def test_saved_goal_pages_reach_older_objectives_without_dispatch(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-goal-page-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

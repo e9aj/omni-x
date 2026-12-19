@@ -790,7 +790,7 @@ export function App() {
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
   const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
-  const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string } | null>(null);
+  const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string; digest: string; offset: number; total: number; next: number | null } | null>(null);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
   const [goalRecoveryReview, setGoalRecoveryReview] = useState<GoalRecoveryProposal | null>(null);
   const [goalRecoveryNote, setGoalRecoveryNote] = useState("");
@@ -4565,16 +4565,31 @@ export function App() {
       setGoalPrerequisiteNotice({ goalId: goal.id, text: "Prerequisite was not confirmed. Reload the saved goal and review its exact milestones before trying again." });
     } finally { setGoalBusy(false); }
   }
-  async function loadGoalResult(goal: GoalItem, step: GoalStep) {
+  async function loadGoalResult(goal: GoalItem, step: GoalStep, offset = 0, digest?: string) {
     if (!step.job_id || goalBusy) return;
     setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt("");
     try {
-      const response = await invoke<{ task: TaskItem }>("backend_task_detail", { taskId: step.job_id });
-      const task = response?.task;
-      if (task?.id !== step.job_id || task.state !== "completed" || typeof task.result !== "string" || !task.result.trim() || task.result.length > 100_000) throw new Error("The completed task result is unavailable or too large for exact review.");
-      setGoalResultReview({ goalId: goal.id, stepId: step.id, jobId: step.job_id, result: task.result });
+      const page = await invoke<{ goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number; total_characters: number; text: string; next_offset: number | null }>("backend_goal_result_review", {
+        id: goal.id, stepId: step.id, jobId: step.job_id, offset, expectedSha256: digest ?? null,
+      });
+      if (page?.goal_id !== goal.id || page.step_id !== step.id || page.job_id !== step.job_id || page.offset !== offset ||
+          !/^[0-9a-f]{64}$/.test(page.result_sha256) || (digest && page.result_sha256 !== digest) ||
+          typeof page.text !== "string" || !page.text || !Number.isSafeInteger(page.total_characters) || page.total_characters <= offset ||
+          (page.next_offset !== null && (!Number.isSafeInteger(page.next_offset) || page.next_offset <= offset || page.next_offset >= page.total_characters))) {
+        throw new Error("The saved goal result page changed or is unavailable. Load it again.");
+      }
+      setGoalResultReview({ goalId: goal.id, stepId: step.id, jobId: step.job_id, result: page.text, digest: page.result_sha256,
+        offset, total: page.total_characters, next: page.next_offset });
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
+  }
+  function goalResultPageControls(goal: GoalItem, step: GoalStep) {
+    const review = goalResultReview;
+    if (!review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id) return null;
+    return <div><p role="status">Result characters {review.offset + 1}–{review.next ?? review.total} of {review.total}</p>
+      <button type="button" disabled={goalBusy || review.offset === 0} onClick={() => void loadGoalResult(goal, step, Math.max(0, review.offset - 4000), review.digest)}>Previous result page</button>
+      <button type="button" disabled={goalBusy || review.next === null} onClick={() => { if (review.next !== null) void loadGoalResult(goal, step, review.next, review.digest); }}>Next result page</button>
+    </div>;
   }
   async function acceptGoalWithResult(goal: GoalItem, step: GoalStep, stepIndex: number) {
     const review = goalResultReview;
@@ -4585,8 +4600,7 @@ export function App() {
     if (goalBusy || !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id || !evidence.trim() || excerpt.length < 8 || excerpt.length > 500 || !review.result.includes(excerpt)) return;
     setGoalBusy(true);
     try {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review.result));
-      const resultSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const resultSha256 = review.digest;
       await invoke("backend_goal_action", { id: goal.id, action: "accept_verified", evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt });
       const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
@@ -4615,8 +4629,7 @@ export function App() {
     if (!window.confirm(`Link the saved owner evidence for milestone ${stepIndex + 1} to this exact historical task result? This preserves the existing evidence, creates no task, and does not independently judge its quality.`)) return;
     setGoalBusy(true); setModelsError(undefined);
     try {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review.result));
-      const resultSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const resultSha256 = review.digest;
       const response = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", {
         id: goal.id, action: "rebind_legacy", stepIndex, expectedStepId: step.id,
         expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt,
@@ -7211,7 +7224,7 @@ export function App() {
                       {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalLegacyResultCanBeLinked(goal, index, goalBindingReview.bindings[index]?.status ?? "") && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
                         <p role="alert">This owner acceptance has no exact saved-result link. Review and link its original completed task result before relying on the {goal.state === "completed" ? "historical completion" : "goal continuation"}.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load historical task result</button>
-                        {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div><textarea aria-label={`Historical task result for milestone ${index + 1}`} readOnly rows={10} value={goalResultReview.result} /><label>Literal historical result excerpt<input aria-label={`Historical result excerpt for milestone ${index + 1}`} minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label><button type="button" disabled={goalBusy || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void linkHistoricalGoalResult(goal, item, index)}>Link saved evidence to reviewed result</button></div>}
+                        {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div>{goalResultPageControls(goal, item)}<textarea aria-label={`Historical task result for milestone ${index + 1}`} readOnly rows={10} value={goalResultReview.result} /><label>Literal historical result excerpt<input aria-label={`Historical result excerpt for milestone ${index + 1}`} minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label><button type="button" disabled={goalBusy || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void linkHistoricalGoalResult(goal, item, index)}>Link saved evidence to reviewed result</button></div>}
                       </div>}
                       {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
                       {waitingForEvidence && <div>
@@ -7221,7 +7234,8 @@ export function App() {
                         <p className="muted">Load the exact completed task result and cite a literal excerpt before accepting this milestone. Your written evidence and selected criterion are saved with a digest binding to that result.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load exact task result for cited evidence</button>
                         {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div className="candidate" role="group" aria-label="Exact milestone result review">
-                          <p className="muted">Review the complete saved result and cite a literal excerpt. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
+                          <p className="muted">Review the saved result pages and cite a literal excerpt from the displayed page. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
+                          {goalResultPageControls(goal, item)}
                           <textarea aria-label="Exact completed task result" readOnly rows={10} value={goalResultReview.result} />
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
                           <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>

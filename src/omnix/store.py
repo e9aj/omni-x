@@ -1719,6 +1719,42 @@ class Store:
             return self.get_goal(goal_id)
 
     @_locked
+    def goal_result_review_page(self, ident: str, step_id: str, job_id: str, offset: int = 0,
+                                expected_sha256: str | None = None) -> dict:
+        """Read a bounded page of the exact saved milestone result without changing state."""
+        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident)
+                or not isinstance(step_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", step_id)
+                or not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", job_id)
+                or isinstance(offset, bool) or not isinstance(offset, int) or offset < 0
+                or (expected_sha256 is not None and (not isinstance(expected_sha256, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)))
+                or (offset > 0 and expected_sha256 is None)):
+            raise ValueError("goal result review parameters are invalid")
+        row = self.db.execute("SELECT steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row:
+            raise ValueError("goal result review is unavailable")
+        try:
+            steps = json.loads(row["steps_json"])
+        except (TypeError, ValueError):
+            raise ValueError("goal result review is unavailable") from None
+        if not isinstance(steps, list) or not any(isinstance(step, dict) and step.get("id") == step_id
+                and step.get("job_id") == job_id and step.get("state") in {"completed", "accepted"} for step in steps):
+            raise ValueError("goal milestone result changed or is unavailable")
+        job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
+            raise ValueError("completed goal result is unavailable")
+        result = job["result"]
+        digest = hashlib.sha256(result.encode("utf-8")).hexdigest()
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError("completed task result changed; review it again")
+        if offset >= len(result):
+            raise ValueError("goal result review offset is outside the result")
+        page = result[offset:offset + 4000]
+        return {"goal_id": ident, "step_id": step_id, "job_id": job_id, "result_sha256": digest,
+                "offset": offset, "total_characters": len(result), "text": page,
+                "next_offset": offset + len(page) if offset + len(page) < len(result) else None}
+
+    @_locked
     def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str],
                          *, expected_step_id: str | None = None, expected_job_id: str | None = None,
                          result_sha256: str | None = None, result_excerpt: str | None = None) -> dict:

@@ -13,12 +13,19 @@ test('accepts bounded OCR text, including an empty successful result', () => {
     { text: 'Visible label', characters: 13, truncated: false });
   assert.deepEqual(requireScreenOcrResult({ text: '', characters: 0, truncated: false }),
     { text: '', characters: 0, truncated: false });
+  assert.deepEqual(requireScreenOcrResult({ text: '😀', characters: 1, truncated: false }),
+    { text: '😀', characters: 1, truncated: false });
+  assert.equal(requireScreenOcrResult({ text: 'x'.repeat(20_000), characters: 20_001, truncated: true }).truncated, true);
 });
 
 test('rejects malformed OCR results before reviewed text can be replaced', () => {
   for (const value of [null, [], { text: 'x' }, { text: 'x'.repeat(20_001), characters: 20_001, truncated: true },
     { text: 'x', characters: -1, truncated: false }, { text: 'x', characters: 1.5, truncated: false },
-    { text: 'x', characters: 1, truncated: 'false' }]) {
+    { text: 'x', characters: 1, truncated: 'false' },
+    { text: 'x', characters: 2, truncated: false },
+    { text: 'x', characters: 1, truncated: true },
+    { text: 'x'.repeat(19_999), characters: 20_001, truncated: true },
+    { text: 'x', characters: 1, truncated: false, source: 'injected' }]) {
     assert.throws(() => requireScreenOcrResult(value), /invalid response/);
   }
 });

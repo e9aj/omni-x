@@ -147,6 +147,7 @@ const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((m
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
+const DiagnosticsExportReview = lazy(() => import("./DiagnosticsExportReview"));
 const WorkspaceProfileUpdate = lazy(() => import("./WorkspaceProfileUpdate").then((module) => ({ default: module.WorkspaceProfileUpdate })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
@@ -3399,16 +3400,6 @@ export function App() {
       setPreviousDiagnostics(diagnostics?.captured_at && item.captured_at > diagnostics.captured_at ? diagnostics : undefined);
     } catch { setDiagnosticsError("Diagnostics are unavailable. No export was created; check the local runtime and try again."); setDiagnostics(undefined); setPreviousDiagnostics(undefined); }
     finally { setDiagnosticsBusy(false); }
-  }
-  function exportDiagnostics() {
-    if (!diagnostics) return;
-    const payload = JSON.stringify({ format: "omnix-diagnostics-v1", ...diagnostics }, null, 2);
-    const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "omnix-diagnostics.json";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
   function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
@@ -8395,10 +8386,10 @@ export function App() {
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">
               <FeatureLoadBoundary feature="Offline update verification"><Suspense fallback={<p role="status">Loading offline update verification…</p>}><SecureUpdateReview /></Suspense></FeatureLoadBoundary>
               <Suspense fallback={<p role="status">Loading recovery review...</p>}><BackupReview connected={status.connected} /></Suspense>
-              <section><h3>Local diagnostics</h3><p className="muted">Refresh on demand. The export contains a runtime version, a database quick-check result and operational counts. It excludes prompts, results, credentials, paths, logs and account details. Counts may still reveal recent activity.</p>
+              <section><h3>Local diagnostics</h3><p className="muted">Refresh on demand. Choose and preview the fields to include in a local export. Prompts, results, credentials, paths, logs and account details are excluded. Activity counts and capture time may reveal recent use.</p>
                 <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>
                 {diagnosticsError && <p role="alert">{diagnosticsError}</p>}
-                {diagnostics && <><p className="muted" role="status">Captured {new Date(diagnostics.captured_at * 1000).toLocaleString()} · runtime {diagnostics.version}</p><dl><div><dt>Database quick check</dt><dd>{diagnostics.database_check}</dd></div><div><dt>Queued jobs</dt><dd>{diagnostics.queued_jobs}</dd></div><div><dt>Running jobs</dt><dd>{diagnostics.running_jobs}</dd></div><div><dt>Active goals</dt><dd>{diagnostics.active_goals}</dd></div><div><dt>Queued messages needing review</dt><dd>{diagnostics.queue_items_needing_review}</dd></div></dl><button type="button" onClick={exportDiagnostics}>Download sanitised JSON</button></>}
+                {diagnostics && <><p className="muted" role="status">Captured {new Date(diagnostics.captured_at * 1000).toLocaleString()} · runtime {diagnostics.version}</p><dl><div><dt>Database quick check</dt><dd>{diagnostics.database_check}</dd></div><div><dt>Queued jobs</dt><dd>{diagnostics.queued_jobs}</dd></div><div><dt>Running jobs</dt><dd>{diagnostics.running_jobs}</dd></div><div><dt>Active goals</dt><dd>{diagnostics.active_goals}</dd></div><div><dt>Queued messages needing review</dt><dd>{diagnostics.queue_items_needing_review}</dd></div></dl><FeatureLoadBoundary feature="Diagnostic export review"><Suspense fallback={<p role="status">Loading export review...</p>}><DiagnosticsExportReview snapshot={diagnostics} /></Suspense></FeatureLoadBoundary></>}
                 {previousDiagnostics && diagnostics && (() => { const comparison = compareLocalDiagnostics(previousDiagnostics, diagnostics); return <section className="candidate" aria-label="Compare local diagnostic captures"><h4>Since the previous check</h4><p className="muted">{new Date(comparison.earlier_at * 1000).toLocaleString()} → {new Date(comparison.later_at * 1000).toLocaleString()}{comparison.version_changed ? " · runtime version changed" : ""}</p><p>Database quick check: {comparison.database_before} → {comparison.database_after}</p><dl>{comparison.counts.map((item) => <div key={item.key}><dt>{({ queued_jobs: "Queued jobs", running_jobs: "Running jobs", active_goals: "Active goals", queue_items_needing_review: "Queued messages needing review" })[item.key]}</dt><dd>{item.earlier} → {item.later} ({item.change > 0 ? "+" : ""}{item.change})</dd></div>)}</dl><p className="muted">These are two local count snapshots. A change does not prove that work completed, failed or improved.</p>{diagnostics.queue_items_needing_review > 0 && <button type="button" onClick={() => navigateTo("Tasks", "Task Queue")}>Review queued messages</button>}{diagnostics.active_goals > 0 && <button type="button" onClick={() => navigateTo("Agents", "Mission Control")}>Review active goals</button>}<button type="button" onClick={() => setPreviousDiagnostics(undefined)}>Clear comparison</button></section>; })()}
               </section>
             </div> : <div className="settings-workbench">

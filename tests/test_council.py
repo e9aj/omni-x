@@ -43,6 +43,28 @@ def test_council_runs_three_models_and_passes_adaptive_parameters():
     assert result.answer == "answer from m1 with distinct evidence"
 
 
+def test_default_council_selects_distinct_discovered_free_models():
+    FakeRouter.calls = []
+    settings = Settings(provider="omniroute", model="m2", mode="FREE",
+                        free_models=["m1", "m2", "m1", "m3", "m4"])
+    result = CouncilService(settings, FakeRouter).run([], CouncilConfig(mode="council"))
+    assert [candidate.model for candidate in result.candidates] == ["m2", "m1", "m3"]
+    assert [model for _, model, _ in FakeRouter.calls] == ["m2", "m1", "m3"]
+
+
+@pytest.mark.parametrize("mode", ["council", "advanced"])
+def test_default_multimodel_mode_fails_before_inference_without_distinct_discovery(mode):
+    with pytest.raises(ValueError, match="distinct discovered free models"):
+        service().run([], CouncilConfig(mode=mode))
+    assert FakeRouter.calls == []
+
+
+def test_short_explicit_council_list_is_not_silently_repeated():
+    with pytest.raises(ValueError, match="3 explicit model choices"):
+        service().run([], CouncilConfig(mode="council", models=(ModelRef("omniroute", "m1"),)))
+    assert FakeRouter.calls == []
+
+
 def test_research_requires_explicit_model_group():
     with pytest.raises(ValueError):
         service().run([], CouncilConfig(mode="research"))

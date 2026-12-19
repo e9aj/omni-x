@@ -84,10 +84,24 @@ class CouncilService:
             raise PermissionError("paid Council mode requires explicit paid-inference and budget settings")
         count = self.model_count(config)
         refs = list(config.models[:count])
-        if not refs:
-            refs = [ModelRef(self.settings.provider, self.settings.model)] * count
-        elif len(refs) < count:
-            refs.extend([refs[-1]] * (count - len(refs)))
+        if refs and len(refs) < count:
+            raise ValueError(f"{config.mode} mode requires {count} explicit model choices")
+        if not refs and count == 1:
+            refs = [ModelRef(self.settings.provider, self.settings.model)]
+        elif not refs:
+            # The saved free-model list comes from the existing discovery and
+            # Strict Free policy. Repeating one route would present duplicate
+            # answers as independent model opinions and waste request budget.
+            if not config.free_only or self.settings.provider != "omniroute":
+                raise ValueError(f"{config.mode} mode requires {count} explicit model choices")
+            discovered = list(dict.fromkeys(model for model in self.settings.free_models
+                                            if isinstance(model, str) and model.strip()))
+            if self.settings.model in discovered:
+                discovered.remove(self.settings.model)
+                discovered.insert(0, self.settings.model)
+            if len(discovered) < count:
+                raise ValueError(f"{config.mode} mode requires {count} distinct discovered free models")
+            refs = [ModelRef("omniroute", model) for model in discovered[:count]]
         started = perf_counter()
         candidates: list[Candidate] = []
         workers = max(1, min(config.max_concurrency, count))

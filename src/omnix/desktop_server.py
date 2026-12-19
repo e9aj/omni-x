@@ -1280,6 +1280,8 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     finding = self._store().add_security_finding(assessment_id, validate_finding(self._body(), assessment))
                     self._json(201, {"finding": finding})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "history":
+                    self._json(200, self._store().security_finding_history(assessment_id, parts[6], self._body()))
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "state":
                     body = self._body()
                     reopening = isinstance(body, dict) and body.get("state") == "triaged" and body.get("expected_state") in {"fixed", "accepted"}

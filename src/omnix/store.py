@@ -875,6 +875,11 @@ class Store:
         return item
 
     @_locked
+    def security_finding_history(self, assessment_id: str, finding_id: str, body: dict) -> dict:
+        from .guardian_finding_history import read_finding_history
+        return read_finding_history(self.db, assessment_id, finding_id, body)
+
+    @_locked
     def security_report_assessment(self, ident: str) -> dict | None:
         """Load bounded provenance separately from the on-screen audit window."""
         item = self.security_assessment(ident)

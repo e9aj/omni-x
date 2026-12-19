@@ -1,0 +1,41 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { FINDING_HISTORY_LABELS, parseFindingHistory, type FindingHistoryPage } from "./guardian-finding-history";
+
+export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled }: {
+  assessmentId: string; findingId: string; updated: number; disabled: boolean;
+}) {
+  const [page, setPage] = useState<FindingHistoryPage | null>(null);
+  const [events, setEvents] = useState<FindingHistoryPage["events"]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function load(before: number | null) {
+    if (disabled || busy) return;
+    setBusy(true); setError("");
+    try {
+      const raw: unknown = await invoke("backend_security_workspace", { action: "finding_history",
+        assessmentId, findingId, payload: { before, expected_updated: updated } });
+      const next = parseFindingHistory(raw, assessmentId, findingId, updated, before);
+      setEvents((prior) => before === null ? next.events : [...prior, ...next.events]);
+      setPage(next);
+    } catch { setError("History could not be loaded. Refresh the assessment if the finding changed."); }
+    finally { setBusy(false); }
+  }
+  return <details className="candidate">
+    <summary>Finding decision history</summary>
+    <p className="muted">Saved decisions only. Owner notes and evidence text are omitted. These events do not independently verify a fix.</p>
+    {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load finding history</button>}
+    {page && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
+      {events.length ? <ol>{events.map((event) => <li key={event.id}>
+        {new Date(event.created * 1000).toLocaleString()} · {FINDING_HISTORY_LABELS[event.kind]}
+        {event.state && ` · ${event.state.replaceAll("_", " ")}`}
+        {event.cause && ` · ${event.from_state} · ${event.cause.replaceAll("_", " ")}`}
+        {event.due_date && ` · due ${event.due_date}`}{event.review_due_date && ` · review by ${event.review_due_date}`}
+        {event.verification_note_recorded && " · user verification note recorded"}
+        {event.due_change_reason_recorded && " · due-date change reason recorded"}
+      </li>)}</ol> : <p>No per-finding decisions are recorded. Imported or locally generated findings may lack a creation event.</p>}
+      {page.next_before !== null && <button type="button" disabled={disabled || busy} onClick={() => void load(page.next_before)}>Load older decisions</button>}
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </details>;
+}

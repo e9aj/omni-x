@@ -8,6 +8,7 @@ import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
+import GuardianFindingHistory from "./GuardianFindingHistory";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -371,6 +372,7 @@ export default function SecurityView({
                 </form>}
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} tabIndex={-1} aria-label={`Finding: ${finding.title}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") || finding.source.startsWith("Imported Bandit JSON;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
+                  <GuardianFindingHistory key={`history-${finding.id}-${finding.updated}`} assessmentId={selectedSecurityAssessment.id} findingId={finding.id} updated={finding.updated} disabled={!status.connected || securityBusy} />
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
                   {finding.remediation?.due_change_reason && <p className="muted">Current due-date change reason: {finding.remediation.due_change_reason}</p>}
                   {!!finding.remediation_history?.length && <details><summary>Remediation changes · {finding.remediation_history.length} saved revision(s)</summary><p className="muted">Local owner edits only. A recorded note is user attested, not independent proof of a fix. The current plan is shown above; previous free text is omitted from this timeline.</p><ol>{finding.remediation_history.map((entry) => <li key={entry.revision}>Revision {entry.revision} · {new Date(entry.updated * 1000).toLocaleString()} · due {entry.due_date || "not set"} · {entry.changes.map((change) => change.replaceAll("_", " ")).join(", ") || "no field change"} · user-attested note {entry.user_attested_note_recorded ? "recorded" : "absent"}{entry.due_change_reason_recorded ? " · due-date change reason recorded" : ""}</li>)}</ol></details>}

@@ -1923,6 +1923,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_custom_instructions(request_body: Value) state {
+        if !request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "resolve" | "history" | "preview" | "save"))
+                && body.get("scope").and_then(Value::as_array).is_some_and(|scope| scope.len() <= 5 && scope.iter().all(|part|
+                    part.as_str().is_some_and(|value| !value.is_empty() && value.len() <= 80)))
+        }) || request_body.to_string().len() > 16_000 {
+            return Err("custom instruction request is invalid".into());
+        }
+        request(&state, "POST", "/v1/custom-instructions", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_import_conversation_excerpt(
         path: String, conversation_id: String, source_sha256: String, start: u32, end: u32,
         note_sha256: String, destination: String, ranges: Option<Vec<Value>>,
@@ -3372,6 +3385,7 @@ fn main() {
             backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,
+            backend_custom_instructions,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,
             backend_brain_inspect_markdown_page,

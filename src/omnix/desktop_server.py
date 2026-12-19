@@ -650,7 +650,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/backup/notes":
+            if self.path == "/v1/custom-instructions":
+                from .custom_instructions import instruction_request
+                self._json(200, instruction_request(self._store(), self._body()))
+            elif self.path == "/v1/backup/notes":
                 from .backup_note_recovery import inspect_recoverable_note, list_recoverable_notes, recover_note
                 body = self._body()
                 action = body.get("action")

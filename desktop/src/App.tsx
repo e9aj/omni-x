@@ -124,6 +124,7 @@ const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
+const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
@@ -4422,6 +4423,12 @@ export function App() {
     setModelsError(undefined);
     navigateTo("Tasks", "Task Queue");
   }
+  function stageCustomInstructions(draft: string): boolean {
+    if (runningRef.current || queuedDraftIdRef.current || !draft || prompt.length + draft.length + 2 > 100_000) return false;
+    setPrompt((current) => current ? `${current}\n\n${draft}` : draft);
+    navigateTo("Chat", "Chat");
+    return true;
+  }
   function stageReviewedLocalDraft(content: string, title = "Meeting action register") {
     if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed local draft?")) return;
     setStudioTitle(title);
@@ -8232,6 +8239,7 @@ export function App() {
                   </article>)}
                 </section>
               </div>
+              <FeatureLoadBoundary feature="Custom instructions"><Suspense fallback={<p role="status">Loading custom instructions…</p>}><CustomInstructions connected={status.connected} disabled={running || !!queuedDraftId} onStage={stageCustomInstructions} /></Suspense></FeatureLoadBoundary>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">
               <FeatureLoadBoundary feature="Offline update verification"><Suspense fallback={<p role="status">Loading offline update verification…</p>}><SecureUpdateReview /></Suspense></FeatureLoadBoundary>
               <Suspense fallback={<p role="status">Loading recovery review...</p>}><BackupReview connected={status.connected} /></Suspense>

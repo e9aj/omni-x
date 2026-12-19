@@ -675,8 +675,14 @@ function Invoke-ExactFocusedDesktopButton([string]$name) {
       [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
     throw "Packaged confirmation did not own exact button and foreground focus: $name"
   }
-  Send-DesktopKeys(' ')
-  $script:LastDesktopButtonActivation = 'exact-focused-keyboard'
+  # Do not run the general keyboard helper here: its foreground recovery can
+  # shift focus away from the button after the exact-focus check above. The
+  # native send validates the target HWND at injection and never reactivates
+  # another input queue between focus verification and the key event.
+  if (-not [OmnixUiNativeWindow]::SendKey(0x20, $WindowHandle)) {
+    throw "Packaged confirmation lost exact foreground before keyboard activation: $name"
+  }
+  $script:LastDesktopButtonActivation = 'exact-focused-native-keyboard'
 }
 
 function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {

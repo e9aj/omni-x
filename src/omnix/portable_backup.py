@@ -20,7 +20,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .brain import MarkdownVault, _windows_pin_directories
+from .brain import MarkdownVault, _windows_open_pinned_regular_file, _windows_pin_directories
 
 MAGIC = b"OMX-EXPORT-1\0"
 MAX_DB = 50_000_000
@@ -298,6 +298,75 @@ def stage_encrypted_export(source: Path, destination: Path, passphrase: str) -> 
     return metadata
 
 
+def verify_staged_export(source: Path, staged_directory: Path, passphrase: str) -> dict[str, int]:
+    """Compare an offline stage with every authenticated archive entry.
+
+    This never promotes staged files into a live OMNI-X data directory.
+    """
+    metadata, database, notes = _verified_contents(source, passphrase)
+    stage = staged_directory.expanduser().absolute()
+    if (stage.is_symlink() or getattr(stage, "is_junction", lambda: False)()
+            or not stage.is_dir() or stage.resolve(strict=True) != stage):
+        raise ValueError("staged recovery directory is unavailable or redirected")
+    if os.name != "nt" and stat.S_IMODE(stage.stat().st_mode) & 0o077:
+        raise ValueError("staged recovery directory is not private")
+    if {entry.name for entry in stage.iterdir()} != {"Brain", "omnix.sqlite3"}:
+        raise ValueError("staged recovery contains missing or unexpected top-level entries")
+    staged_db = stage / "omnix.sqlite3"
+    if os.name == "nt":
+        # Pin the parent and leaf against rename/reparse substitution while
+        # reading. The Win32 leaf opener also rejects multiple hard links.
+        with _windows_pin_directories(stage, stage):
+            fd = _windows_open_pinned_regular_file(staged_db)
+            with os.fdopen(fd, "rb") as stream:
+                staged_bytes = stream.read(MAX_DB + 1)
+    else:
+        # Resolve the leaf relative to an opened directory, without following
+        # symlinks. Check the opened inode rather than a prior path stat.
+        directory_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open("omnix.sqlite3", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory_fd)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError("staged database is redirected or has multiple links")
+                staged_bytes = stream.read(MAX_DB + 1)
+        finally:
+            os.close(directory_fd)
+    if staged_bytes != database:
+        raise ValueError("staged database does not match the authenticated export")
+    brain = stage / "Brain"
+    if brain.is_symlink() or getattr(brain, "is_junction", lambda: False)() or not brain.is_dir():
+        raise ValueError("staged Brain directory is redirected or unavailable")
+    for internal in (brain / "attachments", brain / ".history"):
+        if (internal.is_symlink() or getattr(internal, "is_junction", lambda: False)()
+                or not internal.is_dir() or any(internal.iterdir())):
+            raise ValueError("staged excluded Brain data is present or redirected")
+    expected_dirs = {"."}
+    for relative, _ in notes:
+        parts = relative.split("/")[:-1]
+        expected_dirs.update("/".join(parts[:index]) for index in range(1, len(parts) + 1))
+    for folder, subdirs, files in os.walk(brain, followlinks=False):
+        directory = Path(folder)
+        relative_dir = directory.relative_to(brain).as_posix()
+        if relative_dir not in expected_dirs and relative_dir not in {"attachments", ".history"}:
+            raise ValueError("staged Brain contains an unexpected directory")
+        for name in subdirs:
+            child = directory / name
+            if child.is_symlink() or getattr(child, "is_junction", lambda: False)():
+                raise ValueError("staged Brain directory is redirected")
+        if relative_dir in {"attachments", ".history"}:
+            continue
+        if any(not name.lower().endswith(".md") for name in files):
+            raise ValueError("staged Brain contains an unexpected file")
+    actual = _notes(brain)
+    expected = sorted(notes, key=lambda item: item[0])
+    if [(item["path"], base64.b64decode(item["content_b64"], validate=True)) for item in actual] != expected:
+        raise ValueError("staged Brain notes do not match the authenticated export")
+    return metadata
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
     action = parser.add_subparsers(dest="action", required=True)
@@ -310,6 +379,9 @@ def main() -> None:
     stage = action.add_parser("stage", help="restore into a new private directory without touching live OMNI-X data")
     stage.add_argument("--input", type=Path, required=True)
     stage.add_argument("--output-directory", type=Path, required=True)
+    staged_check = action.add_parser("verify-stage", help="compare an offline stage with its authenticated export")
+    staged_check.add_argument("--input", type=Path, required=True)
+    staged_check.add_argument("--staged-directory", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
@@ -318,9 +390,12 @@ def main() -> None:
         result = create_encrypted_export(args.database, args.vault, args.output, password)
     elif args.action == "verify":
         result = verify_encrypted_export(args.input, password)
-    else:
+    elif args.action == "stage":
         result = stage_encrypted_export(args.input, args.output_directory, password)
-    print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result}, sort_keys=True))
+    else:
+        result = verify_staged_export(args.input, args.staged_directory, password)
+    print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,
+                      **({"staged_exact_match": True} if args.action == "verify-stage" else {})}, sort_keys=True))
 
 
 if __name__ == "__main__":

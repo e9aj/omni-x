@@ -16,6 +16,7 @@ from omnix.portable_backup import (
     create_encrypted_export,
     stage_encrypted_export,
     verify_encrypted_export,
+    verify_staged_export,
 )
 
 
@@ -201,6 +202,48 @@ def test_verified_archive_stages_only_to_a_new_private_directory(tmp_path):
         assert stat.S_IMODE((staged / "omnix.sqlite3").stat().st_mode) == 0o600
     with pytest.raises(FileExistsError):
         stage_encrypted_export(archive, staged, "long synthetic passphrase")
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_offline_stage_verification_matches_exact_authenticated_scope(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, archive, password)
+    stage = tmp_path / "new-stage"
+    stage_encrypted_export(archive, stage, password)
+    assert verify_staged_export(archive, stage, password) == verify_encrypted_export(archive, password)
+    assert (vault / "projects" / "sample.md").read_text(encoding="utf-8") == "# Synthetic Brain note"
+    with pytest.raises(ValueError, match="authentication"):
+        verify_staged_export(archive, stage, "another long passphrase")
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_offline_stage_verification_rejects_changed_or_extra_files(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, archive, password)
+    stage = tmp_path / "new-stage"
+    stage_encrypted_export(archive, stage, password)
+    note = stage / "Brain" / "projects" / "sample.md"
+    note.write_text("changed synthetic note", encoding="utf-8")
+    with pytest.raises(ValueError, match="notes do not match"):
+        verify_staged_export(archive, stage, password)
+    note.write_text("# Synthetic Brain note", encoding="utf-8")
+    (stage / "Brain" / "unexpected.txt").write_text("extra", encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected file"):
+        verify_staged_export(archive, stage, password)
+    (stage / "Brain" / "unexpected.txt").unlink()
+    # SQLite can still read a database with trailing bytes, so a semantic
+    # snapshot alone must not be accepted as an exact staged copy.
+    with (stage / "omnix.sqlite3").open("ab") as stream:
+        stream.write(b"unverified trailing bytes")
+    with pytest.raises(ValueError, match="database does not match"):
+        verify_staged_export(archive, stage, password)
+    (stage / "omnix.sqlite3").write_bytes(b"not a database")
+    with pytest.raises((ValueError, sqlite3.DatabaseError)):
+        verify_staged_export(archive, stage, password)
 
 
 @pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")

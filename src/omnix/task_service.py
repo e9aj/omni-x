@@ -1081,6 +1081,13 @@ class TaskService:
             previous = node_id
         return {"name": "Instruction workflow draft", "definition": {"nodes": nodes}}
 
+    def preview_workflow_text(self, definition: dict) -> dict:
+        """Preview pure text steps without persistence, providers or approval callbacks."""
+        from .workflow import preview_text_steps
+        if not isinstance(definition, dict):
+            raise ValueError("workflow definition is invalid")
+        return preview_text_steps(self._workflow_steps(definition))
+
     def preview_workflow(self, definition: dict) -> dict:
         if not isinstance(definition, dict):
             raise ValueError("workflow definition is invalid")

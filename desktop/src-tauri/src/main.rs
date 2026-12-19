@@ -2664,6 +2664,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workflow_text_preview(definition: Value) state {
+        if !definition.is_object() { return Err("workflow definition is invalid".into()); }
+        request(&state, "POST", "/v1/workflows/text-preview", Some(json!({"definition": definition})))
+    }
+}
+
+blocking_backend_command! {
     backend_workflow_preview(definition: Value) state {
         if !definition.is_object() { return Err("workflow definition is invalid".into()); }
         request(&state, "POST", "/v1/workflows/preview", Some(json!({"definition": definition})))
@@ -3277,6 +3284,7 @@ fn main() {
             backend_workflows,
             backend_workflow_from_task,
             backend_workflow_from_description,
+            backend_workflow_text_preview,
             backend_workflow_preview,
             backend_workflow_save,
             backend_workflow_run,

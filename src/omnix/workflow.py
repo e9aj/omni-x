@@ -70,6 +70,29 @@ class WorkflowStep:
     timeout_seconds: float = 30.0
 
 
+def preview_text_steps(steps: list[WorkflowStep]) -> dict[str, Any]:
+    """Evaluate only bounded, pure text operations without starting a workflow run."""
+    if not steps or any(step.action != "text" for step in steps):
+        raise WorkflowError("text preview requires an entirely text-only workflow")
+    if any(step.retries or step.condition is not None for step in steps):
+        raise WorkflowError("text preview cannot represent retries or conditions")
+    stages = WorkflowRunner.plan(steps)
+    by_id = {step.id: step for step in steps}
+    results: dict[str, str] = {}
+    outputs = []
+    total = 0
+    for stage in stages:
+        for ident in stage:
+            value = _run_text_step(by_id[ident], results)
+            total += len(value)
+            if total > 1_000_000:
+                raise WorkflowError("text preview exceeds the total output limit")
+            results[ident] = value
+            outputs.append({"id": ident, "text": value[:4000], "characters": len(value), "truncated": len(value) > 4000})
+    return {"simulation": True, "workflow_run_created": False, "provider_calls_sent": False,
+            "approvals_requested": False, "stages": stages, "outputs": outputs}
+
+
 class WorkflowRunner:
     """Execute a validated workflow with no authority beyond supplied callbacks."""
 

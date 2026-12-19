@@ -121,6 +121,7 @@ const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const StudioView = lazy(() => import("./StudioView"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const SecurityView = lazy(() => import("./SecurityView"));
+const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
@@ -6764,6 +6765,10 @@ export function App() {
             </div>
             {!workflowReady && <p className="muted">Give the workflow a name and provide an instruction for each step before saving.</p>}
             {workflowPreview && <section className="candidate" role="status" aria-label="Workflow simulation"><strong>Simulation only · no workflow started</strong><p className="muted">{workflowPreview.policy.provider} · {workflowPreview.policy.model} · {workflowPreview.policy.mode} · tool policy: {workflowPreview.policy.tool_policy} · paid inference {workflowPreview.policy.paid_inference_allowed ? "configured as allowed" : "not authorised"}; this simulation did not spend.</p>{workflowPreview.stages?.map((stage, index) => <p key={index}>Stage {index + 1}: {stage.join(", ")}</p>)}{workflowPreview.steps?.map((step) => <article key={step.id}><strong>{step.id} · {step.action}</strong><span>{step.assigned_agent ? `Agent: ${step.assigned_agent} · ` : ""}Model: {step.model || "provider/runtime default"} · tools: {step.tools.join(", ") || "none declared"}</span>{step.ignored_model_override && <small>Any model override on this native workflow step is ignored; the current runtime default is used.</small>}<span>Approval: {step.approval_condition || (step.required_approval ? "required" : "none declared")} · possible file effects: {step.possible_file_effects.join(", ") || "none declared"}</span>{step.external_transfer && <span>{step.external_transfer}</span>}{step.configured_billing && <span>Connection billing label: {step.configured_billing}; remote charges remain outside OMNI-X control. Binding: {step.external_connection_available ? "available" : "unavailable or not authorised"}.</span>}{step.blocked_tools?.map((tool) => <small key={tool}>Blocked: {tool}</small>)}<small>{step.risk}</small></article>)}{workflowPreview.unavailable_actions?.length ? <p>Unavailable actions: {workflowPreview.unavailable_actions.join(", ")}</p> : null}<p className="muted" role="status" aria-label={`Token usage: ${workflowPreview.usage.tokens}. Cost: ${workflowPreview.usage.cost}.`}>Token usage: {workflowPreview.usage.tokens}. Cost: {workflowPreview.usage.cost}.</p>{workflowPreview.limitations.map((item) => <p className="muted" key={item}>{item}</p>)}</section>}
+            {workflowNodes.length > 0 && workflowNodes.every((node) => node.action === "text") &&
+              <Suspense fallback={<p role="status">Loading local text preview…</p>}>
+                <WorkflowTextPreview key={JSON.stringify(workflowDefinition(workflowNodes))} definition={workflowDefinition(workflowNodes)} connected={status.connected} />
+              </Suspense>}
             <div className="workflow-workbench">
             <div className="workflow-canvas">
               {workflowNodes.map((node) => (

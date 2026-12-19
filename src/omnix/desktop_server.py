@@ -1110,10 +1110,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(201, {"finding": finding})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "state":
                     body = self._body()
-                    if not isinstance(body, dict) or set(body) != {"state", "expected_state", "expected_updated"}:
+                    reopening = isinstance(body, dict) and body.get("state") == "triaged" and body.get("expected_state") in {"fixed", "accepted"}
+                    fields = {"state", "expected_state", "expected_updated"}
+                    if not isinstance(body, dict) or set(body) != (fields | {"reopen_cause", "reopen_reason"} if reopening else fields):
                         raise ValueError("finding state fields are invalid")
                     self._json(200, {"finding": self._store().transition_security_finding(
-                        assessment_id, parts[6], body["state"], body["expected_state"], body["expected_updated"])})
+                        assessment_id, parts[6], body["state"], body["expected_state"], body["expected_updated"],
+                        body.get("reopen_cause"), body.get("reopen_reason"))})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "remediation":
                     self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-acceptance":

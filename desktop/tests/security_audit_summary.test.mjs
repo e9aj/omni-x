@@ -12,6 +12,8 @@ test('audit history shows only fixed event labels and never entered evidence', (
   assert.equal(securityAuditSummary('finding_remediation_updated'), 'Remediation plan updated');
   assert.equal(securityAuditSummary('closure_acknowledged'), 'Closure counts acknowledged');
   assert.equal(securityAuditSummary('finding_risk_reviewed'), 'Owner risk review renewed');
+  assert.equal(securityAuditSummary('finding_reopened'), 'Owner reopened finding for review');
+  assert.equal(securityAuditSummary('dependency_review_completed'), 'Local requirements review recorded');
   assert.equal(securityAuditSummary('private note: password=secret'), 'Assessment activity recorded');
   assert.equal(securityAuditSummary({ detail: 'private' }), 'Assessment activity recorded');
   assert.equal(securityAuditSummary('__proto__'), 'Assessment activity recorded');

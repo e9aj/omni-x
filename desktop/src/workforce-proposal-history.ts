@@ -3,7 +3,7 @@ export type WorkforceProposalHistory = {
   truncated: boolean;
   historical_baseline_recorded: boolean;
   events: Array<{
-    kind: "generated" | "refreshed" | "approved" | "rejected" | "applied" | "rolled_back";
+    kind: "generated" | "refreshed" | "approved" | "rejected" | "withdrawn" | "applied" | "rolled_back";
     created: number;
     evidence_sha256?: string;
     previous_evidence_sha256?: string;
@@ -40,7 +40,7 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
     const base = ["kind", "created"];
     const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
       kind === "refreshed" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
-      kind === "approved" || kind === "rejected" ? [...base, "evidence_sha256"] :
+      kind === "approved" || kind === "rejected" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
       kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
       kind === "rolled_back" ? [...base, "applied_revision"] : [];
     if (!expected.length || !exactKeys(row, expected) || typeof row.created !== "number" ||

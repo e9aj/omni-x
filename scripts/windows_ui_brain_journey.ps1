@@ -1114,7 +1114,26 @@ function Test-DesktopSettingsPersistence {
   Invoke-ExactFocusedDesktopButton 'Confirm import of reviewed profile'
   # Separate a failed confirmation from an imported card that UI Automation
   # cannot expose. This exact success status is required before Apply.
-  [void](Find-DesktopTextContaining "Imported “$portableName”" -attempts 100)
+  try { [void](Find-DesktopTextContaining "Imported “$portableName”" -attempts 100) }
+  catch {
+    # Distinguish an undelivered activation from a guarded import rejection.
+    # Only fixed classes leave the disposable runner; never print profile JSON,
+    # owner names, control text or the caught exception's message.
+    $noticeClass = 'unavailable'
+    foreach ($case in @(
+      @{ text = 'Review the preferences for'; kind = 'review_pending' },
+      @{ text = 'Profile JSON changed after review'; kind = 'source_changed' },
+      @{ text = 'Profile preferences changed after review'; kind = 'preferences_changed' },
+      @{ text = 'A profile with that name already exists'; kind = 'duplicate_name' },
+      @{ text = 'Delete a saved profile before importing'; kind = 'profile_limit' },
+      @{ text = 'The profile could not be imported'; kind = 'import_error' }
+    )) {
+      try { if (Find-DesktopTextContaining $case.text 1) { $noticeClass = $case.kind; break } } catch { }
+    }
+    Refresh-DesktopWindow
+    $reviewStillPresent = Test-DesktopControlPresent 'Confirm import of reviewed profile' ([System.Windows.Automation.ControlType]::Button)
+    throw "Portable profile confirmation did not produce success status: notice_class=$noticeClass review_present=$reviewStillPresent activation=$script:LastDesktopButtonActivation"
+  }
   $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
   $portableSummary = Get-DesktopProfileCardSummary $portableName
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }

@@ -4,12 +4,14 @@ const labels: Record<string, string> = {
   closure_acknowledged: "Closure counts acknowledged",
   finding_recorded: "Finding recorded",
   finding_state_changed: "Finding state changed",
+  finding_reopened: "Owner reopened finding for review",
   finding_remediation_updated: "Remediation plan updated",
   finding_risk_accepted: "Risk acceptance recorded",
   finding_risk_reviewed: "Owner risk review renewed",
   sarif_imported: "External report imported as unverified findings",
   source_review_completed: "Local source review recorded",
   secret_review_completed: "Local secret candidate review recorded",
+  dependency_review_completed: "Local requirements review recorded",
 };
 
 export function securityAuditSummary(kind: unknown): string {

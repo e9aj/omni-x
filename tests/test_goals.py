@@ -1219,18 +1219,45 @@ def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_
         assert accepted["continuation_blocked"] is True and accepted["continued"] is False
         current = store.get_goal(goal["id"])
         history = store.goal_history(goal["id"])
+        assert current["state"] == "paused"
         assert current["current_step"] == 1
         assert current["steps"][1]["state"] == "pending" and current["steps"][1]["job_id"] is None
-        assert any(item["kind"] == "goal_continuation_blocked" for item in history)
+        assert [item["kind"] for item in history].count("goal_continuation_blocked") == 1
         assert all("synthetic policy reload failure" not in item["detail"] for item in history)
 
         service.settings_provider = lambda: Settings()
+        reopened = Store(store.path)
+        recovered = TaskService(Settings(), store=reopened)
+        try:
+            recovered._recover_goal_execution()
+            assert reopened.get_goal(goal["id"])["state"] == "paused"
+            assert reopened.get_goal(goal["id"])["steps"][1]["job_id"] is None
+            assert [item["kind"] for item in reopened.goal_history(goal["id"])].count("goal_continuation_blocked") == 1
+        finally:
+            recovered.close()
+            reopened.db.close()
         resumed = service.goal_action(goal["id"], "resume")
         assert resumed["continued"] and resumed["task_id"] != started["task_id"]
         wait_for(store, resumed["task_id"])
         assert store.get_goal(goal["id"])["steps"][1]["task_state"] == "completed"
     finally:
         service.close()
+        store.db.close()
+
+
+def test_blocked_goal_cursor_pause_does_not_cancel_concurrent_queue(tmp_path):
+    store = Store(tmp_path / "goal-policy-race.sqlite")
+    try:
+        goal = store.create_goal("Review local work", ["Check fixture"])
+        active = store.set_goal_state(goal["id"], "active")
+        step_id = active["steps"][0]["id"]
+        assert not store.pause_blocked_goal_continuation(goal["id"], 0, str(uuid.uuid4()))
+        task_id = store.queue_goal_step(goal["id"], 0, {}, expected_step_id=step_id)
+        assert not store.pause_blocked_goal_continuation(goal["id"], 0, step_id)
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == "active" and saved["steps"][0]["job_id"] == task_id
+        assert not any(item["kind"] == "goal_continuation_blocked" for item in saved["history"])
+    finally:
         store.db.close()
 
 

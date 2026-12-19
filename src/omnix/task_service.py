@@ -253,6 +253,15 @@ class TaskService:
             return None
         return self._queue_goal_step(goal)
 
+    def _pause_blocked_goal_cursor(self, goal: dict | None) -> bool:
+        if not goal or goal.get("state") != "active":
+            return False
+        index = int(goal.get("current_step", -1))
+        steps = goal.get("steps") or []
+        if not 0 <= index < len(steps):
+            return False
+        return self.store.pause_blocked_goal_continuation(goal["id"], index, steps[index]["id"])
+
     def _recover_goal_execution(self) -> None:
         """Resume only goals already explicitly started; never retry uncertain failed calls."""
         after_id = ""
@@ -320,10 +329,9 @@ class TaskService:
                 try:
                     self._queue_goal_cursor_if_ready(goal)
                 except Exception:
-                    # Preserve the durable checkpoint on policy or storage errors;
-                    # the owner can explicitly resume after resolving the cause.
-                    self.store.event(goal["id"], "goal_continuation_blocked",
-                                     "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
+                    # A changed policy must not turn into an unattended task
+                    # on a later restart after the policy changes again.
+                    self._pause_blocked_goal_cursor(goal)
 
     def goal_recovery_proposal(self, goal_id: str) -> dict:
         """Show the current exact failed-job checkpoint without a provider call."""
@@ -427,11 +435,12 @@ class TaskService:
                 goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
             try:
                 task_id = self._queue_goal_cursor_if_ready(goal)
-            except (ValueError, RuntimeError):
-                self.store.event(goal_id, "goal_continuation_blocked",
-                                 "Accepted evidence was saved, but the next milestone could not be queued under current runtime policy; review settings and resume the goal.")
-                return {"goal": self.store.get_goal(goal_id), "task_id": None,
-                        "continued": False, "continuation_blocked": True}
+            except Exception:
+                self._pause_blocked_goal_cursor(goal)
+                saved = self.store.get_goal(goal_id)
+                linked = saved["steps"][saved["current_step"]].get("job_id")
+                return {"goal": saved, "task_id": linked, "continued": bool(linked),
+                        "continuation_blocked": not bool(linked)}
             return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": bool(task_id)}
         if action == "replan":
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
@@ -1209,11 +1218,7 @@ class TaskService:
                     try:
                         self._queue_goal_cursor_if_ready(goal)
                     except Exception:
-                        # Keep the durable checkpoint; startup reconciliation or
-                        # the owner's explicit Resume action can safely retry.
-                        if goal:
-                            self.store.event(goal["id"], "goal_continuation_blocked",
-                                             "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
+                        self._pause_blocked_goal_cursor(goal)
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 settled = db.finish_running_job(job_id, state, error=str(exc))

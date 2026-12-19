@@ -26,6 +26,18 @@ SECRET = re.compile(r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token
 EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 SEVERITIES = frozenset({"critical", "high", "medium", "low", "informational"})
 FINDING_STATES = frozenset({"open", "triaged", "remediation_approved", "fixed", "accepted"})
+REOPEN_CAUSES = frozenset({"suspected_regression", "evidence_correction", "risk_reassessment", "other"})
+
+
+def validate_finding_reopen(cause: object, reason: object) -> str:
+    """Require a deliberate owner explanation; retain only its fixed category."""
+    if not isinstance(cause, str) or cause not in REOPEN_CAUSES:
+        raise ValueError("finding reopen cause is invalid")
+    if (not isinstance(reason, str) or not 20 <= len(reason.strip()) <= 300
+            or SECRET.search(reason) or EMAIL.search(reason)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} and char not in ("\n", "\t") for char in reason)):
+        raise ValueError("finding reopen reason is invalid or sensitive")
+    return cause
 
 
 def validate_risk_acceptance(body: object) -> dict:
@@ -921,6 +933,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     source_reviews = []
     secret_reviews = []
     dependency_reviews = []
+    reopen_records = []
     passive_reviews = []
     sarif_imports = []
     closure_decision = None
@@ -987,6 +1000,25 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             continue
         if event.get("kind") == "dependency_review_completed":
             dependency_reviews.append(_dependency_review_provenance(event))
+            continue
+        if event.get("kind") == "finding_reopened":
+            try:
+                decision = json.loads(event.get("detail", ""))
+            except (TypeError, ValueError):
+                raise ValueError("finding reopen provenance is invalid") from None
+            if (not isinstance(decision, dict)
+                    or set(decision) != {"from_state", "cause", "owner_reason_recorded", "provenance"}
+                    or not isinstance(decision["from_state"], str)
+                    or decision["from_state"] not in {"fixed", "accepted"}
+                    or not isinstance(decision["cause"], str)
+                    or decision["cause"] not in REOPEN_CAUSES
+                    or decision["owner_reason_recorded"] is not True
+                    or decision["provenance"] != "owner_attested_unverified"
+                    or not isinstance(event.get("finding_id"), str)):
+                raise ValueError("finding reopen provenance is invalid")
+            reopen_records.append((event["finding_id"], decision))
+            if len(reopen_records) > 20:
+                raise ValueError("finding reopen provenance exceeds its bounded event limit")
             continue
         if event.get("kind") == "passive_http_review_completed":
             try:
@@ -1065,6 +1097,12 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         for imported in sarif_imports:
             lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['findings_imported']} findings imported · provenance unverified")
     findings = assessment.get("findings", [])
+    finding_ids = {item["id"] for item in findings if isinstance(item, dict) and isinstance(item.get("id"), str)}
+    reopen_by_finding = {}
+    for finding_id, decision in reopen_records:
+        if finding_id not in finding_ids:
+            raise ValueError("finding reopen provenance refers to an unavailable finding")
+        reopen_by_finding.setdefault(finding_id, []).append(decision)
     worklist = remediation_worklist(assessment, as_of=report_date)
     unresolved = [item for item in findings if item.get("state") in {"open", "triaged", "remediation_approved"}]
     accepted_due = worklist["accepted_reviews_due_count"]
@@ -1093,6 +1131,11 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Finding ID: `{code(finding['id'])}`", f"- Target: `{code(finding['target'])}`",
                       f"- Source: {redact(finding['source'])}", f"- State: {finding['state']}", "", redact(finding["summary"]),
                       "", f"Recommended action: {redact(finding['recommendation'])}", ""])
+        if finding["id"] in reopen_by_finding:
+            decisions = reopen_by_finding[finding["id"]]
+            latest = decisions[-1]
+            lines.extend([f"Owner-attested reopen decisions: {len(decisions)}. Latest: from {latest['from_state'].replace('_', ' ')} for {latest['cause'].replace('_', ' ')}.",
+                          "An owner reason was validated and discarded; this event does not independently verify a regression or the finding.", ""])
         remediation = finding.get("remediation")
         if isinstance(remediation, dict):
             lines.extend([f"Remediation owner reference: {redact(remediation.get('owner', ''))}",

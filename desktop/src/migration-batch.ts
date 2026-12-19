@@ -20,6 +20,7 @@ export type MigrationReviewReceipt = {
   source_sha256: string;
   message_count: number;
   import_truncated: boolean;
+  content_sha256: string;
 };
 
 const sourceHash = /^[a-f0-9]{64}$/;
@@ -71,11 +72,17 @@ export function planMigrationBatch(folderInput: string, inspectedSourceHash: str
   }));
 }
 
-export function markMigrationConversationReviewed(
+async function noteDigest(content: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error("Local review hashing is unavailable. No import was made.");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function markMigrationConversationReviewed(
   receipts: MigrationReviewReceipt[],
   selected: MigrationBatchItem,
-  review: MigrationReviewReceipt & { content: string },
-): MigrationReviewReceipt[] {
+  review: Omit<MigrationReviewReceipt, "content_sha256"> & { content: string },
+): Promise<MigrationReviewReceipt[]> {
   if (!sourceHash.test(selected.source_sha256) || review.conversation_id !== selected.id || review.source_sha256 !== selected.source_sha256 || review.message_count !== selected.message_count || review.import_truncated !== selected.import_truncated || !review.content || review.content.length > 500_000) {
     throw new Error("The full note review does not match this selected conversation.");
   }
@@ -84,13 +91,27 @@ export function markMigrationConversationReviewed(
     source_sha256: selected.source_sha256,
     message_count: selected.message_count,
     import_truncated: selected.import_truncated,
+    content_sha256: await noteDigest(review.content),
   };
   return [...receipts.filter((item) => item.conversation_id !== selected.id), receipt];
+}
+
+export async function verifyImportedMigrationNote(
+  receipt: MigrationReviewReceipt,
+  readback: { content: string } | null,
+  size: number,
+): Promise<void> {
+  if (!sourceHash.test(receipt.content_sha256) || !readback || typeof readback.content !== "string" ||
+      !readback.content || readback.content.length > 500_000 || !Number.isInteger(size) ||
+      size < 1 || size > 5_000_000 || new TextEncoder().encode(readback.content).length !== size ||
+      await noteDigest(readback.content) !== receipt.content_sha256) {
+    throw new Error("The created Brain note did not match the exact reviewed text. Inspect Brain before retrying.");
+  }
 }
 
 export function reviewedMigrationSelectionCount(selected: MigrationBatchItem[], receipts: MigrationReviewReceipt[], inspectedSourceHash: string): number {
   if (!sourceHash.test(inspectedSourceHash)) return 0;
   return selected.filter((item) => item.source_sha256 === inspectedSourceHash && receipts.some((receipt) =>
-    receipt.conversation_id === item.id && receipt.source_sha256 === inspectedSourceHash && receipt.message_count === item.message_count && receipt.import_truncated === item.import_truncated,
+    receipt.conversation_id === item.id && receipt.source_sha256 === inspectedSourceHash && receipt.message_count === item.message_count && receipt.import_truncated === item.import_truncated && sourceHash.test(receipt.content_sha256),
   )).length;
 }

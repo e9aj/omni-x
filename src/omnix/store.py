@@ -538,6 +538,7 @@ class Store:
             return None
         limits = {"source_review_completed": 20, "secret_review_completed": 20,
                   "dependency_review_completed": 20,
+                  "finding_reopened": 20,
                   "passive_http_review_completed": 20, "sarif_imported": 20,
                   "authorization_renewed": 20,
                   "closure_acknowledged": 1}
@@ -545,7 +546,7 @@ class Store:
         truncated = []
         for kind, limit in limits.items():
             rows = self.db.execute(
-                "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind=? ORDER BY id DESC LIMIT ?",
+                "SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind=? ORDER BY id DESC LIMIT ?",
                 (ident, kind, limit + 1)).fetchall()
             if len(rows) > limit:
                 truncated.append(kind)
@@ -983,11 +984,18 @@ class Store:
 
     @_locked
     def transition_security_finding(self, assessment_id: str, finding_id: str, state: str,
-                                    expected_state: str, expected_updated: float) -> dict:
+                                    expected_state: str, expected_updated: float,
+                                    reopen_cause: str | None = None, reopen_reason: str | None = None) -> dict:
         allowed = {"open": {"triaged"}, "triaged": {"remediation_approved"},
                    "remediation_approved": {"fixed"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
         if not isinstance(state, str) or not isinstance(expected_state, str) or state not in allowed.get(expected_state, set()):
             raise ValueError("finding state transition is not permitted")
+        reopening = state == "triaged" and expected_state in {"fixed", "accepted"}
+        if reopening:
+            from .security_assessments import validate_finding_reopen
+            cause = validate_finding_reopen(reopen_cause, reopen_reason)
+        elif reopen_cause is not None or reopen_reason is not None:
+            raise ValueError("reopen evidence is valid only when reopening a fixed or accepted finding")
         if (isinstance(expected_updated, bool) or not isinstance(expected_updated, (int, float))
                 or not math.isfinite(expected_updated) or expected_updated <= 0):
             raise ValueError("finding revision is invalid")
@@ -1006,6 +1014,10 @@ class Store:
                 if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
                         or (triage is not None and remediation["id"] <= triage["id"])):
                     raise ValueError("a current user-attested verification note is required before recording a fix")
+            if reopening:
+                count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='finding_reopened'", (assessment_id,)).fetchone()["count"]
+                if count >= 20:
+                    raise ValueError("assessment reached its 20 finding reopen limit")
             cursor = self.db.execute("UPDATE security_assessment_findings SET state=?,updated=? WHERE id=? AND assessment_id=? AND state=? AND updated=?",
                                      (state, now, finding_id, assessment_id, expected_state, expected_updated))
             if cursor.rowcount != 1:
@@ -1013,6 +1025,12 @@ class Store:
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_state_changed',?,?)",
                             (assessment_id, finding_id, f"Finding state changed to {state}", now))
+            if reopening:
+                detail = json.dumps({"from_state": expected_state, "cause": cause,
+                                     "owner_reason_recorded": True, "provenance": "owner_attested_unverified"},
+                                    sort_keys=True, separators=(",", ":"))
+                self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_reopened',?,?)",
+                                (assessment_id, finding_id, detail, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
     @_locked
@@ -1206,6 +1224,34 @@ class Store:
             self.db.execute(
                 "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_start_interrupted',?,?)",
                 (ident, f"Milestone {step_index + 1} was not queued before restart; owner review required", now),
+            )
+        return True
+
+    @_locked
+    def pause_blocked_goal_continuation(self, ident: str, step_index: int,
+                                        expected_step_id: str) -> bool:
+        """Stop an exact unbound cursor when fresh execution policy blocks it.
+
+        The owner can review settings and explicitly Resume later. A job
+        queued by another worker wins the race and is never unbound here.
+        """
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != step_index:
+                return False
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps):
+                return False
+            step = steps[step_index]
+            if (step.get("id") != expected_step_id or step.get("state") != "pending"
+                    or step.get("job_id") is not None):
+                return False
+            now = time.time()
+            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=?", (now, ident))
+            self.db.execute(
+                "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',?,?)",
+                (ident, "Next milestone was not queued under current runtime policy; owner review and explicit Resume required", now),
             )
         return True
 
@@ -2675,7 +2721,7 @@ class Store:
 
     def _record_improvement_event(self, ident: str, kind: str, detail: dict, created: float) -> None:
         """Write a fixed local audit event in the caller's proposal transaction."""
-        if kind not in {"generated", "refreshed", "approved", "rejected", "applied", "rolled_back"}:
+        if kind not in {"generated", "refreshed", "approved", "rejected", "withdrawn", "applied", "rolled_back"}:
             raise ValueError("improvement audit event is invalid")
         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                         (ident, f"workforce_improvement_{kind}", json.dumps(detail, sort_keys=True), created))
@@ -2980,14 +3026,15 @@ class Store:
     @_locked
     def decide_workforce_improvement_proposal(self, ident: str, decision: str,
                                               expected_evidence_sha256: str | None = None) -> dict:
-        if decision not in {"approved", "rejected", "refresh"}:
-            raise ValueError("proposal decision must be approved, rejected or refresh")
+        if decision not in {"approved", "rejected", "refresh", "withdraw"}:
+            raise ValueError("proposal decision must be approved, rejected, withdrawn or refresh")
         if not isinstance(expected_evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256):
             raise ValueError("exact reviewed improvement evidence is required")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             proposal_row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
-            if not proposal_row or proposal_row["state"] not in ({"pending", "approved"} if decision == "refresh" else {"pending"}):
+            permitted = {"pending", "approved"} if decision == "refresh" else {"approved"} if decision == "withdraw" else {"pending"}
+            if not proposal_row or proposal_row["state"] not in permitted:
                 raise ValueError("improvement proposal is no longer reviewable")
             proposal = dict(proposal_row)
             saved = json.loads(proposal["evidence_json"])
@@ -3011,11 +3058,13 @@ class Store:
                          "approval_revoked": proposal["state"] == "approved"}, now)
             if decision != "refresh":
                 now = time.time()
-                cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state='pending'",
-                                      (decision, now, ident))
+                target_state = "rejected" if decision == "withdraw" else decision
+                expected_state = "approved" if decision == "withdraw" else "pending"
+                cur = self.db.execute("UPDATE workforce_improvement_proposals SET state=?,updated=? WHERE id=? AND state=?",
+                                      (target_state, now, ident, expected_state))
                 if cur.rowcount != 1:
-                    raise ValueError("improvement proposal is no longer pending")
-                self._record_improvement_event(ident, decision,
+                    raise ValueError("improvement proposal is no longer reviewable")
+                self._record_improvement_event(ident, "withdrawn" if decision == "withdraw" else decision,
                     {"evidence_sha256": self._improvement_evidence_sha256(json.loads(proposal["evidence_json"]))}, now)
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
@@ -3046,7 +3095,7 @@ class Store:
         rows = self.db.execute(
             "SELECT kind,detail,created FROM events WHERE task_id=? AND kind IN "
             "('workforce_improvement_generated','workforce_improvement_refreshed','workforce_improvement_approved',"
-            "'workforce_improvement_rejected','workforce_improvement_applied','workforce_improvement_rolled_back') "
+            "'workforce_improvement_rejected','workforce_improvement_withdrawn','workforce_improvement_applied','workforce_improvement_rolled_back') "
             "ORDER BY id DESC LIMIT ?", (ident, safe_limit + 1)).fetchall()
         events = []
         for row in reversed(rows[:safe_limit]):
@@ -3057,7 +3106,7 @@ class Store:
                 raise ValueError("improvement history contains invalid event metadata") from None
             fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
                       {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind == "refreshed" else
-                      {"evidence_sha256"} if kind in {"approved", "rejected"} else
+                      {"evidence_sha256"} if kind in {"approved", "rejected", "withdrawn"} else
                       {"applied_revision", "evidence_sha256"} if kind == "applied" else {"applied_revision"})
             if not isinstance(detail, dict) or set(detail) != fields:
                 raise ValueError("improvement history contains invalid event metadata")

@@ -753,6 +753,56 @@ def test_improvement_approval_fails_when_owner_rating_signal_disappears(tmp_path
         store.db.close()
 
 
+def test_owner_can_withdraw_stale_approved_improvement_without_applying_it(tmp_path: Path):
+    path = tmp_path / "withdraw-approved.sqlite3"
+    store = Store(path)
+    try:
+        team_id = store.save_workforce("Rated local team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        for rating in (2, 2, 2):
+            child = store.create_job("private synthetic rating task", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, "completed", result="private synthetic rating result")
+            store.evaluate_task_learning(child, rating, "private owner feedback", "")
+        proposal = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                        if item["workforce_id"] == team_id and item["signal"] == "low_user_ratings")
+        approved = store.decide_workforce_improvement_proposal(proposal["id"], "approved", proposal["evidence_sha256"])
+        later = store.create_job("private later rating task", parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(later, "completed", result="private later rating result")
+        store.evaluate_task_learning(later, 5, "private later feedback", "")
+        assert next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                    if item["id"] == proposal["id"])["evidence_current"] is False
+        with pytest.raises(ValueError, match="proposal evidence changed"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "withdraw", "0" * 64)
+        with pytest.raises(ValueError, match="signal or Workforce revision is no longer current"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "refresh", approved["evidence_sha256"])
+        withdrawn = store.decide_workforce_improvement_proposal(proposal["id"], "withdraw", approved["evidence_sha256"])
+        assert withdrawn["state"] == "rejected"
+        assert [event["kind"] for event in store.workforce_improvement_history(proposal["id"])["events"]] == [
+            "generated", "approved", "withdrawn"]
+        with pytest.raises(ValueError, match="no longer reviewable"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "withdraw", approved["evidence_sha256"])
+        revised_tasks = [dict(item, prompt=withdrawn["proposed_instruction"]) for item in team["tasks"]]
+        with pytest.raises(ValueError, match="no longer valid"):
+            store.update_workforce(team_id, team["name"], revised_tasks, team["shared_context"],
+                                   team["revision"], proposal["id"])
+        assert next(item for item in store.workforce() if item["id"] == team_id)["revision"] == team["revision"]
+    finally:
+        store.db.close()
+    reopened = Store(path)
+    try:
+        assert reopened.workforce_improvement_proposal(proposal["id"])["state"] == "rejected"
+        assert "private synthetic" not in json.dumps(reopened.workforce_improvement_history(proposal["id"]))
+    finally:
+        reopened.db.close()
+
+
 def test_unrelated_task_volume_does_not_invalidate_exact_agent_improvement_review(tmp_path: Path):
     store = Store(tmp_path / "exact-improvement-review.sqlite3")
     service = TaskService(Settings(), store=store)
@@ -969,6 +1019,21 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
         assert [item["kind"] for item in history["events"]] == ["generated", "refreshed", "approved"]
         assert [item["evidence"]["settled_tasks"] for item in history["events"] if "evidence" in item] == [3, 4]
         assert "private API fixture" not in json.dumps(history)
+        missing_withdraw_digest = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "withdraw"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as unbound_withdraw:
+            urllib.request.urlopen(missing_withdraw_digest, timeout=3)
+        assert unbound_withdraw.value.code == 400
+        unbound_withdraw.value.close()
+        withdraw = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "withdraw", "expected_evidence_sha256": refreshed["evidence_sha256"]}).encode(),
+            headers=headers, method="POST")
+        with urllib.request.urlopen(withdraw, timeout=3) as response:
+            withdrawn = json.load(response)["proposal"]
+        assert withdrawn["id"] == proposal["id"] and withdrawn["state"] == "rejected"
+        with urllib.request.urlopen(urllib.request.Request(history_url, headers=headers), timeout=3) as response:
+            history = json.load(response)
+        assert [item["kind"] for item in history["events"]] == ["generated", "refreshed", "approved", "withdrawn"]
     finally:
         server.shutdown()
         server.server_close()

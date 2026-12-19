@@ -34,13 +34,15 @@ def finding_payload(**overrides):
     return value | overrides
 
 
-def transition_finding(store, assessment_id, finding_id, state, expected_state, *, expected_updated=None):
+def transition_finding(store, assessment_id, finding_id, state, expected_state, *, expected_updated=None,
+                       reopen_cause=None, reopen_reason=None):
     """Use the displayed revision for existing state-machine tests."""
     if expected_updated is None:
         current = store.security_assessment(assessment_id)
         finding = next((item for item in current["findings"] if item["id"] == finding_id), None) if current else None
         expected_updated = finding["updated"] if finding else 0.0
-    return store.transition_security_finding(assessment_id, finding_id, state, expected_state, expected_updated)
+    return store.transition_security_finding(assessment_id, finding_id, state, expected_state, expected_updated,
+                                             reopen_cause, reopen_reason)
 
 
 def test_assessment_scope_rejects_wildcards_ranges_credentials_and_remote_http():
@@ -526,6 +528,7 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
 @pytest.mark.parametrize("kind,limit", [
     ("source_review_completed", 20), ("secret_review_completed", 20),
     ("dependency_review_completed", 20),
+    ("finding_reopened", 20),
     ("passive_http_review_completed", 20), ("sarif_imported", 20),
     ("authorization_renewed", 20),
     ("closure_acknowledged", 1),
@@ -730,7 +733,9 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Reviewed the local fixture and reran its check", "expected_updated": approved["updated"]})
     fixed = transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     assert (reviewed["state"], approved["state"], fixed["state"]) == ("triaged", "remediation_approved", "fixed")
-    reopened = transition_finding(store, active["id"], finding["id"], "triaged", "fixed")
+    reopened = transition_finding(store, active["id"], finding["id"], "triaged", "fixed",
+                                  reopen_cause="suspected_regression",
+                                  reopen_reason="The synthetic fixture behaviour needs another owner review.")
     assert reopened["remediation"]["verification_current"] is False
     transition_finding(store, active["id"], finding["id"], "remediation_approved", "triaged")
     with pytest.raises(ValueError, match="current user-attested verification note"):
@@ -937,7 +942,9 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current authorised assessment"):
         store.accept_security_risk(assessment["id"], finding["id"], decision | {"expected_updated": accepted["updated"]})
-    reopened = transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted")
+    reopened = transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted",
+                                  reopen_cause="risk_reassessment",
+                                  reopen_reason="The accepted fixture risk needs a fresh owner decision.")
     assert reopened["risk_acceptance"] is None
     assert any(event["kind"] == "finding_risk_accepted" for event in store.security_assessment(assessment["id"])["events"])
     closure = assessment_closure_review(store.security_assessment(assessment["id"]))
@@ -993,6 +1000,51 @@ def test_accepted_risk_review_requires_fresh_owner_decision_and_current_authoris
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current authorised assessment"):
         store.review_accepted_security_risk(assessment["id"], finding["id"], review | {"expected_updated": renewed["updated"]})
+    store.db.close()
+
+
+def test_reopening_saved_risk_requires_screened_owner_reason_and_reports_metadata_only(tmp_path):
+    store = Store(tmp_path / "reopen-review.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    triaged = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    accepted = store.accept_security_risk(assessment["id"], finding["id"], {
+        "rationale": "The owner accepts this synthetic fixture risk for a short review period.",
+        "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
+        "expected_updated": triaged["updated"],
+    })
+    before = store.security_assessment(assessment["id"])
+    for cause, reason in ((None, None), ("other", "too short"),
+                          ("other", "Contact owner@example.org for a reassessment."),
+                          ("other", "password=synthetic-private-marker is in this source."),
+                          ("unrecognised", "The owner will reassess the synthetic fixture.")):
+        with pytest.raises(ValueError, match="reopen"):
+            transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted",
+                               reopen_cause=cause, reopen_reason=reason)
+    assert store.security_assessment(assessment["id"]) == before
+    with pytest.raises(ValueError, match="reopen evidence"):
+        transition_finding(store, assessment["id"], finding["id"], "triaged", "open",
+                           reopen_cause="other", reopen_reason="The owner will reassess the synthetic fixture.")
+    reason = "Owner reviewed the synthetic fixture and will reassess the accepted risk."
+    reopened = transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted",
+                                  reopen_cause="risk_reassessment", reopen_reason=reason)
+    assert reopened["state"] == "triaged" and reopened["risk_acceptance"] is None
+    events = store.security_assessment(assessment["id"])["events"]
+    detail = json.loads(events[-1]["detail"])
+    assert events[-1]["kind"] == "finding_reopened"
+    assert detail == {"from_state": "accepted", "cause": "risk_reassessment",
+                      "owner_reason_recorded": True, "provenance": "owner_attested_unverified"}
+    assert reason not in json.dumps(store.security_assessment(assessment["id"]))
+    with pytest.raises(ValueError, match="changed"):
+        transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted",
+                           expected_updated=accepted["updated"], reopen_cause="other", reopen_reason=reason)
+    with store.db:
+        store.db.executemany("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'finding_recorded','synthetic metadata',?)",
+                             [(assessment["id"], time.time()) for _ in range(101)])
+    report = report_markdown(store.security_report_assessment(assessment["id"]))
+    assert "Latest: from accepted for risk reassessment" in report
+    assert "reason was validated and discarded" in report
+    assert reason not in report
     store.db.close()
 
 
@@ -1478,6 +1530,31 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         dependency_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
         assert "did not resolve or install packages" in dependency_report
         assert "synthetic-private-package" not in dependency_report and "synthetic-private-user" not in dependency_report
+        reopen_item = json.loads(call("POST", "/v1/security/assessments", assessment_payload()).read())["assessment"]
+        reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings", finding_payload()).read())["finding"]
+        reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings/{reopen_finding['id']}/state", {
+            "state": "triaged", "expected_state": "open", "expected_updated": reopen_finding["updated"]}).read())["finding"]
+        reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings/{reopen_finding['id']}/risk-acceptance", {
+            "rationale": "The owner accepts the synthetic fixture risk for review.",
+            "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
+            "expected_updated": reopen_finding["updated"]}).read())["finding"]
+        reopen_path = f"/v1/security/assessments/{reopen_item['id']}/findings/{reopen_finding['id']}/state"
+        reopen_body = {"state": "triaged", "expected_state": "accepted", "expected_updated": reopen_finding["updated"],
+                       "reopen_cause": "risk_reassessment", "reopen_reason": "The owner will reassess this synthetic fixture risk."}
+        with pytest.raises(urllib.error.HTTPError) as private_reopen:
+            call("POST", reopen_path, reopen_body, authorised=False)
+        assert private_reopen.value.code == 401
+        private_reopen.value.close()
+        with pytest.raises(urllib.error.HTTPError) as missing_reopen_reason:
+            call("POST", reopen_path, {key: value for key, value in reopen_body.items() if key != "reopen_reason"})
+        assert missing_reopen_reason.value.code == 400
+        missing_reopen_reason.value.close()
+        reopened_response = json.loads(call("POST", reopen_path, reopen_body).read())
+        assert reopened_response["finding"]["state"] == "triaged"
+        assert reopen_body["reopen_reason"] not in json.dumps(reopened_response)
+        reopen_report = json.loads(call("GET", f"/v1/security/assessments/{reopen_item['id']}/report").read())["markdown"]
+        assert "from accepted for risk reassessment" in reopen_report
+        assert reopen_body["reopen_reason"] not in reopen_report
         secret_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["secret_review"])
         secret_item = json.loads(call("POST", "/v1/security/assessments", secret_payload).read())["assessment"]
         with pytest.raises(urllib.error.HTTPError) as wrong_method:
@@ -1559,7 +1636,8 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
             "owner_acknowledged": True}).read())["assessment"]
         assert closed["state"] == "closed"
         with pytest.raises(urllib.error.HTTPError) as closed_transition:
-            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted", "expected_updated": accepted["updated"]})
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted", "expected_updated": accepted["updated"],
+                 "reopen_cause": "risk_reassessment", "reopen_reason": "The synthetic accepted risk needs another owner review."})
         assert closed_transition.value.code == 400
         after_close = json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]
         assert after_close["findings"][0]["state"] == "accepted"

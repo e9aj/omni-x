@@ -34,6 +34,15 @@ export function removeScreenChatBlock(draft: string, block: string): string {
   return before + after;
 }
 
+/** Clearing the image also clears an exact unsent handoff; uncertain edits stay guarded. */
+export function clearStagedScreenChatBlock(draft: string, block: string): {
+  draft: string; block: string; outcome: "none" | "removed" | "uncertain";
+} {
+  if (!block) return { draft, block: "", outcome: "none" };
+  try { return { draft: removeScreenChatBlock(draft, block), block: "", outcome: "removed" }; }
+  catch { return { draft, block, outcome: "uncertain" }; }
+}
+
 /** A changed review or an edited/duplicated block cannot be sent by accident. */
 export function screenChatDraftMatchesReview(draft: string, block: string, reviewedText: string): boolean {
   if (!block) return true;

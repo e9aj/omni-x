@@ -20,7 +20,7 @@ import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordD
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { openingMarkdownFence, readMarkdownCodeBlock } from "./safe-markdown-fence";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
-import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
+import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
 import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
@@ -1177,6 +1177,9 @@ export function App() {
   function clearClipboardImage() {
     // A create-only write may have succeeded despite a lost response. Clearing
     // sensitive image data must not unlock or hide its exact destination.
+    const chat = clearStagedScreenChatBlock(prompt, screenChatDraftBlock);
+    if (chat.outcome === "removed") { setPrompt(chat.draft); setScreenChatDraftBlock(""); setScreenChatDraftError(""); }
+    else if (chat.outcome === "uncertain") setScreenChatDraftError("The screenshot block was edited or duplicated. Its Chat draft was kept; discard the whole unsent draft to remove uncertain private text before sending.");
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
     screenCropDragRef.current = null;
@@ -1196,7 +1199,8 @@ export function App() {
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
-    setClipboardImageStatus(`Screenshot preview cleared from this window.${screenNoteUnconfirmed.length ? " Unconfirmed Brain note destinations remain locked and checkable below." : ""}`);
+    setClipboardImageStatus(`Screenshot preview cleared from this window.${chat.outcome === "removed" ? " The exact staged screenshot block was removed from the unsent Chat draft." : chat.outcome === "uncertain" ? " The edited or duplicated Chat draft was kept and cannot be sent until you discard it." : ""}${screenNoteUnconfirmed.length ? " Unconfirmed Brain note destinations remain locked and checkable below." : ""}`);
+    return chat.outcome;
   }
 
   function clearScreenCropReview() {
@@ -1263,12 +1267,12 @@ export function App() {
   function acceptScreenReview(blob: Blob, width: number, height: number, revision: number, source: "clipboard" | "file") {
     if (revision !== clipboardImageRevisionRef.current) return;
     const url = URL.createObjectURL(blob);
-    clearClipboardImage();
+    const chatOutcome = clearClipboardImage();
     clipboardImageUrlRef.current = url;
     clipboardImageBlobRef.current = blob;
     setClipboardImageUrl(url);
     setScreenImageSize({ width, height });
-    setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot from the ${source === "clipboard" ? "clipboard" : "selected local file"}. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
+    setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot from the ${source === "clipboard" ? "clipboard" : "selected local file"}. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${chatOutcome === "removed" ? " The prior exact screenshot block was removed from the unsent Chat draft." : chatOutcome === "uncertain" ? " An edited or duplicated Chat draft was kept and cannot be sent until discarded." : ""}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
   }
 
   async function reviewSelectedScreenshotFile(event: ChangeEvent<HTMLInputElement>) {
@@ -7468,6 +7472,7 @@ export function App() {
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
+              {screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText) && <button type="button" disabled={running || !!queuedDraftId} onClick={() => { if (!window.confirm("Discard the entire unsent Chat draft, including any other text in it? This does not affect saved notes or an already submitted request.")) return; setPrompt(""); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setClipboardImageStatus("The entire unsent Chat draft was discarded. No provider was called."); navigateTo("Chat"); }}>Discard entire unsent Chat draft</button>}
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {screenNoteRecoveryIssue && <div className="candidate" role="alert"><p>{screenNoteRecoveryIssue}</p><button type="button" disabled={screenNoteSaving || screenNoteInFlightRef.current} onClick={discardUnreadableScreenNoteRecovery}>Discard recovery metadata after inspecting Brain</button></div>}

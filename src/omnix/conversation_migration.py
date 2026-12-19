@@ -46,12 +46,14 @@ def _message_text(message: dict) -> tuple[str, bool]:
     return text[:20_000], len(text) > 20_000
 
 
-def _conversations(payload: object) -> list[dict]:
+def _conversations(payload: object) -> list[object]:
     if isinstance(payload, dict):
         payload = payload.get("conversations")
     if not isinstance(payload, list) or len(payload) > MAX_CONVERSATIONS:
         raise ConversationImportError("export must contain a bounded conversations array")
-    return [item for item in payload if isinstance(item, dict)]
+    # Keep raw positions: selection IDs and generated batch filenames refer to
+    # the owner's original export rows, including unsupported malformed rows.
+    return payload
 
 
 def _conversation_title(item: dict, index: int) -> str:
@@ -59,7 +61,9 @@ def _conversation_title(item: dict, index: int) -> str:
     return " ".join(title.split())[:200] if isinstance(title, str) and title.strip() else f"Imported conversation {index + 1}"
 
 
-def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
+def _parse_conversation(item: object, index: int) -> ImportedConversation | None:
+    if not isinstance(item, dict):
+        return None
     title = _conversation_title(item, index)
     raw_id = item.get("id")
     base_id = raw_id.strip()[:180] if isinstance(raw_id, str) and raw_id.strip() else "row"
@@ -197,6 +201,8 @@ def search_export_titles(extractor: DocumentExtractor, path: str, expected_sha25
     matches: list[dict] = []
     title_matches = 0
     for index, item in enumerate(conversations):
+        if not isinstance(item, dict):
+            continue
         title = _conversation_title(item, index)
         if needle not in title.casefold():
             continue
@@ -254,7 +260,7 @@ def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:
                                for entry in selected)):
                     raise ConversationImportError("export JSON exceeds the safe ZIP extraction limits")
                 if shards:
-                    combined: list[dict] = []
+                    combined: list[object] = []
                     for entry in selected:
                         try:
                             part = json.loads(archive.read(entry))

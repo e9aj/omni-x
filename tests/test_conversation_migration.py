@@ -507,6 +507,36 @@ def test_chatgpt_export_zip_previews_numbered_shards_in_order_and_imports_one(tm
     assert "The proposal has two risks." not in note
 
 
+def test_malformed_export_rows_do_not_renumber_reviewed_conversations(tmp_path):
+    supported = export_payload()[0]
+    payload = [None, "unsupported row", supported]
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    page = inspect_export(extractor, source.name)
+    assert page["total_conversations"] == 3
+    assert [item["id"] for item in page["conversations"]] == ["conversation-1@2"]
+    found = search_export_titles(extractor, source.name, page["source_sha256"], "synthetic")
+    assert [item["id"] for item in found["matches"]] == ["conversation-1@2"]
+    reviewed = inspect_conversation(extractor, source.name, "conversation-1@2", page["source_sha256"])
+    assert "The proposal has two risks." in reviewed["content"]
+    with pytest.raises(ConversationImportError, match="unavailable"):
+        inspect_conversation(extractor, source.name, "conversation-1@0", page["source_sha256"])
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), source.name,
+                                "conversation-1@2", page["source_sha256"], "position-003.md")
+    assert (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8") == reviewed["content"]
+
+
+def test_sharded_export_keeps_positions_of_unsupported_rows(tmp_path):
+    archive_path = tmp_path / "sharded.zip"
+    with ZipFile(archive_path, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("conversations-000.json", json.dumps([None, export_payload()[0]]))
+        archive.writestr("conversations-001.json", json.dumps([False, export_payload()[0]]))
+    page = inspect_export(DocumentExtractor(tmp_path), archive_path.name)
+    assert page["total_conversations"] == 4
+    assert [item["id"] for item in page["conversations"]] == ["conversation-1@1", "conversation-1@3"]
+
+
 @pytest.mark.parametrize("names", [
     ("conversations.json", "conversations-000.json"),
     ("conversations-000.json", "conversations-000.json"),

@@ -4,6 +4,7 @@ import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrix, type Studio
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable } from "./studio-matrix-recovery";
 import { StudioMatrixScenario } from "./StudioMatrixScenario";
+import { StudioMatrixScoreScenario } from "./StudioMatrixScoreScenario";
 import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
 import { StudioMatrixImport } from "./StudioMatrixImport";
@@ -115,6 +116,8 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
               })()}
               <StudioMatrixScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(criterion, weight) => editMatrixCriterion(criterion, { weight })} />
+              <StudioMatrixScoreScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
+                onApply={(criterion, scores) => editMatrixCriterion(criterion, { scores })} />
               <StudioMatrixExport matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} />
               <StudioMatrixImport disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />
               <StudioMatrixBrain connected={status.connected} disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />

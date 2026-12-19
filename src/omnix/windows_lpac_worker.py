@@ -461,10 +461,9 @@ class LpacWorker:
             self._job = c_void_p()
         if self._process.hProcess:
             if kernel.WaitForSingleObject(self._process.hProcess, 0) != _WAIT_OBJECT_0:
-                if not kernel.TerminateProcess(self._process.hProcess, 1):
-                    failures.append("worker termination was unverified")
+                terminated = bool(kernel.TerminateProcess(self._process.hProcess, 1))
                 if kernel.WaitForSingleObject(self._process.hProcess, 5000) != _WAIT_OBJECT_0:
-                    failures.append("worker exit was unverified")
+                    failures.append("worker exit was unverified" if terminated else "worker termination was unverified")
         if self._process.hThread:
             if not kernel.CloseHandle(self._process.hThread):
                 failures.append("worker thread handle did not close")

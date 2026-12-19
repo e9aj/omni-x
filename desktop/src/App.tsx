@@ -2277,7 +2277,7 @@ export function App() {
         const completed = batch.items.shift();
         if (!completed || completed.id !== sendingQueuedId) {
           stopQueueContinuation();
-          setModelsError("Automatic queue continuation stopped because the completed message no longer matches its authorised batch.");
+          setQueueDraftError("Automatic queue continuation stopped because the completed message no longer matches its authorised batch.");
         } else if (batch.items.length === 0) {
           autoQueueRemainingRef.current = 0;
           autoQueueBatchRef.current = null;
@@ -2293,7 +2293,7 @@ export function App() {
                 const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
                 if (!policy || policy.provider !== batch.provider || policy.model !== batch.model || policy.mode !== "FREE") {
                   stopQueueContinuation();
-                  setModelsError("Automatic queue continuation stopped because current provider or routing policy changed.");
+                  setQueueDraftError("Automatic queue continuation stopped because current provider or routing policy changed.");
                   return;
                 }
                 setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
@@ -2308,7 +2308,7 @@ export function App() {
                 if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending") {
                   autoQueueRemainingRef.current = 0;
                   autoQueueBatchRef.current = null;
-                  setModelsError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
+                  setQueueDraftError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
                   return;
                 }
                 setModelsError(undefined);
@@ -2316,7 +2316,7 @@ export function App() {
                 stageQueuedMessage(next, true);
               } catch {
                 stopQueueContinuation();
-                setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+                  setQueueDraftError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
               }
             })();
           }, 0);

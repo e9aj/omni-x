@@ -14,6 +14,40 @@ import pytest
 from omnix.windows_lpac_worker import LpacUnavailable, LpacWorker
 
 
+@pytest.mark.parametrize("final_wait,raises", [(0, False), (0x102, True)])
+def test_lpac_cleanup_uses_verified_exit_after_job_close_even_if_termination_races(final_wait, raises):
+    class Kernel:
+        waits = 0
+        terminate_attempts = 0
+
+        def CloseHandle(self, _handle):
+            return True
+
+        def WaitForSingleObject(self, _handle, _timeout):
+            self.waits += 1
+            return 0x102 if self.waits == 1 else final_wait
+
+        def TerminateProcess(self, _handle, _code):
+            self.terminate_attempts += 1
+            return False  # KILL_ON_JOB_CLOSE may already be terminating it.
+
+    worker = LpacWorker.__new__(LpacWorker)
+    worker._kernel = Kernel()
+    worker._job = ctypes.c_void_p(7)
+    worker._process = type("Process", (), {"hProcess": ctypes.c_void_p(8), "hThread": ctypes.c_void_p(9)})()
+    worker._sid = ctypes.c_void_p()
+    worker._profile_created = False
+    worker._staged_files = []
+    worker._staged_directories = []
+    worker._closed = False
+    if raises:
+        with pytest.raises(LpacUnavailable, match="worker termination was unverified"):
+            worker.close()
+    else:
+        worker.close()
+    assert worker._closed and worker._kernel.waits == 2 and worker._kernel.terminate_attempts == 1
+
+
 def _synthetic_dpapi_ciphertext() -> bytes:
     """Protect one synthetic byte; return ciphertext, never a host credential."""
     class Blob(ctypes.Structure):

@@ -3743,6 +3743,23 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   [void](Find-DesktopTextContaining 'Queued follow-ups' 10)
   [void](Find-DesktopTextContaining $QueueFirst 10)
   $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
+  function Invoke-QueuedStartAtStage([string]$stage) {
+    try { Invoke-DesktopButton 'Send next queued message' -ForcePointer }
+    catch {
+      if ([string]$_.Exception.Message -notlike '*Packaged desktop control unavailable: Send next queued message*') { throw }
+      # A missing control is a failed product acceptance check. This reads only
+      # current UI/API state and never sends through another path.
+      Refresh-DesktopWindow
+      $queueAtFailure = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      $headState = if ($queueAtFailure.queue.Count -gt 0) { $queueAtFailure.queue[0].dispatch_state } else { 'missing' }
+      $named = {
+        param([string]$name)
+        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        [bool]$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+      }
+      throw "Queued start unavailable at $stage`: queue_count=$($queueAtFailure.queue.Count); head_state=$headState; queue_panel=$(& $named 'Queued follow-up messages'); refresh_control=$(& $named 'Refresh saved queue'); start_control=$(& $named 'Send next queued message'); review_control=$(& $named 'Review and explicitly retry'); chat_input=$(& $named 'Message OMNI-X')"
+    }
+  }
   $initialQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($initialQueue.queue.Count -ne 2 -or $initialQueue.queue[0].content -cne $QueueFirst -or $initialQueue.queue[1].content -cne $QueueSecond) { throw 'Packaged chat queue did not show its durable FIFO fixture' }
   $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
@@ -3921,7 +3938,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     # unchanged pending item. Both run in order without another confirmation.
     Invoke-DesktopButton 'Refresh saved queue' -ForcePointer
     [void](Find-DesktopTextContaining $queueAutoSecondEdited 10)
-    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    Invoke-QueuedStartAtStage 'revised-fifo-head'
     $autoBatchResult = $null
     for ($attempt = 0; $attempt -lt 240; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
@@ -3945,7 +3962,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     Invoke-DesktopButton 'Refresh saved queue' -ForcePointer
     [void](Find-DesktopTextContaining $queueAutoFourth 10)
     [void](Find-DesktopTextContaining $queueAutoFifth 10)
-    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    Invoke-QueuedStartAtStage 'newly-added-fifo-head'
     Invoke-DesktopButton 'Stop automatic continuation' -ForcePointer
     $stoppedBatch = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
@@ -3972,7 +3989,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Stopping the strict-free batch did not reset the per-item continuation option' }
     $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::On)
-    Invoke-DesktopButton 'Send next queued message' -ForcePointer
+    Invoke-QueuedStartAtStage 'smart-mode-fifo-head'
     $manualQueueReady = $false
     for ($attempt = 0; $attempt -lt 160; $attempt++) {
       $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3

@@ -63,3 +63,14 @@ def test_failed_fallback_attempt_marks_successful_task_usage_incomplete(monkeypa
         assert store.db.execute("SELECT SUM(input_tokens) FROM usage WHERE task_id='task'").fetchone()[0] == 10
     finally:
         store.db.close()
+
+
+def test_legacy_zero_usage_does_not_make_partial_task_look_complete(tmp_path):
+    store = Store(tmp_path / "legacy.sqlite")
+    try:
+        store.record_usage("mixed", "fixture", "model", 12, 3)
+        store.record_usage("mixed", "fixture", "model", 0, 0)
+        store.record_usage("complete", "fixture", "model", 8, 2)
+        assert unreported_usage_tasks(store.db, ["mixed", "complete"]) == {"mixed"}
+    finally:
+        store.db.close()

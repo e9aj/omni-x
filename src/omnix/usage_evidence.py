@@ -17,6 +17,10 @@ def unreported_usage_tasks(db, task_ids) -> set[str]:
     ids = list(task_ids)
     if not ids:
         return set()
+    # Older versions stored missing usage as a zero pair. A task with one
+    # such turn and one measured turn is still incomplete.
     return {row["task_id"] for row in db.execute(
-        "SELECT DISTINCT task_id FROM events WHERE kind='provider_usage_unavailable' "
-        "AND task_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+        "WITH selected AS (SELECT value FROM json_each(?)) "
+        "SELECT task_id FROM events WHERE kind='provider_usage_unavailable' AND task_id IN selected "
+        "UNION SELECT task_id FROM usage WHERE input_tokens=0 AND output_tokens=0 AND task_id IN selected",
+        (json.dumps(ids),))}

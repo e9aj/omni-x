@@ -12,6 +12,7 @@ import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropRevi
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { redactScreenImagePixels } from "./screen-image-redaction";
 import { ScreenImageHistory } from "./screen-image-history";
+import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
@@ -1242,6 +1243,50 @@ export function App() {
     if (drag.changed) setScreenCrop(drag.previous);
   }
 
+  function acceptScreenReview(blob: Blob, width: number, height: number, revision: number, source: "clipboard" | "file") {
+    if (revision !== clipboardImageRevisionRef.current) return;
+    const url = URL.createObjectURL(blob);
+    clearClipboardImage();
+    clipboardImageUrlRef.current = url;
+    clipboardImageBlobRef.current = blob;
+    setClipboardImageUrl(url);
+    setScreenImageSize({ width, height });
+    setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot from the ${source === "clipboard" ? "clipboard" : "selected local file"}. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
+  }
+
+  async function reviewSelectedScreenshotFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy) return;
+    if (screenOcrText.trim() && !window.confirm("Read a selected screenshot file and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
+    const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
+    const revision = ++clipboardImageRevisionRef.current;
+    setClipboardImageStatus("Reading the selected screenshot locally…");
+    let bitmap: ImageBitmap | undefined;
+    try {
+      // The file chooser is explicit. Inspect a small header before passing
+      // untrusted file bytes to the image decoder; never read a path or upload.
+      if (file.size > MAX_SCREEN_IMAGE_FILE_BYTES) throw new Error("Choose an image of 8 MB or less.");
+      const header = new Uint8Array(await file.slice(0, 65_536).arrayBuffer());
+      const type = validateSelectedScreenImage(header, file.size, file.type);
+      screenImageHeaderDimensions(header, type);
+      if (revision !== clipboardImageRevisionRef.current) return;
+      bitmap = await createImageBitmap(file);
+      validateScreenImageDimensions(bitmap.width, bitmap.height);
+      if (revision !== clipboardImageRevisionRef.current) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Local image preview is unavailable.");
+      context.drawImage(bitmap, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Local image preview could not be encoded.");
+      acceptScreenReview(blob, bitmap.width, bitmap.height, revision, "file");
+    } catch (error) {
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${safeScreenImageInputError(error)}${hadReview ? " The previous review was kept." : ""}`);
+    } finally { bitmap?.close(); }
+  }
+
   async function reviewClipboardImage() {
     if (screenOcrText.trim() && !window.confirm("Read a new screenshot and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
     const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
@@ -1251,7 +1296,7 @@ export function App() {
     try {
       image = await readImage();
       const { width, height } = await image.size();
-      if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 2_000_000) throw new Error("Screenshot exceeds the 2 MP local review limit.");
+      validateScreenImageDimensions(width, height);
       const rgba = await image.rgba();
       if (rgba.length !== width * height * 4) throw new Error("Clipboard image data is incomplete.");
       const canvas = document.createElement("canvas");
@@ -1261,16 +1306,9 @@ export function App() {
       context.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("Local image preview could not be encoded.");
-      if (revision !== clipboardImageRevisionRef.current) return;
-      const url = URL.createObjectURL(blob);
-      // Keep the previous image and any edited transcription until the new
-      // image has been decoded and bounded successfully.
-      clearClipboardImage();
-      clipboardImageUrlRef.current = url;
-      clipboardImageBlobRef.current = blob;
-      setClipboardImageUrl(url);
-      setScreenImageSize({ width, height });
-      setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot locally. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
+      // Keep the previous image and edited transcription until decoding and
+      // size validation succeed; the shared review path then replaces it.
+      acceptScreenReview(blob, width, height, revision, "clipboard");
     } catch (error) {
       if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${String(error)}${hadReview ? " The previous review was kept." : ""}`);
     } finally {
@@ -7157,9 +7195,10 @@ export function App() {
               <button type="button" disabled={!clipboardPreview} onClick={() => { setClipboardPreview(""); setClipboardTruncated(false); setClipboardStatus("Clipboard preview cleared from this window."); }}>Clear clipboard preview</button>
               {clipboardStatus && <div className="document-preview" role="status" aria-live="polite" aria-label={clipboardStatus}>{clipboardStatus}</div>}
               {clipboardPreview && <pre aria-label={`Clipboard preview: ${clipboardPreview}`}>{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
-              <h4>Review a copied screenshot</h4>
-              <p className="muted">Copy a screenshot yourself, then read it here. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
+              <h4>Review a screenshot</h4>
+              <p className="muted">Copy a screenshot yourself or choose a local PNG, JPEG or WebP image. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
               <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
+              <label>Choose screenshot file (8 MB maximum)<input type="file" accept="image/png,image/jpeg,image/webp" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy} onChange={(event) => void reviewSelectedScreenshotFile(event)} /></label>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Select a region before local OCR</legend>
                 <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. Crop to keep the region, or cover the region with opaque black pixels while keeping the rest of the image. Preview the exact result before applying it. Applying clears reviewed text after confirmation; the OS clipboard is unchanged.</p>

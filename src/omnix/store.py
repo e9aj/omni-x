@@ -154,9 +154,10 @@ class Store:
             has_security_assessments = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessments'").fetchone())
             has_security_findings = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_findings'").fetchone())
             has_security_events = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_events'").fetchone())
+            has_custom_instructions = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_instruction_versions'").fetchone())
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
             has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            if has_existing and (not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_findings or not has_security_events):
+            if has_existing and (not has_custom_instructions or not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_findings or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -203,6 +204,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS security_assessments (id TEXT PRIMARY KEY, title TEXT NOT NULL, engagement TEXT NOT NULL CHECK(engagement IN ('internal','authorised_test')), targets_json TEXT NOT NULL, methods_json TEXT NOT NULL, authorization_expires REAL, state TEXT NOT NULL CHECK(state IN ('draft','authorised','active','paused','closed')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_findings (id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, title TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical','high','medium','low','informational')), target TEXT NOT NULL, source TEXT NOT NULL, summary TEXT NOT NULL, recommendation TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','triaged','remediation_approved','fixed','accepted')), created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS security_assessment_events (id INTEGER PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE, finding_id TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS custom_instruction_versions (scope_key TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), content TEXT NOT NULL, content_sha256 TEXT NOT NULL, restored_from INTEGER, created REAL NOT NULL, PRIMARY KEY(scope_key,revision));
             """)
             if has_workforce_improvement_proposals and not has_low_rating_proposal_signal:
                 self.db.execute("BEGIN IMMEDIATE")
@@ -2058,9 +2060,10 @@ class Store:
 
     @_locked
     def configure_goal_json_check(self, ident: str, step_index: int, step_id: str, criterion_id: str,
-                                  pointer: str | None, expected_json: str | None) -> dict:
+                                  pointer: str | None, expected_json: str | None, *, structured: bool = False) -> dict:
         """Save or remove an owner-configured check on an untouched milestone."""
-        from .goal_result_check import check_goal_json_result, goal_json_check_criterion
+        from .goal_result_check import (check_goal_json_result, check_goal_json_document,
+                                        goal_json_check_criterion, goal_json_document_criterion)
 
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("goal milestone index is invalid")
@@ -2069,7 +2072,7 @@ class Store:
                     or _LEARNING_SECRET_MARKERS.search(pointer) or _LEARNING_SECRET_MARKERS.search(expected_json)
                     or any(ord(char) < 32 for char in pointer + expected_json)):
                 raise ValueError("goal JSON check is invalid or sensitive")
-            check_goal_json_result("null", pointer, expected_json)  # validate the condition
+            (check_goal_json_document if structured else check_goal_json_result)("null", pointer, expected_json)
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
@@ -2084,12 +2087,15 @@ class Store:
                     or step.get("state") != "pending" or step.get("job_id") or step.get("attempts")
                     or step.get("accepted_at") or step.get("evidence")):
                 raise ValueError("only the exact untouched milestone can be configured")
-            if pointer is not None and criteria[step_index]["text"] != goal_json_check_criterion(pointer, expected_json):
+            criterion = goal_json_document_criterion if structured else goal_json_check_criterion
+            if pointer is not None and criteria[step_index]["text"] != criterion(pointer, expected_json):
                 raise ValueError("automatic verification requires the exact content-only JSON criterion")
             if pointer is None:
                 step.pop("automatic_json_check", None)
             else:
                 step["automatic_json_check"] = {"criterion_id": criterion_id, "pointer": pointer, "expected_json": expected_json}
+                if structured:
+                    step["automatic_json_check"]["kind"] = "structured_exact_v1"
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_json_check_configured',?,?)",
@@ -2115,8 +2121,8 @@ class Store:
             return None
         result = job["result"]
         try:
-            from .goal_result_check import check_goal_json_result
-            if check_goal_json_result(result, config.get("pointer"), config.get("expected_json")) != "matched":
+            from .goal_result_check import configured_goal_json_check
+            if configured_goal_json_check(result, config) != "matched":
                 return None
             excerpt = result[:500]
             if _LEARNING_SECRET_MARKERS.search(excerpt):
@@ -2181,15 +2187,15 @@ class Store:
                        "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
                        "excerpt_start": position, "excerpt_length": len(result_excerpt)}
             if _automatic_check:
-                from .goal_result_check import check_goal_json_result, goal_json_check_criterion
+                from .goal_result_check import configured_goal_json_check, configured_goal_json_criterion
                 config = step.get("automatic_json_check")
                 policy = json.loads(job["policy_json"] or "{}")
                 if (row["state"] != "active" or job["parent_job_id"] is not None
                         or policy.get("goal_id") != ident or policy.get("goal_step_id") != expected_step_id
-                        or not isinstance(config, dict) or set(config) != {"criterion_id", "pointer", "expected_json"}
+                        or not isinstance(config, dict)
                         or step.get("criterion_ids") != [config.get("criterion_id")]
-                        or criteria[step_index]["text"] != goal_json_check_criterion(config.get("pointer"), config.get("expected_json"))
-                        or check_goal_json_result(job["result"], config.get("pointer"), config.get("expected_json")) != "matched"):
+                        or criteria[step_index]["text"] != configured_goal_json_criterion(config)
+                        or configured_goal_json_check(job["result"], config) != "matched"):
                     raise ValueError("automatic goal verification no longer matches its approved checkpoint")
                 binding["automatic_check_sha256"] = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             allowed = set(step["criterion_ids"])
@@ -2300,14 +2306,14 @@ class Store:
                                 and hashlib.sha256(excerpt.encode("utf-8")).hexdigest() == binding["excerpt_sha256"]):
                             status = "current"
                             if "automatic_check_sha256" in binding:
-                                from .goal_result_check import check_goal_json_result, goal_json_check_criterion
+                                from .goal_result_check import configured_goal_json_check, configured_goal_json_criterion
                                 config = step.get("automatic_json_check")
                                 try:
                                     if (not isinstance(config, dict) or config.get("criterion_id") != step["criterion_ids"][0]
                                             or criteria[index]["id"] != config["criterion_id"]
-                                            or criteria[index]["text"] != goal_json_check_criterion(config.get("pointer"), config.get("expected_json"))
+                                            or criteria[index]["text"] != configured_goal_json_criterion(config)
                                             or hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != binding["automatic_check_sha256"]
-                                            or check_goal_json_result(result, config.get("pointer"), config.get("expected_json")) != "matched"):
+                                            or configured_goal_json_check(result, config) != "matched"):
                                         status = "changed_or_missing"
                                 except (ValueError, TypeError, KeyError, IndexError):
                                     status = "changed_or_missing"

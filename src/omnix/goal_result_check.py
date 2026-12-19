@@ -66,3 +66,93 @@ def goal_json_check_criterion(pointer: str, expected_json: str) -> str:
     if not isinstance(pointer, str) or not isinstance(expected_json, str):
         raise ValueError("invalid goal JSON criterion")
     return f"JSON result value at {json.dumps(pointer, ensure_ascii=False)} equals {expected_json.strip()}."
+
+
+def _document_expected(expected_json: str):
+    if not isinstance(expected_json, str) or not expected_json.strip() or len(expected_json) > 1000:
+        raise ValueError("expected JSON structure is invalid")
+    try:
+        value = _strict_json(expected_json)
+    except (ValueError, RecursionError, OverflowError):
+        raise ValueError("expected JSON structure is invalid") from None
+    if not isinstance(value, (dict, list)):
+        raise ValueError("expected JSON must be an object or array")
+    remaining = 100
+
+    def bounded(item, depth):
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0 or depth > 6:
+            return False
+        if isinstance(item, dict):
+            sensitive = re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|credential|authorization)")
+            return all(len(key) <= 100 and not sensitive.search(key) and bounded(child, depth + 1)
+                       for key, child in item.items())
+        if isinstance(item, list):
+            return all(bounded(child, depth + 1) for child in item)
+        return not isinstance(item, str) or len(item) <= 500
+
+    if not bounded(value, 0):
+        raise ValueError("expected JSON structure exceeds the review limit")
+    return value
+
+
+def goal_json_document_criterion(pointer: str, expected_json: str) -> str:
+    if not isinstance(pointer, str) or not isinstance(expected_json, str):
+        raise ValueError("invalid goal JSON structure criterion")
+    return f"JSON result structure at {json.dumps(pointer, ensure_ascii=False)} exactly equals {expected_json.strip()}."
+
+
+def check_goal_json_document(result: str, pointer: str, expected_json: str) -> str:
+    """Check a complete bounded object or array with strict JSON type semantics."""
+    expected = _document_expected(expected_json)
+    # Reuse pointer validation and strict document parsing without accepting a
+    # structured value through the existing scalar-check interface.
+    if (not isinstance(result, str) or len(result) > 100_000 or not isinstance(pointer, str)
+            or len(pointer) > 300 or (pointer and not pointer.startswith("/"))
+            or re.search(r"~(?![01])", pointer) or len(pointer.split("/")[1:]) > 12):
+        raise ValueError("JSON result structure check parameters are invalid")
+    try:
+        actual = _strict_json(result)
+    except (ValueError, RecursionError, OverflowError):
+        return "not_valid_json"
+    for raw in pointer.split("/")[1:] if pointer else []:
+        key = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(actual, dict) and key in actual:
+            actual = actual[key]
+        elif isinstance(actual, list) and re.fullmatch(r"0|[1-9][0-9]{0,5}", key) and int(key) < len(actual):
+            actual = actual[int(key)]
+        else:
+            return "path_missing"
+
+    def equal(left, right):
+        if type(left) in (int, float) and type(right) in (int, float):
+            return left == right
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, dict):
+            return left.keys() == right.keys() and all(equal(left[key], right[key]) for key in left)
+        if isinstance(left, list):
+            return len(left) == len(right) and all(equal(a, b) for a, b in zip(left, right))
+        return left == right
+
+    return "matched" if equal(actual, expected) else "different"
+
+
+def configured_goal_json_check(result: str, config: dict) -> str:
+    if set(config) == {"criterion_id", "pointer", "expected_json"}:
+        return check_goal_json_result(result, config["pointer"], config["expected_json"])
+    if set(config) == {"criterion_id", "pointer", "expected_json", "kind"} and config["kind"] == "structured_exact_v1":
+        return check_goal_json_document(result, config["pointer"], config["expected_json"])
+    raise ValueError("unknown goal JSON check")
+
+
+def configured_goal_json_criterion(config: dict) -> str:
+    if not isinstance(config, dict) or set(config) not in (
+            {"criterion_id", "pointer", "expected_json"}, {"criterion_id", "pointer", "expected_json", "kind"}):
+        raise ValueError("unknown goal JSON check")
+    if "kind" in config and config["kind"] != "structured_exact_v1":
+        raise ValueError("unknown goal JSON check")
+    if config.get("kind") == "structured_exact_v1":
+        return goal_json_document_criterion(config["pointer"], config["expected_json"])
+    return goal_json_check_criterion(config["pointer"], config["expected_json"])

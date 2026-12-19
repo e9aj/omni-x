@@ -2286,16 +2286,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_configure_json_check(id: String, step_index: u32, step_id: String, criterion_id: String, pointer: Option<String>, expected_json: Option<String>) state {
+    backend_goal_configure_json_check(id: String, step_index: u32, step_id: String, criterion_id: String, pointer: Option<String>, expected_json: Option<String>, structured: Option<bool>) state {
         let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
         if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&criterion_id) || step_index >= 10
-            || pointer.is_some() != expected_json.is_some()
+            || pointer.is_some() != expected_json.is_some() || (structured == Some(true) && pointer.is_none())
             || pointer.as_ref().is_some_and(|value| value.len() > 300)
             || expected_json.as_ref().is_some_and(|value| value.len() > 1000) {
             return Err("goal JSON check is invalid".into());
         }
         request(&state, "POST", &format!("/v1/goals/{id}"), Some(json!({
-            "action": "configure_json_check", "step_index": step_index, "expected_step_id": step_id,
+            "action": if structured == Some(true) { "configure_json_document_check" } else { "configure_json_check" }, "step_index": step_index, "expected_step_id": step_id,
             "expected_criterion_id": criterion_id, "check_pointer": pointer, "check_expected_json": expected_json
         })))
     }

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { BackupConflictReview } from "./BackupConflictReview";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { runBackupNoteBatch, type BackupBatchItem } from "./backup-note-batch";
 import { matchesReviewedBackupPlan, planBackupNoteDestinations, type BackupDestinationPlan } from "./backup-note-destination-plan";
@@ -238,6 +239,8 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
         <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> Create this exact note at the new destination</label>
         <button type="button" disabled={!connected || !confirmed || !destination.trim() || !!lock || unreadable} onClick={() => void restore()}>Recover and verify note</button>
         <button type="button" disabled={batch.length >= 10 || picked.includes(preview.path) || batch.some((item) => item.note.path === preview.path)} onClick={addToBatch}>Add reviewed note to batch</button></>}
+      {preview && destination.trim() && <BackupConflictReview key={JSON.stringify([archive, preview.path, preview.sha256, destination.trim()])}
+        archive={archive} note={preview} destination={destination.trim()} connected={connected} />}
       {notes.length > 0 && <details className="candidate">
         <summary>Select several archived notes</summary>
         <p>Preview up to ten selected notes with one passphrase entry. Review each exact note before adding it to the recovery batch.</p>
@@ -285,6 +288,9 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
             setBatchPlan([]); setBatchConfirmed(false);
           }} /></label>
           {batchPlan[index] && <p>Destination status · {batchPlan[index].status}</p>}
+          {batchPlan[index]?.status === "different" && <BackupConflictReview
+            key={JSON.stringify([archive, item.note.path, item.note.sha256, item.destination.trim()])}
+            archive={archive} note={item.note} destination={item.destination.trim()} connected={connected} />}
           <button type="button" onClick={() => { setBatch((items) => items.filter((_, position) => position !== index)); setBatchPlan([]); setBatchConfirmed(false); }}>Remove from batch</button>
         </div>)}
         <button type="button" disabled={!connected || batch.some((item) => !item.destination.trim())} onClick={() => void reviewBatch()}>Check destinations</button>

@@ -325,6 +325,19 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
     }
     Write-Host "Provider Hub UIA control diagnostics (synthetic labels only): $($diagnostics -join '; ')"
   }
+  if ($name -eq 'Send next queued message') {
+    Refresh-DesktopWindow
+    $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $exact = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $byName)
+    $enabled = $false
+    if ($exact) { try { $enabled = [bool]$exact.Current.IsEnabled } catch { } }
+    $reason = 'not_exposed'
+    foreach ($candidate in @('a response is active', 'the conversation is loading', 'the local backend is disconnected')) {
+      $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, "Queued sending is unavailable while $candidate. Saved messages remain in the queue.")
+      if ($script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) { $reason = $candidate.Replace(' ', '_'); break }
+    }
+    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason"
+  }
   throw "Packaged desktop control unavailable: $name"
 }
 

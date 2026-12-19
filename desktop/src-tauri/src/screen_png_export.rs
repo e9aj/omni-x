@@ -90,16 +90,18 @@ fn choose_png_destination(owner: isize) -> Result<Option<PathBuf>, String> {
     let mut name = vec![0u16; 32768];
     let suggested = wide("omnix-reviewed-screenshot.png");
     name[..suggested.len()].copy_from_slice(&suggested);
-    let mut dialog = OPENFILENAMEW::default();
-    dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-    dialog.hwndOwner = owner as *mut std::ffi::c_void;
-    dialog.lpstrFilter = filter.as_ptr();
-    dialog.nFilterIndex = 1;
-    dialog.lpstrFile = name.as_mut_ptr();
-    dialog.nMaxFile = name.len() as u32;
-    dialog.lpstrTitle = title.as_ptr();
-    dialog.lpstrDefExt = extension.as_ptr();
-    dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_NOREADONLYRETURN | OFN_PATHMUSTEXIST;
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner as *mut std::ffi::c_void,
+        lpstrFilter: filter.as_ptr(),
+        nFilterIndex: 1,
+        lpstrFile: name.as_mut_ptr(),
+        nMaxFile: name.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        lpstrDefExt: extension.as_ptr(),
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_NOREADONLYRETURN | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
     if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
         return if unsafe { CommDlgExtendedError() } == 0 {
             Ok(None)

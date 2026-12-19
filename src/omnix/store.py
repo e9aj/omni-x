@@ -3115,6 +3115,7 @@ class Store:
                 "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
                 "provider_reported_token_samples": metric["provider_reported_token_samples"],
                 "provider_model_fingerprint": metric["provider_model_fingerprint"],
+                "sampled_task_ids_sha256": metric["sampled_task_ids_sha256"],
                 "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
 
     @staticmethod
@@ -3182,7 +3183,11 @@ class Store:
                   "rating_count": len(ratings),
                   "average_provider_reported_tokens": round(sum(reported) / len(reported)) if reported else None,
                   "provider_reported_token_samples": len(reported),
-                  "provider_model_fingerprint": route_fingerprint}
+                  "provider_model_fingerprint": route_fingerprint,
+                  # Preserve exact cohort identity without saving prompts,
+                  # results, feedback or even the task IDs themselves.
+                  "sampled_task_ids_sha256": hashlib.sha256(json.dumps(
+                      ids, separators=(",", ":")).encode()).hexdigest()}
         return self._improvement_evidence({"signal": signal, "workforce_revision": proposal["source_revision"],
                                            "settled_tasks": count, "failed_tasks": failed}, metric)
 
@@ -3656,11 +3661,16 @@ class Store:
                           "average_settled_attempts", "average_duration_seconds", "duration_samples",
                           "average_user_rating", "rating_count", "low_rating_signal",
                           "average_provider_reported_tokens", "provider_reported_token_samples", "comparison_note"}
-                if (not isinstance(evidence, dict) or set(evidence) not in (fields, fields | {"provider_model_fingerprint"})
+                optional_fields = {"provider_model_fingerprint", "sampled_task_ids_sha256"}
+                if (not isinstance(evidence, dict) or not fields <= set(evidence)
+                        or not set(evidence) <= fields | optional_fields
                         or ("provider_model_fingerprint" in evidence
                             and evidence["provider_model_fingerprint"] is not None
                             and (not isinstance(evidence["provider_model_fingerprint"], str)
                                  or not re.fullmatch(r"[0-9a-f]{64}", evidence["provider_model_fingerprint"])))
+                        or ("sampled_task_ids_sha256" in evidence
+                            and (not isinstance(evidence["sampled_task_ids_sha256"], str)
+                                 or not re.fullmatch(r"[0-9a-f]{64}", evidence["sampled_task_ids_sha256"])))
                         or evidence["signal"] not in {"repeated_failures", "retry_pressure", "low_user_ratings"}
                         or not isinstance(evidence["source_revision"], str)
                         or not re.fullmatch(r"[0-9a-f]{64}", evidence["source_revision"])

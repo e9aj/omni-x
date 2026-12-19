@@ -476,6 +476,71 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     store.db.close()
 
 
+def test_improvement_approval_and_application_bind_exact_bounded_outcome_cohort(tmp_path: Path):
+    store = Store(tmp_path / "bounded-proposal-cohort.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Local review", [{"role": "Reviewer", "prompt": "Review local fixture"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        policy = {"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                  "workforce_revision": team["revision"]}
+
+        def settle(state: str) -> None:
+            child = store.create_job("private synthetic fixture", parent_job_id=parent,
+                policy=policy, delegation_role="Reviewer")
+            assert store.finish_job(child, state, result="private result" if state == "completed" else None,
+                                    error="synthetic failure" if state == "failed" else None)
+
+        # At the 500-row cap a new success replaces an older success. Counts,
+        # rates, ratings and timing remain identical; exact cohort identity
+        # still has to invalidate the owner's saved review.
+        for index in range(500):
+            settle("failed" if index in {1, 2} else "completed")
+        created = store.generate_workforce_improvement_proposals()
+        assert len(created) == 1
+        proposal_id = created[0]
+        saved = store.workforce_improvement_proposal(proposal_id)
+        first = saved["evidence"]
+        assert first["settled_tasks"] == 500 and first["failed_tasks"] == 2
+        assert len(first["sampled_task_ids_sha256"]) == 64
+        assert "private synthetic fixture" not in json.dumps(saved)
+
+        settle("completed")
+        current = store._current_improvement_evidence(saved)
+        assert current is not None
+        assert {key: value for key, value in current.items() if key != "sampled_task_ids_sha256"} == {
+            key: value for key, value in first.items() if key != "sampled_task_ids_sha256"}
+        assert current["sampled_task_ids_sha256"] != first["sampled_task_ids_sha256"]
+        with pytest.raises(ValueError, match="evidence changed"):
+            store.decide_workforce_improvement_proposal(proposal_id, "approved", saved["evidence_sha256"])
+        refreshed = store.decide_workforce_improvement_proposal(proposal_id, "refresh", saved["evidence_sha256"])
+        approved = store.decide_workforce_improvement_proposal(proposal_id, "approved", refreshed["evidence_sha256"])
+        tasks = [dict(team["tasks"][0], prompt=approved["proposed_instruction"])]
+
+        settle("failed")
+        with pytest.raises(ValueError, match="evidence changed"):
+            service.update_workforce(team_id, team["name"], tasks, team["shared_context"],
+                                     team["revision"], proposal_id)
+        assert next(item for item in store.workforce() if item["id"] == team_id)["revision"] == team["revision"]
+        assert store.workforce_improvement_proposal(proposal_id)["state"] == "approved"
+        latest = store.decide_workforce_improvement_proposal(proposal_id, "refresh", approved["evidence_sha256"])
+        assert latest["state"] == "pending"
+        assert latest["evidence"]["sampled_task_ids_sha256"] != approved["evidence"]["sampled_task_ids_sha256"]
+        assert "private result" not in json.dumps(latest)
+        legacy = {key: value for key, value in first.items() if key != "sampled_task_ids_sha256"}
+        with store.db:
+            store.db.execute("UPDATE events SET detail=? WHERE task_id=? AND kind='workforce_improvement_generated'",
+                (json.dumps({"evidence": legacy, "evidence_sha256": store._improvement_evidence_sha256(legacy)}),
+                 proposal_id))
+        historical = store.workforce_improvement_history(proposal_id)
+        assert historical["events"][0]["evidence"] == legacy
+        assert store.workforce_improvement_proposal(proposal_id)["evidence"] == latest["evidence"]
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_saved_improvement_review_keeps_settled_evidence_after_queued_tail(tmp_path: Path):
     store = Store(tmp_path / "queued-tail.sqlite3")
     service = TaskService(Settings(), store=store)

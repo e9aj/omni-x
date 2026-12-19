@@ -733,6 +733,14 @@ class Handler(BaseHTTPRequestHandler):
                 store = self.server.tasks.store if getattr(self.server, "tasks", None) is not None else self._store()
                 branch_id = store.branch_session(session_id)
                 self._json(201, {"session_id": branch_id, "branched_from": session_id})
+            elif self.path.startswith("/v1/sessions/") and self.path.endswith("/queue-reconciliation"):
+                from .queued_send_reconciliation import reconcile_queued_send
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or not isinstance(body, dict) or "id" not in body:
+                    raise ValueError("queued-send review route is invalid")
+                ident = body.pop("id")
+                self._json(200, reconcile_queued_send(self._store(), parts[3], ident, body))
             elif urlsplit(self.path).path.startswith("/v1/sessions/") and urlsplit(self.path).path.endswith("/queue"):
                 parts = urlsplit(self.path).path.split("/")
                 if len(parts) != 5 or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", parts[3]):

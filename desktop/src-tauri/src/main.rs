@@ -3199,6 +3199,24 @@ async fn backend_session_queue(
 }
 
 blocking_backend_command! {
+    backend_queue_reconciliation(session_id: String, id: String, snapshot_sha256: Option<String>, confirmed: Option<bool>) state {
+        if session_id.is_empty() || session_id.len() > 64
+            || !session_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            || id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid queued-send review identifier".into());
+        }
+        let body = match (snapshot_sha256, confirmed) {
+            (None, None) => json!({"id": id, "action": "preview"}),
+            (Some(digest), Some(true)) if digest.len() == 64
+                && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                json!({"id": id, "action": "confirm", "snapshot_sha256": digest, "confirmed": true}),
+            _ => return Err("invalid queued-send review confirmation".into()),
+        };
+        request(&state, "POST", &format!("/v1/sessions/{session_id}/queue-reconciliation"), Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_set_content_preference(
         preference: String,
     ) state {
@@ -3618,6 +3636,7 @@ fn main() {
             backend_temporary_session_clear,
             backend_session_branch,
             backend_session_queue,
+            backend_queue_reconciliation,
             backend_session,
             backend_set_content_preference
         ])

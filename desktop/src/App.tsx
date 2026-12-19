@@ -122,6 +122,7 @@ type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; no
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
+const QueueSendReconciliation = lazy(() => import("./QueueSendReconciliation"));
 const StudioView = lazy(() => import("./StudioView"));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
@@ -6816,6 +6817,10 @@ export function App() {
                 <div className="queue-actions">
                   {item.attachment && item.dispatch_state === "pending" && <Suspense fallback={<span role="status">Loading attachment review…</span>}>
                     <QueueAttachmentReview sessionId={sessionId} item={item} disabled={running || sessionLoading || !status.connected} onLoad={() => void loadQueuedMessage(item)} />
+                  </Suspense>}
+                  {index === 0 && item.dispatch_state === "review" && !item.attachment && <Suspense fallback={<span role="status">Loading saved exchange review…</span>}>
+                    <QueueSendReconciliation sessionId={sessionId} id={item.id} disabled={running || sessionLoading || !status.connected}
+                      onReconciled={() => { stopQueueContinuation(); void refreshQueuedMessages(); }} />
                   </Suspense>}
                   {item.dispatch_state === "pending" && <button type="button" disabled={running || sessionLoading} onClick={() => void loadQueuedMessage(item)}>Load into composer</button>}
                   {index === 0 && item.dispatch_state !== "dispatching" && <button type="button" disabled={running || sessionLoading || !status.connected} onClick={() => startQueuedMessage(item)}>{item.attachment ? "Review attached note before send" : item.dispatch_state === "review" ? "Review and explicitly retry" : "Send next queued message"}</button>}

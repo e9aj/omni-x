@@ -242,6 +242,20 @@ fn run() -> i32 {
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
         "runtime-actctx-external" => probe_external_activation_context(&args[2]),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
+        "runtime-load-socket-extension" => {
+            // Hosted diagnostic only. Resolve one fixed packaged extension
+            // using CPython's scoped DLL search flags. Never call PyInit.
+            if args[2] != "_socket.pyd" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let image = std::path::Path::new(&root).join("_internal").join("_socket.pyd");
+            let wide: Vec<u16> = image.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                if !module.is_null() { FreeLibrary(module); return 0; }
+                let error = GetLastError();
+                if error == 127 { 88 } else { diagnostic_load_error(error) }
+            }
+        }
         "runtime-load-diagnostic-copy" => {
             // Only fixed disposable CI comparison images are accepted. Their
             // exported Python functions are never called.

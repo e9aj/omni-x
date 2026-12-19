@@ -305,6 +305,7 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     assert proposal["evidence"]["average_settled_attempts"] == 1
     assert proposal["evidence"]["average_provider_reported_tokens"] == 30
     assert proposal["evidence"]["provider_reported_token_samples"] == 3
+    assert proposal["proposed_instruction"].startswith("Original\n\nAdditional procedure check:\n")
     assert "private prompt" not in json.dumps(proposal)
     assert "private result" not in json.dumps(proposal)
     assert store.generate_workforce_improvement_proposals() == []
@@ -314,6 +315,16 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
         store.update_workforce(team_id, team["name"], team["tasks"], team["shared_context"], "0" * 64, proposal["id"])
     current = next(item for item in store.workforce() if item["id"] == team_id)
     revised_tasks = [dict(current["tasks"][0], prompt=proposal["proposed_instruction"])]
+    with store.db:
+        store.db.execute("UPDATE workforce_improvement_proposals SET proposed_instruction=? WHERE id=?",
+                         ("Generic replacement", proposal["id"]))
+    with pytest.raises(ValueError, match="replace or exceed the saved assignment"):
+        service.update_workforce(team_id, current["name"],
+                                 [dict(current["tasks"][0], prompt="Generic replacement")], current["shared_context"],
+                                 current["revision"], proposal["id"])
+    with store.db:
+        store.db.execute("UPDATE workforce_improvement_proposals SET proposed_instruction=? WHERE id=?",
+                         (proposal["proposed_instruction"], proposal["id"]))
     service.update_workforce(team_id, current["name"], revised_tasks, current["shared_context"], current["revision"], proposal["id"])
     applied = next(item for item in store.workforce() if item["id"] == team_id)
     applied_proposal = store.workforce_improvement_proposal(proposal["id"])
@@ -321,6 +332,8 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     assert applied_proposal["applied_revision"] == applied["revision"]
     assert applied["tasks"][0]["model"] == "free-model"
     assert applied["tasks"][0]["allowed_tools"] == ["read_file"]
+    assert applied["tasks"][0]["prompt"] == proposal["proposed_instruction"]
+    assert applied["tasks"][0]["prompt"].startswith("Original\n\n")
     history = store.workforce_history(team_id)
     assert next(item for item in history["versions"] if item["current"])["learning_proposal_id"] == proposal["id"]
 
@@ -410,6 +423,28 @@ def test_improvement_discovery_uses_settled_outcomes_after_queued_tail(tmp_path:
         assert len(created) == 1
         assert store.workforce_improvement_proposal(created[0])["evidence"]["failed_tasks"] == 2
         assert store.generate_workforce_improvement_proposals() == []
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_improvement_never_truncates_a_near_limit_saved_assignment(tmp_path: Path):
+    store = Store(tmp_path / "bounded-improvement.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Long local assignment", [{"role": "Reviewer",
+            "prompt": "Review " + "x" * 9850, "model": None, "allowed_tools": []}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        for _ in range(3):
+            child = store.create_job("private synthetic task", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_revision": team["revision"]}, delegation_role="Reviewer")
+            assert store.finish_job(child, "failed", error="private synthetic failure")
+        assert any(item["signal"] == "repeated_failures" for item in
+                   store.workforce_learning_overview()["improvement_opportunities"])
+        assert store.generate_workforce_improvement_proposals() == []
+        assert next(item for item in store.workforce() if item["id"] == team_id)["tasks"][0]["prompt"] == team["tasks"][0]["prompt"]
     finally:
         service.close()
         store.db.close()

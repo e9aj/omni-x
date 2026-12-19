@@ -19,6 +19,32 @@ _DB_LOCKS_GUARD = threading.Lock()
 _LEARNING_SECRET_MARKERS = re.compile(
     r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})"
 )
+_IMPROVEMENT_INSTRUCTIONS = {
+    "repeated_failures": "Before finishing, check each requested outcome against explicit evidence. State blockers and uncertainty clearly, and do not claim completion when evidence is missing.",
+    "retry_pressure": "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available.",
+    "low_user_ratings": "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task.",
+}
+
+
+def _improved_specialist_prompt(source: dict, signal: str, shared_context: str) -> str | None:
+    """Preserve the exact assignment and respect the existing execution limit."""
+    original = source.get("prompt")
+    instruction = _IMPROVEMENT_INSTRUCTIONS.get(signal)
+    if (not isinstance(original, str) or not original.strip() or not instruction
+            or not isinstance(shared_context, str)):
+        return None
+    # A saved assignment may contain owner data. Do not duplicate recognisable
+    # credentials into a proposal or silently truncate the original task.
+    if _LEARNING_SECRET_MARKERS.search(original):
+        return None
+    addition = "\n\nAdditional procedure check:\n" + instruction
+    if original.endswith(addition):
+        return None
+    proposed = original + addition
+    limit = 8000 if source.get("connection_id") else 10000
+    if shared_context.strip():
+        limit -= len(f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n")
+    return proposed if len(proposed) <= limit else None
 
 
 def _goal_criterion_key(text: str) -> str:
@@ -1061,6 +1087,17 @@ class Store:
                 if prior is None or not all(json.loads(prior["detail"]).get(key) for key in ("owner", "plan")):
                     raise ValueError("record a current remediation owner and plan before approval")
             if state == "fixed":
+                approval = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to remediation_approved' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                approved_plan = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' AND id<? ORDER BY id DESC LIMIT 1", (assessment_id, finding_id, approval["id"] if approval else 0)).fetchone()
+                if not approved_plan:
+                    raise ValueError("a saved remediation owner and plan must be approved before recording a fix; withdraw and reapprove this legacy finding")
+                baseline = json.loads(approved_plan["detail"])
+                if not baseline.get("owner") or not baseline.get("plan"):
+                    raise ValueError("a saved remediation owner and plan must be approved before recording a fix")
+                for later in self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' AND id>? ORDER BY id", (assessment_id, finding_id, approval["id"])):
+                    revision = json.loads(later["detail"])
+                    if any(revision.get(key) != baseline.get(key) for key in ("owner", "due_date", "plan")):
+                        raise ValueError("approved remediation plan changed; withdraw and reapprove before recording a fix")
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
@@ -2230,8 +2267,12 @@ class Store:
                                    and item.get("role") == generated_proposal["agent_role"]), None)
                     if target is None or not isinstance(source_tasks, list) or not all(isinstance(item, dict) for item in source_tasks):
                         raise ValueError("approved proposal must be applied to its exact saved agent")
+                    expected_prompt = _improved_specialist_prompt(source_tasks[target], generated_proposal["signal"],
+                                                                   source.get("shared_context", ""))
+                    if expected_prompt is None or generated_proposal["proposed_instruction"] != expected_prompt:
+                        raise ValueError("improvement proposal would replace or exceed the saved assignment; review a fresh proposal")
                     expected_tasks = [dict(item) for item in source_tasks]
-                    expected_tasks[target]["prompt"] = generated_proposal["proposed_instruction"]
+                    expected_tasks[target]["prompt"] = expected_prompt
                     if (source_tasks[target].get("prompt") == generated_proposal["proposed_instruction"]
                             or name != row["name"] or shared_context != source.get("shared_context")
                             or tasks != expected_tasks):
@@ -3257,12 +3298,9 @@ class Store:
                            item.get("agent_id") == signal["agent_id"] and item.get("role") == signal["role"]), None)
             if member is None:
                 continue
-            if signal["signal"] == "repeated_failures":
-                instruction = "Before finishing, check each requested outcome against explicit evidence. State blockers and uncertainty clearly, and do not claim completion when evidence is missing."
-            elif signal["signal"] == "retry_pressure":
-                instruction = "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available."
-            else:
-                instruction = "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task."
+            instruction = _improved_specialist_prompt(member, signal["signal"], definition.get("shared_context", ""))
+            if instruction is None:
+                continue
             evidence = self._current_improvement_evidence({"workforce_id": signal["team_id"],
                 "agent_id": signal["agent_id"], "source_revision": signal["workforce_revision"],
                 "agent_role": signal["role"], "signal": signal["signal"]})

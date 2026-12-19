@@ -1,4 +1,5 @@
-import type { Dispatch, SetStateAction, ReactNode } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import SafeMarkdown from "./SafeMarkdown";
 import type { StudioMatrixCriterion } from "./studio-matrix";
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 
@@ -17,7 +18,6 @@ export type StudioViewProps = {
   setStudioPath: Dispatch<SetStateAction<string>>;
   studioContent: string;
   setStudioContent: Dispatch<SetStateAction<string>>;
-  renderSafeMarkdown: (text: string) => ReactNode;
   studioDocument: () => string;
   studioOrigin: "local" | "assistant" | "brain" | "screen";
   studioSourcePath: string;
@@ -46,7 +46,7 @@ export type StudioViewProps = {
   matrixStatus: string;
 };
 
-export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, renderSafeMarkdown, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
+export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>
@@ -60,7 +60,7 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
             </div>
             <div className="studio-workbench">
               <label className="studio-editor">Markdown draft<textarea aria-label="Studio Markdown draft" maxLength={MAX_STUDIO_CHARS} disabled={studioSaving} rows={18} value={studioContent} onChange={(event) => setStudioContent(event.target.value)} /></label>
-              <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? renderSafeMarkdown(studioDocument()) : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
+              <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? <SafeMarkdown text={studioDocument()} /> : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
             </div>
             <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : studioOrigin === "screen" ? "Source: owner-reviewed screenshot text. The image stays in Screen Awareness and is not part of this draft. Review private details before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
             {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}

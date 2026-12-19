@@ -18,7 +18,6 @@ import { previewAllScreenTextRedactions, redactScreenTextSelection, screenTextRe
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
-import { openingMarkdownFence, readMarkdownCodeBlock } from "./safe-markdown-fence";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
@@ -113,6 +112,7 @@ type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
 type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
+const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const StudioView = lazy(() => import("./StudioView"));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 class StudioLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -133,81 +133,6 @@ function brainProjectForPath(path: string): string {
   return parts.length > 1 ? parts[0] : "Root notes";
 }
 
-function renderMarkdownInline(value: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const tokens = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
-  let cursor = 0;
-  for (const match of value.matchAll(tokens)) {
-    const index = match.index ?? 0;
-    const token = match[0];
-    if (index > cursor) nodes.push(value.slice(cursor, index));
-    if (token.startsWith("**")) nodes.push(<strong key={`strong-${index}`}>{token.slice(2, -2)}</strong>);
-    else if (token.startsWith("`")) nodes.push(<code key={`code-${index}`}>{token.slice(1, -1)}</code>);
-    else nodes.push(<em key={`em-${index}`}>{token.slice(1, -1)}</em>);
-    cursor = index + token.length;
-  }
-  if (cursor < value.length) nodes.push(value.slice(cursor));
-  return nodes;
-}
-
-function renderSafeMarkdown(markdown: string): ReactNode[] {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  const blocks: ReactNode[] = [];
-  const heading = (line: string) => /^(#{1,3})\s+(.+)$/.exec(line);
-  const unordered = (line: string) => /^\s*[-*+]\s+(.+)$/.exec(line);
-  const ordered = (line: string) => /^\s*\d{1,3}[.)]\s+(.+)$/.exec(line);
-  const quote = (line: string) => /^>\s?(.*)$/.exec(line);
-  const isBlockStart = (line: string) => Boolean(heading(line) || unordered(line) || ordered(line) || quote(line) || openingMarkdownFence(line));
-  for (let index = 0; index < lines.length;) {
-    const line = lines[index];
-    if (!line.trim()) { index++; continue; }
-    const codeBlock = readMarkdownCodeBlock(lines, index);
-    if (codeBlock) {
-      index = codeBlock.nextIndex;
-      blocks.push(<pre key={`pre-${index}`}><code>{codeBlock.code}</code></pre>);
-      continue;
-    }
-    const headingMatch = heading(line);
-    if (headingMatch) {
-      const Tag = `h${headingMatch[1].length}` as "h1" | "h2" | "h3";
-      blocks.push(<Tag key={`heading-${index}`}>{renderMarkdownInline(headingMatch[2])}</Tag>);
-      index++;
-      continue;
-    }
-    const listMatch = unordered(line) ?? ordered(line);
-    if (listMatch) {
-      const isOrdered = ordered(line) !== null;
-      const items: ReactNode[] = [];
-      while (index < lines.length) {
-        const item = isOrdered ? ordered(lines[index]) : unordered(lines[index]);
-        if (!item) break;
-        items.push(<li key={`item-${index}`}>{renderMarkdownInline(item[1])}</li>);
-        index++;
-      }
-      const List = isOrdered ? "ol" : "ul";
-      blocks.push(<List key={`list-${index}`}>{items}</List>);
-      continue;
-    }
-    const quoteMatch = quote(line);
-    if (quoteMatch) {
-      const quoted = [quoteMatch[1]];
-      index++;
-      while (index < lines.length) {
-        const continuedQuote = quote(lines[index]);
-        if (!continuedQuote) break;
-        quoted.push(continuedQuote[1]);
-        index++;
-      }
-      blocks.push(<blockquote key={`quote-${index}`}>{renderMarkdownInline(quoted.join(" "))}</blockquote>);
-      continue;
-    }
-    const paragraph = [line.trim()];
-    index++;
-    while (index < lines.length && lines[index].trim() && !isBlockStart(lines[index])) paragraph.push(lines[index++].trim());
-    blocks.push(<p key={`paragraph-${index}`}>{renderMarkdownInline(paragraph.join(" "))}</p>);
-  }
-  return blocks;
-}
 type TaskItem = {
   id: string;
   prompt: string;
@@ -7145,7 +7070,7 @@ export function App() {
               <>
                 <input value={selectedNote} aria-label="Selected note path" readOnly />
                 <div className="note-editor-toolbar"><button type="button" aria-pressed={!notePreview} onClick={() => setNotePreview(false)}>Edit note</button><button type="button" aria-pressed={notePreview} onClick={() => setNotePreview(true)}>Preview note</button><span>{noteContent === savedNoteContent ? "Saved content" : "Previewing unsaved edits"}</span></div>
-                {notePreview ? <article className="markdown-note-preview" aria-label="Markdown note preview"><p className="muted">Safe Markdown preview · raw HTML is shown as text</p>{noteContent.length > MAX_MARKDOWN_PREVIEW_CHARS && <p role="status">Preview limited to the first {MAX_MARKDOWN_PREVIEW_CHARS.toLocaleString()} characters</p>}{renderSafeMarkdown(noteContent.slice(0, MAX_MARKDOWN_PREVIEW_CHARS))}</article> : <textarea
+                {notePreview ? <article className="markdown-note-preview" aria-label="Markdown note preview"><p className="muted">Safe Markdown preview · raw HTML is shown as text</p>{noteContent.length > MAX_MARKDOWN_PREVIEW_CHARS && <p role="status">Preview limited to the first {MAX_MARKDOWN_PREVIEW_CHARS.toLocaleString()} characters</p>}<Suspense fallback={<p role="status">Loading preview…</p>}><SafeMarkdown text={noteContent.slice(0, MAX_MARKDOWN_PREVIEW_CHARS)} /></Suspense></article> : <textarea
                   ref={noteEditorRef}
                   value={noteContent}
                   aria-label="Note content"
@@ -7545,7 +7470,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <StudioLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, renderSafeMarkdown, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></StudioLoadBoundary>
+          <StudioLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></StudioLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

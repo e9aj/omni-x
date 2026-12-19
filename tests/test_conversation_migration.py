@@ -53,6 +53,8 @@ def test_import_excludes_ambiguous_private_channel_and_hidden_metadata(tmp_path)
     mapping = payload[0]["mapping"]
     for index, metadata in enumerate((
         {"channel": " ANALYSIS "},
+        {"channel": "internal_summary"},
+        {"channel": "  "},
         {"message_type": " Execution_Output "},
         {"is_visually_hidden_from_conversation": "true"},
         {"channel": {"untrusted": "analysis"}},

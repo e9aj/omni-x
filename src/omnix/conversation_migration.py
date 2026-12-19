@@ -20,7 +20,6 @@ MAX_SEARCHED_CONVERSATIONS = 50
 MAX_MESSAGES_PER_CONVERSATION = 100
 MAX_IMPORTED_CHARACTERS = 100_000
 MAX_MARKDOWN_IMPORT_BYTES = 5_000_000
-_PRIVATE_CHANNELS = {"analysis", "justify", "confidence", "delegate_summary", "juicepred", "notification"}
 
 
 class ConversationImportError(DocumentError):
@@ -115,7 +114,9 @@ def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
                 or visually_hidden is not None and visually_hidden is not False
                 or channel is not None and not isinstance(channel, str)
                 or message_type is not None and not isinstance(message_type, str)
-                or normalised_channel in _PRIVATE_CHANNELS
+                # Export channel names are untrusted. Only the known user-visible
+                # final channel is safe to copy; new/internal channels stay out.
+                or channel is not None and normalised_channel != "final"
                 or normalised_type in {"analysis", "code", "execution_output"}):
             continue
         if recipient is not None and (not isinstance(recipient, str) or recipient not in {"all", ""}):

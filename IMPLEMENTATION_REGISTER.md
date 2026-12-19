@@ -919,3 +919,7 @@ Queued tasks and schedules now bind routing and permission ceilings at creation.
 Exact 41d317c passed CI and Security and failed Windows Desktop. Both actual packaged workers failed. The dependency probe used the Windows profile path instead of the staged runtime path, so its missing VC runtime result is inconclusive. Exact 61303e2 corrects that hosted-only diagnostic; its results are pending at this checkpoint.
 
 The 41d317c hosted first accessible input took 8,201 ms, with 7,249 ms in the hidden builder and 62 ms of UI-thread CPU. Warm input took 1,234 ms. Ten subsequent launches ranged from 1,141 to 4,841 ms, with median 2,594.5 ms and p90 4,242 ms. OS caches and runner load were uncontrolled. The three-second cold target remains unverified.
+
+### Validation follow-up
+
+Exact 66ae819 passed the complete Bandit gate over 25,056 source lines with no medium or high findings. Rust tests passed 29 with one ignored, and Clippy passed with the compile-only bundle configuration. Frontend typechecking and the production build passed. The expanded frontend test run exposed a data-URL import failure in the Workforce outcome test; its test loader now resolves the actual monitor module and its fixtures include the required monitor fields. Focused tests passed. Full validation is tracked separately.

@@ -7,6 +7,7 @@ import { securityAuditSummary } from "./security-audit-summary";
 import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
+import { SecurityPlanReview } from "./SecurityPlanReview";
 import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
@@ -392,7 +393,7 @@ export default function SecurityView({
                     <button type="submit" disabled={securityBusy || !status.connected}>{finding.state === "remediation_approved" ? "Save verification note" : "Save remediation record"}</button>
                   </form>}
                   {finding.state === "open" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
-                  {finding.state === "triaged" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy || !finding.remediation?.owner || !finding.remediation?.plan} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve saved remediation plan</button>}
+                  {finding.state === "triaged" && selectedSecurityAssessment.state !== "closed" && <SecurityPlanReview key={`plan-${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={securityBusy || !status.connected} onConfirm={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")} />}
                   {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Withdraw plan approval for revision</button>}
                   {(["triaged", "remediation_approved"].includes(finding.state)) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`risk-${finding.id}-${finding.updated}`} aria-label={`Accept risk for ${finding.title}`} onSubmit={(event) => void acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
                     <strong>Owner risk decision</strong>

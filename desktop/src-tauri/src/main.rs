@@ -2673,29 +2673,9 @@ fn main() {
                     .as_millis()
             ));
             let handle = app.handle().clone();
-            // Render the shell immediately. Backend readiness is supervised in
-            // the background so a slow database/provider cannot prevent the
-            // recovery UI from opening.
-            let startup_handle = handle.clone();
-            thread::spawn(move || {
-                for attempt in 1..=3 {
-                    let state = startup_handle.state::<BackendState>();
-                    match start_backend(&startup_handle, &state) {
-                        Ok(()) => {
-                            eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
-                            return;
-                        }
-                        Err(error) => {
-                            eprintln!("OMNI-X backend startup attempt {attempt} failed: {error}");
-                            supervisor_log(&format!("startup attempt={attempt} failed: {error}"));
-                            thread::sleep(Duration::from_millis(500));
-                        }
-                    }
-                }
-                supervisor_log(
-                    "backend startup exhausted bounded attempts; desktop remains available",
-                );
-            });
+            // Create the native window before starting frozen Python. Hosted
+            // measurements will determine whether removing their overlapping
+            // cold-start work reduces WebView2 construction time.
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(2));
                 let state = handle.state::<BackendState>();
@@ -2846,6 +2826,29 @@ fn main() {
                     .elapsed()
                     .as_millis()
             ));
+            // Backend readiness remains supervised off the UI thread. Launch
+            // only after the hidden WebView has been constructed, so the shell
+            // can show its existing disconnected state while it starts.
+            let startup_handle = app.handle().clone();
+            thread::spawn(move || {
+                for attempt in 1..=3 {
+                    let state = startup_handle.state::<BackendState>();
+                    match start_backend(&startup_handle, &state) {
+                        Ok(()) => {
+                            eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
+                            return;
+                        }
+                        Err(error) => {
+                            eprintln!("OMNI-X backend startup attempt {attempt} failed: {error}");
+                            supervisor_log(&format!("startup attempt={attempt} failed: {error}"));
+                            thread::sleep(Duration::from_millis(500));
+                        }
+                    }
+                }
+                supervisor_log(
+                    "backend startup exhausted bounded attempts; desktop remains available",
+                );
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -332,6 +332,39 @@ def test_restart_pauses_invalid_goal_cursor_without_blocking_other_goals(monkeyp
         recovered.db.close()
 
 
+@pytest.mark.parametrize("damaged_column", ["steps_json", "acceptance_json"])
+def test_restart_pauses_malformed_goal_json_without_hiding_next_page(monkeypatch, tmp_path, damaged_column):
+    path = tmp_path / "goal-invalid-json.sqlite"
+    store = Store(path)
+    goals = [store.create_goal(f"Review local fixture {index}", [f"Check fixture {index}"])
+             for index in range(101)]
+    for goal in goals:
+        store.set_goal_state(goal["id"], "active")
+    broken = min(goals, key=lambda goal: goal["id"])
+    with store.db:
+        query = ("UPDATE goals SET steps_json=? WHERE id=?" if damaged_column == "steps_json"
+                 else "UPDATE goals SET acceptance_json=? WHERE id=?")
+        store.db.execute(query, ("{", broken["id"]))
+    store.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered, executor=lambda *_args: pytest.fail("recovery must not execute"))
+    try:
+        monkeypatch.setattr(service, "_queue_goal_step", lambda goal: recovered.queue_goal_step(
+            goal["id"], goal["current_step"], {}))
+        service._recover_goal_execution()
+        raw = recovered.db.execute("SELECT state FROM goals WHERE id=?", (broken["id"],)).fetchone()
+        assert raw["state"] == "paused"
+        assert [event["kind"] for event in recovered.goal_history(broken["id"])].count(
+            "goal_checkpoint_invalid") == 1
+        with pytest.raises(ValueError, match="milestone checkpoint is invalid"):
+            recovered.set_goal_state(broken["id"], "active")
+        assert len(recovered.jobs(200)) == 100
+    finally:
+        service.close()
+        recovered.db.close()
+
+
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)

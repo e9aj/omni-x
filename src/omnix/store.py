@@ -1124,9 +1124,19 @@ class Store:
     def active_goal_batch(self, after_id: str = "", limit: int = 100) -> list[dict]:
         """Page all active checkpoints for recovery independently of the UI's recent-goal cap."""
         safe_limit = max(1, min(int(limit), 100))
-        rows = self.db.execute("SELECT id FROM goals WHERE state='active' AND id>? ORDER BY id LIMIT ?",
+        rows = self.db.execute("SELECT id,current_step FROM goals WHERE state='active' AND id>? ORDER BY id LIMIT ?",
                                (after_id, safe_limit)).fetchall()
-        return [self.get_goal(row["id"]) for row in rows]
+        batch = []
+        for row in rows:
+            try:
+                batch.append(self.get_goal(row["id"]))
+            except (json.JSONDecodeError, TypeError):
+                # Preserve the database cursor so a malformed JSON checkpoint
+                # cannot hide later goals in this or the next recovery page.
+                # The service will pause this exact active goal before any job.
+                batch.append({"id": row["id"], "state": "active",
+                              "current_step": row["current_step"], "steps": []})
+        return batch
 
     @_locked
     def set_goal_state(self, ident: str, state: str, record_start_intent: bool = False) -> dict:
@@ -1137,14 +1147,18 @@ class Store:
             return goal
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise KeyError("goal not found")
             if row["state"] in {"completed", "cancelled"}:
                 raise ValueError("finished goals cannot be resumed or changed")
-            steps = json.loads(row["steps_json"])
+            try:
+                steps = json.loads(row["steps_json"])
+                acceptance = json.loads(row["acceptance_json"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("goal milestone checkpoint is invalid; owner review required") from exc
             cursor = int(row["current_step"])
-            if not isinstance(steps, list) or not 0 <= cursor < len(steps):
+            if not isinstance(steps, list) or not isinstance(acceptance, list) or not 0 <= cursor < len(steps):
                 raise ValueError("goal milestone checkpoint is invalid; owner review required")
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
@@ -1262,14 +1276,17 @@ class Store:
         """Quarantine an active checkpoint whose saved cursor cannot name a milestone."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
             if not row or row["state"] != "active" or row["current_step"] != expected_cursor:
                 return False
             try:
                 steps = json.loads(row["steps_json"])
+                acceptance = json.loads(row["acceptance_json"])
             except (TypeError, ValueError):
                 steps = None
-            if isinstance(steps, list) and 0 <= expected_cursor < len(steps):
+                acceptance = None
+            if (isinstance(steps, list) and isinstance(acceptance, list)
+                    and 0 <= expected_cursor < len(steps)):
                 return False
             now = time.time()
             self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active' AND current_step=?",

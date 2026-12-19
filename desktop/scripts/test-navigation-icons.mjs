@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
-const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)), server: { middlewareMode: true }, appType: "custom" });
 try {
   const { default: Icon, createNavigationIconPaths } = await server.ssrLoadModule("/src/NavigationIcon.tsx");
   const names = Object.keys(createNavigationIconPaths());

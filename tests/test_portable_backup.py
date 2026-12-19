@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from omnix.brain import MarkdownVault
 from omnix.portable_backup import (
     compare_staged_recovery,
+    plan_offline_recovery,
     MAGIC,
     _key,
     create_encrypted_export,
@@ -342,3 +343,11 @@ def test_compare_stage_reports_changes_without_mutating_data(tmp_path):
     assert result["live_data_modified"] is False
     assert database.read_bytes() == before
     verify_staged_export(archive, stage, password)
+    plan = plan_offline_recovery(archive, stage, password, database, vault.root)
+    assert plan["comparison"] == result
+    assert plan["live_cutover_supported"] is False
+    assert plan["writes_performed"] is False
+    assert "credential_store" in plan["excluded"]
+    assert database.read_bytes() == before
+    with pytest.raises(ValueError, match="authentication"):
+        plan_offline_recovery(archive, stage, "wrong synthetic passphrase", database, vault.root)

@@ -428,6 +428,20 @@ def compare_staged_recovery(source: Path, staged_directory: Path, passphrase: st
             "live_data_modified": False}
 
 
+def plan_offline_recovery(source: Path, staged_directory: Path, passphrase: str,
+                          database: Path, vault: Path) -> dict[str, object]:
+    """Describe the verified recovery boundary and rollback prerequisites without writing."""
+    comparison = compare_staged_recovery(source, staged_directory, passphrase, database, vault)
+    return {"comparison": comparison, "live_cutover_supported": False,
+            "included": ["sqlite", "brain_markdown_notes"],
+            "excluded": ["credential_store", "brain_attachments", "brain_history", "webview_profiles"],
+            "rollback_prerequisites": [
+                "Keep the current database and Brain data intact.",
+                "Before any future cutover, create and verify a separate current export.",
+                "Retain the original data directory until restored data is independently verified.",
+            ], "writes_performed": False}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
     action = parser.add_subparsers(dest="action", required=True)
@@ -451,6 +465,11 @@ def main() -> None:
     compare.add_argument("--staged-directory", type=Path, required=True)
     compare.add_argument("--database", type=Path, required=True)
     compare.add_argument("--vault", type=Path, required=True)
+    plan = action.add_parser("plan-stage", help="review recovery scope and rollback prerequisites without writing")
+    plan.add_argument("--input", type=Path, required=True)
+    plan.add_argument("--staged-directory", type=Path, required=True)
+    plan.add_argument("--database", type=Path, required=True)
+    plan.add_argument("--vault", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
@@ -465,6 +484,8 @@ def main() -> None:
         result = verify_staged_export(args.input, args.staged_directory, password)
     elif args.action == "compare-stage":
         result = compare_staged_recovery(args.input, args.staged_directory, password, args.database, args.vault)
+    elif args.action == "plan-stage":
+        result = plan_offline_recovery(args.input, args.staged_directory, password, args.database, args.vault)
     else:
         result = preview_staged_recovery(args.input, args.staged_directory, password)
     print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,

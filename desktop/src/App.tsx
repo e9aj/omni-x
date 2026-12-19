@@ -4212,6 +4212,7 @@ export function App() {
             {!temporarySession && queuedMessages.length > 0 && <section className="queued-message-panel" aria-label="Queued follow-up messages">
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
               <p className="muted">Saved locally in FIFO order. Items remain unsent until you start them. In Strict Free mode only, enabling continuation and starting the FIFO head authorises a foreground batch of up to five unchanged items shown below; every send rechecks current runtime policy and permissions. Edits, reordering, errors, cancellation, provider changes or restart stop the batch. Other modes keep per-message review.</p>
+              {(running || sessionLoading || !status.connected) && <p role="status">Queued sending is unavailable while {running ? "a response is active" : sessionLoading ? "the conversation is loading" : "the local backend is disconnected"}. Saved messages remain in the queue.</p>}
               <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue} onChange={(event) => {
                 const enabled = event.currentTarget.checked;
                 autoContinueQueueRef.current = enabled;

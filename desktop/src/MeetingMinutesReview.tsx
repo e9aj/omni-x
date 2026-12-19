@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { extractMeetingMinutes, reconcileMeetingMinutes, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
+import { extractMeetingMinutes, previewMeetingMinutesReconciliation, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
 
 export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => void }) {
   const [title, setTitle] = useState("Meeting minutes");
@@ -8,24 +8,37 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
   const [omitted, setOmitted] = useState(0);
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<string>();
+  const [reconciliation, setReconciliation] = useState<{
+    previous: string; current: string; result: ReturnType<typeof previewMeetingMinutesReconciliation>;
+  }>();
   const current = source === transcript;
   function extract() {
     try {
       const result = extractMeetingMinutes(transcript);
-      setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined);
+      setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined); setReconciliation(undefined);
       setNotice(result.items.length ? "Review the explicit lines. Only checked items enter the draft." : "No supported labelled lines were found.");
     } catch { setNotice("The transcript exceeds the local review limit."); }
   }
+  function previewReconciliation() {
+    try {
+      const result = previewMeetingMinutesReconciliation(items, source, transcript);
+      setReconciliation({ previous: source, current: transcript, result });
+      setNotice("Review which edits can carry forward before applying the reconciliation.");
+    } catch { setReconciliation(undefined); setNotice("The transcript exceeds the local review limit."); }
+  }
   function reconcile() {
     try {
-      const result = reconcileMeetingMinutes(items, source, transcript);
+      if (!reconciliation || reconciliation.previous !== source || reconciliation.current !== transcript) throw new Error("Stale reconciliation.");
+      const result = previewMeetingMinutesReconciliation(items, source, transcript);
+      if (JSON.stringify(result) !== JSON.stringify(reconciliation.result)) throw new Error("Stale reconciliation.");
       setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined);
+      setReconciliation(undefined);
       setNotice(`Retained ${result.retained} reviewed unchanged items. ${result.reset} previous reviews need checking again. Preview the new draft before staging.`);
-    } catch { setNotice("The transcript exceeds the local review limit."); }
+    } catch { setReconciliation(undefined); setNotice("The transcript or review changed. Preview reconciliation again."); }
   }
   function update(index: number, patch: Partial<MinuteItem>) {
     setItems((existing) => existing.map((item, position) => position === index ? { ...item, ...patch } : item));
-    setPreview(undefined); setNotice("");
+    setPreview(undefined); setReconciliation(undefined); setNotice("");
   }
   function prepare() {
     try { setPreview(renderReviewedMeetingMinutes(title, items, source, transcript)); setNotice("Review the exact minutes draft below."); }
@@ -43,8 +56,17 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     <h3>Prepare reviewed meeting minutes</h3>
     <p>Find explicit Decision, Action and Open question lines or bullets under their headings. No inference or provider request is used.</p>
     <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start a fresh extraction" : "Extract local minutes items"}</button>
-    {source && !current && <p role="alert">The transcript changed. Reconcile unchanged reviewed lines or start a fresh extraction before staging.
-      {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={reconcile}>Reconcile reviewed lines</button></p>}
+    {source && !current && <p role="alert">The transcript changed. Review the effect on existing edits before reconciling, or start a fresh extraction.
+      {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={previewReconciliation}>Preview reconciliation</button></p>}
+    {reconciliation && reconciliation.previous === source && reconciliation.current === transcript && !current &&
+      <section className="candidate" aria-label="Reconciliation preview">
+        <h4>Reconciliation preview</h4>
+        <p>{reconciliation.result.retained} reviewed items can carry forward. {reconciliation.result.reset} previous reviews cannot carry forward. Changed, repeated or omitted lines require fresh review.</p>
+        {reconciliation.result.needsReview.length > 0 && <><p>These previous reviewed edits will be discarded if you apply:</p>
+          <ul>{reconciliation.result.needsReview.map((item, index) => <li key={index}>Line {item.line} · {item.kind}: <q>{item.text}</q></li>)}</ul></>}
+        <button type="button" onClick={reconcile}>Apply reviewed reconciliation</button>
+        {" "}<button type="button" onClick={() => setReconciliation(undefined)}>Keep previous review</button>
+      </section>}
     {omitted > 0 && <p role="alert">{omitted} items exceeded the local limits.</p>}
     {items.length > 0 && <>
       <label>Minutes title<input value={title} maxLength={100} onChange={(event) => { setTitle(event.target.value); setPreview(undefined); }} /></label>

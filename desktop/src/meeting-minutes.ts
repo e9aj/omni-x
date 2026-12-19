@@ -68,6 +68,14 @@ export function reconcileMeetingMinutes(previous: MinuteItem[], previousSource: 
     reset: Math.max(0, previous.filter((item) => item.reviewed).length - retained) };
 }
 
+/** Explain the loss of reviewed edits before the owner replaces a stale review. */
+export function previewMeetingMinutesReconciliation(previous: MinuteItem[], previousSource: string, currentSource: string) {
+  const result = reconcileMeetingMinutes(previous, previousSource, currentSource);
+  const retained = new Set(result.items.filter((item) => item.reviewed).map((item) => JSON.stringify([item.kind, item.source])));
+  const needsReview = previous.filter((item) => item.reviewed && !retained.has(JSON.stringify([item.kind, item.source])));
+  return { ...result, needsReview };
+}
+
 function escapeMarkdown(text: string): string {
   return text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/([\\`*_{}\[\]()#+\-.!|])/g, "\\$1");

@@ -708,11 +708,13 @@ class Store:
 
         ident, now = str(uuid.uuid4()), time.time()
         with self.db:
-            assessment = self.db.execute("SELECT state,targets_json FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            assessment = self.db.execute("SELECT state,targets_json,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment:
                 raise KeyError("assessment not found")
-            if assessment["state"] not in {"authorised", "active", "paused"}:
-                raise ValueError("findings can only be added to an authorised assessment")
+            if (assessment["state"] not in {"authorised", "active", "paused"}
+                    or assessment["authorization_expires"] is None
+                    or assessment["authorization_expires"] <= now):
+                raise ValueError("new findings require a current authorised assessment")
             clean = validate_finding(item, {"targets": json.loads(assessment["targets_json"])})
             # The free-text source is an assessor note, not scanner provenance.
             # Reserve labels used by OMNI-X reviews and SARIF intake so a manual

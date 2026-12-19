@@ -327,6 +327,24 @@ def test_store_rechecks_manual_finding_against_persisted_scope_and_sensitive_fie
     saved = store.add_security_finding(assessment["id"], finding_payload(target="http://127.0.0.1:8080/"))
     assert saved["target"] == "http://127.0.0.1:8080"
     assert saved["summary"] == finding_payload()["summary"]
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?",
+                         (time.time() - 1, assessment["id"]))
+    before_expired_write = store.security_assessment(assessment["id"])
+    with pytest.raises(ValueError, match="current authorised assessment"):
+        store.add_security_finding(assessment["id"], finding_payload(title="Expired scope claim"))
+    assert store.security_assessment(assessment["id"]) == before_expired_write
+    renewed = store.renew_security_authorization(assessment["id"], {
+        "expected_updated": before_expired_write["updated"], "expected_state": before_expired_write["state"],
+        "expected_engagement": before_expired_write["engagement"],
+        "expected_targets": before_expired_write["targets"],
+        "expected_methods": before_expired_write["methods"],
+        "authorization_note": "Fresh synthetic owner permission for this exact scope",
+        "authorization_expires": time.time() + 86400, "owner_acknowledged": True,
+    })
+    new_finding = store.add_security_finding(assessment["id"], finding_payload(title="Renewed scope claim"))
+    assert renewed["authorization_expires"] > time.time()
+    assert new_finding["title"] == "Renewed scope claim"
     assert store.security_assessment(other["id"])["findings"] == []
     store.db.close()
 
@@ -1703,6 +1721,16 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         response = call("POST", "/v1/security/assessments", assessment_payload())
         item = json.loads(response.read())["assessment"]
         assert response.status == 201 and item["state"] == "authorised"
+        expired_item = json.loads(call("POST", "/v1/security/assessments", assessment_payload(
+            title="Expired local fixture scope")).read())["assessment"]
+        with store.db:
+            store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?",
+                             (time.time() - 1, expired_item["id"]))
+        with pytest.raises(urllib.error.HTTPError) as expired_finding:
+            call("POST", f"/v1/security/assessments/{expired_item['id']}/findings", finding_payload())
+        assert expired_finding.value.code == 400
+        expired_finding.value.close()
+        assert json.loads(call("GET", f"/v1/security/assessments/{expired_item['id']}").read())["assessment"]["findings"] == []
         draft = json.loads(call("POST", "/v1/security/assessments", assessment_payload(
             authorization_attested=False, authorization_note="", authorization_expires=None)).read())["assessment"]
         draft_path = f"/v1/security/assessments/{draft['id']}/draft-authorization"

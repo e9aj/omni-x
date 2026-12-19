@@ -20,6 +20,10 @@ $pending = @{}
 $failures = @{}
 $eventsRead = 0
 $workerEvents = 0
+$workerCreatesWithIrp = 0
+$workerCreatesWithPath = 0
+$matchedCompletions = 0
+$matchedStatuses = 0
 $limit = 200000
 $xpath = '*[System[(EventID=64 or EventID=76 or EventID=100060 or EventID=100073 or Opcode=64 or Opcode=76)]]'
 try {
@@ -34,8 +38,6 @@ try {
             elseif ($_.Id -in @(76, 100073) -or $_.Opcode -eq 76) { 76 }
             else { 0 }
     if (-not $kind) { return }
-    if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
-    $workerEvents++
     $record = [xml]$_.ToXml()
     $fields = @{}
     foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
@@ -43,17 +45,27 @@ try {
       if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
     }
     $irp = $fields['IrpPtr']
-    if (-not $irp) { return }
     if ($kind -eq 64) {
+      if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
+      $workerEvents++
+      if (-not $irp) { return }
+      $workerCreatesWithIrp++
+      if ($fields['OpenPath']) { $workerCreatesWithPath++ }
       $candidate = [System.IO.Path]::GetFileName($fields['OpenPath'])
       if ($candidate -and $candidate.Length -le 80 -and $candidate -match '^[A-Za-z0-9_.-]+\.(dll|pyd|exe)$') {
         if ($pending.Count -lt 20000) { $pending[$irp] = $candidate.ToLowerInvariant() }
       }
       return
     }
+    # FileIo_OpEnd is linked to FileIo_Create by IrpPtr. Its event-header PID
+    # need not identify the initiating worker, so never filter it by PID here.
+    if (-not $irp) { return }
     $candidate = $pending[$irp]
     [void]$pending.Remove($irp)
-    if (-not $candidate -or -not $fields['NtStatus']) { return }
+    if (-not $candidate) { return }
+    $matchedCompletions++
+    if (-not $fields['NtStatus']) { return }
+    $matchedStatuses++
     try {
       $raw = $fields['NtStatus']
       $status = if ($raw.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
@@ -69,7 +81,7 @@ try {
   exit 0
 }
 
-Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC loader candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

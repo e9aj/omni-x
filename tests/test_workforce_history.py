@@ -383,6 +383,38 @@ def test_saved_improvement_review_keeps_settled_evidence_after_queued_tail(tmp_p
         store.db.close()
 
 
+def test_improvement_discovery_uses_settled_outcomes_after_queued_tail(tmp_path: Path):
+    store = Store(tmp_path / "discovery-tail.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Historical reviewers", [{"role": "Reviewer", "prompt": "Review local evidence"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        policy = {"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                  "workforce_revision": team["revision"]}
+        for state in ("failed", "failed", "completed"):
+            child = store.create_job("private settled work", parent_job_id=parent,
+                                     policy=policy, delegation_role="Reviewer")
+            assert store.finish_job(child, state, error="synthetic" if state == "failed" else None)
+        for _ in range(501):
+            store.create_job("private queued work", parent_job_id=parent,
+                             policy=policy, delegation_role="Reviewer")
+        overview = store.workforce_learning_overview()
+        assert overview["sampled_tasks"] == 500
+        assert overview["improvement_sampled_settled_tasks"] == 3
+        opportunities = overview["improvement_opportunities"]
+        assert [(item["signal"], item["settled_tasks"], item["failed_tasks"]) for item in opportunities] == [
+            ("repeated_failures", 3, 2)]
+        assert "private settled work" not in json.dumps(opportunities)
+        created = store.generate_workforce_improvement_proposals()
+        assert len(created) == 1
+        assert store.workforce_improvement_proposal(created[0])["evidence"]["failed_tasks"] == 2
+        assert store.generate_workforce_improvement_proposals() == []
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_generated_improvement_apply_requires_fresh_exact_outcome_evidence(tmp_path: Path):
     path = tmp_path / "fresh-improvement.sqlite3"
     store = Store(path)

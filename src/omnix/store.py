@@ -2991,29 +2991,57 @@ class Store:
             item["average_settled_attempts"] = round(item["settled_attempts_total"] / item["settled_tasks"], 2) if item["settled_tasks"] else None
             item["average_duration_seconds"] = round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None
             item["average_provider_reported_tokens"] = round(item["provider_reported_tokens"] / item["provider_reported_token_samples"]) if item["provider_reported_token_samples"] else None
-            if item["settled_tasks"] >= 3 and item["failed"] >= 2:
-                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
-                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
-                    "role": item["role"], "signal": "repeated_failures", "settled_tasks": item["settled_tasks"],
-                    "failed_tasks": item["failed"], "average_user_rating": item["average_user_rating"],
-                    "rating_count": item["rating_count"], "reviewable_task_ids": item["unreviewed_failed_task_ids"]})
-            if item["settled_tasks"] >= 3 and item["average_settled_attempts"] is not None and item["average_settled_attempts"] >= 1.5:
-                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
-                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
-                    "role": item["role"], "signal": "retry_pressure", "settled_tasks": item["settled_tasks"],
-                    "failed_tasks": item["failed"], "average_user_rating": item["average_user_rating"],
-                    "rating_count": item["rating_count"], "reviewable_task_ids": []})
-            if item["rating_count"] >= 3 and item["average_user_rating"] is not None and item["average_user_rating"] <= 2.5:
-                opportunities.append({"team_id": item["team_id"], "team_name": item["team_name"],
-                    "agent_id": item["agent_id"], "workforce_revision": item["workforce_revision"],
-                    "role": item["role"], "signal": "low_user_ratings", "settled_tasks": item["settled_tasks"],
-                    "failed_tasks": item["failed"], "reviewable_task_ids": []})
             item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
             item.pop("attempts_total")
             item.pop("settled_attempts_total")
             item.pop("duration_total")
             agents.append(item)
+        # Discovery has its own settled-only window. Otherwise a large burst of
+        # queued/running work can evict every genuine historical outcome from
+        # the live dashboard's 500-job sample before proposals are generated.
+        discovery_rows = self.db.execute(
+            """SELECT j.id,j.state,j.attempts,j.policy_json,
+                      COALESCE(d.role,'specialist') AS role,l.rating
+               FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+               LEFT JOIN task_learning l ON l.task_id=j.id
+               WHERE j.parent_job_id IS NOT NULL AND j.state IN ('completed','failed')
+               ORDER BY j.updated DESC,j.id DESC LIMIT 500""").fetchall()
+        cohorts: dict[tuple[str, str, str, str], dict] = {}
+        for row in discovery_rows:
+            try:
+                policy = json.loads(row["policy_json"] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(policy, dict):
+                continue
+            identity = (policy.get("workforce_id"), policy.get("agent_id"),
+                        policy.get("workforce_revision"), row["role"])
+            if not all(isinstance(value, str) and value for value in identity):
+                continue
+            cohort = cohorts.setdefault(identity, {"team_name": str(policy.get("workforce_name") or "Saved team")[:100],
+                "settled": 0, "failed": 0, "attempts": 0, "ratings": [], "failed_ids": []})
+            cohort["settled"] += 1
+            cohort["failed"] += row["state"] == "failed"
+            cohort["attempts"] += max(0, int(row["attempts"] or 0))
+            if row["rating"] is not None:
+                cohort["ratings"].append(int(row["rating"]))
+            if row["state"] == "failed" and row["rating"] is None and len(cohort["failed_ids"]) < 3:
+                cohort["failed_ids"].append(str(row["id"]))
+        for (team_id, agent_id, revision, role), cohort in cohorts.items():
+            settled, failed, ratings = cohort["settled"], cohort["failed"], cohort["ratings"]
+            common = {"team_id": team_id, "team_name": cohort["team_name"], "agent_id": agent_id,
+                      "workforce_revision": revision, "role": role, "settled_tasks": settled, "failed_tasks": failed}
+            if settled >= 3 and failed >= 2:
+                opportunities.append({**common, "signal": "repeated_failures",
+                    "average_user_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+                    "rating_count": len(ratings), "reviewable_task_ids": cohort["failed_ids"]})
+            if settled >= 3 and cohort["attempts"] / settled >= 1.5:
+                opportunities.append({**common, "signal": "retry_pressure",
+                    "average_user_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+                    "rating_count": len(ratings), "reviewable_task_ids": []})
+            if len(ratings) >= 3 and sum(ratings) / len(ratings) <= 2.5:
+                opportunities.append({**common, "signal": "low_user_ratings", "reviewable_task_ids": []})
         proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in self.db.execute(
             "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC LIMIT 100").fetchall()]
         exact_followups = self._exact_proposal_followups(proposals)
@@ -3085,11 +3113,14 @@ class Store:
             comparison["deterioration_reasons"] = reasons
             proposal["comparison"] = comparison
             proposal["deterioration_signal"] = bool(reasons) and proposal["active_on_current_revision"]
-        return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
+        return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows),
+                "improvement_sampled_settled_tasks": len(discovery_rows),
+                "improvement_sample_limit": 500, "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
                 "improvement_proposals": proposals,
                 "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
                                 "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
+                                "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",
                                 "Applied proposal follow-up samples up to 100 latest-created settled tasks for its exact saved revision, independently of the 500-task role dashboard; older follow-up tasks can be omitted when that limit is reached."]}
 
     @_locked

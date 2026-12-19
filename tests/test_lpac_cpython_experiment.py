@@ -124,3 +124,14 @@ def test_protected_summary_accepts_only_fixed_worker_categories():
               b"Immutable LPAC actual worker: kind=guardian result=passed\n"
               b"Immutable LPAC actual worker: kind=private result=failed category=secret\n")
     assert protected_worker_summary(output) == [("provider", "failed", "worker_boot"), ("guardian", "passed", "none")]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_protected_experiment_requires_all_exact_successes(tmp_path, monkeypatch, complete):
+    from types import SimpleNamespace
+    from scripts import check_lpac_experimental_core as experiment
+    names = ["native-access", "provider", "guardian", "protocol"]
+    output = "\n".join(f"Immutable LPAC actual worker: kind={name} result=passed"
+                       for name in names[:4 if complete else 3]).encode()
+    monkeypatch.setattr(experiment.subprocess, "run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=output))
+    assert experiment.check_protected_workers(tmp_path, {}) == ("passed" if complete else "failed")

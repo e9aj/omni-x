@@ -131,9 +131,13 @@ def check_protected_workers(destination: Path, environment: dict[str, str]) -> s
     except subprocess.TimeoutExpired:
         return "timeout"
     # Report only exact, fixed-format check outcomes. Never forward raw output.
-    for name, state, category in protected_worker_summary(result.stdout):
+    checks = protected_worker_summary(result.stdout)
+    for name, state, category in checks:
         print(f"Experimental protected worker check: kind={name} result={state} category={category}")
-    return "passed" if result.returncode == 0 else "failed"
+    required = {"native-access", "provider", "guardian", "protocol"}
+    complete = (len(checks) == len(required) and {name for name, _, _ in checks} == required
+                and all(state == "passed" and category == "none" for _, state, category in checks))
+    return "passed" if result.returncode == 0 and complete else "failed"
 
 
 def protected_worker_summary(output: bytes) -> list[tuple[str, str, str]]:

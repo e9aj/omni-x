@@ -1451,6 +1451,34 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_notes(
+        action: String, archive: String, passphrase: String, note_path: Option<String>,
+        note_sha256: Option<String>, destination: Option<String>, confirmed: Option<bool>,
+    ) state {
+        let valid_note = note_path.as_ref().is_some_and(|s| !s.is_empty() && s.len() <= 400);
+        let valid_hash = note_sha256.as_ref().is_some_and(|s| s.len() == 64
+            && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        let valid_destination = destination.as_ref().is_some_and(|s| !s.is_empty() && s.len() <= 400);
+        let valid_action = match action.as_str() {
+            "list" => note_path.is_none() && note_sha256.is_none() && destination.is_none() && confirmed.is_none(),
+            "inspect" => valid_note && valid_hash && destination.is_none() && confirmed.is_none(),
+            "restore" => valid_note && valid_hash && valid_destination && confirmed == Some(true),
+            _ => false,
+        };
+        if !valid_action || archive.is_empty() || archive.len() > 400
+            || !(12..=1024).contains(&passphrase.chars().count()) {
+            return Err("Invalid backup note request.".into());
+        }
+        let mut body = json!({"action": action, "archive": archive, "passphrase": passphrase});
+        if let Some(path) = note_path { body["note_path"] = json!(path); }
+        if let Some(hash) = note_sha256 { body["note_sha256"] = json!(hash); }
+        if let Some(path) = destination { body["destination"] = json!(path); }
+        if let Some(value) = confirmed { body["confirmed"] = json!(value); }
+        request(&state, "POST", "/v1/backup/notes", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_export(
         destination: String,
         passphrase: String,
@@ -3135,6 +3163,7 @@ fn main() {
             backend_provider_credential_action,
             backend_set_mode,
             backend_set_workspace_runtime,
+            backend_backup_notes,
             backend_backup_export,
             backend_backup_stage,
             backend_backup_review,

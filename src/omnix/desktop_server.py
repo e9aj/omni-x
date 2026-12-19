@@ -648,7 +648,24 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
-            if self.path == "/v1/backup/export":
+            if self.path == "/v1/backup/notes":
+                from .backup_note_recovery import inspect_recoverable_note, list_recoverable_notes, recover_note
+                body = self._body()
+                action = body.get("action")
+                common = {"action", "archive", "passphrase"}
+                if action == "list" and set(body) == common:
+                    result = list_recoverable_notes(body["archive"], body["passphrase"])
+                elif action == "inspect" and set(body) == common | {"note_path", "note_sha256"}:
+                    result = inspect_recoverable_note(body["archive"], body["passphrase"], body["note_path"], body["note_sha256"])
+                elif action == "restore" and set(body) == common | {"note_path", "note_sha256", "destination", "confirmed"} and body["confirmed"] is True:
+                    def vault_factory():
+                        return MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                    result = recover_note(vault_factory, body["archive"], body["passphrase"],
+                                          body["note_path"], body["note_sha256"], body["destination"])
+                else:
+                    raise ValueError("Invalid backup note request.")
+                self._json(200, result)
+            elif self.path == "/v1/backup/export":
                 from .backup_review import export_backup
                 vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
                 self._json(200, export_backup(self._body(), data_dir() / "omnix.sqlite3", vault))

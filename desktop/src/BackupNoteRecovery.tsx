@@ -1,0 +1,152 @@
+import { useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
+import { BackupNoteLock, classifyBackupNoteReadback, clearBackupNoteLock, isMissingBackupNote,
+  readBackupNoteLock, saveBackupNoteLock, BACKUP_NOTE_LOCK_KEY } from "./backup-note-lock";
+
+type Note = { path: string; sha256: string; bytes: number };
+type Preview = Note & { content: string };
+const hashPattern = /^[a-f0-9]{64}$/;
+function validNote(note: Note): boolean {
+  return !!note && typeof note.path === "string" && note.path.length > 0 && note.path.length <= 400 &&
+    typeof note.sha256 === "string" && hashPattern.test(note.sha256) &&
+    Number.isInteger(note.bytes) && note.bytes >= 0 && note.bytes <= 500_000;
+}
+async function digest(content: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error("Local verification is unavailable.");
+  const hash = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function BackupNoteRecovery({ connected }: { connected: boolean }) {
+  const [archive, setArchive] = useState("");
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [selected, setSelected] = useState("");
+  const [preview, setPreview] = useState<Preview>();
+  const [destination, setDestination] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [initial] = useState(() => {
+    try { return { lock: readBackupNoteLock(localStorage), unreadable: false }; }
+    catch { return { lock: undefined, unreadable: true }; }
+  });
+  const [lock, setLock] = useState<BackupNoteLock | undefined>(initial.lock);
+  const [unreadable, setUnreadable] = useState(initial.unreadable);
+  const [different, setDifferent] = useState(false);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  function password(): string | undefined {
+    const field = passwordRef.current;
+    if (!field || !field.reportValidity()) return undefined;
+    const value = field.value;
+    field.value = "";
+    return value;
+  }
+  async function list() {
+    const passphrase = password();
+    if (!passphrase || busy || !connected) return;
+    setBusy(true); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false); setNotice("");
+    try {
+      const result = await invoke<{ notes: Note[] }>("backend_backup_notes", { action: "list", archive, passphrase });
+      if (!result || !Array.isArray(result.notes) || result.notes.length > 1000 || !result.notes.every(validNote) ||
+          new Set(result.notes.map((note) => note.path)).size !== result.notes.length) throw new Error("Invalid archive listing.");
+      setNotes(result.notes);
+      setNotice(result.notes.length ? "Archive authenticated. Choose a note to preview." : "This archive contains no Brain notes.");
+    } catch { setNotice("Could not authenticate or list the archive."); }
+    finally { setBusy(false); }
+  }
+  async function inspect() {
+    const item = notes.find((note) => note.path === selected);
+    if (!item || busy || !connected) return;
+    const passphrase = password();
+    if (!passphrase) return;
+    setBusy(true); setPreview(undefined); setConfirmed(false); setNotice("");
+    try {
+      const result = await invoke<Preview>("backend_backup_notes", {
+        action: "inspect", archive, passphrase, notePath: item.path, noteSha256: item.sha256,
+      });
+      if (!validNote(result) || result.path !== item.path || result.sha256 !== item.sha256 || result.bytes !== item.bytes ||
+          typeof result.content !== "string" || new TextEncoder().encode(result.content).length !== item.bytes ||
+          await digest(result.content) !== item.sha256) throw new Error("Invalid preview.");
+      setPreview(result); setNotice("Exact archived note preview verified locally.");
+    } catch { setNotice("Could not verify this note. Authenticate and list the archive again."); }
+    finally { setBusy(false); }
+  }
+  async function restore() {
+    if (!preview || !confirmed || !destination.trim() || busy || !connected || lock || unreadable) return;
+    const passphrase = password();
+    if (!passphrase) return;
+    const target = destination.trim();
+    const pending = { destination: target, sha256: preview.sha256, bytes: preview.bytes };
+    setBusy(true); setNotice(""); setConfirmed(false);
+    let journalled = false;
+    try {
+      await requireMissingMigrationDestinations([target], (path) => invoke<unknown>("backend_brain_note", { path }));
+      saveBackupNoteLock(localStorage, pending);
+      journalled = true; setLock(pending);
+      const result = await invoke<Note>("backend_backup_notes", {
+        action: "restore", archive, passphrase, notePath: preview.path, noteSha256: preview.sha256, destination: target, confirmed: true,
+      });
+      if (!result || result.path !== target || result.sha256 !== pending.sha256 || result.bytes !== pending.bytes ||
+          await classifyBackupNoteReadback(pending, await invoke<unknown>("backend_brain_note", { path: target })) !== "match") {
+        throw new Error("Unconfirmed recovery.");
+      }
+      clearBackupNoteLock(localStorage, pending);
+      setLock(undefined); setPreview(undefined); setNotice("The new Brain note was created and its exact content verified.");
+    } catch (error) {
+      setNotice(journalled ? "Recovery outcome is unconfirmed. Check the exact destination below before trying again." : String(error));
+    } finally { setBusy(false); }
+  }
+  async function check() {
+    if (!lock || busy || !connected) return;
+    setBusy(true); setDifferent(false); setNotice("");
+    try {
+      const comparison = await classifyBackupNoteReadback(lock, await invoke<unknown>("backend_brain_note", { path: lock.destination }));
+      if (comparison === "different") {
+        setDifferent(true); setNotice("A different note exists at the destination. It will be kept unchanged.");
+      } else {
+        clearBackupNoteLock(localStorage, lock); setLock(undefined);
+        setNotice("Authenticated readback matched the archived note. Recovery is confirmed.");
+      }
+    } catch (error) {
+      if (isMissingBackupNote(error)) {
+        try { clearBackupNoteLock(localStorage, lock); setLock(undefined); setNotice("The destination is absent. The recovery lock was cleared."); }
+        catch { setNotice("The recovery lock could not be cleared."); }
+      } else setNotice("The destination could not be checked. The recovery lock remains.");
+    } finally { setBusy(false); }
+  }
+  return <section className="candidate" aria-label="Recover individual Brain notes">
+    <h4>Recover individual Brain notes</h4>
+    <p>Authenticate a portable archive, preview one note and create a new Brain note. Existing notes are never overwritten. The database is not restored by this action.</p>
+    <fieldset disabled={busy}>
+      <label>Encrypted archive path<input maxLength={400} value={archive} onChange={(event) => {
+        setArchive(event.target.value); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false); setNotice("");
+      }} /></label>
+      <label>Archive passphrase for each action<input ref={passwordRef} type="password" autoComplete="off" minLength={12} maxLength={1024} /></label>
+      <button type="button" disabled={!connected || !archive.trim()} onClick={() => void list()}>Authenticate and list notes</button>
+      {notes.length > 0 && <><label>Archived Brain note<select value={selected} onChange={(event) => {
+        setSelected(event.target.value); setPreview(undefined); setConfirmed(false);
+      }}><option value="">Choose a note</option>{notes.map((note) => <option key={note.path} value={note.path}>{note.path}</option>)}</select></label>
+        <button type="button" disabled={!connected || !selected} onClick={() => void inspect()}>Preview selected note</button></>}
+      {preview && <><label>Exact archived note<textarea className="document-preview" readOnly value={preview.content} /></label>
+        <label>New Brain destination<input maxLength={400} value={destination} onChange={(event) => { setDestination(event.target.value); setConfirmed(false); }} placeholder="recovered/note.md" /></label>
+        <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> Create this exact note at the new destination</label>
+        <button type="button" disabled={!connected || !confirmed || !destination.trim() || !!lock || unreadable} onClick={() => void restore()}>Recover and verify note</button></>}
+    </fieldset>
+    {lock && <div role="alert"><p>Unconfirmed recovery destination: {lock.destination}</p>
+      <button type="button" disabled={!connected || busy} onClick={() => void check()}>Check exact destination</button>
+      {different && <button type="button" disabled={busy} onClick={() => {
+        try { clearBackupNoteLock(localStorage, lock); setLock(undefined); setDifferent(false); setNotice("Existing note kept. Recovery lock cleared."); }
+        catch { setNotice("Recovery lock could not be cleared."); }
+      }}>Keep existing note and clear recovery lock</button>}
+    </div>}
+    {unreadable && <div role="alert"><p>Recovery metadata is unreadable. Inspect Brain before discarding it.</p>
+      <button type="button" onClick={() => {
+        if (!window.confirm("Discard unreadable recovery metadata after inspecting Brain? No Brain notes will be deleted.")) return;
+        try { localStorage.removeItem(BACKUP_NOTE_LOCK_KEY); setUnreadable(false); setNotice("Unreadable recovery metadata discarded."); }
+        catch { setNotice("Recovery metadata could not be discarded."); }
+      }}>Discard unreadable recovery metadata</button></div>}
+    <p role="status">{notice}</p>
+  </section>;
+}

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod screen_png_export;
+
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -3144,6 +3146,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            screen_png_export::save_reviewed_screen_png,
             local_resource_metrics,
             frontend_ready,
             frontend_chat_ready,

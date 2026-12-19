@@ -119,6 +119,7 @@ type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; no
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const StudioView = lazy(() => import("./StudioView"));
+const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
@@ -7546,6 +7547,11 @@ export function App() {
                 <button type="button" onClick={() => void previewReviewedScreenshotResize(50)}>Preview at 50%</button>
                 {screenResizeReview && <div className="candidate" aria-label="Exact smaller screenshot preview"><p role="status">{screenResizeReview.width} × {screenResizeReview.height} pixels · {screenResizeReview.blob.size.toLocaleString()} bytes. {screenResizeReview.blob.size <= 700_000 ? "Within the local OCR input size limit; an OCR engine is still required." : "Still above the local OCR input size limit."} Review text legibility before applying. The current screenshot and reviewed text are unchanged.</p><img className="clipboard-image-preview" src={screenResizeReview.url} alt="Exact smaller local screenshot preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotResize}>Apply reviewed smaller image</button><button type="button" onClick={() => { clearScreenResizeReview(); setClipboardImageStatus("Smaller image preview discarded. The screenshot and reviewed text were kept."); }}>Discard smaller image preview</button></div>}
               </fieldset>}
+              {clipboardImageUrl && screenImageSize && clipboardImageBlobRef.current && <FeatureLoadBoundary feature="Screenshot export"><Suspense fallback={<p role="status">Loading screenshot export…</p>}><ScreenPngExport
+                source={{ blob: clipboardImageBlobRef.current, revision: clipboardImageRevisionRef.current, ...screenImageSize }}
+                readCurrent={() => clipboardImageBlobRef.current && screenImageSize ? { blob: clipboardImageBlobRef.current, revision: clipboardImageRevisionRef.current, ...screenImageSize } : null}
+                disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}
+              /></Suspense></FeatureLoadBoundary>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>

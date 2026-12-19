@@ -339,9 +339,13 @@ class Handler(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/v1/brain/import/conversations":
             from .conversation_migration import inspect_export
             from .document_intelligence import DocumentExtractor
-            relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            query = parse_qs(urlsplit(self.path).query)
+            relative = query.get("path", [""])[0]
             try:
-                self._json(200, inspect_export(DocumentExtractor(workspace_dir()), relative))
+                offset_text = query.get("offset", ["0"])[0]
+                if not offset_text.isascii() or not offset_text.isdecimal() or len(offset_text) > 5:
+                    raise ValueError("conversation preview page is invalid")
+                self._json(200, inspect_export(DocumentExtractor(workspace_dir()), relative, int(offset_text)))
             except (ValueError, OSError) as exc:
                 self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/import/markdown":

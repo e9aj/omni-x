@@ -148,17 +148,23 @@ def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
                                 len(preview_source) > 400, truncated)
 
 
-def inspect_export(extractor: DocumentExtractor, path: str) -> dict:
+def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> dict:
+    if type(offset) is not int or offset < 0 or offset > MAX_CONVERSATIONS or offset % MAX_LISTED_CONVERSATIONS:
+        raise ConversationImportError("conversation preview page is invalid")
     payload, digest = _load_export(extractor, path)
     conversations = _conversations(payload)
     results = []
-    for index, item in enumerate(conversations[:MAX_LISTED_CONVERSATIONS]):
+    end = min(offset + MAX_LISTED_CONVERSATIONS, len(conversations))
+    for index in range(offset, end):
+        item = conversations[index]
         parsed = _parse_conversation(item, index)
         if parsed:
             results.append({"id": parsed.id, "title": parsed.title, "preview": parsed.preview,
                             "message_count": parsed.message_count, "preview_truncated": parsed.preview_truncated,
                             "import_truncated": parsed.import_truncated})
-    return {"source_sha256": digest, "conversations": results, "truncated": len(conversations) > MAX_LISTED_CONVERSATIONS or len(results) >= MAX_LISTED_CONVERSATIONS}
+    return {"source_sha256": digest, "conversations": results, "offset": offset,
+            "total_conversations": len(conversations), "next_offset": end if end < len(conversations) else None,
+            "truncated": end < len(conversations)}
 
 
 def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:
@@ -274,9 +280,9 @@ def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, ex
     resolved_destinations = set()
     for item in selections:
         ident, destination = item["conversation_id"], item["destination"]
-        match = re.fullmatch(r".+@(\d{1,3})", ident)
+        match = re.fullmatch(r".+@(\d{1,5})", ident)
         index = int(match.group(1)) if match else -1
-        selected = _parse_conversation(conversations[index], index) if 0 <= index < min(len(conversations), MAX_LISTED_CONVERSATIONS) else None
+        selected = _parse_conversation(conversations[index], index) if 0 <= index < len(conversations) else None
         if selected is None or selected.id != ident:
             raise ConversationImportError("selected conversation is unavailable; inspect the export again")
         content = selected.content + source_note

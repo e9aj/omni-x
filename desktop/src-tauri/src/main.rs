@@ -1584,11 +1584,14 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_brain_import_conversations(path: String) state {
+    backend_brain_import_conversations(path: String, offset: u32) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) {
             return Err("choose a bounded ChatGPT conversations.json or export ZIP path".into());
         }
-        request(&state, "GET", &format!("/v1/brain/import/conversations?path={}", encode_query(&path)), None)
+        if offset > 10_000 || offset % 200 != 0 {
+            return Err("conversation preview page is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations?path={}&offset={offset}", encode_query(&path)), None)
     }
 }
 

@@ -1,4 +1,7 @@
 import json
+import threading
+import urllib.error
+import urllib.request
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
@@ -70,6 +73,61 @@ def test_chatgpt_preview_limit_and_actual_import_limit_are_disclosed_separately(
     note = (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
     assert "[Import truncated to the local safety limit.]" in note
     assert "private chain of thought" not in note and "hidden tool call" not in note
+
+
+def test_later_export_pages_support_reviewed_single_and_batch_import(tmp_path):
+    payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(202)]
+    for index, item in enumerate(payload):
+        item["id"] = f"conversation-{index}"
+    (tmp_path / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    first = inspect_export(extractor, "conversations.json")
+    assert first["offset"] == 0 and first["total_conversations"] == 202
+    assert first["next_offset"] == 200 and len(first["conversations"]) == 200
+    later = inspect_export(extractor, "conversations.json", 200)
+    assert later["source_sha256"] == first["source_sha256"]
+    assert later["offset"] == 200 and later["next_offset"] is None
+    assert [item["id"] for item in later["conversations"]] == ["conversation-200@200", "conversation-201@201"]
+    vault = MarkdownVault(tmp_path / "vault")
+    saved = import_conversation(extractor, vault, "conversations.json", later["conversations"][0]["id"], later["source_sha256"], "imports/later.md")
+    assert saved["path"] == "imports/later.md"
+    batch = import_conversation_batch(extractor, vault, "conversations.json", later["source_sha256"],
+                                      [{"conversation_id": later["conversations"][1]["id"], "destination": "imports/last.md"}])
+    assert batch["complete"] and batch["imported"][0]["path"] == "imports/last.md"
+    for invalid in (-200, 1, 10_200, True):
+        with pytest.raises(ConversationImportError, match="page is invalid"):
+            inspect_export(extractor, "conversations.json", invalid)
+
+
+def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, tmp_path):
+    from omnix.desktop_server import DesktopServer, Handler
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(201)]
+    (workspace / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/v1/brain/import/conversations?path=conversations.json&offset="
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "200", headers=headers), timeout=2) as response:
+            page = json.loads(response.read())
+        assert page["offset"] == 200 and page["total_conversations"] == 201
+        assert page["conversations"][0]["id"].endswith("@200")
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(urllib.request.Request(base + "201", headers=headers), timeout=2)
+        assert invalid.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as unauthorised:
+            urllib.request.urlopen(base + "200", timeout=2)
+        assert unauthorised.value.code == 401
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
 
 
 def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):

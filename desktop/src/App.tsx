@@ -883,6 +883,9 @@ export function App() {
   const [migrationDestination, setMigrationDestination] = useState("imports/chatgpt-conversation.md");
   const [migrationItems, setMigrationItems] = useState<MigrationConversation[]>([]);
   const [migrationSourceHash, setMigrationSourceHash] = useState("");
+  const [migrationOffset, setMigrationOffset] = useState(0);
+  const [migrationTotal, setMigrationTotal] = useState(0);
+  const [migrationNextOffset, setMigrationNextOffset] = useState<number | null>(null);
   const [migrationSelection, setMigrationSelection] = useState("");
   const [migrationImportedPath, setMigrationImportedPath] = useState("");
   const [migrationStatus, setMigrationStatus] = useState("");
@@ -2744,7 +2747,7 @@ export function App() {
       setDocumentResult(result.text.slice(0, 4000));
     } catch (error) { setModelsError(String(error)); }
   }
-  async function inspectConversationExport() {
+  async function inspectConversationExport(offset = 0) {
     const path = migrationPath.trim();
     if (!path || migrationBusy) return;
     setMigrationBusy(true);
@@ -2755,22 +2758,26 @@ export function App() {
     setMigrationBatchStatus("");
     setMigrationBatchImportedPaths([]);
     try {
-      const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; truncated: boolean }>("backend_brain_import_conversations", { path });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean")) throw new Error("Conversation export preview was invalid.");
+      const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; offset: number; total_conversations: number; next_offset: number | null }>("backend_brain_import_conversations", { path, offset });
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean")) throw new Error("Conversation export preview was invalid.");
+      if (offset > 0 && result.source_sha256 !== migrationSourceHash) throw new Error("Export changed since preview. Inspect it again before importing.");
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
+      setMigrationOffset(offset);
+      setMigrationTotal(result.total_conversations);
+      setMigrationNextOffset(result.next_offset);
       setMigrationSelection(result.conversations[0]?.id ?? "");
       setMigrationConfirming(false);
-      setMigrationStatus(result.conversations.length ? `${result.conversations.length} conversations available${result.truncated ? " · showing first 200" : ""}. Select one to import.` : "No supported user/assistant text conversations were found.");
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+      setMigrationStatus(result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page.");
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
   function plannedBatchConversations() {
     const folder = migrationBatchFolder.trim().replaceAll("\\", "/");
     if (!/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(folder) || folder.length > 360) return [];
-    return migrationItems.flatMap((item, index) => migrationBatchSelected.includes(item.id) ? [{
+    return migrationItems.flatMap((item) => migrationBatchSelected.includes(item.id) ? [{
       conversation_id: item.id, title: item.title, message_count: item.message_count,
-      destination: `${folder}/conversation-${String(index + 1).padStart(3, "0")}.md`,
+      destination: `${folder}/conversation-${String(Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1).padStart(3, "0")}.md`,
     }] : []);
   }
   async function importSelectedConversationBatch(confirm = false) {
@@ -4988,8 +4995,9 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSelection(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
+              {migrationSourceHash && migrationTotal > 200 && <div className="row" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
               {migrationItems.length > 0 && <>
                 <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}

@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GoalDependencyAddition } from "./GoalDependencyAddition";
+import { GoalFailedCheckReview } from "./GoalFailedCheckReview";
 import { GoalDependencyImpact } from "./GoalDependencyImpact";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number; depends_on?: string[];
+  automatic_json_check?: object;
   removed_milestones?: Array<{ step: { id: string; title: string }; criterion: { text: string }; reason: string; restored_at?: number }> };
 
 export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, cursor, steps, connected, onSaved }: {
@@ -17,7 +19,11 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
   const candidates = steps.filter((step, index) => index > cursor && step.state === "pending" && !step.job_id && !step.attempts &&
     !steps.some((other) => other.depends_on?.includes(step.id)));
   const restorable = archive.filter((entry) => !entry.restored_at);
-  if (state !== "paused" && !archive.length) return null;
+  const current = steps[cursor];
+  const checkReview = (state === "active" || state === "paused") && current?.state === "completed" &&
+    current.job_id && current.automatic_json_check ? <GoalFailedCheckReview key={`${goalId}:${current.id}:${current.job_id}`}
+      goalId={goalId} index={cursor} stepId={current.id} jobId={current.job_id} connected={connected} onSaved={onSaved} /> : null;
+  if (state !== "paused" && !archive.length) return checkReview;
 
   async function update(id: string, restore: boolean) {
     if (!connected || busy || state !== "paused" || (!restore && (!candidates.some((step) => step.id === id) || reason.trim().length < 20))) return;
@@ -35,7 +41,7 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
     finally { setBusy(false); }
   }
 
-  return <section className="candidate" aria-label="Review future milestones">
+  return <>{checkReview}<section className="candidate" aria-label="Review future milestones">
     <h4>Review future milestones</h4>
     <p className="muted">Only untouched, unreferenced future work can be archived while paused. Completed evidence and budgets remain unchanged.</p>
     {state === "paused" && <GoalDependencyImpact steps={steps} />}
@@ -55,5 +61,5 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
     </li>)}</ul>}
     {restorable.length > 0 && state === "paused" && <p className="muted">Restoring checks the original dependencies against the current plan.</p>}
     {notice && <p role="status">{notice}</p>}
-  </section>;
+  </section></>;
 }

@@ -2566,6 +2566,27 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_failed_check_review(id: String, step_id: String, job_id: String,
+        review_sha256: Option<String>, confirmed: Option<bool>) state {
+        let valid_id = |v: &str| v.len() == 36 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&job_id) {
+            return Err("invalid goal failed-check identifiers".into());
+        }
+        let path = format!("/v1/goals/{id}/failed-check-review");
+        if review_sha256.is_none() && confirmed.is_none() {
+            return request(&state, "POST", &path, Some(json!({"action": "preview", "step_id": step_id, "job_id": job_id})));
+        }
+        let digest = review_sha256.ok_or("failed-check review is required")?;
+        if confirmed != Some(true) || digest.len() != 64 ||
+            !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err("invalid failed-check confirmation".into());
+        }
+        request(&state, "POST", &path, Some(json!({"action": "reject", "step_id": step_id,
+            "job_id": job_id, "review_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_add_dependency(id: String, source_step_id: String, target_step_id: String,
         reason: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
         let valid_id = |v: &str| v.len() == 36 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
@@ -3647,6 +3668,7 @@ fn main() {
             backend_goal_insert_prerequisite,
             backend_goal_remove_dependency,
             backend_goal_add_dependency,
+            backend_goal_failed_check_review,
             backend_workforce_history,
             backend_workforce_preview,
             backend_workforce_save,

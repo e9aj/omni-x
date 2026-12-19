@@ -766,7 +766,7 @@ class Store:
 
     @_locked
     def reject_goal_step(self, ident: str, step_index: int, expected_step_id: str,
-                         expected_job_id: str, reason: str) -> dict:
+                         expected_job_id: str, reason: str, *, _check_review_sha256: str | None = None) -> dict:
         """Pause a completed milestone after an exact, owner-reviewed rejection.
 
         No provider request is queued. Rejection text stays in local goal data,
@@ -795,6 +795,10 @@ class Store:
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before rejection")
+            if _check_review_sha256 is not None:
+                from .goal_failed_check_review import failure_snapshot
+                if failure_snapshot(self, ident, expected_step_id, expected_job_id)["review_sha256"] != _check_review_sha256:
+                    raise ValueError("The failed-check review changed; review it again.")
             active = self.db.execute(
                 "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
                 "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",

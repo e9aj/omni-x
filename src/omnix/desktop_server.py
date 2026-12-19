@@ -1680,6 +1680,12 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) != 5:
                     raise ValueError("goal dependency route is invalid")
                 self._json(200, goal_dependency_add(self._store(), parts[3], self._body()))
+            elif self.path.startswith("/v1/goals/") and self.path.endswith("/failed-check-review"):
+                from .goal_failed_check_review import goal_failed_check_review
+                parts = self.path.split("/")
+                if len(parts) != 5:
+                    raise ValueError("goal failed-check route is invalid")
+                self._json(200, goal_failed_check_review(self._store(), parts[3], self._body()))
             elif self.path.startswith("/v1/goals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

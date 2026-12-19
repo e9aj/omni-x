@@ -338,6 +338,20 @@ jobs:
             $startedMs = [int][regex]::Match($started[0].Line, 'window build started elapsed_ms=(\d+)').Groups[1].Value
             $builtMs = [int][regex]::Match($built[0].Line, 'window build completed hidden elapsed_ms=(\d+)').Groups[1].Value
             $spawnedMs = [int][regex]::Match($spawned[0].Line, 'spawned backend pid=\d+ elapsed_ms=(\d+)').Groups[1].Value
+            # Optional diagnostic markers from this exact desktop process.
+            # Read them after the unchanged accessible-input probe.
+            $frontendFrameMs = -1; $frontendChatMs = -1
+            $pageResponseMs = -1; $pageDomMs = -1; $pageFrameMs = -1
+            $builderUiCpuMs = -1; $builderDesktopCpuMs = -1; $builderSystemBusy = -1
+            foreach ($marker in $exactStartup) {
+              if ($marker.Line -match 'frontend animation frame elapsed_ms=(\d+)') { $frontendFrameMs = [long]$Matches[1] }
+              elseif ($marker.Line -match 'frontend chat composer ready elapsed_ms=(\d+)') { $frontendChatMs = [long]$Matches[1] }
+              elseif ($marker.Line -match 'frontend page timing response_end_ms=(\d+) dom_content_loaded_ms=(\d+) first_frame_ms=(\d+)') {
+                $pageResponseMs = [long]$Matches[1]; $pageDomMs = [long]$Matches[2]; $pageFrameMs = [long]$Matches[3]
+              } elseif ($marker.Line -match 'window builder CPU ui_thread_ms=(\d+) desktop_process_ms=(\d+) system_busy_percent=(\d+)') {
+                $builderUiCpuMs = [long]$Matches[1]; $builderDesktopCpuMs = [long]$Matches[2]; $builderSystemBusy = [long]$Matches[3]
+              }
+            }
             if ($scheduledMs -gt $startedMs -or $startedMs -gt $builtMs -or $spawnedMs -lt $scheduledMs) { throw 'Backend and WebView construction were not scheduled in the intended order' }
             Write-Host "Exact cold startup phase order passed: backend_scheduled_ms=$scheduledMs hidden_webview_ms=$builtMs backend_spawn_ms=$spawnedMs overlap_observed=$($spawnedMs -lt $builtMs)"
           } else { Write-Host 'Startup supervisor log unavailable' }
@@ -1054,7 +1068,7 @@ jobs:
           Write-Host "Warm WebView process start offsets from desktop process (ms): $((@($warmWebviewStartOffsets | Sort-Object)) -join ',') (observed after accessible input, no path or command line logged)"
           if ($null -ne $inputReadyMs -and $null -ne $builtMs -and $null -ne $spawnedMs) {
             try {
-              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BuilderStartMs $startedMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets
+              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BuilderStartMs $startedMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets -FrontendFrameMs $frontendFrameMs -FrontendChatMs $frontendChatMs -PageResponseEndMs $pageResponseMs -PageDomContentLoadedMs $pageDomMs -PageFirstFrameMs $pageFrameMs -BuilderUiThreadCpuMs $builderUiCpuMs -BuilderDesktopCpuMs $builderDesktopCpuMs -BuilderSystemBusyPercent $builderSystemBusy
             } catch {
               Write-Host 'WebView phase summary unavailable; the normal accessible-input results above remain authoritative'
             }

@@ -105,6 +105,7 @@ PYTHON_RULES = (
     ("python.unsafe-yaml-load", "medium", re.compile(r"\byaml\.load\s*\("), "Use a safe YAML loader for untrusted data."),
     ("python.disabled-tls-verification", "high", re.compile(r"\b(?:verify\s*=\s*False|CERT_NONE)\b"), "Keep TLS certificate verification enabled."),
     ("python.shell-true", "high", re.compile(r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\([^\n]*\bshell\s*=\s*True"), "Avoid shell execution or strictly separate arguments from shell interpretation."),
+    ("python.os-shell", "high", re.compile(r"\bos\.(?:system|popen)\s*\("), "Avoid command-string shell execution; use a bounded argument-vector subprocess only under an approved isolation policy."),
     ("python.hardcoded-secret", "high", re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*['\"][^'\"]{8,}['\"]"), "Move credentials to the approved OS-protected secret store."),
     ("python.archive-extractall", "high", re.compile(r"\b(?:zipfile|tarfile)\.(?:ZipFile|TarFile|open)\s*\([^;\n]*\)\.extractall\s*\(|\b(?:ZipFile|TarFile)\s*\([^;\n]*\)\.extractall\s*\(|\b(?:zipfile|tarfile)\.extractall\s*\("), "Validate every extracted member against the intended destination; reject traversal and link entries."),
     ("python.weak-digest", "medium", re.compile(r"\bhashlib\.(?:md5|sha1)\s*\("), "Do not use collision-prone digests for security decisions; use a modern digest or keyed MAC."),
@@ -411,6 +412,8 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                             for keyword in node.keywords
                         ):
                             rule_ids.add("python.shell-true")
+                        if module == "os" and function.attr in {"system", "popen"}:
+                            rule_ids.add("python.os-shell")
                         if module == "pickle" and function.attr in {"load", "loads"}:
                             rule_ids.add("python.pickle-deserialization")
                         if module == "yaml" and function.attr == "load":

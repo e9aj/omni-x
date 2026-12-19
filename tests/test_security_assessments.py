@@ -390,6 +390,31 @@ def test_local_python_review_detects_multiline_shell_calls_without_duplicate_or_
     assert "command" not in json.dumps(shell_findings)
 
 
+def test_local_python_review_flags_os_command_shell_without_running_it(tmp_path):
+    source = tmp_path / "os-shell.py"
+    source.write_text(
+        "import os\n"
+        "os.system(command)\n"
+        "os.popen(\n    other_command\n)\n"
+        "another.system(command)\n",
+        encoding="utf-8",
+    )
+    review = review_python_source(tmp_path, source.name)
+    shell_findings = [item for item in review["findings"] if item["rule_id"] == "python.os-shell"]
+    assert [item["line"] for item in shell_findings] == [2, 3]
+    assert all(item["severity"] == "high" for item in shell_findings)
+    assert "other_command" not in json.dumps(review["findings"])
+    store = Store(tmp_path / "os-shell.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    saved = store.record_security_source_review(assessment["id"], review)
+    assert [finding["severity"] for finding in saved["findings"]] == ["high", "high"]
+    report = report_markdown(store.security_report_assessment(assessment["id"]))
+    assert "python.os-shell" in report and "other_command" not in report
+    assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    store.db.close()
+
+
 def test_local_python_review_detects_multiline_risky_calls_without_retaining_values(tmp_path):
     source = tmp_path / "multiline-rules.py"
     source.write_text(

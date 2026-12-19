@@ -4,8 +4,13 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const source = await readFile(fileURLToPath(new URL('../src/screen-image-input.ts', import.meta.url)), 'utf8');
-const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const options = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } };
+const limits = await readFile(fileURLToPath(new URL('../src/screen-image-limits.ts', import.meta.url)), 'utf8');
+const limitsJs = ts.transpileModule(limits, options).outputText;
+const limitsUrl = `data:text/javascript;base64,${Buffer.from(limitsJs).toString('base64')}`;
+const source = (await readFile(fileURLToPath(new URL('../src/screen-image-input.ts', import.meta.url)), 'utf8'))
+  .replaceAll('"./screen-image-limits"', JSON.stringify(limitsUrl));
+const javascript = ts.transpileModule(source, options).outputText;
 const { MAX_SCREEN_IMAGE_FILE_BYTES, validateSelectedScreenImage, validateScreenImageDimensions, screenImageHeaderDimensions, safeScreenImageInputError } =
   await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 

@@ -51,3 +51,10 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Record all three fresh-profile and warm startup pairs, including failed or slow samples. A fresh profile does not establish an OS-cold start.
 - [ ] Review paused Goal milestone archive/restore, configured content-only verification, Guardian scope coverage and viewed-page Markdown selection using synthetic local data.
 - [ ] Require exact-head CI, Security and packaged Windows acceptance. Preserve strict foreground ownership and record any remaining failure.
+
+### Current candidate checks
+
+- [ ] Verify actual packaged provider and Guardian isolation against synthetic filesystem, network, process and credential cases.
+- [ ] Capture comparable OS-cold and warm accessible-input measurements and retain slow or failed samples.
+- [ ] Review the Guardian timeline, exact migration duplicate check, applied-agent outcome monitoring and paused Goal dependency review with synthetic data.
+- [ ] Require successful exact-head CI, Security and complete strict Windows Desktop acceptance before considering release.

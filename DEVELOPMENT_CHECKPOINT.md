@@ -1613,3 +1613,9 @@ The remote 8b66d3a includes one opt-in hosted CPython source-build experiment. T
 Exact 8b66d3a CI and Security passed. Windows Desktop failed actual LPAC boot and later foreground-sensitive journeys. The Common Controls-only removal did not resolve the loader failure. Diagnostic comparisons and fixed failure categories are committed without altering the signed product runtime. Exact d96535e Security passed, with CI and Windows still in progress at review. The source experiment is disposable and cannot authorise production execution.
 
 Subsequent commits add content-only Goal verification, paused milestone archive/restore, exact historical adaptive comparisons, Guardian scope coverage review, and direct selection of a viewed Markdown migration page. Focused tests passed. Full Python at 7a8fae3 passed with 1,241 passed and 55 skipped, Rust tests and Clippy passed, and the frontend build and 150 tests passed at d51b6ae. Combined validation remains subject to exact-head results.
+
+### 19 December 2026 - governed review and Windows evidence
+
+Remote d9bc3c4 was verified by Git. Security passed at this exact head; CI and Windows Desktop were running at review. Exact 2879c57 Windows Desktop failed actual worker loading and packaged smoke. Resource 2 activation-context creation succeeded on the host and was denied under LPAC. The denied dependency is still unknown. The standalone fixture passed and does not prove actual-worker isolation.
+
+The full local Python suite at d9bc3c4 passed 1,337 tests with 56 skipped. Rust tests passed 26 with one ignored benchmark, Clippy passed and the frontend production build passed. Fresh-profile input samples were 658, 783 and 656 ms; reused-profile samples were 608, 610 and 613 ms. These hosted samples do not establish OS-cold performance. Restricted execution remains disabled. No deployment, external testing or spending occurred.

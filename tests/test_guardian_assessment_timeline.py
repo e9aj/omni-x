@@ -36,7 +36,8 @@ def test_timeline_is_bounded_redacted_and_revision_bound(tmp_path):
         store.security_assessment_timeline(first["id"], request | {"before": other_page["events"][0]["id"]})
     with pytest.raises(ValueError, match="changed"):
         store.security_assessment_timeline(first["id"], request | {"expected_updated": first["updated"] + 1})
-    for invalid in (request | {"before": True}, request | {"extra": 1}, request | {"expected_updated": float("nan")}):
+    for invalid in (request | {"before": True}, request | {"extra": 1}, request | {"expected_updated": float("nan")},
+                    request | {"expected_updated": 10**400}):
         with pytest.raises(ValueError):
             store.security_assessment_timeline(first["id"], invalid)
     store.db.close()

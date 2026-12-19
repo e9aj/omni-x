@@ -677,3 +677,7 @@ At 8b66d3a, Security passed and the full local Python suite passed with 1,206 pa
 ### 19 December 2026 — release gate remains blocked
 
 Exact 8b66d3a CI and Security passed, and Windows Desktop failed. Actual packaged Python workers still fail under LPAC and later foreground-sensitive acceptance failed. Hidden WebView construction took 27,632 ms in that run. New disposable manifest comparisons and independent paired startup measurements await hosted evidence. No restricted execution, release, deployment or migration is authorised by these results. The owner should retain the strict packaged gate and require all four actual-worker boundaries and comparable cold-input evidence.
+
+### 19 December 2026 - current release gate
+
+Release remains blocked. Exact d9bc3c4 Security passed, with CI and Windows Desktop in progress at review. Exact 2879c57 Windows Desktop failed actual packaged LPAC workers and strict smoke. The specific SxS denial remains unknown. The fresh-profile startup samples do not establish the OS-cold three-second target. Require actual-worker boundary proof and complete strict packaged acceptance. No release or deployment is authorised.

@@ -2123,6 +2123,17 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         response = call("POST", "/v1/security/assessments", assessment_payload())
         item = json.loads(response.read())["assessment"]
         assert response.status == 201 and item["state"] == "authorised"
+        timeline_path = f"/v1/security/assessments/{item['id']}/timeline"
+        timeline_body = {"before": None, "expected_updated": item["updated"]}
+        with pytest.raises(urllib.error.HTTPError) as denied_timeline:
+            call("POST", timeline_path, timeline_body, authorised=False)
+        assert denied_timeline.value.code == 401
+        timeline = json.loads(call("POST", timeline_path, timeline_body).read())
+        assert timeline["events"][0]["kind"] == "created"
+        assert set(timeline["events"][0]) == {"id", "created", "kind"}
+        with pytest.raises(urllib.error.HTTPError) as stale_timeline:
+            call("POST", timeline_path, timeline_body | {"expected_updated": item["updated"] + 1})
+        assert stale_timeline.value.code == 400
         expired_item = json.loads(call("POST", "/v1/security/assessments", assessment_payload(
             title="Expired local fixture scope")).read())["assessment"]
         with store.db:

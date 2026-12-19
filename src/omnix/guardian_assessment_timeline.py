@@ -18,7 +18,7 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
         raise ValueError("assessment timeline request is invalid")
     before, updated = body["before"], body["expected_updated"]
     if (before is not None and (type(before) is not int or not 0 < before < 2**53)
-            or type(updated) not in (int, float) or not math.isfinite(updated) or updated <= 0):
+            or type(updated) not in (int, float) or not 0 < updated <= 253402300799 or not math.isfinite(updated)):
         raise ValueError("assessment timeline revision or cursor is invalid")
     row = db.execute("SELECT updated FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
     if not row or row["updated"] != updated:
@@ -34,7 +34,7 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
     for event in rows[:PAGE_SIZE]:
         ident, created = event["id"], event["created"]
         if (type(ident) is not int or not 0 < ident < 2**53 or type(created) not in (int, float)
-                or not math.isfinite(created) or created <= 0):
+                or not 0 < created <= 253402300799 or not math.isfinite(created)):
             raise ValueError("assessment timeline event is invalid")
         events.append({"id": ident, "created": created, "kind": event["kind"] if event["kind"] in KINDS else "unrecognised"})
     return {"assessment_id": assessment_id, "updated": updated, "events": events,

@@ -14,7 +14,7 @@ import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery }
 import { screenRedactionQueueMatches, screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
-import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
+import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
 import { previewAllScreenTextRedactions, previewSuggestedScreenTextRedactions, redactScreenTextSelection, scanScreenSensitiveText, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
@@ -1333,13 +1333,16 @@ export function App() {
     const revision = ++clipboardImageRevisionRef.current;
     setClipboardImageStatus("Reading the selected screenshot locally…");
     let bitmap: ImageBitmap | undefined;
+    let imageInput: typeof import("./screen-image-input") | undefined;
     try {
       // The file chooser is explicit. Inspect a small header before passing
       // untrusted file bytes to the image decoder; never read a path or upload.
       if (file.size > MAX_SCREEN_IMAGE_FILE_BYTES) throw new Error("Choose an image of 8 MB or less.");
+      imageInput = await import("./screen-image-input");
+      if (revision !== clipboardImageRevisionRef.current) return;
       const header = new Uint8Array(await file.slice(0, 65_536).arrayBuffer());
-      const type = validateSelectedScreenImage(header, file.size, file.type);
-      screenImageHeaderDimensions(header, type);
+      const type = imageInput.validateSelectedScreenImage(header, file.size, file.type);
+      imageInput.screenImageHeaderDimensions(header, type);
       if (revision !== clipboardImageRevisionRef.current) return;
       bitmap = await createImageBitmap(file);
       validateScreenImageDimensions(bitmap.width, bitmap.height);
@@ -1353,7 +1356,7 @@ export function App() {
       if (!blob) throw new Error("Local image preview could not be encoded.");
       acceptScreenReview(blob, bitmap.width, bitmap.height, revision, "file");
     } catch (error) {
-      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${safeScreenImageInputError(error)}${hadReview ? " The previous review was kept." : ""}`);
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${imageInput?.safeScreenImageInputError(error) ?? "The selected image could not be decoded locally."}${hadReview ? " The previous review was kept." : ""}`);
     } finally { bitmap?.close(); }
   }
 

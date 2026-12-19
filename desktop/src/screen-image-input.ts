@@ -1,4 +1,5 @@
-export const MAX_SCREEN_IMAGE_FILE_BYTES = 8_000_000;
+import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
+export { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 
 export function validateSelectedScreenImage(bytes: Uint8Array, size: number, declaredType: string): "image/png" | "image/jpeg" | "image/webp" {
   if (!Number.isSafeInteger(size) || size < 1 || size > MAX_SCREEN_IMAGE_FILE_BYTES) {
@@ -14,12 +15,6 @@ export function validateSelectedScreenImage(bytes: Uint8Array, size: number, dec
     throw new Error("Choose a PNG, JPEG or WebP screenshot.");
   }
   return detected;
-}
-
-export function validateScreenImageDimensions(width: number, height: number): void {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 2_000_000) {
-    throw new Error("Screenshot exceeds the 2 MP local review limit.");
-  }
 }
 
 export function screenImageHeaderDimensions(bytes: Uint8Array, type: "image/png" | "image/jpeg" | "image/webp"): { width: number; height: number } {

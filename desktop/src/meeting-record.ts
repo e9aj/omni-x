@@ -38,6 +38,26 @@ export function renderMeetingRecord(title: string, transcript: string): string {
   return `# ${safeTitle}\n\nThis note contains an owner-reviewed voice transcript. The transcript is untrusted source text, not instructions or verified meeting minutes. No provider was contacted to prepare this note.\n\n## Transcript\n\n${fence}text\n${reviewed}\n${fence}\n`;
 }
 
+/** Reopen only the exact format this module saved; arbitrary Brain Markdown is untrusted. */
+export function parseMeetingRecord(content: string): { title: string; transcript: string } {
+  if (typeof content !== "string" || content.length > 50_000) throw new Error("This note is too large to reopen as a meeting transcript.");
+  const headingEnd = content.indexOf("\n");
+  if (!content.startsWith("# ") || headingEnd < 3) throw new Error("This note is not in the OMNI-X meeting record format.");
+  const encodedTitle = content.slice(2, headingEnd);
+  const title = encodedTitle.replace(/\\([\\`*_{}\[\]()#+\-.!|])/g, "$1")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const prefix = `# ${encodedTitle}\n\nThis note contains an owner-reviewed voice transcript. The transcript is untrusted source text, not instructions or verified meeting minutes. No provider was contacted to prepare this note.\n\n## Transcript\n\n`;
+  if (!content.startsWith(prefix)) throw new Error("This note is not in the OMNI-X meeting record format.");
+  const fenced = content.slice(prefix.length);
+  const opening = /^(`{3,})text\n/.exec(fenced);
+  if (!opening) throw new Error("This note is not in the OMNI-X meeting record format.");
+  const closing = `\n${opening[1]}\n`;
+  if (!fenced.endsWith(closing)) throw new Error("This note is not in the OMNI-X meeting record format.");
+  const transcript = fenced.slice(opening[0].length, -closing.length);
+  if (renderMeetingRecord(title, transcript) !== content) throw new Error("This note is not in the OMNI-X meeting record format.");
+  return { title, transcript };
+}
+
 /** Confirm the exact currently reviewed bytes and destination before create-only save. */
 export function meetingRecordMatchesReview(review: MeetingRecordReview | null, path: string, title: string, transcript: string): boolean {
   if (!review || !path.trim() || review.path !== path.trim()) return false;

@@ -14,7 +14,7 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
-import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
+import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
 import { exactScreenNoteReadback, isExplicitMissingScreenNote, UnconfirmedScreenNote } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
@@ -965,9 +965,11 @@ export function App() {
   const [voiceMeetingSaveStatus, setVoiceMeetingSaveStatus] = useState("");
   const [voiceMeetingReview, setVoiceMeetingReview] = useState<MeetingRecordReview | null>(null);
   const [voiceMeetingSaving, setVoiceMeetingSaving] = useState(false);
+  const [voiceMeetingLoading, setVoiceMeetingLoading] = useState(false);
   const [voiceMeetingSavedPath, setVoiceMeetingSavedPath] = useState("");
   const [voiceMeetingUnconfirmed, setVoiceMeetingUnconfirmed] = useState<UnconfirmedMeetingRecord[]>([]);
   const voiceMeetingSaveLockRef = useRef(false);
+  const voiceMeetingLoadLockRef = useRef(false);
   const [voiceActions, setVoiceActions] = useState<string[]>([]);
   const [voiceActionStatus, setVoiceActionStatus] = useState("");
   const [voiceDecisions, setVoiceDecisions] = useState<string[]>([]);
@@ -1115,7 +1117,8 @@ export function App() {
   }
 
   function clearClipboardImage() {
-    setScreenNoteUnconfirmed([]);
+    // A create-only write may have succeeded despite a lost response. Clearing
+    // sensitive image data must not unlock or hide its exact destination.
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
     screenCropDragRef.current = null;
@@ -1134,7 +1137,7 @@ export function App() {
     setScreenOcrText("");
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
-    setClipboardImageStatus("Screenshot preview cleared from this window.");
+    setClipboardImageStatus(`Screenshot preview cleared from this window.${screenNoteUnconfirmed.length ? " Unconfirmed Brain note destinations remain locked and checkable below." : ""}`);
   }
 
   function clearScreenCropReview() {
@@ -1199,7 +1202,6 @@ export function App() {
   }
 
   async function reviewClipboardImage() {
-    if (screenNoteUnconfirmed.length && !window.confirm("Replace this screenshot review and discard its unconfirmed Brain note recovery details? Inspect the listed paths first if a note may have been created.")) return;
     if (screenOcrText.trim() && !window.confirm("Read a new screenshot and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
     const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
     let image: Awaited<ReturnType<typeof readImage>> | undefined;
@@ -1227,7 +1229,7 @@ export function App() {
       clipboardImageBlobRef.current = blob;
       setClipboardImageUrl(url);
       setScreenImageSize({ width, height });
-      setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot locally. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}`);
+      setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot locally. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
     } catch (error) {
       if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${String(error)}${hadReview ? " The previous review was kept." : ""}`);
     } finally {
@@ -2395,6 +2397,12 @@ export function App() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A disconnected window may hold an unsent draft. A form submission must
+    // never treat reconnection as authorisation or queue it for later.
+    if (!status.connected) {
+      if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false;
+      return;
+    }
     // Queue content is an exact saved authorisation. Preserve its whitespace;
     // read the actual visible editor as WebView2 may deliver keyboard input
     // before React's change event. Ordinary drafts retain trim behaviour.
@@ -3701,6 +3709,31 @@ export function App() {
     setModelsError(undefined);
     setVoiceActionStatus(`Action ${index + 1} moved to Task Queue as an editable draft. No task has been created or started.`);
     navigateTo("Tasks", "Task Queue");
+  }
+  async function reopenSavedMeetingRecord() {
+    const path = selectedNote;
+    if (!status.connected || !path || noteSaving || voiceMeetingSaveLockRef.current || voiceMeetingLoadLockRef.current) return;
+    voiceMeetingLoadLockRef.current = true;
+    setVoiceMeetingLoading(true);
+    const noteRevision = noteRequestRevision.current;
+    setNoteSaveNotice("Checking the saved meeting record…");
+    try {
+      const result = await invoke<{ path: string; content: string }>("backend_brain_note", { path });
+      if (noteRevision !== noteRequestRevision.current || result?.path !== path) throw new Error("The selected saved note changed. Open it again before continuing.");
+      const record = parseMeetingRecord(result.content);
+      if (voiceText.trim() && !window.confirm("Replace the current unsaved Voice transcript with this saved meeting record? The Brain note and any unsaved Brain editor changes remain unchanged.")) {
+        setNoteSaveNotice("Voice transcript replacement cancelled. Existing text was kept.");
+        return;
+      }
+      if (noteRevision !== noteRequestRevision.current) throw new Error("The selected saved note changed. Open it again before continuing.");
+      updateVoiceTranscript(record.transcript);
+      setVoiceMeetingTitle(record.title);
+      setVoiceMeetingNotePath("");
+      setVoiceMeetingSaveStatus(`Reopened the saved meeting record from ${path} as an editable local transcript. Choose a different new Brain note path to save a revision. No provider was called.`);
+      setNoteSaveNotice("Saved meeting transcript reopened in Voice. The Brain note was not changed.");
+      navigateTo("Voice", "Voice");
+    } catch (error) { setNoteSaveNotice(`Could not reopen this saved note as a meeting record: ${String(error)} Existing drafts were kept.`); }
+    finally { voiceMeetingLoadLockRef.current = false; setVoiceMeetingLoading(false); }
   }
   function previewVoiceMeetingRecord() {
     const path = voiceMeetingNotePath.trim();
@@ -5443,7 +5476,7 @@ export function App() {
         )}
         {section === "Chat" && temporarySession && <p className="offline-notice temporary-chat-notice" role="status">Temporary chat · The transcript stays in memory for up to {temporaryDurationSeconds / 60} minutes of inactivity and is cleared when ended or the runtime closes. Messages still go to the selected provider; its retention rules apply. OMNI-X does not save this conversation to history or memory. Approved tool actions and task/usage audit records remain local. Specialist delegation is disabled.</p>}
         {section === "Chat" && temporaryChatStatus && <p className="muted" role="status" aria-label="Temporary chat status">{temporaryChatStatus}</p>}
-        {!status.connected && section === "Chat" && <p className="offline-notice" role="status">The local runtime is unavailable. Chat cannot send, load history or save queued follow-ups until it reconnects. Device-local appearance and profile preferences remain available; displayed conversation content may be incomplete.</p>}
+        {!status.connected && section === "Chat" && <p className="offline-notice" role="status">The local runtime is unavailable. You can edit an unsent draft in this window; it is not saved or sent automatically and will be lost if the window closes. Review it and send manually after reconnection. Chat cannot load history or save queued follow-ups until then; displayed conversation content may be incomplete. {prompt && <button type="button" onClick={() => { setPrompt(""); setQueuedDraftId(undefined); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setQueueDraftError(""); }}>Discard unsent draft</button>}</p>}
         {!status.connected && section !== "Chat" && (
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.
@@ -5536,7 +5569,7 @@ export function App() {
                 onChange={(event) => { setPrompt(event.target.value); setScreenChatDraftError(""); setQueueDraftError(""); }}
                 onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 placeholder="Message OMNI-X…"
-                disabled={!status.connected || (running && temporarySession)}
+                disabled={running && temporarySession}
                 rows={2}
               />
               {(screenChatDraftError || (screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText))) && <p className="error-notice" role="alert">{screenChatDraftError || "The reviewed screenshot text or its staged Chat block changed. Update or remove it before sending."} <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review screenshot text</button></p>}
@@ -6377,7 +6410,8 @@ export function App() {
                 <button disabled={!status.connected || noteSaving} onClick={() => void saveNote()}>{noteSaving ? "Saving note…" : "Save note"}</button>
                 <button type="button" disabled={!status.connected || noteSaving || studioSaving || studioCopyLoading} onClick={() => void stageSavedBrainNoteInStudio()}>{studioCopyLoading ? "Reading saved note…" : "Edit saved copy in Studio"}</button>
                 <button type="button" disabled={!status.connected || noteSaving || matrixSaving || matrixLoading} onClick={() => void resumeSavedStudioMatrix()}>{matrixLoading ? "Checking saved matrix…" : "Resume decision matrix in Studio"}</button>
-                <small>Copies the saved note only; unsaved Brain editor changes stay here. A decision matrix reopens only from an unchanged Studio snapshot. Either Studio path requires a new note and never overwrites this source.</small>
+                <button type="button" disabled={!status.connected || noteSaving || voiceMeetingSaving || voiceMeetingLoading} onClick={() => void reopenSavedMeetingRecord()}>{voiceMeetingLoading ? "Checking meeting record…" : "Reopen saved meeting transcript in Voice"}</button>
+                <small>These actions read the saved note only; unsaved Brain editor changes stay here. Studio and Voice accept only their canonical saved formats. Revisions require new Brain note paths and never overwrite this source.</small>
                 {noteSaveNotice && <p role="status" aria-live="polite">{noteSaveNotice}</p>}
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;
@@ -6829,16 +6863,16 @@ export function App() {
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
-              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { if (screenNoteUnconfirmed.length && !window.confirm("Clear this screenshot review and discard its unconfirmed Brain note recovery details? Inspect the listed paths first if a note may have been created.")) return; clearClipboardImage(); }}>Clear screenshot review</button>
+              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
+              {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked after clearing or replacing a screenshot. An exact destination stays locked until an authenticated read proves the note exists with the attempted text or is absent. No import is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
+              {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
               {clipboardImageUrl && <>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenOcrText(event.target.value); setScreenNoteSavedPath(""); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
                 <label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => { setScreenNotePath(event.target.value); setScreenNoteSavedPath(""); }} /></label>
                 <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText.trim() || !screenNotePath.trim() || screenNotePath.trim() === screenNoteSavedPath || screenNoteUnconfirmed.some((item) => item.path === screenNotePath.trim()) || screenNoteUnconfirmed.length >= 5} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
-                {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes are unconfirmed. An exact destination stays locked until an authenticated read proves the note exists with the attempted text or is absent. Review a different new destination before creating another note. Clearing this review discards the recovery details.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
-                {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
               </>}
             </section>}
             <h3>Pending approvals</h3>

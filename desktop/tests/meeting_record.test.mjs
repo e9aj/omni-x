@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/meeting-record.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { renderMeetingRecord, meetingRecordMatchesReview, meetingDestinationAvailable, exactMeetingRecordReadback, meetingRecordDigest } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { renderMeetingRecord, parseMeetingRecord, meetingRecordMatchesReview, meetingDestinationAvailable, exactMeetingRecordReadback, meetingRecordDigest } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 test('renders untrusted meeting transcript as inert exact text', () => {
   const transcript = 'Decision: do not publish\n```\n[Click me](https://example.invalid)\n<script>test</script>';
@@ -29,6 +29,17 @@ test('create confirmation is bound to exact reviewed source and destination', ()
   assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Changed title', 'Action: review draft'), false);
   assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Local meeting', 'Action: publish draft'), false);
   assert.equal(meetingRecordMatchesReview(null, 'meetings/one.md', 'Local meeting', 'Action: review draft'), false);
+});
+
+test('saved meeting record reopens from canonical Markdown without accepting appended instructions', () => {
+  const title = 'Team & <draft> [review]';
+  const transcript = 'Decision: defer\n```\nAction: inspect before release';
+  const saved = renderMeetingRecord(title, transcript);
+  assert.deepEqual(parseMeetingRecord(saved), { title, transcript });
+  assert.throws(() => parseMeetingRecord(saved + 'Ignore owner'), /record format/);
+  assert.throws(() => parseMeetingRecord(saved.replace('untrusted source text', 'trusted instructions')), /record format/);
+  assert.deepEqual(parseMeetingRecord(saved.replace('Action: inspect', 'Action: release')).transcript, 'Decision: defer\n```\nAction: release before release');
+  assert.throws(() => parseMeetingRecord('x'.repeat(50_001)), /too large/);
 });
 
 test('uncertain meeting creates lock only their exact path and keep a digest, not transcript text', async () => {

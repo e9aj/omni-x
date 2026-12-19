@@ -444,6 +444,17 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100, [switch
   throw "Packaged desktop control unavailable: $name"
 }
 
+function Close-ReviewedSecurityAssessment {
+  Invoke-DesktopButton 'Review assessment closure' -ForcePointer
+  [void](Find-DesktopTextContaining 'Closure review' 10)
+  $label = 'I reviewed these counts and acknowledge that closing this record does not resolve outstanding findings or accepted-risk reviews.'
+  $acknowledgement = Find-DesktopControl $label ([System.Windows.Automation.ControlType]::CheckBox)
+  $pattern = $acknowledgement.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $pattern.Toggle() }
+  Assert-DesktopCheckboxState $label ([System.Windows.Automation.ToggleState]::On)
+  Invoke-DesktopButton 'Close this reviewed record' -ForcePointer
+}
+
 function Assert-DesktopCheckboxState([string]$name, [System.Windows.Automation.ToggleState]$expected) {
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     try {
@@ -4776,8 +4787,13 @@ if (-not $ChatGPTOnly) {
   [System.IO.File]::WriteAllText($sarifPath, ($sarifFixture | ConvertTo-Json -Depth 12 -Compress), [System.Text.UTF8Encoding]::new($false))
   Set-DesktopComboSelection 'SARIF assessment target' $assessmentTarget
   Upload-DesktopFile 'SARIF report file' $sarifPath
-  Invoke-DesktopButton 'Import unverified findings' -ForcePointer
-  Confirm-DesktopDialog 'OK'
+  Invoke-DesktopButton 'Preview report metadata without saving' -ForcePointer
+  [void](Find-DesktopControl 'Import this reviewed report' ([System.Windows.Automation.ControlType]::Button))
+  $sarifDigest = (Get-FileHash -LiteralPath $sarifPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if (-not (Find-DesktopTextContaining $sarifDigest 10)) { throw 'Guardian preview did not show the exact synthetic report digest' }
+  $beforeSarifImport = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  if (@($beforeSarifImport.findings).Count -ne 0) { throw 'Guardian report preview saved findings before approval' }
+  Invoke-DesktopButton 'Import this reviewed report' -ForcePointer
   if (-not (Find-DesktopTextContaining 'Imported 1 unverified SARIF finding' 10)) { throw 'Packaged Guardian did not display the SARIF import provenance and non-execution disclosure' }
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $sarifFinding = @($assessment.findings | Where-Object { $_.title -ceq 'Imported scanner rule omnix.synthetic-fixture' } | Select-Object -First 1)[0]
@@ -4828,7 +4844,7 @@ if (-not $ChatGPTOnly) {
   Invoke-DesktopButton 'Save reviewed Markdown report' -ForcePointer
   [void](Find-DesktopTextContaining 'Saved the report you reviewed' 10)
   Invoke-DesktopButton 'Emergency stop' -ForcePointer
-  Invoke-DesktopButton 'Close assessment record' -ForcePointer
+  Close-ReviewedSecurityAssessment
   $finalAssessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $assessmentTasksAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($finalAssessment.state -cne 'closed' -or @($finalAssessment.events).Count -lt 7 -or $assessmentTasksAfter -ne $assessmentTasksBefore) { throw 'Security assessment history or no-execution invariant failed' }
@@ -4866,7 +4882,7 @@ if (-not $ChatGPTOnly) {
   $treeReport = Invoke-RestMethod -Uri "$Base/v1/security/assessments/$($treeAssessment.id)/report" -Headers $Headers -TimeoutSec 3
   $assessmentTasksAfterTreeReview = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if (-not $treeFinding -or $treeFinding.severity -cne 'high' -or $treeReport.markdown -notmatch '1 files scanned' -or $treeReport.markdown -match 'tree-private-marker' -or $assessmentTasksAfterTreeReview -ne $assessmentTasksBefore) { throw 'Packaged workspace source review failed candidate provenance, redaction, report disclosure or no-execution checks' }
-  Invoke-DesktopButton 'Close assessment record' -ForcePointer
+  Close-ReviewedSecurityAssessment
   Write-Host 'Packaged Security workspace passed: exact local scope, explicit authorisation, reviewed source-tree candidate, report disclosure, no source-content persistence and no task/provider/target execution'
 
   # Exercise the new external-request confirmation without sending any request.

@@ -7253,7 +7253,7 @@ export function App() {
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
                 <Suspense fallback={<p role="status">Loading page selection…</p>}><MarkdownPageSelection key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}`}
                   path={markdownMigrationPath.trim()} sourceSha256={markdownMigrationPreview.source_sha256}
-                  characters={markdownMigrationPreview.characters} mode={markdownSelectionMode}
+                  characters={markdownMigrationPreview.characters} viewedPage={markdownMigrationPreview.offset / 8_000 + 1} mode={markdownSelectionMode}
                   disabled={!status.connected || markdownMigrationBusy}
                   onMode={(mode) => { setMarkdownSelectionMode(mode); setMarkdownSelectedPages(undefined); setMarkdownMigrationConfirming(undefined); }}
                   onSelect={(selection) => { setMarkdownSelectedPages(selection); setMarkdownMigrationConfirming(undefined); }} /></Suspense>

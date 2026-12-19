@@ -6,3 +6,12 @@ export function parseMarkdownPages(value: string, pageCount: number): number[] |
   if (pages.some((page, index) => page < 1 || page > pageCount || (index > 0 && page <= pages[index - 1]))) return undefined;
   return pages;
 }
+
+/** Add a page that the owner is viewing without changing any other selection. */
+export function addViewedMarkdownPage(value: string, page: number, pageCount: number): string | undefined {
+  if (!Number.isSafeInteger(pageCount) || pageCount < 1 || !Number.isSafeInteger(page) ||
+      page < 1 || page > pageCount || page > 999) return undefined;
+  const pages = value.trim() ? parseMarkdownPages(value, pageCount) : [];
+  if (!pages || pages.includes(page) || pages.length >= 10) return undefined;
+  return [...pages, page].sort((a, b) => a - b).join(", ");
+}

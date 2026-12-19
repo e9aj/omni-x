@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { parseMarkdownPages } from "./markdown-page-list";
+import { addViewedMarkdownPage, parseMarkdownPages } from "./markdown-page-list";
 
 export type SelectedMarkdown = {
   sourcePath: string; source_sha256: string; note_sha256: string; note_bytes: number;
@@ -9,8 +9,8 @@ export type SelectedMarkdown = {
 
 type Preview = Omit<SelectedMarkdown, "sourcePath"> & { content: string };
 
-export function MarkdownPageSelection({ path, sourceSha256, characters, mode, onMode, onSelect, disabled }: {
-  path: string; sourceSha256: string; characters: number; mode: boolean;
+export function MarkdownPageSelection({ path, sourceSha256, characters, viewedPage, mode, onMode, onSelect, disabled }: {
+  path: string; sourceSha256: string; characters: number; viewedPage: number; mode: boolean;
   onMode: (mode: boolean) => void; onSelect: (selection: SelectedMarkdown | undefined) => void; disabled: boolean;
 }) {
   const [first, setFirst] = useState("1");
@@ -26,6 +26,7 @@ export function MarkdownPageSelection({ path, sourceSha256, characters, mode, on
   const chosen = individual ? parseMarkdownPages(pageList, pageCount) :
     Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 1 && b >= a && b <= pageCount && b - a < 10
       ? Array.from({ length: b - a + 1 }, (_, index) => a + index) : undefined;
+  const addedPageList = addViewedMarkdownPage(pageList, viewedPage, pageCount);
   function clear() { ++request.current; setPreview(undefined); setNotice(""); setBusy(false); onSelect(undefined); }
   async function inspect() {
     if (!chosen || disabled || busy) return;
@@ -58,7 +59,14 @@ export function MarkdownPageSelection({ path, sourceSha256, characters, mode, on
     {mode && <>
       <p>Pages contain 8,000 source characters each. Select up to ten of {pageCount}.</p>
       <label className="checkbox-row"><input type="checkbox" checked={individual} disabled={disabled || busy} onChange={(event) => { clear(); setIndividual(event.target.checked); }} /> Choose individual pages</label>
-      {individual ? <label>Page numbers in ascending order<input value={pageList} maxLength={100} placeholder="1, 3, 7" disabled={disabled || busy} onChange={(event) => { clear(); setPageList(event.target.value); }} /></label> : <>
+      {individual ? <>
+        <label>Page numbers in ascending order<input value={pageList} maxLength={100} placeholder="1, 3, 7" disabled={disabled || busy} onChange={(event) => { clear(); setPageList(event.target.value); }} /></label>
+        <button type="button" disabled={disabled || busy || addedPageList === undefined} onClick={() => {
+          if (addedPageList === undefined) return;
+          clear(); setPageList(addedPageList); setNotice(`Page ${viewedPage} added to the selection. Preview the selected pages again before importing.`);
+        }}>Add currently viewed page {viewedPage}</button>
+        <p className="muted">Navigate the source preview above to add another page. Pages already selected cannot be added twice. Edit the list to remove a page.</p>
+      </> : <>
         <label>First page<input type="number" min={1} max={pageCount} value={first} disabled={disabled || busy} onChange={(event) => { clear(); setFirst(event.target.value); }} /></label>
         <label>Last page<input type="number" min={1} max={pageCount} value={last} disabled={disabled || busy} onChange={(event) => { clear(); setLast(event.target.value); }} /></label>
       </>}

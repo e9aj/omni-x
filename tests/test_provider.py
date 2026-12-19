@@ -49,7 +49,14 @@ def test_worker_credential_override_does_not_open_shared_store(monkeypatch):
                     credential_override=None)
 
 
-def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not_free(monkeypatch):
+@pytest.fixture
+def mock_hosted_protocol_admission(monkeypatch):
+    # Protocol-only tests below replace transport with mocks or loopback fixtures.
+    # Production admission remains covered by separate unpatched tests.
+    monkeypatch.setattr(ModelClient, "_require_inference_admission", lambda _self: None)
+
+
+def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not_free(monkeypatch, mock_hosted_protocol_admission):
     from omnix.providers import PROVIDERS
     assert PROVIDERS["nvidia"].base_url == "https://integrate.api.nvidia.com/v1"
     assert PROVIDERS["nvidia"].free_eligible is False
@@ -91,7 +98,7 @@ def test_nvidia_read_only_catalogue_rejects_malformed_or_duplicate_models(monkey
             client.list_models()
 
 
-def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_source(monkeypatch):
+def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_source(monkeypatch, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
@@ -150,7 +157,7 @@ def test_nemotron_rejects_unbounded_message_history_before_transport(monkeypatch
         client.complete(messages)
 
 
-def test_nemotron_stream_normalises_council_roles_without_network(monkeypatch):
+def test_nemotron_stream_normalises_council_roles_without_network(monkeypatch, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
@@ -179,7 +186,7 @@ def test_nemotron_stream_normalises_council_roles_without_network(monkeypatch):
     {"choices": [{"message": {"role": "assistant", "content": "", "function_call": {}}}]},
     {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "tool_calls"}]},
 ])
-def test_nemotron_rejects_unsolicited_tool_response_before_runtime(monkeypatch, payload):
+def test_nemotron_rejects_unsolicited_tool_response_before_runtime(monkeypatch, payload, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: payload)
@@ -195,7 +202,7 @@ def test_nemotron_rejects_unsolicited_tool_response_before_runtime(monkeypatch, 
     {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
     {"choices": [], "tool_calls": []},
 ])
-def test_nemotron_rejects_unsolicited_sse_tool_delta_even_on_secondary_choice(monkeypatch, part):
+def test_nemotron_rejects_unsolicited_sse_tool_delta_even_on_secondary_choice(monkeypatch, part, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     class Response:
@@ -229,7 +236,7 @@ def test_nemotron_unverified_tool_calling_fails_before_network_request(monkeypat
 
 
 @pytest.mark.parametrize(("ui_effort", "api_effort"), [("low", "none"), ("medium", "medium"), ("high", "high")])
-def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch, ui_effort, api_effort):
+def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch, ui_effort, api_effort, mock_hosted_protocol_admission):
     from omnix.providers import supports_reasoning_effort
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
@@ -260,7 +267,7 @@ def test_nemotron_rejects_undocumented_sampling_range_before_network(monkeypatch
         getattr(client, method)([{"role": "user", "content": "synthetic"}], parameters={field: value})
 
 
-def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(monkeypatch):
+def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(monkeypatch, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
@@ -271,7 +278,7 @@ def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(mon
 
 
 @pytest.mark.parametrize("status", [0, 202, 429, 500])
-def test_nemotron_ambiguous_hosted_completion_is_never_replayed(monkeypatch, status):
+def test_nemotron_ambiguous_hosted_completion_is_never_replayed(monkeypatch, status, mock_hosted_protocol_admission):
     requests = []
 
     class AmbiguousCompletion(BaseHTTPRequestHandler):

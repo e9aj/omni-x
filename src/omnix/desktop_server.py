@@ -262,32 +262,8 @@ class Handler(BaseHTTPRequestHandler):
                     # after the user chose NVIDIA NIM. It does not infer or
                     # establish account pricing, trial eligibility or billing.
                     discovered = ModelClient(settings).list_models()
-                    models = []
-                    for item in discovered:
-                        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                            continue
-                        model_id = item["id"]
-                        if settings.provider == "nemotron-local" and model_id != "nvidia/nemotron-3-ultra-550b-a55b":
-                            continue
-                        # These are NVIDIA-published capabilities for this
-                        # exact hosted model. Do not infer capabilities for
-                        # other models returned by the account catalogue.
-                        nemotron = model_id == "nvidia/nemotron-3-ultra-550b-a55b"
-                        context_length = item.get("context_length")
-                        if isinstance(context_length, bool) or not isinstance(context_length, int) or not 1 <= context_length <= 10_000_000:
-                            context_length = 1_000_000 if nemotron else None
-                        owner = item.get("owned_by")
-                        if not isinstance(owner, str) or len(owner) > 100:
-                            owner = "NVIDIA NIM"
-                        # NIM catalogue metadata is not sufficient to establish
-                        # the exact inference schema; tool calling remains
-                        # disabled until that model's official API is reviewed.
-                        models.append({"id": model_id, "owned_by": owner,
-                                       "free": False,
-                                       "context_length": context_length,
-                                       "capabilities": ({"function_calling": False, "reasoning": True, "streaming": True,
-                                                         "structured_output": False, "text_input": True, "text_output": True}
-                                                        if nemotron else {})})
+                    from .nemotron_catalogue import catalogue_models
+                    models = catalogue_models(settings.provider, discovered)
                     self._json(200, {"reachable": True, "error": None,
                                      "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                                      "provider": settings.provider, "selected": settings.model,

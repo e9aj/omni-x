@@ -205,6 +205,15 @@ class ModelClient:
         if not self.api_key and self.provider.name not in {"omniroute", "chatgpt", "nemotron-local"}:
             raise ProviderError(f"No credential configured for {self.provider.name}; use 'omnix config set-key {self.provider.key_name}'")
 
+    def _require_inference_admission(self) -> None:
+        # Catalogue access is separate from inference. A hosted trial does not
+        # establish account pricing or an enforceable spend cap, even when a
+        # caller bypasses the router. A loopback service can also forward work.
+        if self.provider.name == "nvidia":
+            raise ProviderError("NVIDIA hosted inference is disabled until account pricing and enforceable budget admission are verified")
+        if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
+            raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
+
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
@@ -225,6 +234,7 @@ class ModelClient:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
+        self._require_inference_admission()
         result = self._post(url, body, self._auth_headers())
         if self.provider.name in {"nvidia", "nemotron-local"}:
             _nvidia_reject_tool_response(result)
@@ -257,6 +267,7 @@ class ModelClient:
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
+        self._require_inference_admission()
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._auth_headers()}, method="POST")
         chunks: list[str] = []
         calls: dict[int, dict[str, Any]] = {}

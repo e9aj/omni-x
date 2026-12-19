@@ -402,15 +402,19 @@ CORE_COMPARISON_FIELDS = {
     "jobs": ("state",),
 }
 MAX_COMPARISON_ROWS = 100_000
+CORE_COMPARISON_QUERIES = {
+    "sessions": "SELECT id, title FROM sessions",
+    "messages": "SELECT id, session_id, role, content FROM messages",
+    "jobs": "SELECT id, state FROM jobs",
+}
 
 
 def _core_record_fingerprints(connection: sqlite3.Connection, table: str, count: int) -> dict | None:
-    fields = CORE_COMPARISON_FIELDS[table]
+    query = CORE_COMPARISON_QUERIES[table]
     if count > MAX_COMPARISON_ROWS:
         return None
     records = {}
-    # Table and column names are exclusively drawn from the fixed mapping above.
-    for row in connection.execute(f"SELECT id, {', '.join(fields)} FROM {table}"):
+    for row in connection.execute(query):
         ident = (type(row[0]).__name__, row[0])
         if row[0] is None or ident in records:
             return None

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { requireAppliedMonitor, type AppliedMonitor } from "./workforce-applied-monitor";
+import { requireAppliedMonitor } from "./workforce-applied-monitor";
+import { compareMonitorSnapshots, requireMonitorSnapshot, type MonitorSnapshot } from "./workforce-monitor-drift";
 
 type Decision = "continue_observation" | "request_rollback_review";
 const reasons = {
@@ -8,10 +9,9 @@ const reasons = {
   request_rollback_review: ["quality_concern", "reliability_concern", "resource_concern"],
 } as const;
 type History = { id: number; created: number; decision: Decision; reason: string;
-  snapshot: { snapshot_sha256: string; revision: string; matched: { review_sha256: string } } };
+  snapshot: MonitorSnapshot };
 type Review = { recorded: boolean; policy_changed: boolean; history: History[]; history_truncated: boolean;
-  snapshot: { proposal_id: string; workforce_id: string; revision: string; source_revision: string;
-    snapshot_sha256: string; matched: NonNullable<AppliedMonitor["matched"]> & { review_sha256: string } } | null };
+  snapshot: MonitorSnapshot | null };
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const validDecision = (value: unknown): value is Decision => value === "continue_observation" || value === "request_rollback_review";
 
@@ -28,12 +28,41 @@ function requireReview(value: unknown, id: string, revision: string): Review {
         hash(entry.snapshot.matched.review_sha256))) {
     throw new Error("Monitoring review is invalid or changed.");
   }
+  for (const entry of review.history) requireMonitorSnapshot(entry.snapshot, id, revision);
   if (s === null && review.history.length > 0) return review;
   if (!s || s.proposal_id !== id || s.revision !== revision || !hash(s.snapshot_sha256) || !hash(s.source_revision) ||
       !s.matched || !hash(s.matched.review_sha256) || s.matched.status !== "matched") throw new Error("Monitoring evidence changed.");
   requireAppliedMonitor({ status: "observational", revision, source_revision: s.source_revision, matched: s.matched,
     provenance: "exact_applied_definition_matched_observations_no_execution" }, revision);
+  requireMonitorSnapshot(s, id, revision);
   return review;
+}
+
+function MonitorDriftReview({ history, current, proposalId, revision }: {
+  history: History[]; current: MonitorSnapshot; proposalId: string; revision: string;
+}) {
+  const [selected, setSelected] = useState(history[0]?.id ?? 0);
+  const entry = history.find((item) => item.id === selected);
+  if (!entry) return null;
+  let comparison: ReturnType<typeof compareMonitorSnapshots>;
+  try { comparison = compareMonitorSnapshots(entry.snapshot, current, proposalId, revision); }
+  catch { return <p role="alert">The saved and current evidence cannot be compared for this revision.</p>; }
+  const show = (value: number | null) => value === null ? "unavailable" : String(value);
+  return <section aria-label="Compare monitoring decisions with current evidence">
+    <h6>Compare with a saved disposition</h6>
+    <label>Saved disposition<select value={selected} onChange={(event) => setSelected(Number(event.target.value))}>
+      {history.map((item) => <option key={item.id} value={item.id}>
+        {new Date(item.created * 1000).toLocaleString()} · {item.decision.replaceAll("_", " ")}
+      </option>)}
+    </select></label>
+    <p>{comparison.evidenceChanged ? "Individual matched observations changed since this decision." : "The matched observation evidence is unchanged."}
+      {comparison.sampleChanged ? " The matched task sequence changed." : " The matched task sequence is unchanged."}</p>
+    {comparison.changes.length ? <table><thead><tr><th>Measure</th><th>At decision</th><th>Current</th></tr></thead>
+      <tbody>{comparison.changes.map((item) => <tr key={item.measure}><th>{item.measure.replaceAll("_", " ")}</th>
+        <td>{show(item.before)}</td><td>{show(item.after)}</td></tr>)}</tbody></table> :
+      <p>Aggregate measures are unchanged. Individual corrections can still change the evidence.</p>}
+    <p className="muted">This comparison uses saved observations for the same revision. Task difficulty remains uncontrolled. Review the current evidence before recording a new disposition.</p>
+  </section>;
 }
 
 export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId: string; revision: string }) {
@@ -81,6 +110,8 @@ export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId:
       {review.history.length > 0 && <details><summary>Inspect latest recorded evidence</summary>
         <pre>{JSON.stringify(review.history[0].snapshot, null, 2)}</pre>
       </details>}
+      {review.snapshot && review.history.length > 0 && <MonitorDriftReview history={review.history} current={review.snapshot}
+        proposalId={proposalId} revision={revision} />}
       {review.snapshot && <><label>Disposition<select value={decision} disabled={busy} onChange={(event) => {
         const next = event.target.value;
         if (!validDecision(next)) return;

@@ -65,6 +65,9 @@ def test_copy_is_new_and_original_is_untouched(tmp_path: Path):
         make_experimental_copy(bundle, core, destination)
     with pytest.raises(ValueError):
         make_experimental_copy(bundle, core, bundle / "copy")
+    with pytest.raises(ValueError, match="must differ"):
+        make_experimental_copy(bundle, original, tmp_path / "unchanged-copy")
+    assert not (tmp_path / "unchanged-copy").exists()
 
 
 def test_diagnostics_never_return_raw_output():

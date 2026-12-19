@@ -99,6 +99,35 @@ def test_later_export_pages_support_reviewed_single_and_batch_import(tmp_path):
             inspect_export(extractor, "conversations.json", invalid)
 
 
+def test_reviewed_batch_can_select_from_different_pages_with_exact_source_hash(tmp_path):
+    payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(201)]
+    for index, conversation in enumerate(payload):
+        conversation["id"] = f"conversation-{index}"
+    export = tmp_path / "conversations.json"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    first = inspect_export(extractor, export.name, 0)
+    later = inspect_export(extractor, export.name, 200)
+    assert first["source_sha256"] == later["source_sha256"]
+    selected = [first["conversations"][0], later["conversations"][0]]
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_conversation_batch(extractor, vault, export.name, first["source_sha256"], [
+        {"conversation_id": item["id"], "destination": f"imports/conversation-{index + 1:03d}.md"}
+        for index, item in zip((0, 200), selected)
+    ])
+    assert result["complete"] is True
+    assert [entry["conversation_id"] for entry in result["imported"]] == [item["id"] for item in selected]
+    for entry in result["imported"]:
+        note = (tmp_path / "vault" / entry["path"]).read_text(encoding="utf-8")
+        assert "Review the proposal" in note
+        assert "private chain of thought" not in note
+        assert "hidden tool call" not in note
+    with pytest.raises(ConversationImportError, match="already exists"):
+        import_conversation_batch(extractor, vault, export.name, first["source_sha256"], [
+            {"conversation_id": selected[0]["id"], "destination": result["imported"][0]["path"]},
+        ])
+
+
 def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, tmp_path):
     from omnix.desktop_server import DesktopServer, Handler
 

@@ -48,9 +48,11 @@ def _read_image_mitigations(kernel, process: int) -> dict[str, bool]:
         if not kernel.GetProcessMitigationPolicy(process, policy, byref(value), sizeof(value)):
             # A policy name and numeric Win32 code identify the failing query
             # without exposing a profile path, process arguments or handles.
+            last_error = getattr(ctypes, "get_last_error", None)
+            code = last_error() if callable(last_error) else 0
             raise LpacUnavailable(
                 f"suspended worker {name} mitigation policy is unavailable "
-                f"(Windows error {ctypes.get_last_error()})"
+                f"(Windows error {code})"
             )
         return value.value
 

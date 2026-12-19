@@ -460,6 +460,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 6 and parts[5] == "remediation-worklist":
                     from .security_assessments import remediation_worklist
                     self._json(200, remediation_worklist(assessment))
+                elif len(parts) == 6 and parts[5] == "closure-review":
+                    from .security_assessments import assessment_closure_review
+                    self._json(200, {"review": assessment_closure_review(assessment)})
                 elif len(parts) == 6 and parts[5] == "source-review":
                     self._json(405, {"error": "source review requires an authenticated POST request"})
                 elif len(parts) == 5:
@@ -1056,9 +1059,13 @@ class Handler(BaseHTTPRequestHandler):
                 assessment_id = parts[4]
                 if len(parts) == 6 and parts[5] == "state":
                     body = self._body()
-                    if set(body) != {"state", "expected_state"}:
+                    if (not isinstance(body, dict) or set(body) != (
+                            {"state", "expected_state", "closure_snapshot", "owner_acknowledged"}
+                            if body.get("state") == "closed" else {"state", "expected_state"})):
                         raise ValueError("assessment state fields are invalid")
-                    assessment = self._store().transition_security_assessment(assessment_id, body["state"], body["expected_state"])
+                    assessment = self._store().transition_security_assessment(
+                        assessment_id, body["state"], body["expected_state"],
+                        body.get("closure_snapshot"), body.get("owner_acknowledged", False))
                     self._json(200, {"assessment": assessment})
                 elif len(parts) == 6 and parts[5] == "findings":
                     assessment = self._store().security_assessment(assessment_id)

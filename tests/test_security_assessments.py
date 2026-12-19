@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
 from omnix.store import Store
 
 
@@ -606,7 +606,9 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     reopened = transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted")
     assert reopened["risk_acceptance"] is None
     assert any(event["kind"] == "finding_risk_accepted" for event in store.security_assessment(assessment["id"])["events"])
-    store.transition_security_assessment(assessment["id"], "closed", "authorised")
+    closure = assessment_closure_review(store.security_assessment(assessment["id"]))
+    store.transition_security_assessment(assessment["id"], "closed", "authorised",
+                                         closure["snapshot_sha256"], True)
     with pytest.raises(ValueError, match="open authorised assessment"):
         transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
     store.db.close()
@@ -638,6 +640,43 @@ def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
         remediation_worklist({"id": "fixture", "findings": [finding("bad", "high", "open", "2026-02-30")]})
     with pytest.raises(ValueError, match="finding limit"):
         remediation_worklist({"id": "fixture", "findings": assessment["findings"] * 167})
+
+
+def test_closure_requires_current_review_of_unresolved_and_due_risks(tmp_path):
+    store = Store(tmp_path / "guardian-closure.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    unresolved = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic unresolved high", severity="high"), assessment))
+    accepted = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic accepted low", severity="low"), assessment))
+    accepted = transition_finding(store, assessment["id"], accepted["id"], "triaged", "open")
+    store.accept_security_risk(assessment["id"], accepted["id"], {
+        "rationale": "Owner accepts this synthetic local risk until today's review.",
+        "review_due_date": date.today().isoformat(), "expected_updated": accepted["updated"],
+    })
+    reviewed = assessment_closure_review(store.security_assessment(assessment["id"]))
+    assert reviewed["unresolved_count"] == reviewed["critical_or_high_unresolved_count"] == 1
+    assert reviewed["accepted_reviews_due_count"] == 1 and reviewed["total_findings"] == 2
+    assert "Synthetic unresolved high" not in json.dumps(reviewed)
+    with pytest.raises(ValueError, match="explicit acknowledgement"):
+        store.transition_security_assessment(assessment["id"], "closed", "authorised", reviewed["snapshot_sha256"], False)
+    updated = transition_finding(store, assessment["id"], unresolved["id"], "triaged", "open")
+    assert updated["state"] == "triaged"
+    before = store.security_assessment(assessment["id"])["events"]
+    with pytest.raises(ValueError, match="changed since closure review"):
+        store.transition_security_assessment(assessment["id"], "closed", "authorised", reviewed["snapshot_sha256"], True)
+    assert store.security_assessment(assessment["id"])["events"] == before
+    fresh = assessment_closure_review(store.security_assessment(assessment["id"]))
+    closed = store.transition_security_assessment(assessment["id"], "closed", "authorised", fresh["snapshot_sha256"], True)
+    assert closed["state"] == "closed"
+    acknowledgement = next(event for event in closed["events"] if event["kind"] == "closure_acknowledged")
+    detail = json.loads(acknowledgement["detail"])
+    assert detail["owner_acknowledged"] is True and detail["unresolved_count"] == 1
+    assert detail["accepted_reviews_due_count"] == 1 and "Synthetic unresolved" not in acknowledgement["detail"]
+    report = report_markdown(closed)
+    assert "## Closure decision" in report and "Unresolved at closure: 1" in report
+    assert "not proof that any issue was fixed" in report
+    store.db.close()
 
 
 def test_security_report_keeps_user_markdown_inert(tmp_path):
@@ -942,7 +981,19 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         with pytest.raises(urllib.error.HTTPError) as disabled_method:
             call("POST", f"/v1/security/assessments/{item['id']}/passive-http-review", {"target": "http://127.0.0.1:8080"})
         assert disabled_method.value.code == 400
-        closed = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/state", {"state": "closed", "expected_state": "authorised"}).read())["assessment"]
+        closure_path = f"/v1/security/assessments/{item['id']}/closure-review"
+        with pytest.raises(urllib.error.HTTPError) as private_closure:
+            call("GET", closure_path, authorised=False)
+        assert private_closure.value.code == 401
+        closure = json.loads(call("GET", closure_path).read())["review"]
+        assert closure["assessment_id"] == item["id"] and closure["total_findings"] == 1
+        assert "Owner accepts" not in json.dumps(closure)
+        with pytest.raises(urllib.error.HTTPError) as unreviewed_close:
+            call("POST", f"/v1/security/assessments/{item['id']}/state", {"state": "closed", "expected_state": "authorised"})
+        assert unreviewed_close.value.code == 400
+        closed = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/state", {
+            "state": "closed", "expected_state": "authorised", "closure_snapshot": closure["snapshot_sha256"],
+            "owner_acknowledged": True}).read())["assessment"]
         assert closed["state"] == "closed"
         with pytest.raises(urllib.error.HTTPError) as closed_transition:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted", "expected_updated": accepted["updated"]})

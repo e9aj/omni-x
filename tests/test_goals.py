@@ -1096,6 +1096,90 @@ def test_goal_rejects_unbounded_or_sensitive_inputs_and_caps_retries(tmp_path):
     store.db.close()
 
 
+def test_goal_plan_rejects_semantically_duplicate_criteria_without_mutating_a_draft(tmp_path):
+    store = Store(tmp_path / "goal-duplicate-plan.sqlite")
+    try:
+        with pytest.raises(ValueError, match="distinct to avoid duplicate work"):
+            store.create_goal("Local review", ["Inspect local evidence", "  inspect   LOCAL evidence  "])
+        assert store.db.execute("SELECT COUNT(*) FROM goals").fetchone()[0] == 0
+        assert store.db.execute("SELECT COUNT(*) FROM request_budgets").fetchone()[0] == 0
+        draft = store.create_goal("Local review", ["Inspect local evidence", "Summarise the result"],
+                                  request_limit=4, token_limit=1000)
+        original = store.get_goal(draft["id"])
+        with pytest.raises(ValueError, match="distinct to avoid duplicate work"):
+            store.modify_goal_draft(draft["id"], "Changed objective",
+                                    ["Inspect local evidence", "inspect\n local  evidence"], "high", 8, 2000)
+        retained = store.get_goal(draft["id"])
+        assert retained["objective"] == original["objective"]
+        assert retained["steps"] == original["steps"]
+        assert retained["request_budget"] == original["request_budget"]
+        assert retained["token_budget"] == original["token_budget"]
+
+        store.set_goal_state(draft["id"], "active")
+        future = store.get_goal(draft["id"])["steps"][1]
+        with pytest.raises(ValueError, match="distinct to avoid duplicate work"):
+            store.replan_goal_step(draft["id"], 1, future["id"], None, " INSPECT local  EVIDENCE ")
+        assert store.get_goal(draft["id"])["steps"][1] == future
+    finally:
+        store.db.close()
+
+
+def test_legacy_duplicate_goal_milestone_pauses_before_dispatch_until_owner_replans(tmp_path):
+    store = Store(tmp_path / "goal-legacy-duplicate.sqlite")
+    executed: list[str] = []
+    service = TaskService(Settings(), store=store,
+                          executor=lambda prompt, _session: executed.append(prompt) or "Synthetic revised result")
+    try:
+        goal = service.create_goal("Review local evidence", ["Inspect first fixture", "Inspect second fixture"],
+                                   request_limit=4, token_limit=1000)
+        # Simulate a saved plan from before duplicate validation existed.
+        criteria = goal["acceptance_criteria"]
+        criteria[1]["text"] = "  INSPECT  first fixture "
+        store.db.execute("UPDATE goals SET acceptance_json=? WHERE id=?", (json.dumps(criteria), goal["id"]))
+        store.db.commit()
+        store.set_goal_state(goal["id"], "active")
+        first_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(first_id)
+        assert store.finish_running_job(first_id, "completed", result="Synthetic first result")
+        assert store.advance_goal_after_completed_job(first_id)["steps"][0]["state"] == "completed"
+        budget_before = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+        reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first synthetic result.",
+                                       goal["steps"][0]["criterion_ids"], step_index=0)
+        second_id = reviewed["task_id"]
+        assert second_id and second_id != first_id
+        deadline = time.monotonic() + 3
+        blocked = store.get_goal(goal["id"])
+        while time.monotonic() < deadline and blocked["state"] != "paused":
+            time.sleep(0.01)
+            blocked = store.get_goal(goal["id"])
+        assert blocked["state"] == "paused"
+        assert blocked["steps"][0]["state"] == "accepted"
+        assert blocked["steps"][1]["job_id"] == second_id
+        assert store.job(second_id)["state"] == "cancelled"
+        assert store.job(second_id)["error"] == "goal milestone repeats an accepted criterion"
+        assert executed == []
+        assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == budget_before
+        assert any(item["kind"] == "goal_continuation_blocked" for item in blocked["history"])
+        with pytest.raises(ValueError, match="owner-reviewed revision"):
+            service.goal_action(goal["id"], "resume")
+        unrelated = service.enqueue("Synthetic unrelated local task")
+        assert wait_for(store, unrelated)["state"] == "completed"
+        assert executed == ["Synthetic unrelated local task"]
+
+        future = blocked["steps"][1]
+        revised = service.goal_action(goal["id"], "replan", step_index=1,
+                                      expected_step_id=future["id"], expected_job_id=second_id,
+                                      revised_criterion="Inspect the distinct second fixture")
+        assert revised["goal"]["state"] == "paused" and revised["task_id"] is None
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["continued"] is True and resumed["task_id"] not in {first_id, second_id}
+        assert wait_for(store, resumed["task_id"])["state"] == "completed"
+        assert len(executed) == 2 and "Inspect the distinct second fixture" in executed[-1]
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_goal_and_job_priority_migration_backups_legacy_data(tmp_path):
     import sqlite3
 

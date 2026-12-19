@@ -1281,6 +1281,16 @@ jobs:
           & logman.exe create trace OMNIX-LPAC-CI -o $trace -p Microsoft-Windows-CodeIntegrity 0xffffffffffffffff 0xff -f bincirc -max 64 -ets *> $null
           if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_CI_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
           else { Write-Host 'LPAC Code Integrity ETW trace unavailable on this disposable runner' }
+      - name: Start bounded LPAC side-by-side loader trace
+        if: always()
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          if (-not (Get-Command sxstrace.exe -ErrorAction SilentlyContinue)) { Write-Host 'LPAC side-by-side trace unavailable on this runner'; exit 0 }
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-sxs.etl'
+          & sxstrace.exe trace "-logfile:$trace" -nostop *> $null
+          if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_SXS_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
+          else { Write-Host 'LPAC side-by-side trace could not start on this disposable runner' }
       - name: Validate actual packaged worker LPAC boot with synthetic input
         if: always()
         shell: pwsh
@@ -1295,6 +1305,19 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_guardian.py
+      - name: Summarise bounded LPAC side-by-side loader trace
+        if: always() && env.OMNIX_LPAC_SXS_TRACE_ACTIVE == '1'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          & sxstrace.exe stoptrace *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC side-by-side trace did not stop cleanly; no loader cause is inferred'; exit 0 }
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-sxs.etl'
+          $parsed = Join-Path $env:RUNNER_TEMP 'omnix-lpac-sxs.txt'
+          & sxstrace.exe parse "-logfile:$trace" "-outfile:$parsed" '-filter:omnix-backend.exe' *> $null
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $parsed)) { Write-Host 'LPAC side-by-side trace could not be parsed; no loader cause is inferred'; exit 0 }
+          python scripts/summarise_lpac_sxs.py $parsed
+          if ($LASTEXITCODE -ne 0) { throw 'LPAC side-by-side trace redaction or size check failed' }
       - name: Stop bounded LPAC Code Integrity ETW trace
         if: always() && env.OMNIX_LPAC_CI_TRACE_ACTIVE == '1'
         shell: pwsh

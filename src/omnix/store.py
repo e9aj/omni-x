@@ -21,6 +21,11 @@ _LEARNING_SECRET_MARKERS = re.compile(
 )
 
 
+def _goal_criterion_key(text: str) -> str:
+    """Compare owner criteria without changing the text retained for review."""
+    return " ".join(text.split()).casefold()
+
+
 def _locked(method):
     """Serialise complete operations on stores sharing the same database path."""
     @wraps(method)
@@ -181,9 +186,14 @@ class Store:
         if not isinstance(acceptance_criteria, list) or not 1 <= len(acceptance_criteria) <= 10:
             raise ValueError("a goal requires 1 to 10 acceptance criteria")
         criteria = []
+        seen_criteria: set[str] = set()
         for text in acceptance_criteria:
             if not isinstance(text, str) or not text.strip() or len(text) > 500 or _LEARNING_SECRET_MARKERS.search(text):
                 raise ValueError("each acceptance criterion must contain 1 to 500 characters and no credential")
+            key = _goal_criterion_key(text)
+            if key in seen_criteria:
+                raise ValueError("goal acceptance criteria must be distinct to avoid duplicate work")
+            seen_criteria.add(key)
             criteria.append({"id": str(uuid.uuid4()), "text": text.strip()})
         if not isinstance(priority, str) or priority not in {"low", "normal", "high"}:
             raise ValueError("goal priority is invalid")
@@ -229,9 +239,14 @@ class Store:
             raise ValueError("goal estimated token budget must be from 100 to 10000000")
         self._validate_goal_workforce_binding(workforce_id, workforce_revision)
         criteria, steps = [], []
+        seen_criteria: set[str] = set()
         for text in acceptance_criteria:
             if not isinstance(text, str) or not text.strip() or len(text) > 500 or _LEARNING_SECRET_MARKERS.search(text):
                 raise ValueError("each acceptance criterion must contain 1 to 500 characters and no credential")
+            key = _goal_criterion_key(text)
+            if key in seen_criteria:
+                raise ValueError("goal acceptance criteria must be distinct to avoid duplicate work")
+            seen_criteria.add(key)
             item = {"id": str(uuid.uuid4()), "text": text.strip()}
             criteria.append(item)
             steps.append({"id": str(uuid.uuid4()), "title": item["text"][:100],
@@ -315,6 +330,9 @@ class Store:
             old_criterion_id = step["criterion_ids"][0]
             if sum(item.get("id") == old_criterion_id for item in criteria) != 1:
                 raise ValueError("goal milestone criterion changed")
+            if any(_goal_criterion_key(item["text"]) == _goal_criterion_key(revised_criterion)
+                   for item in criteria if item["id"] != old_criterion_id):
+                raise ValueError("goal acceptance criteria must be distinct to avoid duplicate work")
             new_criterion_id = str(uuid.uuid4())
             criteria = [{"id": new_criterion_id, "text": revised_criterion.strip()} if item["id"] == old_criterion_id else item for item in criteria]
             prior_jobs = step.get("prior_job_ids", [])
@@ -437,20 +455,45 @@ class Store:
         return [self.security_assessment(row["id"]) for row in rows]
 
     @_locked
-    def transition_security_assessment(self, ident: str, state: str, expected_state: str) -> dict:
+    def transition_security_assessment(self, ident: str, state: str, expected_state: str,
+                                       closure_snapshot: str | None = None, owner_acknowledged: bool = False) -> dict:
         transitions = {"draft": {"closed"}, "authorised": {"active", "paused", "closed"}, "active": {"paused", "closed"}, "paused": {"active", "closed"}, "closed": set()}
         if not isinstance(state, str) or not isinstance(expected_state, str) or state not in transitions or expected_state not in transitions or state not in transitions[expected_state]:
             raise ValueError("assessment state transition is not permitted")
+        if state == "closed":
+            if (not isinstance(closure_snapshot, str) or not re.fullmatch(r"[a-f0-9]{64}", closure_snapshot)
+                    or owner_acknowledged is not True):
+                raise ValueError("closing an assessment requires a reviewed snapshot and explicit acknowledgement")
+        elif closure_snapshot is not None or owner_acknowledged is not False:
+            raise ValueError("closure acknowledgement applies only to closing an assessment")
         now = time.time()
         with self.db:
-            row = self.db.execute("SELECT state,authorization_expires FROM security_assessments WHERE id=?", (ident,)).fetchone()
+            row = self.db.execute("SELECT state,authorization_expires,updated FROM security_assessments WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise KeyError("assessment not found")
             if row["state"] != expected_state:
                 raise ValueError("assessment changed; reload before applying this transition")
             if state == "active" and (row["state"] == "paused" and not row["authorization_expires"] or row["authorization_expires"] is None or row["authorization_expires"] <= now):
                 raise ValueError("a current explicit authorisation is required to activate this assessment")
-            self.db.execute("UPDATE security_assessments SET state=?,updated=? WHERE id=? AND state=?", (state, now, ident, expected_state))
+            closure = None
+            if state == "closed":
+                from .security_assessments import assessment_closure_review
+                closure = assessment_closure_review(self.security_assessment(ident))
+                if closure["snapshot_sha256"] != closure_snapshot or closure["updated"] != row["updated"]:
+                    raise ValueError("assessment changed since closure review; review it again")
+            now = max(now, math.nextafter(row["updated"], math.inf))
+            cursor = self.db.execute("UPDATE security_assessments SET state=?,updated=? WHERE id=? AND state=? AND updated=?",
+                                     (state, now, ident, expected_state, row["updated"]))
+            if cursor.rowcount != 1:
+                raise ValueError("assessment changed before its state transition")
+            if closure is not None:
+                detail = json.dumps({key: closure[key] for key in (
+                    "as_of_utc", "snapshot_sha256", "total_findings", "unresolved_count",
+                    "critical_or_high_unresolved_count", "accepted_reviews_due_count", "fixed_count")}
+                    | {"owner_acknowledged": True, "provenance": closure["provenance"]},
+                    sort_keys=True, separators=(",", ":"))
+                self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'closure_acknowledged',?,?)",
+                                (ident, detail, now))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'state_changed',?,?)", (ident, f"Assessment state changed to {state}", now))
         return self.security_assessment(ident)
 
@@ -1027,11 +1070,13 @@ class Store:
                 raise ValueError("goal milestone is no longer current")
             steps = json.loads(row["steps_json"])
             step = steps[step_index]
-            old = self.db.execute("SELECT state FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
+            old = self.db.execute("SELECT state,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
             if old and old["state"] in {"queued", "running"}:
                 raise ValueError("active milestone must be cancelled before retry")
             if not old or old["state"] not in {"failed", "cancelled"}:
                 raise ValueError("only a failed or cancelled milestone can be replanned")
+            if old["error"] == "goal milestone repeats an accepted criterion":
+                raise ValueError("duplicate milestone requires an owner-reviewed revision before resuming")
             attempts = step.get("attempts", 0)
             if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
                 raise ValueError("goal milestone attempt count is invalid")
@@ -2287,7 +2332,8 @@ class Store:
                 goal_id, step_id = policy.get("goal_id"), policy.get("goal_step_id")
                 if goal_id is not None or step_id is not None:
                     valid = isinstance(goal_id, str) and isinstance(step_id, str)
-                    goal = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone() if valid else None
+                    goal = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (goal_id,)).fetchone() if valid else None
+                    duplicate_criterion = False
                     try:
                         steps = json.loads(goal["steps_json"]) if goal else []
                         index = int(goal["current_step"]) if goal else -1
@@ -2295,13 +2341,31 @@ class Store:
                                      and all(prior.get("state") == "accepted" for prior in steps[:index])
                                      and steps[index].get("id") == step_id and steps[index].get("job_id") == job_id
                                      and steps[index].get("state") == "running")
-                    except (TypeError, ValueError, KeyError):
+                        if valid:
+                            criteria = json.loads(goal["acceptance_json"])
+                            criterion_texts = {item["id"]: item["text"] for item in criteria}
+                            current_ids = steps[index]["criterion_ids"]
+                            valid = len(current_ids) == 1 and current_ids[0] in criterion_texts
+                            if valid:
+                                current_key = _goal_criterion_key(criterion_texts[current_ids[0]])
+                                duplicate_criterion = any(
+                                    _goal_criterion_key(criterion_texts[criterion_id]) == current_key
+                                    for prior in steps[:index] for criterion_id in prior["criterion_ids"])
+                    except (TypeError, ValueError, KeyError, AttributeError):
                         valid = False
                     if not valid:
                         self.db.execute("UPDATE jobs SET state='cancelled',error='owning goal is no longer active',finished=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
                         self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='owning goal is no longer active',updated=? WHERE child_job_id=? AND state='running'", (now, job_id))
                         if isinstance(goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled because its goal is no longer active',?)", (goal_id, now))
+                        return False
+                    if duplicate_criterion:
+                        self.db.execute("UPDATE jobs SET state='cancelled',error='goal milestone repeats an accepted criterion',finished=?,updated=? "
+                                        "WHERE id=? AND state='queued'", (now, now, job_id))
+                        self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',"
+                                        "'A milestone repeats an accepted criterion; owner revision is required before further work',?)",
+                                        (goal_id, now))
                         return False
                 cur = self.db.execute("UPDATE jobs SET state='running',attempts=attempts+1,started=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
                 return cur.rowcount == 1

@@ -15,7 +15,9 @@ import { renderReviewedScreenText } from "./screen-review";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
+import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
 import { requireExactQueuedDraft } from "./queue-draft";
+import { MigrationBatchItem, planMigrationBatch, updateMigrationBatchSelection } from "./migration-batch";
 
 type BackendStatus = {
   connected: boolean;
@@ -648,6 +650,8 @@ export function App() {
   const [securityComparison, setSecurityComparison] = useState<{ assessmentId: string; updated: number; kind: "source" | "secret"; data: SecurityReviewComparison } | null>(null);
   const [securitySarifPreview, setSecuritySarifPreview] = useState<{ assessmentId: string; updated: number; target: string; data: SecuritySarifPreview } | null>(null);
   const securitySarifFileRef = useRef<HTMLInputElement>(null);
+  const [securityClosureReview, setSecurityClosureReview] = useState<SecurityClosureReview | null>(null);
+  const [securityClosureAcknowledged, setSecurityClosureAcknowledged] = useState(false);
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
@@ -697,6 +701,7 @@ export function App() {
   const [queueRefreshBusy, setQueueRefreshBusy] = useState(false);
   const [queueRefreshStatus, setQueueRefreshStatus] = useState("");
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
+  const [queueDraftError, setQueueDraftError] = useState("");
   const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
@@ -910,7 +915,7 @@ export function App() {
   const [migrationStatus, setMigrationStatus] = useState("");
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [migrationConfirming, setMigrationConfirming] = useState(false);
-  const [migrationBatchSelected, setMigrationBatchSelected] = useState<string[]>([]);
+  const [migrationBatchSelected, setMigrationBatchSelected] = useState<MigrationBatchItem[]>([]);
   const [migrationBatchFolder, setMigrationBatchFolder] = useState("imports/chatgpt-batch");
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
@@ -1891,6 +1896,7 @@ export function App() {
   }
 
   async function loadQueuedMessage(item: QueuedMessage) {
+    setQueueDraftError("");
     setPrompt(item.content);
     setQueuedDraftId(item.id);
     document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.focus();
@@ -2020,23 +2026,26 @@ export function App() {
     setPendingQueueContinuation(undefined);
   }
 
-  async function send(event: FormEvent) {
+  async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // Queue content is an exact saved authorisation. Preserve its whitespace;
-    // ordinary unsaved Chat drafts retain the existing trim behaviour.
-    const text = queuedDraftId ? prompt : prompt.trim();
+    // read the actual visible editor as WebView2 may deliver keyboard input
+    // before React's change event. Ordinary drafts retain trim behaviour.
+    const visibleDraft = event.currentTarget.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
+    const text = queuedDraftId ? visibleDraft : visibleDraft.trim();
     if (!text.trim() || sessionLoading || sessionLoadError) { if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false; return; }
     if (queuedDraftId && queueStartLockRef.current) queueStartLockRef.current = false;
     if (queuedDraftId) {
       try {
         requireExactQueuedDraft(text, queuedDraftId, queuedMessages);
+        setQueueDraftError("");
       } catch (error) {
         stopQueueContinuation();
-        setModelsError(String(error));
+        setQueueDraftError(error instanceof Error ? error.message : "Loaded queued draft differs from its saved text. Nothing was sent.");
         return;
       }
     }
-    if (!screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText)) {
+    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText)) {
       setScreenChatDraftError("The reviewed screenshot text or its Chat draft changed. Update or remove the exact staged block in Screen Awareness, or clear the Chat draft before sending. Nothing was sent or queued.");
       return;
     }
@@ -2086,7 +2095,7 @@ export function App() {
           return;
         }
       } catch (error) {
-        setModelsError(String(error));
+        setQueueDraftError("The saved queued item could not be claimed. Refresh and review the queue before retrying; nothing was sent.");
         runningRef.current = false;
         setRunning(false);
         queueStartLockRef.current = false;
@@ -2858,14 +2867,15 @@ export function App() {
     setMigrationStatus("");
     setMigrationFullReview(undefined);
     setMigrationImportedPath("");
-    setMigrationBatchSelected([]);
     setMigrationBatchConfirming(false);
     setMigrationBatchStatus("");
     setMigrationBatchImportedPaths([]);
     try {
       const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; offset: number; total_conversations: number; next_offset: number | null }>("backend_brain_import_conversations", { path, offset });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean")) throw new Error("Conversation export preview was invalid.");
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => { const position = typeof item?.id === "string" ? Number(item.id.match(/@([0-9]+)$/)?.[1]) : NaN; return Number.isSafeInteger(position) && position >= offset && position < offset + 200 && typeof item.title === "string" && item.title.length <= 200 && typeof item.preview === "string" && item.preview.length <= 400 && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean"; }) || new Set(result.conversations.map((item) => item.id)).size !== result.conversations.length) throw new Error("Conversation export preview was invalid.");
       if (offset > 0 && result.source_sha256 !== migrationSourceHash) throw new Error("Export changed since preview. Inspect it again before importing.");
+      const selectionsCleared = migrationBatchSelected.length > 0 && result.source_sha256 !== migrationSourceHash;
+      if (result.source_sha256 !== migrationSourceHash) setMigrationBatchSelected([]);
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
       setMigrationOffset(offset);
@@ -2873,12 +2883,12 @@ export function App() {
       setMigrationNextOffset(result.next_offset);
       setMigrationSelection(result.conversations[0]?.id ?? "");
       setMigrationConfirming(false);
-      setMigrationStatus(result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page.");
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+      setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous batch selections were cleared. Review the new export before importing." : ""}`);
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
   async function inspectFullConversation(conversationId = migrationSelection) {
-    if (!status.connected || migrationBusy || !conversationId || !migrationSourceHash || !migrationItems.some((item) => item.id === conversationId)) return;
+    if (!status.connected || migrationBusy || !conversationId || !migrationSourceHash || !(migrationItems.some((item) => item.id === conversationId) || migrationBatchSelected.some((item) => item.id === conversationId && item.source_sha256 === migrationSourceHash))) return;
     const sourceSha256 = migrationSourceHash;
     setMigrationBusy(true);
     setMigrationFullReview(undefined);
@@ -2891,12 +2901,7 @@ export function App() {
     finally { setMigrationBusy(false); }
   }
   function plannedBatchConversations() {
-    const folder = migrationBatchFolder.trim().replaceAll("\\", "/");
-    if (!/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(folder) || folder.length > 360) return [];
-    return migrationItems.flatMap((item) => migrationBatchSelected.includes(item.id) ? [{
-      conversation_id: item.id, title: item.title, message_count: item.message_count,
-      destination: `${folder}/conversation-${String(Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1).padStart(3, "0")}.md`,
-    }] : []);
+    return planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected);
   }
   async function importSelectedConversationBatch(confirm = false) {
     const planned = plannedBatchConversations();
@@ -2912,7 +2917,7 @@ export function App() {
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => !result.imported.some((entry) => entry.path === item.path)), ...result.imported.map((entry) => ({ path: entry.path, size: entry.size, updated: Date.now() / 1000 }))]);
       setMigrationBatchImportedPaths(result.imported.map((item) => item.path));
-      setMigrationBatchSelected((items) => items.filter((id) => !result.imported.some((entry) => entry.conversation_id === id)));
+      setMigrationBatchSelected((items) => items.filter((selected) => !result.imported.some((entry) => entry.conversation_id === selected.id)));
       setMigrationBatchStatus(result.complete
         ? `Imported ${result.imported.length} reviewed conversations as new local Brain notes. No provider was called.`
         : `Imported ${result.imported.length} of ${result.selected_count} reviewed conversations, then stopped at ${result.failed!.destination}. Created notes remain; check Brain before retrying. No provider was called.`);
@@ -4216,11 +4221,31 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function reviewSecurityClosure(item: SecurityAssessment) {
+    setSecurityBusy(true); setSecurityNotice(""); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false);
+    try {
+      const response: unknown = await invoke("backend_security_workspace", {
+        action: "closure_review", assessmentId: item.id, findingId: null, payload: null,
+      });
+      const review = parseSecurityClosureReview(response, item.id, item.state, item.updated);
+      setSecurityClosureReview(review);
+      setSecurityNotice("Review the saved finding counts before closing. This preview does not change the assessment.");
+    } catch (error) { setSecurityNotice(`Closure review was not confirmed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function changeSecurityAssessmentState(item: SecurityAssessment, state: SecurityAssessment["state"]) {
     if (state === "active" && !window.confirm("Start the local assessment record? This does not execute a scanner or contact targets.")) return;
+    const closure = state === "closed" ? securityClosureReview : null;
+    if (state === "closed" && (!closure || closure.assessment_id !== item.id || closure.state !== item.state
+        || closure.updated !== item.updated || !securityClosureAcknowledged)) {
+      setSecurityNotice("Review and acknowledge the current closure summary before closing this record."); return;
+    }
     setSecurityBusy(true); setSecurityNotice("");
     try {
-      await invoke("backend_security_workspace", { action: "transition", assessmentId: item.id, findingId: null, payload: { state, expected_state: item.state } });
+      await invoke("backend_security_workspace", { action: "transition", assessmentId: item.id, findingId: null,
+        payload: closure ? { state, expected_state: item.state, closure_snapshot: closure.snapshot_sha256, owner_acknowledged: true }
+          : { state, expected_state: item.state } });
+      setSecurityClosureReview(null); setSecurityClosureAcknowledged(false);
       await refreshSecurityAssessments(item.id); setSecurityNotice(state === "paused" ? "Emergency stop recorded. No background assessment was running." : `Assessment state changed to ${state}.`);
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
@@ -4530,13 +4555,14 @@ export function App() {
               <textarea
                 aria-label="Message OMNI-X"
                 value={prompt}
-                onChange={(event) => { setPrompt(event.target.value); setScreenChatDraftError(""); }}
+                onChange={(event) => { setPrompt(event.target.value); setScreenChatDraftError(""); setQueueDraftError(""); }}
                 onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 placeholder="Message OMNI-X…"
                 disabled={!status.connected || (running && temporarySession)}
                 rows={2}
               />
               {(screenChatDraftError || (screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText))) && <p className="error-notice" role="alert">{screenChatDraftError || "The reviewed screenshot text or its staged Chat block changed. Update or remove it before sending."} <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review screenshot text</button></p>}
+              {queueDraftError && <p className="error-notice" role="alert">{queueDraftError}</p>}
               <div className="composer-footer">
                 <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>
                 {writingStyleEnabled && learnedWritingStyle && <small className="composer-style-status" role="status">Reviewed writing style included with this request</small>}
@@ -4594,7 +4620,7 @@ export function App() {
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
               <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
-              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null); setSecuritySarifPreview(null); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
+              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
               {selectedSecurityAssessment && <>
                 <article className="candidate" aria-label={`Assessment ${selectedSecurityAssessment.title}`}>
                   <strong>{selectedSecurityAssessment.title}</strong>
@@ -4651,7 +4677,14 @@ export function App() {
                   </section>}
                   {(selectedSecurityAssessment.state === "authorised" || selectedSecurityAssessment.state === "paused") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, selectedSecurityAssessment.state === "paused" ? "active" : "active")}>Begin local evidence tracking</button>}
                   {selectedSecurityAssessment.state === "active" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "paused")}>Emergency stop</button>}
-                  {selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "closed")}>Close assessment record</button>}
+                  {selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={!status.connected || securityBusy} onClick={() => void reviewSecurityClosure(selectedSecurityAssessment)}>Review assessment closure</button>}
+                  {securityClosureReview?.assessment_id === selectedSecurityAssessment.id && securityClosureReview.updated === selectedSecurityAssessment.updated && securityClosureReview.state === selectedSecurityAssessment.state && <section className="candidate" aria-label="Assessment closure review">
+                    <h4>Closure review</h4>
+                    <p>{securityClosureReview.total_findings} saved finding(s) · {securityClosureReview.unresolved_count} unresolved · {securityClosureReview.critical_or_high_unresolved_count} critical or high unresolved · {securityClosureReview.accepted_reviews_due_count} accepted-risk review(s) due · {securityClosureReview.fixed_count} owner-marked fixed.</p>
+                    <p className="muted">As of {securityClosureReview.as_of_utc} UTC. These are saved assessor states, not independently verified outcomes. Unresolved findings and due risk reviews remain visible in the closed report.</p>
+                    <label><input type="checkbox" checked={securityClosureAcknowledged} disabled={securityBusy} onChange={(event) => setSecurityClosureAcknowledged(event.target.checked)} /> I reviewed these counts and acknowledge that closing this record does not resolve outstanding findings or accepted-risk reviews.</label>
+                    <button type="button" disabled={!status.connected || securityBusy || !securityClosureAcknowledged} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "closed")}>Close this reviewed record</button>
+                  </section>}
                 </article>
                 {selectedSecurityAssessment.state !== "draft" && selectedSecurityAssessment.state !== "closed" && <form className="council-form" onSubmit={(event) => void addSecurityFinding(event)} aria-label="Record a security finding">
                   <h3>Record reviewed finding</h3>
@@ -5243,7 +5276,7 @@ export function App() {
                 <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.includes(migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
@@ -5252,16 +5285,17 @@ export function App() {
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
-              {migrationItems.length > 0 && <details className="migration-batch">
+              {(migrationItems.length > 0 || migrationBatchSelected.length > 0) && <details className="migration-batch">
                 <summary>Import several reviewed conversations (up to 10)</summary>
-                <p className="muted">Check each conversation after reading its preview. Generated filenames use only its export position, not its title, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>
+                <p className="muted">Check conversations across pages after reading their previews. Selections stay available while the exact export remains unchanged. Generated filenames use only export position, not titles, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>
                 <label>New Brain folder for this batch<input aria-label="Batch conversation destination folder" maxLength={360} value={migrationBatchFolder} onChange={(event) => { setMigrationBatchFolder(event.target.value); setMigrationBatchConfirming(false); }} placeholder="imports/chatgpt-batch" /></label>
-                {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
+                {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Selections or destination are invalid. Reinspect the unchanged export and use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
                 <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
-                  const checked = migrationBatchSelected.includes(item.id);
-                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); if (!event.target.checked && migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</>}</div>;
+                  const checked = migrationBatchSelected.some((selected) => selected.id === item.id);
+                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { try { setMigrationBatchSelected(updateMigrationBatchSelection(migrationBatchSelected, item, migrationSourceHash, event.target.checked)); setMigrationBatchStatus(""); } catch (error) { setMigrationBatchStatus(String(error)); } if (!event.target.checked && migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label></div>;
                 })}</div>
-                <p className="muted">{migrationBatchSelected.length} of 10 selected. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
+                <p className="muted">{migrationBatchSelected.length} of 10 selected across the unchanged export. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
+                <div className="migration-batch-list" role="group" aria-label="Review selected conversations across export pages">{migrationBatchSelected.map((item) => <div className="migration-batch-item" key={item.id}><strong>{item.title} · export position {Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1} · {item.message_count} messages</strong><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchSelected((items) => items.filter((selected) => selected.id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }}>Remove {item.title} from batch</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</div>)}</div>
                 {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
                 {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
                 {migrationBatchStatus && !migrationBatchConfirming && <p role="status" aria-live="polite">{migrationBatchStatus}</p>}

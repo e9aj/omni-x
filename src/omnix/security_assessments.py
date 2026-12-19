@@ -683,7 +683,26 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     secret_reviews = []
     passive_reviews = []
     sarif_imports = []
+    closure_decision = None
     for event in assessment.get("events", []):
+        if event.get("kind") == "closure_acknowledged":
+            try:
+                decision = json.loads(event.get("detail", ""))
+            except (TypeError, ValueError):
+                continue
+            count_keys = {"total_findings", "unresolved_count", "critical_or_high_unresolved_count",
+                          "accepted_reviews_due_count", "fixed_count"}
+            if (isinstance(decision, dict)
+                    and set(decision) == count_keys | {"as_of_utc", "snapshot_sha256", "owner_acknowledged", "provenance"}
+                    and decision["owner_acknowledged"] is True
+                    and decision["provenance"] == "saved_assessor_records_not_independently_verified"
+                    and isinstance(decision["snapshot_sha256"], str)
+                    and re.fullmatch(r"[a-f0-9]{64}", decision["snapshot_sha256"])
+                    and isinstance(decision["as_of_utc"], str)
+                    and re.fullmatch(r"\d{4}-\d{2}-\d{2}", decision["as_of_utc"])
+                    and all(type(decision[key]) is int and 0 <= decision[key] <= 1000 for key in count_keys)):
+                closure_decision = decision
+            continue
         if event.get("kind") == "sarif_imported":
             try:
                 imported = json.loads(event.get("detail", "{}"))
@@ -790,7 +809,15 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                   f"- Accepted risk: {sum(item.get('state') == 'accepted' for item in findings)}",
                   f"- Accepted-risk reviews due as of {report_date.isoformat()} UTC: {accepted_due}",
                   f"- Overdue unresolved plans as of {report_date.isoformat()} UTC: {overdue}",
-                  "", "## Findings", ""])
+                  ""])
+    if closure_decision is not None and assessment.get("state") == "closed":
+        lines.extend(["## Closure decision", "",
+                      "The owner acknowledged the saved finding counts below when closing this record. This is not proof that any issue was fixed or accepted safely.", "",
+                      f"- Reviewed on: {closure_decision['as_of_utc']} UTC",
+                      f"- Unresolved at closure: {closure_decision['unresolved_count']} (critical or high: {closure_decision['critical_or_high_unresolved_count']})",
+                      f"- Accepted-risk reviews due at closure: {closure_decision['accepted_reviews_due_count']}",
+                      f"- Snapshot SHA-256: `{closure_decision['snapshot_sha256']}`", ""])
+    lines.extend(["## Findings", ""])
     if not findings:
         lines.append("No findings have been recorded.")
     for finding in findings:
@@ -879,3 +906,42 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
             "accepted_review_count": len(accepted_reviews),
             "accepted_reviews_due_count": sum(item["timing"] in {"missing", "overdue", "due_today"} for item in accepted_reviews),
             "accepted_reviews": accepted_reviews}
+
+
+def assessment_closure_review(assessment: dict, *, as_of: date | None = None) -> dict:
+    """Bind a closure decision to bounded, saved metadata without exposing evidence text."""
+    if (not isinstance(assessment, dict) or assessment.get("state") not in {"draft", "authorised", "active", "paused"}
+            or isinstance(assessment.get("updated"), bool)
+            or not isinstance(assessment.get("updated"), (int, float))
+            or not math.isfinite(assessment["updated"]) or assessment["updated"] <= 0):
+        raise ValueError("assessment closure review requires an open saved record")
+    worklist = remediation_worklist(assessment, as_of=as_of)
+    findings = assessment["findings"]
+    if any(not isinstance(item, dict) or isinstance(item.get("updated"), bool)
+           or not isinstance(item.get("updated"), (int, float)) or not math.isfinite(item["updated"])
+           or item["updated"] <= 0
+           or item.get("remediation") is not None and not isinstance(item["remediation"], dict)
+           or item.get("risk_acceptance") is not None and not isinstance(item["risk_acceptance"], dict)
+           for item in findings):
+        raise ValueError("assessment closure finding revision is invalid")
+    events = assessment.get("events")
+    if not isinstance(events, list) or len(events) > 100 or any(not isinstance(item, dict) for item in events):
+        raise ValueError("assessment closure audit history is invalid")
+    last_event_id = events[-1].get("id", 0) if events else 0
+    if isinstance(last_event_id, bool) or not isinstance(last_event_id, int) or last_event_id < 0:
+        raise ValueError("assessment closure audit revision is invalid")
+    metadata = {"id": assessment["id"], "state": assessment["state"], "updated": assessment["updated"],
+                "as_of_utc": worklist["as_of_utc"], "last_event_id": last_event_id,
+                "findings": [{"id": item["id"], "state": item["state"], "severity": item["severity"],
+                              "updated": item["updated"],
+                              "remediation_due": (item.get("remediation") or {}).get("due_date"),
+                              "risk_review_due": (item.get("risk_acceptance") or {}).get("review_due_date")}
+                             for item in findings]}
+    digest = hashlib.sha256(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"assessment_id": assessment["id"], "state": assessment["state"], "updated": assessment["updated"],
+            "as_of_utc": worklist["as_of_utc"], "snapshot_sha256": digest,
+            "total_findings": len(findings), "unresolved_count": worklist["unresolved_count"],
+            "critical_or_high_unresolved_count": worklist["critical_or_high_count"],
+            "accepted_reviews_due_count": worklist["accepted_reviews_due_count"],
+            "fixed_count": sum(item["state"] == "fixed" for item in findings),
+            "provenance": "saved_assessor_records_not_independently_verified"}

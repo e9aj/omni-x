@@ -35,7 +35,8 @@ def _cohort(db, rows, limit: int, truncated: bool) -> dict:
             "review_sha256": review_digest, "entries": entries[:limit], "entries_truncated": len(rows) > limit}
 
 
-def proposal_outcome_review(db, proposal: dict, baseline_current: bool, entry_limit: int = 20) -> dict:
+def proposal_outcome_review(db, proposal: dict, baseline_current: bool, entry_limit: int = 20,
+                            include_candidate: bool = True) -> dict:
     """Reconstruct only matching saved cohorts. Never read prompts or results."""
     evidence = proposal["evidence"]
     expected = evidence.get("sampled_task_ids_sha256")
@@ -63,9 +64,13 @@ def proposal_outcome_review(db, proposal: dict, baseline_current: bool, entry_li
             (proposal["workforce_id"], proposal["agent_id"], proposal["applied_revision"], proposal["agent_role"])).fetchall()
         if rows:
             follow_up = _cohort(db, rows[:100], entry_limit, len(rows) > 100)
-    return {"proposal_id": proposal["id"], "baseline": baseline, "follow_up": follow_up, "baseline_expected_sha256": expected,
-            "applied_revision": proposal.get("applied_revision"),
-            "provenance": "bounded_local_outcome_metadata_no_task_content_or_execution"}
+    result = {"proposal_id": proposal["id"], "baseline": baseline, "follow_up": follow_up, "baseline_expected_sha256": expected,
+              "applied_revision": proposal.get("applied_revision"),
+              "provenance": "bounded_local_outcome_metadata_no_task_content_or_execution"}
+    if include_candidate:
+        from .workforce_candidate_comparison import historical_candidate_comparison
+        result["candidate_comparison"] = historical_candidate_comparison(db, proposal, baseline_current)
+    return result
 
 
 def proposal_outcome_page(db, proposal: dict, baseline_current: bool, cohort: str,
@@ -75,7 +80,7 @@ def proposal_outcome_page(db, proposal: dict, baseline_current: bool, cohort: st
             or not 0 <= offset < 500 or offset % 20 or not isinstance(expected_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
         raise ValueError("outcome review page parameters are invalid")
-    sample = proposal_outcome_review(db, proposal, baseline_current, entry_limit=500)[cohort]
+    sample = proposal_outcome_review(db, proposal, baseline_current, entry_limit=500, include_candidate=False)[cohort]
     if not sample or sample["review_sha256"] != expected_sha256 or offset >= sample["sample_count"]:
         raise ValueError("outcome review changed or is unavailable; reload the comparison")
     end = min(offset + 20, sample["sample_count"])

@@ -1,0 +1,26 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./workforce-outcome-review.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { requireWorkforceOutcomeReview: requireReview } = module.exports;
+const id = "a".repeat(36), hash = "b".repeat(64);
+const metrics = { settled_tasks: 3, failed_tasks: 1, rating_count: 3, average_user_rating: 4,
+  duration_samples: 3, average_duration_seconds: 2, provider_reported_token_samples: 3, average_provider_reported_tokens: 25 };
+const candidate = { status: "observational", candidate_revision: hash, baseline: metrics,
+  candidate: { ...metrics, sample_sha256: hash, sample_truncated: false },
+  deltas: { failure_rate: 0, owner_rating: 0, duration_seconds: 0, provider_tokens: null },
+  token_route_comparable: false, provenance: "historical_equivalent_definition_except_revision_token_no_execution" };
+const review = { proposal_id: id, baseline: null, follow_up: null, baseline_expected_sha256: null, applied_revision: null,
+  provenance: "bounded_local_outcome_metadata_no_task_content_or_execution", candidate_comparison: candidate };
+assert.equal(requireReview(review, null, id).candidate_comparison.status, "observational");
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, token_route_comparable: false,
+  deltas: { ...candidate.deltas, provider_tokens: -5 } } }, null, id));
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate,
+  candidate: { ...candidate.candidate, settled_tasks: 101 } } }, null, id));
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, candidate_revision: "unverified" } }, null, id));
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, status: "no_historical_candidate" } }, null, id));
+console.log("workforce historical comparison checks passed");

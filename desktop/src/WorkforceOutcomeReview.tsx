@@ -1,6 +1,32 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { requireOutcomePage, type OutcomeCohort, type OutcomePage, type WorkforceOutcomeReview } from "./workforce-outcome-review";
+import { requireOutcomePage, type CandidateComparison, type OutcomeCohort, type OutcomePage, type WorkforceOutcomeReview } from "./workforce-outcome-review";
+
+function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateComparison }) {
+  const explanations: Record<Exclude<CandidateComparison["status"], "observational">, string> = {
+    not_applicable: "This proposal has already been decided or applied. Use the revision outcomes below where available.",
+    stale_baseline: "The source revision or its saved evidence changed. Refresh the proposal before comparing.",
+    unverifiable_history: "The saved team history could not be verified within the local review limit.",
+    no_historical_candidate: "No earlier saved team matches the complete proposed definition. Candidate quality, time and tokens are unknown until genuine outcomes exist.",
+    no_candidate_outcomes: "A matching historical team exists, but it has no settled outcomes for this specialist.",
+  };
+  const show = (value: number | null, suffix = "") => value === null ? "unavailable" : `${value}${suffix}`;
+  return <section aria-label="Historical candidate comparison"><h5>Historical candidate comparison</h5>
+    {c.status !== "observational" ? <p>{explanations[c.status]}</p> : c.baseline && c.candidate && c.deltas && <>
+      <p>Latest equivalent saved team revision <code>{c.candidate_revision}</code> · sample <code>{c.candidate.sample_sha256}</code></p>
+      <p>The complete saved definition matches the proposal except for the internal revision token. These are observed outcomes from a previous run, with uncontrolled task mix and provider conditions. They do not prove the proposal caused a change.</p>
+      {c.candidate.sample_truncated && <p>Only the latest 100 candidate tasks are included.</p>}
+      <table><thead><tr><th>Measure</th><th>Source</th><th>Historical candidate</th><th>Change</th></tr></thead><tbody>
+        <tr><th>Failed / settled</th><td>{c.baseline.failed_tasks}/{c.baseline.settled_tasks}</td><td>{c.candidate.failed_tasks}/{c.candidate.settled_tasks}</td><td>{show(c.deltas.failure_rate === null ? null : Math.round(c.deltas.failure_rate * 10000) / 100, " percentage points")}</td></tr>
+        <tr><th>Owner rating / 5</th><td>{show(c.baseline.average_user_rating)} ({c.baseline.rating_count})</td><td>{show(c.candidate.average_user_rating)} ({c.candidate.rating_count})</td><td>{show(c.deltas.owner_rating)}</td></tr>
+        <tr><th>Duration</th><td>{show(c.baseline.average_duration_seconds, " s")} ({c.baseline.duration_samples})</td><td>{show(c.candidate.average_duration_seconds, " s")} ({c.candidate.duration_samples})</td><td>{show(c.deltas.duration_seconds, " s")}</td></tr>
+        <tr><th>Provider tokens per task</th><td>{show(c.baseline.average_provider_reported_tokens)} ({c.baseline.provider_reported_token_samples})</td><td>{show(c.candidate.average_provider_reported_tokens)} ({c.candidate.provider_reported_token_samples})</td><td>{show(c.deltas.provider_tokens)}</td></tr>
+      </tbody></table>
+      <p>Changes require at least three observations per side. Token changes also require complete provider-reported usage on one identical provider/model route. No trial was run.</p>
+    </>}
+    {c.status === "no_candidate_outcomes" && <p>Historical revision <code>{c.candidate_revision}</code></p>}
+  </section>;
+}
 
 function OutcomeCohortView({ title, cohort, sample, review }: { title: string; cohort: OutcomePage["cohort"];
   sample: OutcomeCohort | null; review: WorkforceOutcomeReview }) {
@@ -35,6 +61,7 @@ function OutcomeCohortView({ title, cohort, sample, review }: { title: string; c
 export function WorkforceOutcomeReviewView({ review }: { review: WorkforceOutcomeReview }) {
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
+    <HistoricalCandidateReview comparison={review.candidate_comparison} />
     <OutcomeCohortView key={`${review.proposal_id}:baseline:${review.baseline?.review_sha256}`} title="Saved baseline cohort" cohort="baseline" sample={review.baseline} review={review} />
     <OutcomeCohortView key={`${review.proposal_id}:follow_up:${review.follow_up?.review_sha256}`} title="Applied revision follow-up" cohort="follow_up" sample={review.follow_up} review={review} />
   </div>;

@@ -6,7 +6,8 @@ const source = readFileSync(new URL("./screen-text-excerpt.ts", import.meta.url)
 const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { screenExcerptLines, previewScreenTextExcerpt, screenTextExcerptMatches } = module.exports;
+const { screenExcerptLines, previewScreenTextExcerpt, screenTextExcerptMatches, screenPassageDisplayText,
+  previewScreenTextPassages, screenTextPassagesMatch } = module.exports;
 
 const original = "  Public λ  \nprivate synthetic value\n\nFinal 😀";
 const preview = previewScreenTextExcerpt(original, [3, 0]);
@@ -23,4 +24,19 @@ assert.throws(() => previewScreenTextExcerpt(original, [4]));
 assert.throws(() => screenExcerptLines("x\n".repeat(200)));
 assert.throws(() => screenExcerptLines("x".repeat(20_001)));
 assert.equal(original.includes("private synthetic value"), true);
+const mixed = "Public 😀\r\nprivate\rFinal words";
+assert.equal(screenPassageDisplayText(mixed), "Public 😀\nprivate\nFinal words");
+const passages = previewScreenTextPassages(mixed, [{ start: 18, end: 23 }, { start: 0, end: 9 }]);
+assert.equal(passages.text, "Public 😀\nFinal");
+assert.deepEqual(passages.ranges, [{ start: 0, end: 9 }, { start: 18, end: 23 }]);
+assert.equal(screenTextPassagesMatch(passages, mixed, passages.ranges), true);
+assert.equal(screenTextPassagesMatch(passages, mixed + "!", passages.ranges), false);
+assert.equal(screenTextPassagesMatch({ ...passages, text: "changed" }, mixed, passages.ranges), false);
+assert.equal(previewScreenTextPassages("abcdef", [{ start: 0, end: 3 }, { start: 3, end: 6 }]).text, "abcdef");
+assert.throws(() => previewScreenTextPassages("abc😀def", [{ start: 3, end: 4 }]));
+assert.throws(() => previewScreenTextPassages("abc😀def", [{ start: 4, end: 6 }]));
+assert.throws(() => previewScreenTextPassages("abcdef", [{ start: 0, end: 4 }, { start: 3, end: 6 }]), /overlap/);
+assert.throws(() => previewScreenTextPassages("abc def", [{ start: 3, end: 4 }]));
+assert.throws(() => previewScreenTextPassages("x".repeat(8001), [{ start: 0, end: 8001 }]));
+assert.throws(() => previewScreenTextPassages("abc", [{ start: 0, end: 2, extra: true }]));
 console.log("screen text excerpt checks passed");

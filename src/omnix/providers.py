@@ -299,7 +299,7 @@ class ModelClient:
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
         # OpenAI documents a final usage-only chunk when this option is set.
         # Other compatible endpoints may reject the option, so leave them unchanged.
-        if self.provider.name == "openai":
+        if self.provider.name == "openai" and not self.settings.base_url:
             body["stream_options"] = {"include_usage": True}
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})

@@ -55,6 +55,17 @@ def test_openai_stream_requests_and_retains_final_usage(monkeypatch):
     assert result["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 
 
+def test_custom_openai_endpoint_does_not_assume_stream_usage_support(monkeypatch):
+    sent = []
+    payload = event({"choices": [{"delta": {"content": "fixture"}}]}) + b"data: [DONE]\n\n"
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(
+        open=lambda request, timeout: sent.append(json.loads(request.data)) or io.BytesIO(payload)))
+    client = ModelClient(Settings(provider="openai", base_url="https://api.openai.com/v1/custom"),
+                         credential_override="synthetic-fixture")
+    client.stream([])
+    assert "stream_options" not in sent[0]
+
+
 def test_stream_rejects_truncation_and_honours_cancellation(monkeypatch):
     payload = event({"choices": [{"delta": {"content": "partial"}}]})
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(payload)))

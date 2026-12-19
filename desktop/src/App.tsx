@@ -14,6 +14,7 @@ import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery }
 import { screenRedactionQueueMatches, screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
+import { newScreenImageLineage, recordScreenImageOperation, restoreScreenImageLineage, type ScreenImageLineage } from "./screen-image-lineage";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
@@ -591,6 +592,7 @@ export function App() {
   const [clipboardImageUrl, setClipboardImageUrl] = useState("");
   const [clipboardImageStatus, setClipboardImageStatus] = useState("");
   const [screenImageSize, setScreenImageSize] = useState<{ width: number; height: number }>();
+  const [screenImageLineage, setScreenImageLineage] = useState<ScreenImageLineage | null>(null);
   const [screenCrop, setScreenCrop] = useState({ left: 0, top: 0, width: 100, height: 100 });
   const [screenCropBusy, setScreenCropBusy] = useState(false);
   const [screenCropReview, setScreenCropReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
@@ -1252,6 +1254,7 @@ export function App() {
     clipboardImageBlobRef.current = null;
     setClipboardImageUrl("");
     setScreenImageSize(undefined);
+    setScreenImageLineage(null);
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenCropBusy(false);
     setScreenResizeBusy(false);
@@ -1333,6 +1336,7 @@ export function App() {
     clipboardImageBlobRef.current = blob;
     setClipboardImageUrl(url);
     setScreenImageSize({ width, height });
+    setScreenImageLineage(newScreenImageLineage(source));
     setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot from the ${source === "clipboard" ? "clipboard" : "selected local file"}. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}${chatOutcome === "removed" ? " The prior exact screenshot block was removed from the unsent Chat draft." : chatOutcome === "uncertain" ? " An edited or duplicated Chat draft was kept and cannot be sent until discarded." : ""}${screenNoteUnconfirmed.length ? " Earlier unconfirmed Brain destinations remain locked below." : ""}`);
   }
 
@@ -1468,6 +1472,7 @@ export function App() {
     setClipboardImageUrl(review.url);
     setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenImageSize({ width: review.bounds.width, height: review.bounds.height });
+    setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "crop" }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
@@ -1573,6 +1578,7 @@ export function App() {
     clipboardImageBlobRef.current = review.blob;
     setClipboardImageUrl(review.url);
     setScreenImageSize({ width: dimensions.width, height: dimensions.height });
+    setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "redact", regions: review.regions?.length ?? 1 }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenOcrText("");
@@ -1596,6 +1602,7 @@ export function App() {
     clipboardImageBlobRef.current = original.blob;
     setClipboardImageUrl(original.url);
     setScreenImageSize({ width: original.width, height: original.height });
+    setScreenImageLineage(restoreScreenImageLineage);
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOriginalAvailable(false);
     setScreenOcrText("");
@@ -1681,6 +1688,7 @@ export function App() {
     setClipboardImageUrl(review.url);
     setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenImageSize({ width: review.width, height: review.height });
+    setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "resize" }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
@@ -7964,7 +7972,7 @@ export function App() {
               {screenOcrPrerequisiteStatus && <p className="muted" role="status" aria-live="polite">{screenOcrPrerequisiteStatus}</p>}
               <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               <label>Choose screenshot file (8 MB maximum)<input type="file" accept="image/png,image/jpeg,image/webp" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy} onChange={(event) => void reviewSelectedScreenshotFile(event)} /></label>
-              {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
+              {clipboardImageUrl && screenImageSize && <fieldset id="screen-image-region-controls" tabIndex={-1} className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Select a region before local OCR</legend>
                 <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. Crop to keep the region, or cover the region with opaque black pixels while keeping the rest of the image. Preview the exact result before applying it. Applying clears reviewed text after confirmation; the OS clipboard is unchanged.</p>
                 <div className="screen-crop-image" role="group" aria-label="Reviewed screenshot with selected crop region"><img className="clipboard-image-preview" src={clipboardImageUrl} alt="Local screenshot preview; drag to choose a crop or use the percentage fields" draggable={false} onPointerDown={beginScreenCropDrag} onPointerMove={updateScreenCropDrag} onPointerUp={endScreenCropDrag} onPointerCancel={cancelScreenCropDrag} onLostPointerCapture={cancelScreenCropDrag} />{screenCropOutline && <span className="screen-crop-outline" style={screenCropOutline} aria-hidden="true" />}</div>
@@ -7994,6 +8002,7 @@ export function App() {
               </fieldset>}
               {clipboardImageUrl && screenImageSize && clipboardImageBlobRef.current && <FeatureLoadBoundary feature="Screenshot export"><Suspense fallback={<p role="status">Loading screenshot export…</p>}><ScreenPngExport
                 source={{ blob: clipboardImageBlobRef.current, revision: clipboardImageRevisionRef.current, ...screenImageSize }}
+                lineage={screenImageLineage}
                 readCurrent={() => clipboardImageBlobRef.current && screenImageSize ? { blob: clipboardImageBlobRef.current, revision: clipboardImageRevisionRef.current, ...screenImageSize } : null}
                 disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}
               /></Suspense></FeatureLoadBoundary>}

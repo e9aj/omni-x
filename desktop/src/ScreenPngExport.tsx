@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { encodeReviewedScreenPng, screenExportSourceMatches, type ScreenExportSource } from "./screen-png-export";
+import type { ScreenImageLineage } from "./screen-image-lineage";
 
 type Preview = { source: ScreenExportSource; blob: Blob; url: string };
 
-export default function ScreenPngExport({ source, readCurrent, disabled }: {
+export default function ScreenPngExport({ source, readCurrent, disabled, lineage }: {
   source: ScreenExportSource;
   readCurrent: () => ScreenExportSource | null;
   disabled: boolean;
+  lineage: ScreenImageLineage | null;
 }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -58,10 +60,19 @@ export default function ScreenPngExport({ source, readCurrent, disabled }: {
   return <section className="candidate" aria-label="Export reviewed screenshot locally">
     <h4>Export reviewed screenshot</h4>
     <p className="muted">Create a new local PNG from the current image. Source metadata is removed and transparent pixels are flattened to white. Visible private details are not automatically removed. Use the crop and opaque redaction controls first. Choose a local, non-synchronised folder in the save dialog.</p>
+    <div className="candidate" aria-label="Current screenshot privacy review">
+      <h5>Image preparation in this window</h5>
+      {lineage ? <>
+        <p>Source: {lineage.source === "clipboard" ? "clipboard" : "selected local file"}. Applied operations · {lineage.crops} crops · {lineage.redactions} opaque redaction passes ({lineage.redactedRegions} selected regions) · {lineage.resizes} resizes.</p>
+        {!lineage.redactions && <p role="status">No opaque image redaction has been applied to this image.</p>}
+      </> : <p role="status">Image preparation history is unavailable. Inspect the full image before saving.</p>}
+      <p className="muted">These counts describe operations, not proof that private information was removed. Cropping or resizing may change the visible regions. Editing recognised text changes the text review only, and never redacts image pixels.</p>
+      <button type="button" disabled={disabled || busy} onClick={() => document.getElementById("screen-image-region-controls")?.focus()}>Return to image crop and redaction controls</button>
+    </div>
     <button type="button" disabled={disabled || busy} onClick={() => void prepare()}>{busy ? "Working locally…" : "Prepare exact PNG preview"}</button>
     {currentPreview && <>
       <img className="clipboard-image-preview" src={currentPreview.url} alt="Exact PNG prepared for local export" />
-      <p>{currentPreview.blob.size.toLocaleString()} bytes · {source.width} × {source.height} pixels</p>
+      <p>{currentPreview.blob.size.toLocaleString()} bytes · {source.width} × {source.height} pixels. Review this PNG for remaining private details.</p>
       <label><input type="checkbox" checked={acknowledged} disabled={disabled || busy} onChange={(event) => setAcknowledged(event.target.checked)} /> I reviewed the entire PNG and it contains only information I intend to save.</label>
       <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void save()}>Save reviewed PNG as a new file</button>
       <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setStatus("PNG preview discarded."); }}>Discard PNG preview</button>

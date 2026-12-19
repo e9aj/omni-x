@@ -1,0 +1,20 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const sourceCode = readFileSync(new URL("./migration-saved-note-check.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(sourceCode, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { compareMigrationSavedNote } = module.exports;
+const source = { conversation_id: "synthetic@0", source_sha256: "a".repeat(64), content: "Synthetic λ\nExact footer" };
+const note = { path: "imports/example.md", content: source.content };
+assert.equal(compareMigrationSavedNote(source, { ...source }, note.path, note), "exact_match");
+assert.equal(compareMigrationSavedNote(source, source, note.path, { ...note, content: note.content + "\n" }), "different");
+assert.throws(() => compareMigrationSavedNote(source, { ...source, content: "changed" }, note.path, note));
+assert.throws(() => compareMigrationSavedNote(source, { ...source, source_sha256: "b".repeat(64) }, note.path, note));
+assert.throws(() => compareMigrationSavedNote(source, source, note.path, { ...note, path: "other.md" }));
+assert.throws(() => compareMigrationSavedNote(source, source, note.path, null));
+assert.throws(() => compareMigrationSavedNote(source, source, "bad\npath", note));
+assert.throws(() => compareMigrationSavedNote(source, source, note.path, { ...note, content: "x".repeat(500_001) }));
+console.log("saved migration note comparison checks passed");

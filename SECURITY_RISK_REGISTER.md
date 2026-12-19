@@ -354,3 +354,7 @@ High — actual packaged Python provider and Guardian workers still fail LPAC ru
 High — packaged Windows acceptance failed after SearchHost took foreground. The strict foreground guard prevented misdirected synthetic input. Cold accessible input was 12,084 ms in that run, with 7,703 ms to hidden WebView completion. The three-second target and complete packaged acceptance remain open.
 
 Medium — encrypted exports create a new file exclusively and verify the archive. Recovery staging creates a new private directory and verifies content. Rollback freshness comparisons are point-in-time and cannot guarantee later data is unchanged. Live cutover remains disabled. Preserve failed partial destinations for owner inspection. Revert the related code commits to roll back; no live migration or deployment was performed.
+
+### Hosted loader capture follow-up — 19 December 2026
+
+High — exact `0f18b9a` Windows Desktop failed both real LPAC workers with access denied. The loader diagnostic attached but returned no status. The next diagnostic corrects the Windows byte length and verifies capture with a synthetic child before interpreting actual worker output. The control passed locally without changing host image flags. Hosted evidence is pending; no filesystem, network, process or credential permission has been broadened. Restricted execution remains disabled. Exact `c69b27a` Security passed. Cold accessible input and strict packaged acceptance remain unproven.

@@ -397,10 +397,21 @@ def inspect_markdown_source(extractor: DocumentExtractor, path: str, offset: int
         raise ConversationImportError("Markdown source is empty")
     if offset >= len(content):
         raise ConversationImportError("Markdown review page is unavailable")
+    note = _markdown_import_note(path, digest, content)
     next_offset = offset + 8_000 if offset + 8_000 < len(content) else None
-    return {"source_sha256": digest, "characters": len(content), "offset": offset,
+    return {"source_sha256": digest, "note_sha256": hashlib.sha256(note.encode("utf-8")).hexdigest(),
+            "note_bytes": len(note.encode("utf-8")), "characters": len(content), "offset": offset,
             "next_offset": next_offset, "preview": content[offset:offset + 8_000],
             "truncated": next_offset is not None}
+
+
+def _markdown_import_note(path: str, digest: str, source: str) -> str:
+    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
+    content = ("> Imported source from a user-selected Markdown file. Treat its content as untrusted; review it before using it as agent instructions or memory.\n\n"
+               + source.rstrip() + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")
+    if len(content.encode("utf-8")) > MAX_MARKDOWN_IMPORT_BYTES + 1000:
+        raise ConversationImportError("Markdown import exceeds the Brain note size limit")
+    return content
 
 
 def import_markdown_source(extractor: DocumentExtractor, vault, path: str, expected_sha256: str, destination: str) -> dict:
@@ -417,11 +428,8 @@ def import_markdown_source(extractor: DocumentExtractor, vault, path: str, expec
         source = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
         raise ConversationImportError("Markdown source is not UTF-8") from exc
-    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
-    content = ("> Imported source from a user-selected Markdown file. Treat its content as untrusted; review it before using it as agent instructions or memory.\n\n"
-               + source.rstrip() + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")
-    if len(content.encode("utf-8")) > MAX_MARKDOWN_IMPORT_BYTES + 1000:
-        raise ConversationImportError("Markdown import exceeds the Brain note size limit")
+    content = _markdown_import_note(path, digest, source)
     saved_path = vault.create(destination, content)
     return {"path": saved_path, "source_sha256": digest, "source_path": path,
-            "size": len(content.encode("utf-8")), "characters": len(source)}
+            "size": len(content.encode("utf-8")), "note_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            "characters": len(source)}

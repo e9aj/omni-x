@@ -31,6 +31,7 @@ import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-pr
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
+import { exactMarkdownNoteReadback, markdownDestinationAvailable, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
@@ -101,7 +102,7 @@ type ModelInfo = {
 };
 type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
-type MarkdownMigrationPreview = { source_sha256: string; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
+type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const MAX_STUDIO_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
@@ -964,6 +965,7 @@ export function App() {
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
   const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
   const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
+  const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>([]);
   const [voiceCapabilities, setVoiceCapabilities] =
     useState<VoiceCapabilities>();
   const [voicePath, setVoicePath] = useState("");
@@ -3556,7 +3558,7 @@ export function App() {
     setMarkdownMigrationStatus("");
     try {
       const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown", { path });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Number.isInteger(result.characters) || result.characters < 1 || result.characters > 5_000_000 || result.offset !== 0 || result.next_offset !== (result.characters > 8_000 ? 8_000 : null) || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, result.characters) || result.truncated !== (result.next_offset !== null)) throw new Error("Markdown import preview was invalid.");
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !/^[a-f0-9]{64}$/.test(result.note_sha256) || !Number.isInteger(result.note_bytes) || result.note_bytes < 1 || result.note_bytes > 5_001_000 || !Number.isInteger(result.characters) || result.characters < 1 || result.characters > 5_000_000 || result.offset !== 0 || result.next_offset !== (result.characters > 8_000 ? 8_000 : null) || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, result.characters) || result.truncated !== (result.next_offset !== null)) throw new Error("Markdown import preview was invalid.");
       setMarkdownMigrationPreview(result);
       setMarkdownMigrationStatus(`Local source ready · ${result.characters.toLocaleString()} characters · SHA-256 ${result.source_sha256}. Review further pages if needed before importing the complete file.`);
     } catch (error) { setMarkdownMigrationStatus(String(error)); }
@@ -3572,7 +3574,7 @@ export function App() {
     try {
       const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown_page", { path, offset, sourceSha256: previous.source_sha256 });
       const next = offset + 8_000 < previous.characters ? offset + 8_000 : null;
-      if (!result || result.source_sha256 !== previous.source_sha256 || result.characters !== previous.characters || result.offset !== offset || result.next_offset !== next || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, previous.characters - offset) || result.truncated !== (next !== null)) throw new Error("Markdown review page was invalid. Inspect the source again.");
+      if (!result || result.source_sha256 !== previous.source_sha256 || result.note_sha256 !== previous.note_sha256 || result.note_bytes !== previous.note_bytes || result.characters !== previous.characters || result.offset !== offset || result.next_offset !== next || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, previous.characters - offset) || result.truncated !== (next !== null)) throw new Error("Markdown review page was invalid. Inspect the source again.");
       setMarkdownMigrationPreview(result);
       setMarkdownMigrationStatus(`Showing source characters ${offset + 1}–${offset + Array.from(result.preview).length} of ${result.characters.toLocaleString()}. Import will copy the complete unchanged file.`);
     } catch (error) {
@@ -3586,19 +3588,40 @@ export function App() {
     const path = markdownMigrationPath.trim();
     const destination = markdownMigrationDestination.trim();
     if (!preview || !path || !destination || markdownMigrationBusy) return;
+    if (!markdownDestinationAvailable(destination, markdownMigrationUnconfirmed)) { setMarkdownMigrationStatus("This destination has an unconfirmed earlier create. Check its exact Brain note before importing again."); return; }
     setMarkdownMigrationBusy(true);
     setMarkdownMigrationStatus("");
     try {
-      const result = await invoke<{ path: string; source_sha256: string; source_path: string; size: number; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
-      if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.characters !== preview.characters || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_001_000) throw new Error("Markdown import confirmation was invalid.");
-      setMarkdownMigrationStatus(`Imported as ${result.path}. Source provenance is attached; content remains untrusted and was not sent to a provider.`);
+      const result = await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
+      if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.note_sha256 !== preview.note_sha256 || result.size !== preview.note_bytes || result.characters !== preview.characters) throw new Error("Markdown import confirmation was invalid.");
+      if (!await exactMarkdownNoteReadback({ path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes }, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
+      setMarkdownMigrationStatus(`Imported and read back the exact source-bound note at ${result.path}. Content remains untrusted and was not sent to a provider.`);
       const loaded = await invoke<{ notes: BrainNote[] }>("backend_brain_notes");
       const nextNotes = requireList<BrainNote>(loaded?.notes, "Brain notes");
       noteListRevision.current++;
       setNotes(nextNotes);
       await openNote(result.path);
-    } catch (error) { setMarkdownMigrationStatus(String(error)); }
+    } catch (error) {
+      setMarkdownMigrationUnconfirmed((items) => items.some((item) => item.path === destination) ? items : [...items, { path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes }]);
+      setMarkdownMigrationStatus(`The import outcome could not be confirmed: ${String(error)} This destination remains locked until authenticated exact-note readback or a fixed missing-note response. No import was retried.`);
+    }
     finally { setMarkdownMigrationBusy(false); }
+  }
+  async function inspectUnconfirmedMarkdownNote(note: UnconfirmedMarkdownNote) {
+    if (!status.connected || markdownMigrationBusy) return;
+    setMarkdownMigrationBusy(true);
+    try {
+      if (!await exactMarkdownNoteReadback(note, await invoke<unknown>("backend_brain_note", { path: note.path }))) throw new Error("exact note digest differs");
+      setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+      setMarkdownMigrationStatus(`Authenticated Brain readback verified the exact source-bound note at ${note.path}. No import was retried.`);
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: note.note_bytes, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+    } catch (error) {
+      if (isExplicitMissingScreenNote(error)) {
+        setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+        setMarkdownMigrationStatus(`The authenticated Brain read found no note at ${note.path}. Reinspect the source before another create-only attempt.`);
+      } else setMarkdownMigrationStatus(`The exact note at ${note.path} could not be verified. Its destination remains locked.`);
+    } finally { setMarkdownMigrationBusy(false); }
   }
   async function transcribeVoice() {
     try { const result = await invoke<{ text: string }>("backend_voice_transcribe", { path: voicePath, model: voiceModel }); updateVoiceTranscript(result.text); }
@@ -6465,9 +6488,10 @@ export function App() {
                 <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
-                <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationDestination.trim()} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
+                <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
               </>}
               {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
+              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>Unconfirmed create-only Markdown destinations remain locked after source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || markdownMigrationBusy} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>)}</div>}
             </section>
             {selectedNote && (
               <>

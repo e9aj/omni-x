@@ -1,0 +1,24 @@
+import { strict as assert } from "node:assert";
+import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+if (!globalThis.crypto) Object.defineProperty(globalThis, "crypto", { value: webcrypto });
+const source = readFileSync(new URL("./markdown-migration-recovery.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { markdownDestinationAvailable, exactMarkdownNoteReadback } = module.exports;
+const content = "# Synthetic\n\nSource SHA-256: `" + "a".repeat(64) + "`\n";
+const bytes = new TextEncoder().encode(content);
+const hash = await crypto.subtle.digest("SHA-256", bytes);
+const note = { path: "imports/note.md", source_sha256: "a".repeat(64), note_sha256: Buffer.from(hash).toString("hex"), note_bytes: bytes.length };
+assert.equal(markdownDestinationAvailable(note.path, []), true);
+assert.equal(markdownDestinationAvailable(note.path, [note]), false);
+assert.equal(markdownDestinationAvailable("IMPORTS/NOTE.md", [note]), false);
+assert.equal(markdownDestinationAvailable("imports/other.md", [note]), true);
+assert.equal(await exactMarkdownNoteReadback(note, { path: note.path, content }), true);
+assert.equal(await exactMarkdownNoteReadback(note, { path: note.path, content: content + "changed" }), false);
+assert.equal(await exactMarkdownNoteReadback(note, { path: "other.md", content }), false);
+assert.equal(await exactMarkdownNoteReadback({ ...note, note_bytes: 0 }, { path: note.path, content }), false);
+console.log("markdown recovery checks passed");

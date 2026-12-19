@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 import urllib.error
@@ -500,6 +501,8 @@ def test_markdown_knowledge_import_is_preview_bound_local_and_create_only(tmp_pa
     vault = MarkdownVault(tmp_path / "vault")
     result = import_markdown_source(extractor, vault, source.name, preview["source_sha256"], "projects/research/imported.md")
     note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert preview["note_sha256"] == result["note_sha256"] == hashlib.sha256(note.encode("utf-8")).hexdigest()
+    assert preview["note_bytes"] == result["size"] == len(note.encode("utf-8"))
     assert "Project research" in note and "Source SHA-256:" in note and preview["source_sha256"] in note
     assert "content as untrusted" in note and result["source_path"] == source.name
     with pytest.raises(VaultError, match="already exists"):
@@ -546,6 +549,7 @@ def test_markdown_review_pages_are_bounded_and_bound_to_exact_source(tmp_path):
     assert first["offset"] == 0 and first["next_offset"] == 8_000
     assert first["preview"] == "A" * 8_000
     later = inspect_markdown_source(extractor, source.name, 8_000, first["source_sha256"])
+    assert later["note_sha256"] == first["note_sha256"] and later["note_bytes"] == first["note_bytes"]
     assert later["offset"] == 8_000 and later["next_offset"] == 16_000
     assert later["preview"].startswith("Later approved content")
     final = inspect_markdown_source(extractor, source.name, 16_000, first["source_sha256"])

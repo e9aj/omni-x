@@ -3008,10 +3008,12 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe s
 # simulates and saves it. Each line is an independent agent instruction.
 Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDraft a concise status update"
 Invoke-DesktopButton 'Review workflow draft'
-[void](Find-DesktopTextContaining 'Exact local instruction draft · 2 sequential steps')
-[void](Find-DesktopTextContaining 'Review the synthetic project brief')
-[void](Find-DesktopTextContaining 'Draft a concise status update')
-[void](Find-DesktopTextContaining 'No workflow has been saved or run')
+# Chromium can omit nested strong/pre text from UIA Name while exposing the
+# labelled review panel and its action. The exact authored instructions are
+# asserted below in both editor controls and the saved backend payload.
+$reviewPanel = Find-DesktopNamedElement 'Review instruction workflow draft'
+if ($reviewPanel.Current.IsOffscreen) { throw 'Natural-language workflow review was not visible' }
+[void](Find-DesktopControlAfterRefresh 'Discard draft review' ([System.Windows.Automation.ControlType]::Button))
 Invoke-DesktopButton 'Use reviewed steps in editor'
 Confirm-DesktopDialog 'OK'
 $instructionOne = Find-DesktopControlAfterRefresh 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)

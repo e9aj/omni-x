@@ -13,7 +13,7 @@ from time import perf_counter
 from typing import Any, Callable, Literal
 
 from .config import Settings
-from .routing import Router
+from .routing import Route, Router
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
 
@@ -139,7 +139,15 @@ class CouncilService:
             settings = Settings(**{**self.settings.__dict__, "provider": ref.provider, "model": ref.model,
                                    "mode": mode, "allow_paid": False if config.free_only else self.settings.allow_paid,
                                    "max_cost_usd": 0.0 if config.free_only else config.max_cost_usd})
-            result, route = self.router_factory(settings).complete(messages, parameters=self._parameters(config))
+            router = self.router_factory(settings)
+            if isinstance(router, Router):
+                existing_guard = router.route_guard
+                requested = Route(ref.provider, ref.model)
+                router.route_guard = (lambda route: route == requested and
+                                      (existing_guard is None or existing_guard(route)))
+            result, route = router.complete(messages, parameters=self._parameters(config))
+            if route.provider != ref.provider or route.model != ref.model:
+                raise ValueError("Council provider returned a different model route")
             message = ((result.get("choices") or [{}])[0].get("message") or {})
             candidate.content = str(message.get("content") or "")
             usage = result.get("usage") or {}

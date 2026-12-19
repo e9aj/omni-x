@@ -2,7 +2,8 @@ import pytest
 
 from omnix.config import Settings
 from omnix.council import CouncilConfig, CouncilService, ModelRef
-from omnix.routing import Route
+from omnix.providers import ProviderError
+from omnix.routing import Route, Router
 
 
 class FakeRouter:
@@ -63,6 +64,62 @@ def test_short_explicit_council_list_is_not_silently_repeated():
     with pytest.raises(ValueError, match="3 explicit model choices"):
         service().run([], CouncilConfig(mode="council", models=(ModelRef("omniroute", "m1"),)))
     assert FakeRouter.calls == []
+
+
+def test_council_pins_primary_route_and_never_calls_fallback(monkeypatch):
+    attempted = []
+
+    class FailingClient:
+        def __init__(self, settings):
+            attempted.append((settings.provider, settings.model))
+
+        def complete(self, *_args, **_kwargs):
+            raise ProviderError("synthetic primary failure")
+
+    monkeypatch.setattr("omnix.routing.ModelClient", FailingClient)
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2", "m3"])
+    result = CouncilService(settings).run([], CouncilConfig(mode="standard"))
+    assert attempted == [("omniroute", "m1")]
+    assert result.candidates[0].error is not None
+    assert "policy changed" in result.candidates[0].error
+
+
+def test_council_preserves_existing_route_guard_and_rejects_changed_model(monkeypatch):
+    attempted = []
+    guards = []
+
+    class SuccessfulClient:
+        def __init__(self, settings):
+            attempted.append((settings.provider, settings.model))
+
+        def complete(self, *_args, **_kwargs):
+            return {"model": "different-model", "choices": [{"message": {"content": "wrong route"}}]}
+
+    def factory(settings):
+        router = Router(settings)
+        router.route_guard = lambda route: guards.append(route) or True
+        return router
+
+    monkeypatch.setattr("omnix.routing.ModelClient", SuccessfulClient)
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1"])
+    result = CouncilService(settings, factory).run([], CouncilConfig(mode="standard"))
+    assert attempted == [("omniroute", "m1")]
+    assert guards == [Route("omniroute", "m1")]
+    assert result.candidates[0].content == ""
+    assert "different model route" in (result.candidates[0].error or "")
+
+
+def test_council_existing_guard_can_deny_requested_route_before_inference(monkeypatch):
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda _settings: pytest.fail("denied route reached inference"))
+
+    def factory(settings):
+        router = Router(settings)
+        router.route_guard = lambda _route: False
+        return router
+
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2"])
+    result = CouncilService(settings, factory).run([], CouncilConfig(mode="standard"))
+    assert "policy changed" in (result.candidates[0].error or "")
 
 
 def test_research_requires_explicit_model_group():

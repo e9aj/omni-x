@@ -799,6 +799,8 @@ export function App() {
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
   const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string; digest: string; offset: number; total: number; next: number | null } | null>(null);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
+  const [goalJsonCheckInput, setGoalJsonCheckInput] = useState({ pointer: "", expected: "" });
+  const [goalJsonCheck, setGoalJsonCheck] = useState<{ goalId: string; stepId: string; jobId: string; digest: string; pointer: string; expected: string; status: "matched" | "different" | "path_missing" | "not_valid_json" } | null>(null);
   const [goalRecoveryReview, setGoalRecoveryReview] = useState<GoalRecoveryProposal | null>(null);
   const [goalRecoveryNote, setGoalRecoveryNote] = useState("");
   const [goalRecoveryNotice, setGoalRecoveryNotice] = useState("");
@@ -4607,7 +4609,8 @@ export function App() {
   }
   async function loadGoalResult(goal: GoalItem, step: GoalStep, offset = 0, digest?: string) {
     if (!step.job_id || goalBusy) return;
-    setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt("");
+    setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalJsonCheck(null);
+    if (!digest) setGoalJsonCheckInput({ pointer: "", expected: "" });
     try {
       const page = await invoke<{ goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number; total_characters: number; text: string; next_offset: number | null }>("backend_goal_result_review", {
         id: goal.id, stepId: step.id, jobId: step.job_id, offset, expectedSha256: digest ?? null,
@@ -4622,6 +4625,33 @@ export function App() {
         offset, total: page.total_characters, next: page.next_offset });
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
+  }
+  async function checkReviewedGoalJson(goal: GoalItem, step: GoalStep) {
+    const review = goalResultReview;
+    const { pointer, expected } = goalJsonCheckInput;
+    if (goalBusy || !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id || !expected.trim()) return;
+    setGoalBusy(true); setGoalJsonCheck(null); setModelsError(undefined);
+    try {
+      const response = await invoke<{ check: { goal_id: string; step_id: string; job_id: string; result_sha256: string; status: "matched" | "different" | "path_missing" | "not_valid_json"; method: string } }>("backend_goal_result_check", {
+        id: goal.id, stepId: step.id, jobId: step.job_id, expectedSha256: review.digest, pointer, expectedJson: expected,
+      });
+      const check = response?.check;
+      if (check?.goal_id !== goal.id || check.step_id !== step.id || check.job_id !== step.job_id || check.result_sha256 !== review.digest ||
+          check.method !== "local_json_pointer_check_no_execution" || !["matched", "different", "path_missing", "not_valid_json"].includes(check.status)) {
+        throw new Error("The saved result check changed. Reload the exact result before checking again.");
+      }
+      setGoalJsonCheck({ goalId: goal.id, stepId: step.id, jobId: review.jobId, digest: review.digest, pointer, expected, status: check.status });
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  function stageGoalJsonCheckEvidence(goal: GoalItem, step: GoalStep, index: number) {
+    const check = goalJsonCheck;
+    if (!check || check.status !== "matched" || check.goalId !== goal.id || check.stepId !== step.id || check.jobId !== step.job_id ||
+        check.digest !== goalResultReview?.digest || check.pointer !== goalJsonCheckInput.pointer || check.expected !== goalJsonCheckInput.expected) return;
+    const key = `${goal.id}:${index}`;
+    if (goalEvidence[key]?.trim() && !window.confirm("Replace the current unsaved evidence note with the local JSON check summary?")) return;
+    const evidence = `Local JSON pointer ${JSON.stringify(check.pointer)} matched the owner-supplied expected value ${check.expected.trim()}. Saved result SHA-256: ${check.digest}. This checks the saved output only.`;
+    setGoalEvidence((items) => ({ ...items, [key]: evidence }));
   }
   function goalResultPageControls(goal: GoalItem, step: GoalStep) {
     const review = goalResultReview;
@@ -7336,6 +7366,17 @@ export function App() {
                           <p className="muted">Review the saved result pages and cite a literal excerpt from the displayed page. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
                           {goalResultPageControls(goal, item)}
                           <textarea aria-label="Exact completed task result" readOnly rows={10} value={goalResultReview.result} />
+                          <fieldset disabled={goalBusy || !status.connected}>
+                            <legend>Check a saved JSON value locally</legend>
+                            <p className="muted">For results containing a complete JSON document, compare one JSON pointer with an expected scalar. This checks the saved output only and cannot verify external work.</p>
+                            <label>JSON pointer<input aria-label="Result JSON pointer" maxLength={300} placeholder="/status" value={goalJsonCheckInput.pointer} onChange={(event) => { setGoalJsonCheck(null); setGoalJsonCheckInput((input) => ({ ...input, pointer: event.target.value })); }} /></label>
+                            <label>Expected JSON scalar<input aria-label="Expected result JSON scalar" maxLength={1000} placeholder={'"ready"'} value={goalJsonCheckInput.expected} onChange={(event) => { setGoalJsonCheck(null); setGoalJsonCheckInput((input) => ({ ...input, expected: event.target.value })); }} /></label>
+                            <button type="button" disabled={!goalJsonCheckInput.expected.trim()} onClick={() => void checkReviewedGoalJson(goal, item)}>Check exact saved JSON result</button>
+                            {goalJsonCheck?.goalId === goal.id && goalJsonCheck.stepId === item.id && goalJsonCheck.jobId === item.job_id && goalJsonCheck.digest === goalResultReview.digest && <>
+                              <p role="status">{goalJsonCheck.status === "matched" ? "The saved value matches." : goalJsonCheck.status === "different" ? "The saved value differs." : goalJsonCheck.status === "path_missing" ? "The JSON pointer was not found." : "The saved result is not a valid unambiguous JSON document."}</p>
+                              {goalJsonCheck.status === "matched" && <button type="button" onClick={() => stageGoalJsonCheckEvidence(goal, item, index)}>Copy check summary to evidence draft</button>}
+                            </>}
+                          </fieldset>
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
                           <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
                           <button type="button" onClick={() => { setGoalResultReview(null); setGoalResultExcerpt(""); }}>Clear loaded result from this window</button>

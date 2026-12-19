@@ -1471,6 +1471,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("goal result review fields are invalid")
                 self._json(200, self._store().goal_result_review_page(
                     parts[3], body["step_id"], body["job_id"], body["offset"], body["expected_sha256"]))
+            elif self.path.startswith("/v1/goals/") and self.path.endswith("/result-check"):
+                parts = self.path.split("/")
+                body = self._body()
+                if len(parts) != 5 or set(body) != {"step_id", "job_id", "expected_sha256", "pointer", "expected_json"}:
+                    raise ValueError("goal result check fields are invalid")
+                self._json(200, {"check": self._store().check_goal_result_json(
+                    parts[3], body["step_id"], body["job_id"], body["expected_sha256"], body["pointer"], body["expected_json"])})
             elif self.path.startswith("/v1/goals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

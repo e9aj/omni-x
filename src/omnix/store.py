@@ -1790,6 +1790,25 @@ class Store:
                 "next_offset": offset + len(page) if offset + len(page) < len(result) else None}
 
     @_locked
+    def check_goal_result_json(self, ident: str, step_id: str, job_id: str, expected_sha256: str,
+                               pointer: str, expected_json: str) -> dict:
+        """Check a specific saved result without accepting evidence or dispatching work."""
+        from .goal_result_check import check_goal_json_result
+
+        if (not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+                or not isinstance(pointer, str) or not isinstance(expected_json, str)
+                or _LEARNING_SECRET_MARKERS.search(pointer) or _LEARNING_SECRET_MARKERS.search(expected_json)
+                or any(ord(char) < 32 for char in pointer + expected_json)):
+            raise ValueError("JSON result check inputs are invalid or sensitive")
+        page = self.goal_result_review_page(ident, step_id, job_id, 0, expected_sha256)
+        if page["total_characters"] > 100_000:
+            raise ValueError("saved result exceeds the JSON check size limit")
+        result = self.db.execute("SELECT result FROM jobs WHERE id=?", (job_id,)).fetchone()["result"]
+        status = check_goal_json_result(result, pointer, expected_json)
+        return {"goal_id": ident, "step_id": step_id, "job_id": job_id, "result_sha256": page["result_sha256"],
+                "status": status, "method": "local_json_pointer_check_no_execution"}
+
+    @_locked
     def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str],
                          *, expected_step_id: str | None = None, expected_job_id: str | None = None,
                          result_sha256: str | None = None, result_excerpt: str | None = None) -> dict:

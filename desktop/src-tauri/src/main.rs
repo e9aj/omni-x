@@ -2084,6 +2084,21 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_result_check(id: String, step_id: String, job_id: String, expected_sha256: String, pointer: String, expected_json: String) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&job_id) ||
+            expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
+            pointer.len() > 1200 || expected_json.is_empty() || expected_json.len() > 4000 {
+            return Err("invalid goal result check".into());
+        }
+        request(&state, "POST", &format!("/v1/goals/{id}/result-check"), Some(json!({
+            "step_id": step_id, "job_id": job_id, "expected_sha256": expected_sha256,
+            "pointer": pointer, "expected_json": expected_json
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_execution_preview(id: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid goal identifier".into()); }
         request(&state, "GET", &format!("/v1/goals/{id}/execution-preview"), None)
@@ -3139,6 +3154,7 @@ fn main() {
             backend_goal_evidence_bindings,
             backend_goal_replan_suggestion,
             backend_goal_result_review,
+            backend_goal_result_check,
             backend_goal_execution_preview,
             backend_goal_history_page,
             backend_goal_create,

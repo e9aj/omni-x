@@ -341,6 +341,19 @@ function Assert-DesktopPointerBounds($element, [string]$action) {
   return @{ X = $x; Y = $y }
 }
 
+function Assert-DesktopPointerControl($element, $point, [string]$action) {
+  # A point inside the window can still be covered by another WebView control.
+  # Require the hit element to be the exact requested control or its child.
+  $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
+    [System.Windows.Point]::new($point.X, $point.Y))
+  for ($level = 0; $hit -and $level -lt 16; $level++) {
+    if ([System.Windows.Automation.Automation]::Compare($hit, $element)) { return }
+    if ([System.Windows.Automation.Automation]::Compare($hit, $window)) { break }
+    $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+  }
+  throw "Packaged desktop pointer target is occluded or unverified: $action"
+}
+
 function Find-DesktopControlAfterRefresh([string]$name, $type, [int]$attempts = 100) {
   $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
   $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
@@ -624,6 +637,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   } catch { } }
   if ($invokePattern) {
     $script:LastDesktopButtonActivation = 'InvokePattern'
+    Assert-DesktopForeground "accessible navigation or action: $name"
     $invokePattern.Invoke()
     if (-not $expectedControl -and -not $expectedHeading) { return }
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -654,6 +668,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 2
       $focusedInvoke = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
       if ($focusedInvoke) {
+        Assert-DesktopForeground "focused accessible navigation: $name"
         $focusedInvoke.Invoke()
         for ($attempt = 0; $attempt -lt 20; $attempt++) {
           Refresh-DesktopWindow
@@ -742,6 +757,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     }
     if (-not $hitsButton) { throw 'Packaged profile toggle centre is occluded; no pointer input was sent' }
   }
+  Assert-DesktopPointerControl $button $point "button: $name"
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }
   if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   $script:LastDesktopButtonActivation = 'pointer'

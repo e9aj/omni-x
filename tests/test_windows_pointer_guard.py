@@ -59,3 +59,15 @@ def test_semantic_edit_is_unique_non_password_and_exactly_read_back():
                         "$current.IsPassword", "$pattern.Current.IsReadOnly", "$pattern.Current.Value -ceq $value"):
         assert requirement in helper
     assert "SendInput" not in helper and "ClickVerifiedWindow" not in helper
+
+
+def test_button_pointer_requires_exact_accessible_control_hit():
+    source = (Path(__file__).resolve().parents[1] / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    guard = source.split("function Assert-DesktopPointerControl", 1)[1].split("function Find-DesktopControlAfterRefresh", 1)[0]
+    assert "AutomationElement]::FromPoint" in guard
+    assert "Automation]::Compare($hit, $element)" in guard
+    assert "Automation]::Compare($hit, $window)" in guard
+    assert "throw" in guard and "SendInput" not in guard
+    activation = source.split("function Invoke-DesktopButton", 1)[1]
+    assert activation.index('Assert-DesktopPointerControl $button $point "button: $name"') < activation.index("::SetCursorPos")
+    assert activation.index('Assert-DesktopForeground "accessible navigation or action: $name"') < activation.index("$invokePattern.Invoke()")

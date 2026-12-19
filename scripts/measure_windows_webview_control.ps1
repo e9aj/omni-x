@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$ControlPath)
+param([Parameter(Mandatory)][string]$ControlPath, [switch]$CompareBuildThreads)
 
 # Diagnostic only. Never run against an owner profile or substitute this for
 # the installed product's accessible-input acceptance probe.
@@ -52,15 +52,19 @@ $handles = @()
 $results = @()
 try {
   foreach ($round in 1..3) {
-    $udf = Join-Path $root "round-$round-webview"
+    $modes = if (-not $CompareBuildThreads) { @('standard') } elseif ($round % 2) { @('inline', 'background') } else { @('background', 'inline') }
+    foreach ($mode in $modes) {
+    $udf = Join-Path $root "round-$round-$mode-webview"
     $env:WEBVIEW2_USER_DATA_FOLDER = $udf
     foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
       if ($label -eq 'first-process-fresh-udf' -and (Test-Path -LiteralPath $udf)) {
         throw 'Control WebView directory was not fresh'
       }
-      $output = Join-Path $root "round-$round-$label.txt"
+      $output = Join-Path $root "round-$round-$mode-$label.txt"
       $timer = [Diagnostics.Stopwatch]::StartNew()
-      $process = Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru
+      $process = if ($CompareBuildThreads) {
+        Start-Process -FilePath $ControlPath -ArgumentList "--compare-build-$mode" -RedirectStandardOutput $output -PassThru
+      } else { Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru }
       $inputMs = $null
       $sawWindow = $false
       $sawAutomation = $false
@@ -124,8 +128,8 @@ try {
       if (-not $marker -or -not $marker.Success) {
         throw 'Control builder timing marker is missing or invalid'
       }
-      $phase = Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value)
-      $results += [pscustomobject]@{ round = $round; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms }
+      $phase = if (-not $CompareBuildThreads) { Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value) } else { $null }
+      $results += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms }
       if (-not [OmnixControlWindow]::Close($controlWindow, $process.Id) -or -not $process.WaitForExit(20000)) {
         throw 'Control window did not close gracefully'
       }
@@ -138,6 +142,20 @@ try {
       $process.Dispose()
       $process = $null
     }
+    }
+  }
+  if ($CompareBuildThreads) {
+    foreach ($sample in $results) {
+      Write-Host "Hosted WebView thread comparison: round=$($sample.round); mode=$($sample.mode); $($sample.label); input_ms=$($sample.input); builder_ms=$($sample.builder)"
+    }
+    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+      $inline = @($results | Where-Object { $_.mode -eq 'inline' -and $_.label -eq $label } | ForEach-Object { [long]$_.input } | Sort-Object)
+      $background = @($results | Where-Object { $_.mode -eq 'background' -and $_.label -eq $label } | ForEach-Object { [long]$_.input } | Sort-Object)
+      if ($inline.Count -ne 3 -or $background.Count -ne 3) { throw 'WebView thread comparison is incomplete' }
+      Write-Host "Hosted WebView thread medians: $label; inline_input_ms=$($inline[1]); background_input_ms=$($background[1]); delta_ms=$($background[1] - $inline[1])"
+    }
+    Write-Host 'Both modes use the same static page and builder. Runs alternate order; OS caches and runner load are uncontrolled. This does not establish product cold-input acceptance.'
+    return
   }
   foreach ($sample in $results) {
     Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder); environment_ms=$($sample.environment); post_environment_builder_ms=$($sample.post_environment)"

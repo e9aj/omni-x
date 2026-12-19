@@ -5,6 +5,88 @@ use std::io::Write;
 use std::time::Instant;
 use tauri::Manager;
 
+// Separate hosted experiment. Both modes use the same ordinary Tauri builder
+// and page. The background mode lets the native event loop resume during build.
+fn thread_comparison(threaded: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUILT: AtomicBool = AtomicBool::new(false);
+    static READY: AtomicBool = AtomicBool::new(false);
+    static SHOW_QUEUED: AtomicBool = AtomicBool::new(false);
+
+    fn show_when_ready(app: tauri::AppHandle) {
+        if !BUILT.load(Ordering::SeqCst)
+            || !READY.load(Ordering::SeqCst)
+            || SHOW_QUEUED.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let handle = app.clone();
+        if app
+            .run_on_main_thread(move || match handle.get_webview_window("main") {
+                Some(window) if window.show().is_ok() => {}
+                _ => handle.exit(1),
+            })
+            .is_err()
+        {
+            app.exit(1);
+        }
+    }
+
+    fn build(app: tauri::AppHandle, launched: Instant) -> Result<(), Box<dyn std::error::Error>> {
+        let started = Instant::now();
+        tauri::WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0])?
+            .visible(false)
+            .build()?;
+        println!(
+            "control_builder_start_ms={} control_builder_duration_ms={}",
+            started.duration_since(launched).as_millis(),
+            started.elapsed().as_millis()
+        );
+        std::io::stdout().flush()?;
+        BUILT.store(true, Ordering::SeqCst);
+        show_when_ready(app);
+        Ok(())
+    }
+
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let root = std::path::PathBuf::from(std::env::var("RUNNER_TEMP").expect("runner directory"));
+    let data = std::path::PathBuf::from(
+        std::env::var("WEBVIEW2_USER_DATA_FOLDER").expect("control data directory"),
+    );
+    let parent = data
+        .parent()
+        .expect("control data parent")
+        .canonicalize()
+        .expect("control data parent");
+    assert!(parent.starts_with(root.canonicalize().expect("runner directory")));
+    let launched = Instant::now();
+    tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            if threaded {
+                std::thread::spawn(move || {
+                    if build(handle.clone(), launched).is_err() {
+                        handle.exit(1);
+                    }
+                });
+            } else {
+                build(handle, launched)?;
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!("tauri.webview-control.conf.json"))
+        .expect("could not build WebView control")
+        .run(|app, event| {
+            if let tauri::RunEvent::Ready = event {
+                READY.store(true, Ordering::SeqCst);
+                show_when_ready(app.clone());
+            }
+        });
+}
+
 #[cfg(windows)]
 mod phases {
     use std::{path::Path, sync::mpsc, time::Instant};
@@ -102,6 +184,13 @@ mod phases {
 }
 
 fn main() {
+    if let Some(mode) = std::env::args().nth(1) {
+        match mode.as_str() {
+            "--compare-build-inline" => return thread_comparison(false),
+            "--compare-build-background" => return thread_comparison(true),
+            _ => panic!("unknown control mode"),
+        }
+    }
     let launched = Instant::now();
     tauri::Builder::default()
         .setup(move |app| {

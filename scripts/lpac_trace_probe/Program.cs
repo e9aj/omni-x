@@ -12,7 +12,7 @@ internal static class Program
     {
         private static readonly Regex DllName = new("^[A-Za-z0-9_.-]{1,76}\\.(dll|pyd|exe)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin)> pending = new();
+        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin, string Operation)> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
         public int TotalCreates { get; private set; }
@@ -28,6 +28,8 @@ internal static class Program
         public int MatchedCompletions { get; private set; }
         public int MatchedCandidateCompletions { get; private set; }
         public int MatchedStatuses { get; private set; }
+        public int WorkerOtherFileOperations { get; private set; }
+        public int MatchedOtherFileOperations { get; private set; }
 
         public void Create(int pid, ulong irp, string? path)
         {
@@ -38,7 +40,7 @@ internal static class Program
             if (irp == 0) return;
             if (string.IsNullOrWhiteSpace(path))
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false, "unavailable");
+                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false, "unavailable", "create");
                 return;
             }
             string? basename;
@@ -50,7 +52,7 @@ internal static class Program
             }
             catch (ArgumentException)
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false, "unavailable");
+                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false, "unavailable", "create");
                 return;
             }
             var isDllCandidate = !string.IsNullOrEmpty(basename) && DllName.IsMatch(basename);
@@ -72,19 +74,58 @@ internal static class Program
                 : path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase) ? "windows"
                 : path.Contains(@"\AppData\Local\Temp\", StringComparison.OrdinalIgnoreCase) ? "host_temp"
                 : "other";
-            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate, origin);
+            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate, origin, "create");
+        }
+
+        public void OtherFileOperation(int pid, ulong irp, string? path, string operation)
+        {
+            // QueryInfo, directory enumeration and read can fail after an
+            // apparently successful Create. Keep only fixed categories here:
+            // neither a filename nor an arbitrary query pattern is emitted.
+            if (!workerPids.Contains(pid) || irp == 0 ||
+                operation is not ("query_info" or "dir_enum" or "read")) return;
+            WorkerOtherFileOperations++;
+            var extension = "unavailable";
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                try
+                {
+                    extension = Path.GetExtension(path).ToLowerInvariant() switch
+                    {
+                        ".dll" or ".pyd" or ".exe" => "image",
+                        ".manifest" or ".config" => "manifest_or_config",
+                        ".zip" or ".pyc" or ".py" => "python_data",
+                        "" => "none",
+                        _ => "other",
+                    };
+                }
+                catch (ArgumentException) { extension = "invalid"; }
+            }
+            var origin = path is null ? "unavailable"
+                : path.Contains(@"\_internal\", StringComparison.OrdinalIgnoreCase) ? "bundle_internal"
+                : path.Contains(@"\Packages\OMNIX-Worker-", StringComparison.OrdinalIgnoreCase) ? "worker_profile"
+                : path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase) ? "windows"
+                : "other";
+            if (pending.Count < 20_000)
+                pending[irp] = ($"extension_class={extension}", false, origin, operation);
         }
 
         public void End(ulong irp, int ntStatus)
         {
             TotalCompletions++;
             if (!pending.Remove(irp, out var request)) return;
-            MatchedCompletions++;
-            if (request.IsDllCandidate) MatchedCandidateCompletions++;
+            if (request.Operation == "create")
+            {
+                MatchedCompletions++;
+                if (request.IsDllCandidate) MatchedCandidateCompletions++;
+            }
+            else MatchedOtherFileOperations++;
             var status = unchecked((uint)ntStatus);
             MatchedStatuses++;
             if ((status & 0xC0000000U) != 0xC0000000U) return;
-            var key = $"{request.Label} status=0x{status:x8} origin={request.Origin}";
+            var key = request.Operation == "create"
+                ? $"{request.Label} status=0x{status:x8} origin={request.Origin}"
+                : $"operation={request.Operation} {request.Label} status=0x{status:x8} origin={request.Origin}";
             failures[key] = failures.GetValueOrDefault(key) + 1;
         }
 
@@ -122,6 +163,7 @@ internal static class Program
         public void Print(int workerCount)
         {
             Console.WriteLine($"LPAC TraceEvent summary: worker_pids={workerCount} total_creates={TotalCreates} total_completions={TotalCompletions} unknown_pid_creates={UnknownPidCreates} worker_creates={WorkerCreates} dll_candidate_creates={CandidateCreates} matched_completions={MatchedCompletions} matched_dll_completions={MatchedCandidateCompletions} matched_statuses={MatchedStatuses} failing_status_kinds={failures.Count}");
+            Console.WriteLine($"LPAC TraceEvent other file operations: worker={WorkerOtherFileOperations} matched={MatchedOtherFileOperations} (query_info, dir_enum and read; fixed categories only)");
             foreach (var failure in failures.OrderByDescending(item => item.Value).Take(30))
                 Console.WriteLine($"LPAC TraceEvent file status: {failure.Key} count={failure.Value}");
             Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
@@ -144,9 +186,16 @@ internal static class Program
             fixture.End(12, unchecked((int)0xC0000022U));
             fixture.Create(4242, 13, @"C:\Users\private\AppData\Local\Packages\OMNIX-Worker-test\AC\owner-secret.local");
             fixture.End(13, unchecked((int)0xC000003AU));
+            fixture.OtherFileOperation(4242, 14, @"C:\private\owner-secret.dll", "query_info");
+            fixture.End(14, unchecked((int)0xC0000022U));
+            fixture.OtherFileOperation(4242, 15, @"C:\private\owner-secret.txt", "dir_enum");
+            fixture.End(15, unchecked((int)0xC000003AU));
+            fixture.OtherFileOperation(4, 16, @"C:\private\should-not-appear.dll", "read");
+            fixture.End(16, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");
-            if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3)
+            if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3
+                || fixture.WorkerOtherFileOperations != 2 || fixture.MatchedOtherFileOperations != 2)
                 return 2;
             fixture.Print(1);
             return 0;
@@ -170,6 +219,9 @@ internal static class Program
         {
             using var source = new ETWTraceEventSource(args[0]);
             source.Kernel.FileIOCreate += data => correlator.Create(data.ProcessID, data.IrpPtr, data.FileName);
+            source.Kernel.FileIOQueryInfo += data => correlator.OtherFileOperation(data.ProcessID, data.IrpPtr, data.FileName, "query_info");
+            source.Kernel.FileIODirEnum += data => correlator.OtherFileOperation(data.ProcessID, data.IrpPtr, data.FileName, "dir_enum");
+            source.Kernel.FileIORead += data => correlator.OtherFileOperation(data.ProcessID, data.IrpPtr, data.FileName, "read");
             // OperationEnd's event-header PID may differ from the initiating
             // worker; only a matching request pointer admits its status.
             source.Kernel.FileIOOperationEnd += data => correlator.End(data.IrpPtr, data.NtStatus);

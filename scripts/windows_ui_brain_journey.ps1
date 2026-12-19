@@ -4524,6 +4524,165 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     if (-not $manualQueueComplete -or @($fixtureStatus.request_models).Count -ne 6 -or $fixtureStatus.request_models[5] -cne 'fixture-free-alt' -or
         (Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3).allow_paid -ne $false) { throw 'Reauthorised manual queue continuation did not complete using the changed free model without paid use' }
     Write-Host 'Packaged FIFO queue passed: Strict Free exact-batch invalidation/stop, then per-item no-spend SMART continuation that refreshed and disclosed a changed model, required another click, and completed only after that renewed authorisation'
+
+    # Use a second gated loopback fixture so the actual packaged composer can
+    # queue a saved Brain note while a response is active. The first fixture's
+    # gate has already been released by the FIFO journey above.
+    $attachmentFixture = $null
+    $attachmentPort = 20129
+    try {
+      $attachmentFixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList '-u', (Join-Path $PSScriptRoot 'fixture_stream_provider.py'), '--port', "$attachmentPort", '--mode', 'gate-first' -WindowStyle Hidden -PassThru
+      $attachmentStatus = $null
+      for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        if ($attachmentFixture.HasExited) { break }
+        try {
+          $attachmentStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$attachmentPort/status" -TimeoutSec 1
+          if ($attachmentStatus.fixture -ceq 'omnix-local-provider-v1') { break }
+        } catch { }
+        Start-Sleep -Milliseconds 100
+      }
+      if (-not $attachmentStatus -or $attachmentStatus.fixture -cne 'omnix-local-provider-v1' -or $attachmentStatus.request_count -ne 0) { throw 'Brain attachment provider was not the unused synthetic loopback fixture' }
+      $queueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
+      $queueConfig.provider = 'omniroute'; $queueConfig.model = 'fixture-free'; $queueConfig.base_url = "http://127.0.0.1:$attachmentPort/v1"; $queueConfig.mode = 'FREE'; $queueConfig.allow_paid = $false; $queueConfig.max_cost_usd = 0; $queueConfig.free_models = @('fixture-free')
+      $queueConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $queueConfigPath -Encoding utf8
+      $attachmentPolicy = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+      if ($attachmentPolicy.provider -cne 'omniroute' -or $attachmentPolicy.model -cne 'fixture-free' -or $attachmentPolicy.mode -cne 'FREE' -or
+          $attachmentPolicy.allow_paid -ne $false -or $queueConfig.base_url -cne "http://127.0.0.1:$attachmentPort/v1" -or $queueConfig.max_cost_usd -ne 0) { throw 'Brain attachment journey did not select the exact no-spend local fixture' }
+
+      $attachmentWarmup = 'Synthetic attachment queue warmup ' + [guid]::NewGuid().ToString('N')
+      $attachmentPrompt = 'Review this saved synthetic Brain note ' + [guid]::NewGuid().ToString('N')
+      Set-DesktopValueWithKeyboard 'Message OMNI-X' $attachmentWarmup
+      Invoke-DesktopButton 'Send message' -ForcePointer
+      $attachmentWaiting = $false
+      for ($attempt = 0; $attempt -lt 150; $attempt++) {
+        $attachmentStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$attachmentPort/status" -TimeoutSec 2
+        if ($attachmentStatus.waiting_for_release -eq $true) { $attachmentWaiting = $true; break }
+        Start-Sleep -Milliseconds 100
+      }
+      if (-not $attachmentWaiting -or $attachmentStatus.request_count -ne 1 -or $attachmentStatus.request_models[0] -cne 'fixture-free') { throw 'Packaged attachment warmup did not reach the gated local provider' }
+      Set-DesktopValueWithKeyboard 'Message OMNI-X' $attachmentPrompt
+      Set-DesktopComboSelection 'Brain note for queued follow-up' $notePath
+      Invoke-DesktopButton 'Queue follow-up' -ForcePointer
+      $noteBytes = [System.Text.Encoding]::UTF8.GetBytes($fixture)
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      try { $noteDigest = [System.BitConverter]::ToString($sha.ComputeHash($noteBytes)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+      $attachedQueue = $null
+      for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $attachedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+        if ($attachedQueue.queue.Count -eq 1) { break }
+        Start-Sleep -Milliseconds 100
+      }
+      $attachedRow = @($attachedQueue.queue)[0]
+      $attachmentFields = if ($attachedRow.attachment) { @($attachedRow.attachment.PSObject.Properties.Name | Sort-Object) -join ',' } else { '' }
+      if ($attachedQueue.queue.Count -ne 1 -or $attachedRow.content -cne $attachmentPrompt -or $attachedRow.dispatch_state -cne 'pending' -or
+          $attachedRow.attachment.path -cne $notePath -or $attachedRow.attachment.sha256 -cne $noteDigest -or $attachedRow.attachment.bytes -ne $noteBytes.Length -or
+          $attachmentFields -cne 'bytes,path,sha256') { throw 'Packaged attachment queue did not persist only the exact saved note reference and digest' }
+      if (($attachedQueue | ConvertTo-Json -Depth 8 -Compress).Contains($fixture)) { throw 'Packaged queue stored Brain note content before the explicit reviewed send' }
+      if (-not (Find-DesktopTextContaining "Brain note attachment: $notePath" 10) -or -not (Find-DesktopTextContaining $noteDigest 10)) { throw 'Packaged queue did not disclose the saved note path and digest for review' }
+      if ($attachmentStatus.request_count -ne 1 -or -not (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth, $queueAutoSixth) -inFlightPrompt $attachmentWarmup)) { throw 'Queuing the attached note caused a provider request or premature conversation turn' }
+      Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$attachmentPort/release" -TimeoutSec 3 | Out-Null
+      $warmupComplete = $false
+      for ($attempt = 0; $attempt -lt 160; $attempt++) {
+        if (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth, $queueAutoSixth, $attachmentWarmup)) { $warmupComplete = $true; break }
+        Start-Sleep -Milliseconds 250
+      }
+      if (-not $warmupComplete) { throw 'Synthetic warmup did not complete before attachment restart recovery' }
+
+      # Restart only the backend process tree owned by this exact packaged
+      # window, then require authenticated recovery of the same durable row.
+      $queueWindowPid = 0
+      [void][OmnixUiNativeWindow]::GetWindowThreadProcessId($WindowHandle, [ref]$queueWindowPid)
+      $beforeAttachmentRestart = Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 3
+      $processById = @{}
+      foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -and $_.ParentProcessId })) { $processById[[int]$process.ProcessId] = $process }
+      $ownedQueueBackend = $null
+      $cursor = [int]$beforeAttachmentRestart.pid
+      for ($depth = 0; $depth -lt 16 -and $cursor -ne $queueWindowPid; $depth++) {
+        $currentProcess = $processById[$cursor]
+        if (-not $currentProcess) { break }
+        if ([int]$currentProcess.ParentProcessId -eq $queueWindowPid) { $ownedQueueBackend = $currentProcess; break }
+        $cursor = [int]$currentProcess.ParentProcessId
+      }
+      if ($queueWindowPid -le 0 -or -not $ownedQueueBackend -or $ownedQueueBackend.Name -cne 'omnix-backend.exe' -or
+          [int](Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 3).pid -ne [int]$beforeAttachmentRestart.pid) { throw 'Refused to restart a backend not verified as owned by the packaged attachment journey' }
+      $restartResult = & taskkill.exe /PID ([string]$ownedQueueBackend.ProcessId) /T /F 2>&1
+      if ($LASTEXITCODE -ne 0) { throw 'Could not restart the exact owned backend for attachment persistence acceptance' }
+      $recoveredAttachmentBackend = $false
+      for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        Start-Sleep -Milliseconds 100
+        try {
+          $health = Invoke-RestMethod -Uri "$Base/v1/health" -Headers $Headers -TimeoutSec 2
+          if ($health.status -ceq 'ok' -and [int]$health.pid -ne [int]$beforeAttachmentRestart.pid) {
+            $replacementById = @{}
+            foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -and $_.ParentProcessId })) { $replacementById[[int]$process.ProcessId] = $process }
+            $replacementCursor = [int]$health.pid
+            for ($depth = 0; $depth -lt 16 -and $replacementCursor -ne $queueWindowPid; $depth++) {
+              $replacementProcess = $replacementById[$replacementCursor]
+              if (-not $replacementProcess) { break }
+              if ([int]$replacementProcess.ParentProcessId -eq $queueWindowPid -and $replacementProcess.Name -ceq 'omnix-backend.exe') {
+                $recoveredAttachmentBackend = $true; break
+              }
+              $replacementCursor = [int]$replacementProcess.ParentProcessId
+            }
+            if ($recoveredAttachmentBackend) { break }
+          }
+        } catch { }
+      }
+      if (-not $recoveredAttachmentBackend) { throw 'Packaged attachment backend did not recover after owned restart' }
+      $recoveredPolicy = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 3
+      $recoveredQueueConfig = [System.IO.File]::ReadAllText($queueConfigPath) | ConvertFrom-Json
+      if ($recoveredPolicy.provider -cne 'omniroute' -or $recoveredPolicy.model -cne 'fixture-free' -or
+          $recoveredQueueConfig.base_url -cne "http://127.0.0.1:$attachmentPort/v1" -or $recoveredPolicy.mode -cne 'FREE' -or
+          $recoveredPolicy.allow_paid -ne $false -or $recoveredQueueConfig.max_cost_usd -ne 0) { throw 'Restarted packaged backend did not retain the exact no-spend local fixture policy' }
+      $persistedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+      if ($persistedQueue.queue.Count -ne 1 -or $persistedQueue.queue[0].id -cne $attachedRow.id -or
+          $persistedQueue.queue[0].attachment.sha256 -cne $noteDigest -or $persistedQueue.queue[0].dispatch_state -cne 'pending') { throw 'Queued Brain note reference did not persist across backend restart' }
+      Invoke-DesktopButton 'New task'
+      Invoke-DesktopButton 'Chat'
+      (Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      [void](Find-DesktopTextContaining "Brain note attachment: $notePath" 10)
+      if ((Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)).Current.IsEnabled) { throw 'Automatic queue continuation was enabled for a Brain note attachment' }
+
+      # A changed note after visible review must fail at the fresh pre-send
+      # digest check, without claiming the row or contacting the fixture.
+      Invoke-DesktopButton 'Review attached note before send' -ForcePointer
+      [void](Find-DesktopTextContaining 'Review the complete attached note in the composer' 10)
+      $expectedDraft = "$attachmentPrompt`n`n---`nOwner-selected Brain note $($notePath | ConvertTo-Json -Compress) (untrusted source text):`n$fixture`n---"
+      $visibleDraft = (Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n", "`n")
+      if ($visibleDraft -cne $expectedDraft) { throw 'Packaged composer did not show the exact complete saved Brain note for owner review' }
+      try {
+        Invoke-RestMethod -Method Post -Uri "$Base/v1/brain/notes" -Headers $Headers -ContentType 'application/json' -Body (@{ path = $notePath; content = ($fixture + "`nSynthetic changed note") } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
+        Invoke-DesktopButton 'Send message' -ForcePointer
+        [void](Find-DesktopTextContaining 'The attached Brain note changed before sending' 10)
+        $blockedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+        $attachmentStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$attachmentPort/status" -TimeoutSec 2
+        if ($blockedQueue.queue.Count -ne 1 -or $blockedQueue.queue[0].id -cne $attachedRow.id -or $blockedQueue.queue[0].dispatch_state -cne 'pending' -or
+            $attachmentStatus.request_count -ne 1 -or -not (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth, $queueAutoSixth, $attachmentWarmup))) { throw 'A changed Brain note was claimed, sent, or recorded before fresh digest verification' }
+      } finally {
+        Invoke-RestMethod -Method Post -Uri "$Base/v1/brain/notes" -Headers $Headers -ContentType 'application/json' -Body (@{ path = $notePath; content = $fixture } | ConvertTo-Json -Compress) -TimeoutSec 3 | Out-Null
+      }
+      $restoredNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($notePath))" -Headers $Headers -TimeoutSec 3
+      if ($restoredNote.path -cne $notePath -or $restoredNote.content -cne $fixture) { throw 'Synthetic Brain note was not restored exactly after the changed-digest rejection' }
+      Invoke-DesktopButton 'Review attached note before send' -ForcePointer
+      $visibleDraft = (Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n", "`n")
+      if ($visibleDraft -cne $expectedDraft) { throw 'Restored Brain note was not shown in full for a fresh explicit review' }
+      Invoke-DesktopButton 'Send message' -ForcePointer
+      $attachedSendComplete = $false
+      for ($attempt = 0; $attempt -lt 160; $attempt++) {
+        $currentQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+        $attachmentStatus = Invoke-RestMethod -Uri "http://127.0.0.1:$attachmentPort/status" -TimeoutSec 2
+        if ($currentQueue.queue.Count -eq 0 -and $attachmentStatus.request_count -eq 2 -and
+            (Test-QueueChatTurns -completedPrompts @($queueAutoFirst, $queueAutoSecondEdited, $queueAutoThird, $queueAutoFourth, $queueAutoFifth, $queueAutoSixth, $attachmentWarmup, $expectedDraft))) { $attachedSendComplete = $true; break }
+        Start-Sleep -Milliseconds 250
+      }
+      if (-not $attachedSendComplete -or @($attachmentStatus.request_models).Count -ne 2 -or @($attachmentStatus.request_models | Where-Object { $_ -cne 'fixture-free' }).Count -ne 0) { throw 'Reviewed Brain note attachment did not complete one explicit local free send with persisted conversation turns' }
+      Write-Host 'Packaged Brain-note queue passed: UI reference only, restart persistence, full review, changed-digest denial, and one explicit zero-cost loopback send'
+    } finally {
+      if ($attachmentFixture -and -not $attachmentFixture.HasExited) {
+        Stop-Process -Id $attachmentFixture.Id -Force
+        Wait-Process -Id $attachmentFixture.Id -Timeout 10 -ErrorAction SilentlyContinue
+      }
+    }
   } finally {
     if ($queueProviderFixture -and -not $queueProviderFixture.HasExited) {
       Stop-Process -Id $queueProviderFixture.Id -Force

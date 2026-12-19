@@ -247,6 +247,28 @@ def check_common_controls_dependency(bundle: Path, probe: Path, host_env: dict[s
             path.unlink()
 
 
+def check_activation_context(probe: Path, host_env: dict[str, str]) -> str:
+    """Compare creation of fixed embedded contexts without activating them."""
+    labels = {0: "created", 71: "access denied", 72: "resource missing",
+              73: "side-by-side configuration failed", 74: "manifest configuration failed",
+              75: "other failure"}
+    observations = []
+    for resource in (1, 2, 3):
+        arguments = (f"runtime-actctx-{resource}", "python313.dll")
+        host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+        if host.returncode not in labels:
+            raise ValueError("unrecognised activation context control result")
+        if host.returncode != 0:
+            observations.append(f"resource {resource} host {labels[host.returncode]}")
+            continue
+        with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+            code = worker.wait(20_000)
+        if code not in labels:
+            raise ValueError("unrecognised activation context result")
+        observations.append(f"resource {resource} host created, LPAC {labels[code]}")
+    return "activation contexts: " + ", ".join(observations)
+
+
 def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
     """Compare fixed disposable copies after full-manifest removal loads."""
     internal = bundle / "_internal"
@@ -418,6 +440,7 @@ def check_runtime_execute(bundle: Path) -> str:
                                     common = check_common_controls_dependency(bundle, probe, host_env)
                                     detail += "; " + common
                                     if common == "Common Controls dependency-removed copy access denied inside LPAC":
+                                        detail += "; " + check_activation_context(probe, host_env)
                                         detail += "; " + check_manifest_differentials(bundle, probe, host_env)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         detail += "; additional image comparison unavailable"

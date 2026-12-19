@@ -264,3 +264,24 @@ def test_manifest_differentials_require_host_control_and_clean_only_owned_copies
         diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
     assert existing.read_bytes() == b"existing fixture"
     assert (internal / "python313.dll").read_bytes() == original
+
+
+def test_activation_context_checks_only_host_valid_resources(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    calls = []
+    def host(args, **_kwargs):
+        return SimpleNamespace(returncode=0 if args[1] == "runtime-actctx-2" else 72)
+    class Worker:
+        def __init__(self, _probe, args, **kwargs):
+            calls.append((args, kwargs))
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def wait(self, _timeout):
+            return 71
+    monkeypatch.setattr(diagnostic.subprocess, "run", host)
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    result = diagnostic.check_activation_context(tmp_path / "probe.exe", {})
+    assert "resource 2 host created, LPAC access denied" in result
+    assert len(calls) == 1 and calls[0][0] == ("runtime-actctx-2", "python313.dll")

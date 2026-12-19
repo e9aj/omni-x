@@ -19,6 +19,13 @@ struct ObjectAttributes {
     attributes: u32, security_descriptor: *mut c_void, security_quality_of_service: *mut c_void,
 }
 
+#[repr(C)]
+struct ActCtx {
+    size: u32, flags: u32, source: *const u16, architecture: u16, language: u16,
+    assembly_directory: *const u16, resource_name: *const u16,
+    application_name: *const u16, module: *mut c_void,
+}
+
 #[link(name = "ws2_32")]
 extern "system" {
     fn WSAStartup(version: u16, data: *mut c_void) -> i32;
@@ -84,6 +91,27 @@ extern "system" {
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn SetCurrentDirectoryW(path: *const u16) -> i32;
+    fn CreateActCtxW(context: *const ActCtx) -> *mut c_void;
+    fn ReleaseActCtx(context: *mut c_void);
+}
+
+// Diagnostic only. Create and release a context for one fixed embedded
+// resource. Never activate it or change any token, ACL or loader policy.
+fn probe_activation_context(resource: usize) -> i32 {
+    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+    let path = std::path::Path::new(&root).join("_internal").join("python313.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let context = ActCtx { size: std::mem::size_of::<ActCtx>() as u32, flags: 8,
+        source: wide.as_ptr(), architecture: 0, language: 0,
+        assembly_directory: ptr::null(), resource_name: resource as *const u16,
+        application_name: ptr::null(), module: ptr::null_mut() };
+    unsafe {
+        let handle = CreateActCtxW(&context);
+        if handle as isize != -1 { ReleaseActCtx(handle); return 0; }
+        match GetLastError() {
+            5 => 71, 1812..=1815 => 72, 14001 => 73, 14000..=14100 => 74, _ => 75,
+        }
+    }
 }
 
 // Hosted diagnostic only. Resolve the exact imported symbols, without invoking
@@ -149,6 +177,9 @@ fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
+        "runtime-actctx-1" if args[2] == "python313.dll" => probe_activation_context(1),
+        "runtime-actctx-2" if args[2] == "python313.dll" => probe_activation_context(2),
+        "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
         "runtime-load-diagnostic-copy" => {
             // Only fixed disposable CI comparison images are accepted. Their

@@ -2641,12 +2641,21 @@ try {
   if (-not $failedTaskDetail.task -or $failedTaskDetail.task.id -cne $FailedLearningTaskId -or $failedTaskDetail.task.state -cne 'failed' -or $failedTaskDetail.task.prompt -cne $failedTaskPrompt) { throw 'Task API did not return the exact synthetic failed task' }
   [void](Find-DesktopTextContaining $failedTaskPrompt)
   Invoke-DesktopButton "Evaluate task $FailedLearningTaskId" -ForcePointer
-  Set-DesktopValue 'What should be remembered?' 'Narrow the assignment before retrying.'
+  # WebView2 may expose a changed UIA ValuePattern without firing React's
+  # input handler. Use the same verified real-input path as the successful
+  # completed-task review above so the controlled field state is submitted.
+  Set-DesktopValueWithKeyboard 'What should be remembered?' 'Narrow the assignment before retrying.'
+  if ((Find-DesktopControl 'What should be remembered?' ([System.Windows.Automation.ControlType]::Edit)).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Narrow the assignment before retrying.') { throw 'Failed-task feedback did not remain in the form before submission' }
   # This is a write action without an InvokePattern postcondition. Force the
   # actual desktop click before asserting the durable feedback readback.
   Invoke-DesktopButton 'Save review' -ForcePointer
-  $failedLearningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 3
-  $failedTaskReview = @($failedLearningState.reviews | Where-Object { $_.task_id -ceq $FailedLearningTaskId -and $_.evidence.task_state -ceq 'failed' } | Select-Object -First 1)[0]
+  $failedTaskReview = $null
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    $failedLearningState = Invoke-RestMethod -Uri "$Base/v1/learning" -Headers $Headers -TimeoutSec 3
+    $failedTaskReview = @($failedLearningState.reviews | Where-Object { $_.task_id -ceq $FailedLearningTaskId -and $_.evidence.task_state -ceq 'failed' } | Select-Object -First 1)[0]
+    if ($failedTaskReview) { break }
+    Start-Sleep -Milliseconds 100
+  }
   if (-not $failedTaskReview -or $failedTaskReview.feedback -cne 'Narrow the assignment before retrying.') { throw 'Failed task feedback was not saved with its actual outcome state' }
   Write-Host "Packaged failed-task learning journey passed: feedback is linked to failed outcome without retaining provider error text; task=$FailedLearningTaskId"
 } catch {

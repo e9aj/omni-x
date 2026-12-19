@@ -13,7 +13,12 @@ $version = & python -c 'import sys,struct; print(".".join(map(str,sys.version_in
 if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne '3.13.17 8') {
     throw 'The experiment requires the pinned 64-bit CPython 3.13.17 packaging interpreter.'
 }
-$python = (Get-Command python -CommandType Application).Source
+# GitHub runners can expose several python.exe applications on PATH. Resolve
+# the interpreter that actually passed the version check, as one path.
+$python = & python -c 'import sys; print(sys.executable)'
+if ($LASTEXITCODE -ne 0 -or $python -isnot [string] -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+    throw 'The verified Python executable could not be resolved.'
+}
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Visual Studio discovery unavailable.' }
 $msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1

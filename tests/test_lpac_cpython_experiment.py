@@ -73,3 +73,11 @@ def test_copy_is_new_and_original_is_untouched(tmp_path: Path):
 def test_diagnostics_never_return_raw_output():
     assert diagnostic_category(b'private path "stderr_category": "dependency_load"') == "dependency_load"
     assert diagnostic_category(b'"stderr_category": "private data"') == "unavailable"
+
+
+def test_hosted_build_uses_the_single_verified_interpreter():
+    script = (Path(__file__).resolve().parents[1] / "scripts/run_lpac_cpython_experiment.ps1").read_text(encoding="utf-8")
+    assert "$python = & python -c 'import sys; print(sys.executable)'" in script
+    assert "$python -isnot [string]" in script
+    assert "Test-Path -LiteralPath $python -PathType Leaf" in script
+    assert "(Get-Command python -CommandType Application).Source" not in script

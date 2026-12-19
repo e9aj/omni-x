@@ -14,7 +14,7 @@ function load(name, dependencies = {}) {
 }
 const matrix = load("studio-matrix");
 const { previewStudioMatrixBrain: preview, reopenReviewedStudioMatrix: reopen } =
-  load("studio-matrix-brain", { "./studio-matrix": matrix });
+  load("studio-matrix-brain", { "./studio-matrix": matrix, "./studio-brain-note": load("studio-brain-note") });
 const original = { title: "Local review", options: ["A", "B"], criteria: [{ label: "Cost", weight: 2, scores: [3, 4], note: "Fixture" }] };
 const text = matrix.renderStudioMatrixMarkdown(original), path = "studio/decision matrix.md";
 let reads = 0;

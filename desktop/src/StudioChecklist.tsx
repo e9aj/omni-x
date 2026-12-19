@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { previewStudioChecklist, reviewedStudioChecklist, type ChecklistItem, type ChecklistPreview } from "./studio-checklist";
 import { StudioChecklistImport } from "./StudioChecklistImport";
+import { StudioChecklistBrain } from "./StudioChecklistBrain";
 import { studioMarkdownFilename } from "./studio-local-markdown";
 
-export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onStage: (content: string, title: string) => boolean }) {
+export function StudioChecklist({ connected, disabled, onStage }: { connected: boolean; disabled: boolean; onStage: (content: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Local checklist");
   const [items, setItems] = useState<ChecklistItem[]>([{ text: "", done: false }]);
   const [preview, setPreview] = useState<ChecklistPreview>();
@@ -58,5 +59,6 @@ export function StudioChecklist({ disabled, onStage }: { disabled: boolean; onSt
       <button type="button" disabled={disabled} onClick={download}>Download reviewed checklist</button></>}
     <p role="status">{notice}</p>
     <StudioChecklistImport disabled={disabled} onReplace={restore} />
+    <StudioChecklistBrain connected={connected} disabled={disabled} onReplace={restore} />
   </section>;
 }

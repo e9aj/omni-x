@@ -79,7 +79,7 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
             <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioDestinationAvailable(studioPath, studioUnconfirmed) || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
             <StudioLocalMarkdown title={studioTitle} content={studioContent} disabled={studioSaving} onStage={stageLocalDraft} />
-            <StudioChecklist disabled={studioSaving || matrixSaving} onStage={stageLocalDraft} />
+            <StudioChecklist connected={status.connected} disabled={studioSaving || matrixSaving} onStage={stageLocalDraft} />
             <section className="studio-matrix" aria-label="Decision matrix artefact">
               <p className="eyebrow">Interactive local artefact</p>
               <h3>Decision matrix</h3>

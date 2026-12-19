@@ -136,10 +136,21 @@ def test_socket_observation_requires_a_fixed_consistent_marker(tmp_path, monkeyp
     from scripts import check_lpac_experimental_core as experiment
     def run(_arguments, **options):
         assert options["env"]["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] == "1"
-        return SimpleNamespace(returncode=returncode, stdout=marker + b"\nprivate output")
+        return SimpleNamespace(returncode=returncode, stdout=marker +
+            b"\nLPAC socket after core load: host=loaded host_code=0 lpac=core_access_denied lpac_code=180\nprivate output")
     monkeypatch.setattr(experiment.subprocess, "run", run)
     assert experiment.check_socket_extension(tmp_path, {}) is expected
     assert "private" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra", [b"", b"LPAC socket after core load: host=loaded host_code=0 lpac=core_access_denied lpac_code=81\n",
+    b"LPAC socket after core load: host=loaded host_code=0 lpac=core_access_denied lpac_code=180\n" * 2])
+def test_preload_observation_rejects_missing_inconsistent_or_duplicate_markers(tmp_path, monkeypatch, extra):
+    from types import SimpleNamespace
+    from scripts import check_lpac_experimental_core as experiment
+    output = b"LPAC socket extension load: host=loaded host_code=0 lpac=loaded lpac_code=0\n" + extra
+    monkeypatch.setattr(experiment.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=output))
+    assert not experiment.check_socket_extension(tmp_path, {})
 
 
 def test_protected_summary_accepts_only_fixed_worker_categories():

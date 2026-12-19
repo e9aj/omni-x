@@ -19,6 +19,7 @@ def test_bundle_requires_hosted_gates_and_nonredirected_temporary_location(tmp_p
     bundle = tmp_path / "experiment"
     (bundle / "_internal").mkdir(parents=True)
     (bundle / "_internal" / "_socket.pyd").write_bytes(b"synthetic")
+    (bundle / "_internal" / "python313.dll").write_bytes(b"synthetic")
     (bundle / "omnix-backend.exe").write_bytes(b"synthetic")
     env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
            "OMNIX_LPAC_CPYTHON_EXPERIMENT": "1", "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1",
@@ -74,3 +75,25 @@ def test_probe_requires_host_control_and_uses_fixed_protected_worker(tmp_path, m
     assert "private" not in output and str(tmp_path) not in output
     assert len(calls) == (3 if host_code == 0 else 2)
     assert not list(tmp_path.glob("omnix-lpac-socket-*"))
+
+
+def test_preloaded_core_failures_are_distinct_from_extension_failures(tmp_path, monkeypatch):
+    assert diagnostic.marker(0, 180, preload_core=True).endswith("lpac=core_access_denied lpac_code=180")
+    assert diagnostic.marker(0, 81, preload_core=True).endswith("lpac=module_missing lpac_code=81")
+    assert diagnostic.marker(0, 98765, preload_core=True).endswith("lpac=unavailable lpac_code=none")
+    calls = []
+    def run(arguments, **_kwargs):
+        calls.append(arguments)
+        return SimpleNamespace(returncode=0)
+    class Worker:
+        def __init__(self, _executable, arguments, **options):
+            assert arguments == ("runtime-load-socket-after-core", "_socket.pyd")
+            assert options == {"stage_bundle": True, "immutable_runtime": True}
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def wait(self, _timeout): return 180
+    monkeypatch.setattr(diagnostic.subprocess, "run", run)
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    output, completed = diagnostic.probe_socket_extension(tmp_path, "rustc", "C:/Windows", preload_core=True)
+    assert completed and "core_access_denied" in output
+    assert calls[1][1:] == ["runtime-load-socket-after-core", "_socket.pyd"]

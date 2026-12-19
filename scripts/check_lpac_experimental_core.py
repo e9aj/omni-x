@@ -167,19 +167,26 @@ def check_socket_extension(destination: Path, environment: dict[str, str]) -> bo
     except subprocess.TimeoutExpired:
         print("LPAC socket extension observation: unavailable")
         return False
-    pattern = re.compile(rb"LPAC socket extension load: host=loaded host_code=0 lpac="
-                         rb"(loaded|access_denied|module_missing|initialisation_failed|unclassified|"
-                         rb"sxs_configuration|invalid_image|invalid_parameter|signature_failed|procedure_missing) "
-                         rb"lpac_code=(0|80|81|82|83|84|85|86|87|88)")
-    matches = [pattern.fullmatch(line) for line in result.stdout[:16384].splitlines() if line.startswith(b"LPAC socket extension load:")]
-    codes = {b"loaded": b"0", b"access_denied": b"80", b"module_missing": b"81", b"initialisation_failed": b"82",
-             b"unclassified": b"83", b"sxs_configuration": b"84", b"invalid_image": b"85", b"invalid_parameter": b"86",
-             b"signature_failed": b"87", b"procedure_missing": b"88"}
-    if result.returncode != 0 or len(matches) != 1 or not matches[0] or codes[matches[0].group(1)] != matches[0].group(2):
+    try:
+        from .check_lpac_extension_load import LOAD_CODES, PRELOAD_CODES
+    except ImportError:  # Executed directly from the hosted workflow.
+        from check_lpac_extension_load import LOAD_CODES, PRELOAD_CODES
+    observations = []
+    lines = result.stdout[:16384].splitlines()
+    for label, codes in (("LPAC socket extension load", LOAD_CODES), ("LPAC socket after core load", PRELOAD_CODES)):
+        prefix = f"{label}:".encode("ascii")
+        matches = [line for line in lines if line.startswith(prefix)]
+        allowed = {f"{label}: host=loaded host_code=0 lpac={name} lpac_code={code}".encode("ascii")
+                   for code, name in codes.items()}
+        if len(matches) != 1 or matches[0] not in allowed:
+            print("LPAC socket extension observation: unavailable")
+            return False
+        observations.append(matches[0])
+    if result.returncode != 0:
         print("LPAC socket extension observation: unavailable")
         return False
-    print("LPAC socket extension load: host=loaded host_code=0 lpac=" + matches[0].group(1).decode("ascii")
-          + " lpac_code=" + matches[0].group(2).decode("ascii"))
+    for observation in observations:
+        print(observation.decode("ascii"))
     return True
 
 

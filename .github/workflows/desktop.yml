@@ -1124,6 +1124,7 @@ jobs:
           $launchSamples = @()
           $backendSamples = @()
           $inputSamples = @()
+          $repeatPids = @()
           for ($launchNumber = 1; $launchNumber -le 10; $launchNumber++) {
             $repeatError = Join-Path $env:TEMP "omnix-repeat-$launchNumber.err.log"
             $repeatOutput = Join-Path $env:TEMP "omnix-repeat-$launchNumber.out.log"
@@ -1132,6 +1133,7 @@ jobs:
             $env:OMNIX_IPC_TOKEN = $appToken
             $repeatTimer = [System.Diagnostics.Stopwatch]::StartNew()
             try { $repeatDesktop = Start-Process -FilePath $app.FullName -PassThru -RedirectStandardError $repeatError -RedirectStandardOutput $repeatOutput } finally { if ($null -eq $previousAppToken) { Remove-Item Env:OMNIX_IPC_TOKEN -ErrorAction SilentlyContinue } else { $env:OMNIX_IPC_TOKEN = $previousAppToken } }
+            $repeatPids += $repeatDesktop.Id
             $repeatWindow = $false
             for ($attempt = 0; $attempt -lt 120; $attempt++) {
               $repeatDesktop.Refresh()
@@ -1194,7 +1196,22 @@ jobs:
             $launchSamples += $repeatTimer.ElapsedMilliseconds
           }
           Write-Host "Ten consecutive packaged launches passed; backend observed ms=$($backendSamples -join ','); accessible input observed ms=$($inputSamples -join ','); full cycle ms=$($launchSamples -join ',')"
-          ./scripts/summarise_windows_startup_samples.ps1 -InputSamples $inputSamples -InitialInputMs $inputReadyMs -WarmInputMs $warmInputReadyMs
+          # Read the owned process markers after all measured cycles. Ambiguous
+          # or missing markers are reported as unavailable, never as zero.
+          $builderSamples = @()
+          $allMarkers = @(Select-String -LiteralPath $supervisorLog -Pattern '^pid=\d+ window build (started|completed hidden) elapsed_ms=' -ErrorAction SilentlyContinue)
+          foreach ($repeatPid in $repeatPids) {
+            $starts = @($allMarkers | Where-Object { $_.Line -match "^pid=$repeatPid window build started elapsed_ms=(\d+)$" })
+            $ends = @($allMarkers | Where-Object { $_.Line -match "^pid=$repeatPid window build completed hidden elapsed_ms=(\d+)$" })
+            if ($starts.Count -ne 1 -or $ends.Count -ne 1 -or @($repeatPids | Where-Object { $_ -eq $repeatPid }).Count -ne 1) {
+              $builderSamples += 'unavailable'
+              continue
+            }
+            $startMs = [long]([regex]::Match($starts[0].Line, 'elapsed_ms=(\d+)$').Groups[1].Value)
+            $endMs = [long]([regex]::Match($ends[0].Line, 'elapsed_ms=(\d+)$').Groups[1].Value)
+            $builderSamples += if ($endMs -ge $startMs) { $endMs - $startMs } else { 'unavailable' }
+          }
+          ./scripts/summarise_windows_startup_samples.ps1 -InputSamples $inputSamples -InitialInputMs $inputReadyMs -WarmInputMs $warmInputReadyMs -BuilderSamples $builderSamples
           # Close as soon as a native window appears, without waiting for backend readiness.
           $existingBackendIds = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe'" | ForEach-Object { [int]$_.ProcessId })
           $previousAppToken = $env:OMNIX_IPC_TOKEN

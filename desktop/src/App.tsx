@@ -1587,7 +1587,7 @@ export function App() {
       if (revision !== screenOcrRevisionRef.current) return;
       setScreenOcrText(result.text);
       setScreenNoteSavedPath("");
-      setClipboardImageStatus(result.text ? `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview truncated at 20,000" : ""}. Review before adding text to Chat.` : "Local OCR found no text in the reviewed screenshot.");
+      setClipboardImageStatus(result.text ? `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.` : "Local OCR found no text in the reviewed screenshot.");
     } catch (error) {
       if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}. Existing reviewed text was retained.`);
     } finally { if (revision === screenOcrRevisionRef.current) setScreenOcrBusy(false); }

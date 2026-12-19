@@ -18,6 +18,18 @@ test('accepts bounded OCR text, including an empty successful result', () => {
   assert.equal(requireScreenOcrResult({ text: 'x'.repeat(20_000), characters: 20_001, truncated: true }).truncated, true);
 });
 
+test('shortens valid Unicode OCR on code-point boundaries for the review editor', () => {
+  const source = '😀'.repeat(15_000);
+  const review = requireScreenOcrResult({ text: source, characters: 15_000, truncated: false });
+  assert.equal(review.text, '😀'.repeat(10_000));
+  assert.equal(review.text.length, 20_000);
+  assert.equal(review.characters, 15_000);
+  assert.equal(review.truncated, true);
+  const backendClipped = requireScreenOcrResult({ text: '😀'.repeat(20_000), characters: 21_000, truncated: true });
+  assert.equal(backendClipped.text, '😀'.repeat(10_000));
+  assert.equal(backendClipped.truncated, true);
+});
+
 test('rejects malformed OCR results before reviewed text can be replaced', () => {
   for (const value of [null, [], { text: 'x' }, { text: 'x'.repeat(20_001), characters: 20_001, truncated: true },
     { text: 'x', characters: -1, truncated: false }, { text: 'x', characters: 1.5, truncated: false },

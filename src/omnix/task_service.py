@@ -301,8 +301,11 @@ class TaskService:
                     try:
                         self.store.pause_unqueued_goal_retry_after_restart(goal["id"], index)
                     except Exception:
-                        self.store.event(goal["id"], "goal_continuation_blocked",
-                                         "Interrupted retry could not be paused; review this goal before further work.")
+                        try:
+                            self.store.event(goal["id"], "goal_continuation_blocked",
+                                             "Interrupted retry could not be paused; review this goal before further work.")
+                        except Exception:
+                            pass
                     continue
                 try:
                     self._queue_goal_cursor_if_ready(goal)

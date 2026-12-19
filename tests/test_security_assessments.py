@@ -59,6 +59,38 @@ def test_assessment_scope_rejects_wildcards_ranges_credentials_and_remote_http()
     assert draft["state"] == "draft" and "authorization_note" not in draft
 
 
+def test_store_rechecks_normalised_assessment_scope_and_expiry_before_persistence(tmp_path):
+    store = Store(tmp_path / "assessment-store-boundary.sqlite3")
+    approved = validate_create(assessment_payload())
+    draft = validate_create(assessment_payload(
+        authorization_attested=False, authorization_note="", authorization_expires=None))
+    invalid = (
+        approved | {"state": "active"},
+        approved | {"authorization_expires": time.time() - 1},
+        approved | {"authorization_expires": time.time() + 367 * 86400},
+        draft | {"authorization_expires": time.time() + 3600},
+        approved | {"targets": ["https://*.example.org"]},
+        approved | {"targets": ["https://example.org/"]},
+        approved | {"targets": ["https://example.org", "https://example.org"]},
+        approved | {"methods": ["source_review", "unapproved_scanner"]},
+        approved | {"methods": ["source_review", "source_review"]},
+        approved | {"title": "api_key=synthetic-secret"},
+        approved | {"engagement": []},
+        approved | {"extra": "unreviewed"},
+        approved | {"engagement": "authorised_test", "targets": ["workspace://current"]},
+    )
+    for candidate in invalid:
+        with pytest.raises(ValueError):
+            store.create_security_assessment(candidate)
+    assert store.db.execute("SELECT COUNT(*) FROM security_assessments").fetchone()[0] == 0
+    assert store.db.execute("SELECT COUNT(*) FROM security_assessment_events").fetchone()[0] == 0
+    saved = store.create_security_assessment(approved)
+    assert saved["state"] == "authorised" and saved["targets"] == approved["targets"]
+    saved_draft = store.create_security_assessment(draft)
+    assert saved_draft["state"] == "draft" and saved_draft["authorization_expires"] is None
+    store.db.close()
+
+
 def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
     assessment = validate_create(assessment_payload())
     with pytest.raises(ValueError, match="outside"):

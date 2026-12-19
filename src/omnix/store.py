@@ -469,6 +469,9 @@ class Store:
 
     @_locked
     def create_security_assessment(self, item: dict) -> dict:
+        from .security_assessments import validate_saved_assessment_create
+
+        item = validate_saved_assessment_create(item)
         ident, now = str(uuid.uuid4()), time.time()
         with self.db:
             self.db.execute("INSERT INTO security_assessments(id,title,engagement,targets_json,methods_json,authorization_expires,state,created,updated) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -2367,24 +2370,58 @@ class Store:
         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                         (ident, f"workforce_improvement_{kind}", json.dumps(detail, sort_keys=True), created))
 
-    def _current_improvement_evidence(self, proposal: dict, overview: dict | None = None) -> dict | None:
-        """Read the same bounded exact-revision signal used at generation."""
+    def _exact_improvement_evidence(self, proposal: dict) -> dict | None:
+        """Measure one saved specialist revision without unrelated dashboard rows."""
+        rows = self.db.execute(
+            """SELECT j.id,j.state,j.attempts,j.started,j.finished
+               FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+               WHERE j.parent_job_id IS NOT NULL
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END=?
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.agent_id') END=?
+                 AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_revision') END=?
+                 AND COALESCE(d.role,'specialist')=?
+               ORDER BY j.updated DESC,j.rowid DESC LIMIT 500""",
+            (proposal["workforce_id"], proposal["agent_id"], proposal["source_revision"], proposal["agent_role"]),
+        ).fetchall()
+        if not rows:
+            return None
+        ids = [row["id"] for row in rows]
+        placeholders = ",".join("?" for _ in ids)
+        ratings = [int(row["rating"]) for row in self.db.execute(
+            f"SELECT rating FROM task_learning WHERE task_id IN ({placeholders})", ids).fetchall()]
+        usage = self.db.execute(
+            f"""SELECT task_id,SUM(input_tokens+output_tokens) AS tokens,
+                       MAX(CASE WHEN input_tokens>0 OR output_tokens>0 THEN 1 ELSE 0 END) AS reported
+                  FROM usage WHERE task_id IN ({placeholders}) GROUP BY task_id""", ids).fetchall()
+        reported = [max(0, int(row["tokens"] or 0)) for row in usage if row["reported"]]
+        settled = [row for row in rows if row["state"] in {"completed", "failed"}]
+        failed = sum(row["state"] == "failed" for row in settled)
+        attempts = sum(max(0, int(row["attempts"] or 0)) for row in settled)
+        durations = [max(0.0, float(row["finished"]) - float(row["started"])) for row in settled
+                     if row["started"] is not None and row["finished"] is not None]
+        count = len(settled)
+        signal = proposal["signal"]
+        if not ((signal == "repeated_failures" and count >= 3 and failed >= 2)
+                or (signal == "retry_pressure" and count >= 3 and attempts / count >= 1.5)
+                or (signal == "low_user_ratings" and len(ratings) >= 3
+                    and sum(ratings) / len(ratings) <= 2.5)):
+            return None
+        metric = {"average_settled_attempts": round(attempts / count, 2) if count else None,
+                  "average_duration_seconds": round(sum(durations) / len(durations), 2) if durations else None,
+                  "duration_samples": len(durations),
+                  "average_user_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+                  "rating_count": len(ratings),
+                  "average_provider_reported_tokens": round(sum(reported) / len(reported)) if reported else None,
+                  "provider_reported_token_samples": len(reported)}
+        return self._improvement_evidence({"signal": signal, "workforce_revision": proposal["source_revision"],
+                                           "settled_tasks": count, "failed_tasks": failed}, metric)
+
+    def _current_improvement_evidence(self, proposal: dict) -> dict | None:
+        """Read a bounded exact-revision signal, independent of other agents."""
         team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
         if not team or self._workforce_revision(team["name"], team["definition_json"]) != proposal["source_revision"]:
             return None
-        snapshot = overview if overview is not None else self.workforce_learning_overview()
-        signal = next((item for item in snapshot["improvement_opportunities"]
-                       if item["team_id"] == proposal["workforce_id"]
-                       and item["agent_id"] == proposal["agent_id"]
-                       and item["workforce_revision"] == proposal["source_revision"]
-                       and item["role"] == proposal["agent_role"]
-                       and item["signal"] == proposal["signal"]), None)
-        metric = next((item for item in snapshot["agents"]
-                       if item["team_id"] == proposal["workforce_id"]
-                       and item["agent_id"] == proposal["agent_id"]
-                       and item["workforce_revision"] == proposal["source_revision"]
-                       and item["role"] == proposal["agent_role"]), None)
-        return self._improvement_evidence(signal, metric) if signal and metric else None
+        return self._exact_improvement_evidence(proposal)
 
     @_locked
     def workforce_learning_overview(self, limit: int = 500) -> dict:
@@ -2524,8 +2561,7 @@ class Store:
             proposal.pop("evidence_json", None)
             proposal["evidence_sha256"] = self._improvement_evidence_sha256(proposal["evidence"])
             if proposal["state"] in {"pending", "approved"}:
-                current_evidence = self._current_improvement_evidence(
-                    proposal, {"improvement_opportunities": opportunities[:50], "agents": agents})
+                current_evidence = self._current_improvement_evidence(proposal)
                 proposal["evidence_current"] = current_evidence == proposal["evidence"] if current_evidence else False
             else:
                 proposal["evidence_current"] = None
@@ -2606,17 +2642,17 @@ class Store:
                            item.get("agent_id") == signal["agent_id"] and item.get("role") == signal["role"]), None)
             if member is None:
                 continue
-            metric = next((item for item in overview["agents"] if item["team_id"] == signal["team_id"] and
-                           item["agent_id"] == signal["agent_id"] and item["workforce_revision"] == signal["workforce_revision"]), None)
-            if not metric:
-                continue
             if signal["signal"] == "repeated_failures":
                 instruction = "Before finishing, check each requested outcome against explicit evidence. State blockers and uncertainty clearly, and do not claim completion when evidence is missing."
             elif signal["signal"] == "retry_pressure":
                 instruction = "Before retrying, identify what changed and avoid repeating an equivalent attempt. Limit retries to distinct corrective actions, then report unresolved blockers with the evidence available."
             else:
                 instruction = "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task."
-            evidence = self._improvement_evidence(signal, metric)
+            evidence = self._current_improvement_evidence({"workforce_id": signal["team_id"],
+                "agent_id": signal["agent_id"], "source_revision": signal["workforce_revision"],
+                "agent_role": signal["role"], "signal": signal["signal"]})
+            if evidence is None:
+                continue
             proposal_id = str(uuid.uuid4())
             with self.db:
                 cur = self.db.execute("""INSERT OR IGNORE INTO workforce_improvement_proposals

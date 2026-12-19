@@ -745,6 +745,58 @@ def test_improvement_approval_fails_when_owner_rating_signal_disappears(tmp_path
         store.db.close()
 
 
+def test_unrelated_task_volume_does_not_invalidate_exact_agent_improvement_review(tmp_path: Path):
+    store = Store(tmp_path / "exact-improvement-review.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Measured local team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        agent_id = team["tasks"][0]["agent_id"]
+        parent = store.create_job("synthetic parent")
+
+        def exact_outcome(state: str) -> None:
+            child = store.create_job("private exact task", parent_job_id=parent,
+                policy={"agent_id": agent_id, "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, state, result="private result" if state == "completed" else None,
+                                    error="private failure" if state == "failed" else None)
+
+        for state in ("failed", "failed", "completed"):
+            exact_outcome(state)
+        proposal_id = store.generate_workforce_improvement_proposals()[0]
+        original = store.workforce_improvement_proposal(proposal_id)
+        unrelated_parent = store.create_job("unrelated synthetic parent")
+        for index in range(505):
+            unrelated = store.create_job(f"unrelated private task {index}", parent_job_id=unrelated_parent,
+                policy={"agent_id": "different-agent", "workforce_id": "different-team",
+                        "workforce_revision": "different-revision"}, delegation_role="Reviewer")
+            assert store.finish_job(unrelated, "completed", result="unrelated private result")
+        crowded = store.workforce_learning_overview()
+        assert crowded["sampled_tasks"] == crowded["sampled_task_limit"] == 500
+        assert not any(item["agent_id"] == agent_id for item in crowded["agents"])
+        pending = next(item for item in crowded["improvement_proposals"] if item["id"] == proposal_id)
+        assert pending["evidence_current"] is True
+        assert pending["evidence_sha256"] == original["evidence_sha256"]
+        assert store.decide_workforce_improvement_proposal(proposal_id, "approved", pending["evidence_sha256"])["state"] == "approved"
+
+        exact_outcome("completed")
+        revised_tasks = [dict(team["tasks"][0], prompt=original["proposed_instruction"])]
+        with pytest.raises(ValueError, match="evidence changed"):
+            service.update_workforce(team_id, team["name"], revised_tasks, team["shared_context"], team["revision"], proposal_id)
+        changed = next(item for item in store.workforce_learning_overview()["improvement_proposals"] if item["id"] == proposal_id)
+        assert changed["evidence_current"] is False
+        refreshed = store.decide_workforce_improvement_proposal(proposal_id, "refresh", changed["evidence_sha256"])
+        assert refreshed["state"] == "pending" and refreshed["evidence"]["settled_tasks"] == 4
+        store.decide_workforce_improvement_proposal(proposal_id, "approved", refreshed["evidence_sha256"])
+        service.update_workforce(team_id, team["name"], revised_tasks, team["shared_context"], team["revision"], proposal_id)
+        assert store.workforce_improvement_proposal(proposal_id)["state"] == "applied"
+        assert "private" not in json.dumps(store.workforce_improvement_proposal(proposal_id)["evidence"])
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_improvement_proposal_schema_migration_backs_up_legacy_workforce(tmp_path: Path):
     path = tmp_path / "legacy-improvements.sqlite3"
     original = Store(path)

@@ -198,6 +198,49 @@ def validate_create(body: object) -> dict:
             "state": "authorised" if attested else "draft"}
 
 
+def validate_saved_assessment_create(item: object) -> dict:
+    """Recheck the normalised assessment at the persistence boundary.
+
+    The desktop API performs the separate owner-attestation review before it
+    calls this path. A saved-shaped dict alone is not proof of authorisation.
+    """
+    fields = {"title", "engagement", "targets", "methods", "authorization_expires", "state"}
+    if not isinstance(item, dict) or set(item) != fields:
+        raise ValueError("saved assessment fields are invalid")
+    title, engagement, targets, methods = (item[key] for key in ("title", "engagement", "targets", "methods"))
+    if (not isinstance(title, str) or not title or title != title.strip()
+            or len(title) > 120 or SECRET.search(title)):
+        raise ValueError("saved assessment title is invalid")
+    if not isinstance(engagement, str) or engagement not in {"internal", "authorised_test"}:
+        raise ValueError("saved assessment type is invalid")
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= 20
+            or any(not isinstance(target, str) or normalize_target(target) != target for target in targets)
+            or len(set(targets)) != len(targets)):
+        raise ValueError("saved assessment targets are invalid")
+    if (not isinstance(methods, list) or not 1 <= len(methods) <= len(METHODS)
+            or any(not isinstance(method, str) or method not in METHODS for method in methods)
+            or len(set(methods)) != len(methods)):
+        raise ValueError("saved assessment methods are invalid")
+    if ("workspace://current" in targets and
+            (engagement != "internal" or targets != ["workspace://current"]
+             or any(method not in {"source_review", "secret_review", "report_import"} for method in methods))):
+        raise ValueError("saved workspace assessment scope is invalid")
+    expiry, state = item["authorization_expires"], item["state"]
+    if state == "draft":
+        if expiry is not None:
+            raise ValueError("draft assessment cannot carry an authorisation expiry")
+    elif state == "authorised":
+        now = time.time()
+        if (isinstance(expiry, bool) or not isinstance(expiry, (int, float))
+                or not math.isfinite(expiry) or not now < expiry <= now + 366 * 86400):
+            raise ValueError("saved assessment requires a current bounded authorisation")
+    else:
+        raise ValueError("saved assessment initial state is invalid")
+    return {"title": title, "engagement": engagement, "targets": list(targets),
+            "methods": list(methods), "authorization_expires": float(expiry) if expiry is not None else None,
+            "state": state}
+
+
 def review_passive_https_headers(target: object) -> dict:
     """Inspect security header presence with one unauthenticated, DNS-pinned HEAD."""
     from .pinned_http import PinnedHTTP, PinnedTransportError

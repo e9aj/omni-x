@@ -1509,6 +1509,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     reopen_records = []
     passive_reviews = []
     sarif_imports = []
+    bandit_imports = []
     closure_decision = None
     authorisation_renewals = 0
     draft_attestations = 0
@@ -1586,7 +1587,8 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             else:
                 raise ValueError("assessment closure provenance is invalid")
             continue
-        if event.get("kind") == "sarif_imported":
+        if event.get("kind") in {"sarif_imported", "bandit_imported"}:
+            bandit = event["kind"] == "bandit_imported"
             try:
                 imported = json.loads(event.get("detail", "{}"))
             except (TypeError, ValueError) as exc:
@@ -1599,12 +1601,13 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                     or set(imported) != {"sha256", "target", "results_seen", "findings_imported", "provenance"}
                     or not isinstance(imported["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", imported["sha256"])
                     or target != imported["target"] or target not in assessment.get("targets", [])
-                    or type(imported["results_seen"]) is not int or not 0 <= imported["results_seen"] <= 500
+                    or type(imported["results_seen"]) is not int or not 0 <= imported["results_seen"] <= (200 if bandit else 500)
                     or type(imported["findings_imported"]) is not int
                     or not 0 <= imported["findings_imported"] <= min(200, imported["results_seen"])
+                    or (bandit and imported["findings_imported"] != imported["results_seen"])
                     or imported["provenance"] != "unverified"):
                 raise ValueError("SARIF import provenance is invalid")
-            sarif_imports.append(imported)
+            (bandit_imports if bandit else sarif_imports).append(imported)
             continue
         if event.get("kind") == "dependency_review_completed":
             dependency_reviews.append(_dependency_review_provenance(event))
@@ -1713,6 +1716,10 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             result_word = "result" if imported["results_seen"] == 1 else "results"
             finding_word = "finding" if imported["findings_imported"] == 1 else "findings"
             lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['results_seen']} scanner {result_word} reported · {imported['findings_imported']} {finding_word} imported{omission} · provenance unverified")
+    if bandit_imports:
+        lines.extend(["Bandit JSON reports were imported as unverified evidence. OMNI-X did not run Bandit or retain report text, code or paths.", ""])
+        for imported in bandit_imports:
+            lines.append(f"- `{code(imported['target'])}` · Bandit JSON SHA-256 `{imported['sha256']}` · {imported['results_seen']} results · {imported['findings_imported']} findings imported · provenance unverified")
     findings = assessment.get("findings", [])
     finding_ids = {item["id"] for item in findings if isinstance(item, dict) and isinstance(item.get("id"), str)}
     reopen_by_finding = {}
@@ -1744,7 +1751,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     if not findings:
         lines.append("No findings have been recorded.")
     for finding in findings:
-        reported = "REPORTED " if str(finding.get("source", "")).startswith("Imported SARIF;") else ""
+        reported = "REPORTED " if str(finding.get("source", "")).startswith(("Imported SARIF;", "Imported Bandit JSON;")) else ""
         lines.extend([f"### {reported}{finding['severity'].upper()}: {redact(finding['title'])}", "", f"- Finding ID: `{code(finding['id'])}`", f"- Target: `{code(finding['target'])}`",
                       f"- Source: {redact(finding['source'])}", f"- State: {finding['state']}", "", redact(finding["summary"]),
                       "", f"Recommended action: {redact(finding['recommendation'])}", ""])

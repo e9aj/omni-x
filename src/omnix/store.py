@@ -699,7 +699,7 @@ class Store:
         limits = {"source_review_completed": 20, "secret_review_completed": 20,
                   "dependency_review_completed": 20,
                   "finding_reopened": 20,
-                  "passive_http_review_completed": 20, "sarif_imported": 20,
+                  "passive_http_review_completed": 20, "sarif_imported": 20, "bandit_imported": 20,
                   "authorization_renewed": 20,
                   "draft_authorised": 1,
                   "closure_acknowledged": 1}
@@ -854,7 +854,7 @@ class Store:
             # Reserve labels used by OMNI-X reviews and SARIF intake so a manual
             # record cannot masquerade as evidence from those guarded paths.
             source = clean["source"].casefold()
-            if source.startswith(("omni-x", "imported sarif")):
+            if source.startswith(("omni-x", "imported sarif", "imported bandit")):
                 raise ValueError("manual finding source cannot use a reserved review provenance label")
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if finding_count >= 1000:
@@ -1108,7 +1108,17 @@ class Store:
 
     @_locked
     def record_security_sarif_import(self, assessment_id: str, report: dict) -> dict:
+        return self._record_security_report_import(assessment_id, report, "sarif")
+
+    @_locked
+    def record_security_bandit_import(self, assessment_id: str, report: dict) -> dict:
+        return self._record_security_report_import(assessment_id, report, "bandit")
+
+    def _record_security_report_import(self, assessment_id: str, report: dict, report_format: str) -> dict:
         from .security_assessments import normalize_target, validate_finding
+
+        label, event_kind = {"sarif": ("Imported SARIF; provenance unverified", "sarif_imported"),
+                             "bandit": ("Imported Bandit JSON; provenance unverified", "bandit_imported")}[report_format]
 
         if (not isinstance(report, dict) or set(report) != {"sha256", "target", "results_seen", "findings"}
                 or not isinstance(report.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
@@ -1121,6 +1131,7 @@ class Store:
             raise ValueError("SARIF target is not in canonical exact-target form")
         now = time.time()
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             assessment = self.db.execute("SELECT targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment:
                 raise KeyError("assessment not found")
@@ -1129,23 +1140,27 @@ class Store:
                     or assessment["authorization_expires"] <= now or "report_import" not in methods
                     or report["target"] not in targets):
                 raise ValueError("a current assessment authorisation, report-import method and exact allowlisted target are required")
-            imports = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind='sarif_imported'", (assessment_id,)).fetchall()
+            imports = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind IN ('sarif_imported','bandit_imported')", (assessment_id,)).fetchall()
             if len(imports) >= 20:
-                raise ValueError("this assessment reached its limit of 20 SARIF imports")
+                raise ValueError("this assessment reached its limit of 20 SARIF imports" if report_format == "sarif" else "this assessment reached its limit of 20 report imports")
             if any(json.loads(row["detail"]).get("sha256") == report["sha256"] for row in imports):
-                raise ValueError("this exact SARIF report was already imported")
+                raise ValueError("this exact SARIF report was already imported" if report_format == "sarif" else "this exact Bandit report was already imported")
             count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if count + len(report["findings"]) > 1000:
                 raise ValueError("this assessment reached its 1,000 finding limit")
             for item in report["findings"]:
+                if report_format == "bandit":
+                    from .bandit_report import valid_bandit_finding
+                    if not valid_bandit_finding(item, report["target"]):
+                        raise ValueError("Bandit finding metadata is invalid")
                 clean = validate_finding(item, {"targets": targets})
-                if clean["source"] != "Imported SARIF; provenance unverified" or clean["target"] != report["target"]:
+                if clean["source"] != label or clean["target"] != report["target"]:
                     raise ValueError("SARIF import source label is invalid")
                 self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
                                 (str(uuid.uuid4()), assessment_id, clean["title"], clean["severity"], clean["target"], clean["source"], clean["summary"], clean["recommendation"], now, now))
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             detail = json.dumps({"sha256": report["sha256"], "target": report["target"], "results_seen": report["results_seen"], "findings_imported": len(report["findings"]), "provenance": "unverified"}, separators=(",", ":"))
-            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'sarif_imported',?,?)", (assessment_id, detail, now))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)", (assessment_id, event_kind, detail, now))
         return self.security_assessment(assessment_id)
 
     @_locked

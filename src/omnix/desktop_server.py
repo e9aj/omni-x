@@ -1419,6 +1419,30 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": ("bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
                                                    if directory_review else "verified_lpac_local_python_secret_candidate_review_no_network_or_credential_access"
                                                    if isolated else "read_only_local_python_secret_candidate_review_no_code_or_network_execution")})
+                elif len(parts) == 6 and parts[5] in {"bandit-preview", "bandit-import"}:
+                    body = self._body()
+                    preview = parts[5] == "bandit-preview"
+                    if not isinstance(body, dict) or set(body) != ({"target", "bandit_base64"} if preview else {"target", "bandit_base64", "expected_sha256"}):
+                        raise ValueError("Bandit review requires an exact target, bounded report and reviewed digest")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment or (assessment["state"] not in {"authorised", "active"}
+                            or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= time.time()
+                            or "report_import" not in assessment["methods"] or body["target"] not in assessment["targets"]):
+                        raise ValueError("a current report-import authorisation and exact allowlisted target are required")
+                    from .bandit_report import import_bandit_base64
+                    parsed = import_bandit_base64(body["bandit_base64"], body["target"])
+                    if preview:
+                        self._json(200, {"preview": {"target": parsed["target"], "sha256": parsed["sha256"],
+                                                     "results_seen": parsed["results_seen"], "findings_imported": len(parsed["findings"]),
+                                                     "provenance": "unverified_external_report_no_scanner_execution"},
+                                         "execution": "read_only_report_parse_no_scanner_or_target_contact"})
+                        return
+                    if not isinstance(body["expected_sha256"], str) or parsed["sha256"] != body["expected_sha256"]:
+                        raise ValueError("Bandit report changed since review; preview it again")
+                    updated = self._store().record_security_bandit_import(assessment_id, parsed)
+                    self._json(200, {"assessment": updated, "results_seen": parsed["results_seen"],
+                                     "findings_imported": len(parsed["findings"]), "sha256": parsed["sha256"],
+                                     "provenance": "unverified_external_report_no_scanner_execution"})
                 elif len(parts) == 6 and parts[5] in {"sarif-preview", "sarif-import", "sarif-compare"}:
                     body = self._body()
                     preview = parts[5] == "sarif-preview"

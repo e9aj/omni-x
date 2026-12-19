@@ -2006,6 +2006,8 @@ blocking_backend_command! {
                 )
             }
             "sarif_preview" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/sarif-preview", assessment_id.as_deref().unwrap_or_default()), payload),
+            "bandit_preview" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/bandit-preview", assessment_id.as_deref().unwrap_or_default()), payload),
+            "bandit_import" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/bandit-import", assessment_id.as_deref().unwrap_or_default()), payload),
             "sarif_compare" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/sarif-compare", assessment_id.as_deref().unwrap_or_default()), payload),
             "sarif_import" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/sarif-import", assessment_id.as_deref().unwrap_or_default()), payload),
             "passive_http_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/passive-http-review", assessment_id.as_deref().unwrap_or_default()), payload),

@@ -23,6 +23,9 @@ internal static class Program
         public int UnknownPidRegistryEvents { get; private set; }
         public int WorkerImageLoads { get; private set; }
         public bool PythonImageLoaded { get; private set; }
+        public int WorkerImageUnloads { get; private set; }
+        private readonly Dictionary<int, List<string>> imageTransitions = new();
+        private readonly HashSet<int> cappedImageTransitions = new();
         public int WorkerCreates { get; private set; }
         public int CandidateCreates { get; private set; }
         public int MatchedCompletions { get; private set; }
@@ -152,12 +155,24 @@ internal static class Program
             registryStatuses[label] = registryStatuses.GetValueOrDefault(label) + 1;
         }
 
-        public void Image(int pid, string? path)
+        public void Image(int pid, string? path, bool unloading = false)
         {
             if (!workerPids.Contains(pid)) return;
-            WorkerImageLoads++;
-            if (path is not null && string.Equals(Path.GetFileName(path), "python313.dll", StringComparison.OrdinalIgnoreCase))
+            if (unloading) WorkerImageUnloads++;
+            else WorkerImageLoads++;
+            string? basename;
+            try { basename = path is null ? null : Path.GetFileName(path).ToLowerInvariant(); }
+            catch (ArgumentException) { return; }
+            if (!unloading && basename is ("python313.dll" or "python311.dll"))
                 PythonImageLoaded = true;
+            // Fixed runtime names only. The trace may contain arbitrary owner
+            // paths and plugin DLLs; neither those names nor timestamps leave CI.
+            if (basename is not ("python313.dll" or "python311.dll" or "python3.dll"
+                or "vcruntime140.dll" or "vcruntime140_1.dll" or "ucrtbase.dll")) return;
+            if (!imageTransitions.TryGetValue(pid, out var events))
+                imageTransitions[pid] = events = new List<string>();
+            if (events.Count < 32) events.Add((unloading ? "unload:" : "load:") + basename);
+            else cappedImageTransitions.Add(pid);
         }
 
         public void Print(int workerCount)
@@ -166,7 +181,9 @@ internal static class Program
             Console.WriteLine($"LPAC TraceEvent other file operations: worker={WorkerOtherFileOperations} matched={MatchedOtherFileOperations} (query_info, dir_enum and read; fixed categories only)");
             foreach (var failure in failures.OrderByDescending(item => item.Value).Take(30))
                 Console.WriteLine($"LPAC TraceEvent file status: {failure.Key} count={failure.Value}");
-            Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
+            Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} worker_image_unloads={WorkerImageUnloads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
+            foreach (var (pid, events) in imageTransitions.OrderBy(item => item.Key).Take(4))
+                Console.WriteLine($"LPAC TraceEvent runtime image sequence: worker_index={Array.IndexOf(workerPids.Order().ToArray(), pid)} events={string.Join(',', events)} capped={cappedImageTransitions.Contains(pid).ToString().ToLowerInvariant()}");
             foreach (var status in registryStatuses.OrderByDescending(item => item.Value).Take(20))
                 Console.WriteLine($"LPAC TraceEvent registry status: {status.Key} count={status.Value}");
             Console.WriteLine("Unmatched or missing events do not establish a sufficient LPAC capability or a loader cause.");
@@ -194,6 +211,8 @@ internal static class Program
             fixture.End(16, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");
+            fixture.Image(4242, @"C:\private\python313.dll", unloading: true);
+            fixture.Image(4242, @"C:\private\owner-secret.dll");
             if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3
                 || fixture.WorkerOtherFileOperations != 2 || fixture.MatchedOtherFileOperations != 2)
                 return 2;
@@ -226,6 +245,7 @@ internal static class Program
             // worker; only a matching request pointer admits its status.
             source.Kernel.FileIOOperationEnd += data => correlator.End(data.IrpPtr, data.NtStatus);
             source.Kernel.ImageLoad += data => correlator.Image(data.ProcessID, data.FileName);
+            source.Kernel.ImageUnload += data => correlator.Image(data.ProcessID, data.FileName, unloading: true);
             source.Kernel.RegistryCreate += data => correlator.Registry(data.ProcessID, "Create", data.Status, data.KeyName);
             source.Kernel.RegistryOpen += data => correlator.Registry(data.ProcessID, "Open", data.Status, data.KeyName);
             source.Kernel.RegistryQuery += data => correlator.Registry(data.ProcessID, "Query", data.Status, data.KeyName);

@@ -4438,8 +4438,9 @@ export function App() {
     navigateTo("Chat", "Chat");
     return true;
   }
-  function stageReviewedLocalDraft(content: string, title = "Meeting action register") {
-    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed local draft?")) return;
+  function stageReviewedLocalDraft(content: string, title = "Meeting action register"): boolean {
+    if (studioSaving || !content.trim() || content.length > MAX_STUDIO_CHARS || !title.trim() || title.length > 100) return false;
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed local draft?")) return false;
     setStudioTitle(title);
     setStudioPath("");
     setStudioContent(content);
@@ -4450,6 +4451,7 @@ export function App() {
     setStudioSavedPath("");
     setStudioStatus("Reviewed content staged as an unsaved Studio draft. Choose a new Brain note path before saving.");
     navigateTo("Studio", "Studio");
+    return true;
   }
   function prepareMeetingActionTask(action: string, index: number) {
     const reviewed = action.trim();

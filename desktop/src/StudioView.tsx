@@ -7,10 +7,11 @@ import { StudioMatrixScenario } from "./StudioMatrixScenario";
 import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
 import { StudioMatrixImport } from "./StudioMatrixImport";
+import { StudioLocalMarkdown } from "./StudioLocalMarkdown";
 
 export type StudioViewProps = {
   studioSaving: boolean;
-  stageLocalDraft: (content: string, title: string) => void;
+  stageLocalDraft: (content: string, title: string) => boolean;
   newStudioDraft: () => void | Promise<void>;
   studioSavedPath: string;
   status: { connected: boolean };
@@ -76,6 +77,7 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
             {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
             <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioDestinationAvailable(studioPath, studioUnconfirmed) || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
+            <StudioLocalMarkdown title={studioTitle} content={studioContent} disabled={studioSaving} onStage={stageLocalDraft} />
             <StudioChecklist disabled={studioSaving || matrixSaving} onStage={stageLocalDraft} />
             <section className="studio-matrix" aria-label="Decision matrix artefact">
               <p className="eyebrow">Interactive local artefact</p>

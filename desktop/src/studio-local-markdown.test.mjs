@@ -1,0 +1,23 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+const source = readFileSync(new URL("./studio-local-markdown.ts", import.meta.url), "utf8");
+const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", output)(module, module.exports);
+const { studioMarkdownSnapshot: snapshot, readStudioMarkdown: read, studioMarkdownFilename: filename } = module.exports;
+const file = (text, name = "omnix-studio-Review.md") => {
+  const bytes = new TextEncoder().encode(text);
+  return { name, size: bytes.length, arrayBuffer: async () => bytes.buffer };
+};
+assert.deepEqual(await read(file("# Local\n\nText")), { title: "Review", content: "# Local\n\nText" });
+assert.equal(filename("../../CON: private"), "omnix-studio-CON-private.md");
+assert.equal(filename("日本語"), "omnix-studio-draft.md");
+assert.throws(() => snapshot("title", "a\0b"));
+assert.throws(() => snapshot("title", "x".repeat(100001)));
+assert.throws(() => snapshot("bad\ntitle", "text"));
+await assert.rejects(read(file("text", "file.html")), /Choose/);
+await assert.rejects(read({ name: "large.md", size: 400001, arrayBuffer: async () => { throw new Error("must not read"); } }), /Choose/);
+await assert.rejects(read({ name: "changed.md", size: 2, arrayBuffer: async () => new ArrayBuffer(1) }), /size changed/);
+await assert.rejects(read({ name: "bad.md", size: 1, arrayBuffer: async () => Uint8Array.of(255).buffer }));
+console.log("Studio local Markdown checks passed");

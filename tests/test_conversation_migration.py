@@ -76,6 +76,25 @@ def test_chatgpt_preview_limit_and_actual_import_limit_are_disclosed_separately(
     assert "private chain of thought" not in note and "hidden tool call" not in note
 
 
+def test_single_visible_message_cap_is_disclosed_in_preview_and_saved_note(tmp_path):
+    payload = export_payload()
+    payload[0]["mapping"]["u"]["message"]["content"]["parts"] = ["A" * 12_000, "B" * 12_000]
+    export = tmp_path / "conversations.json"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_export(extractor, export.name)
+    selected = preview["conversations"][0]
+    assert selected["import_truncated"] is True
+    review = inspect_conversation(extractor, export.name, selected["id"], preview["source_sha256"])
+    assert review["import_truncated"] is True
+    assert "[Import truncated to the local safety limit.]" in review["content"]
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), export.name,
+                                selected["id"], preview["source_sha256"], "capped.md")
+    note = (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
+    assert "[Import truncated to the local safety limit.]" in note
+    assert "B" * 8_001 not in note
+
+
 def test_later_export_pages_support_reviewed_single_and_batch_import(tmp_path):
     payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(202)]
     for index, item in enumerate(payload):

@@ -491,3 +491,7 @@ High - Production LPAC worker isolation remains unverified. Exact 41d317c passed
 High - Queued and scheduled execution could retain stale settings or acquire later permissions. The new task policy binding limits routing, free catalogue and permissions at creation and rechecks current settings at dispatch. Unbound legacy work fails closed. Workflow policy now also binds the saved definition and uses live action guards. Focused regression tests passed. Existing data is retained; unbound schedules need recreation.
 
 Medium - Hosted startup varies substantially. The measured 41d317c initial launch spent 7,249 ms in the hidden builder. The available observations do not establish a cause or a cold-start improvement. No benchmark conditions or acceptance gates were relaxed.
+
+### Provider spending boundary
+
+High - A provider's free account tier previously allowed inference without evidence that the configured account was free. Strict Free and unpaid routes now require scoped zero-price evidence. Generic hosted free-tier eligibility no longer grants permission. Focused regression tests passed without credential access or provider calls. Advertised gateway pricing remains dependent on the configured gateway's accuracy; account billing cannot be independently verified offline.

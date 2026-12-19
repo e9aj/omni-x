@@ -923,3 +923,9 @@ The 41d317c hosted first accessible input took 8,201 ms, with 7,249 ms in the hi
 ### Validation follow-up
 
 Exact 66ae819 passed the complete Bandit gate over 25,056 source lines with no medium or high findings. Rust tests passed 29 with one ignored, and Clippy passed with the compile-only bundle configuration. Frontend typechecking and the production build passed. The expanded frontend test run exposed a data-URL import failure in the Workforce outcome test; its test loader now resolves the actual monitor module and its fixtures include the required monitor fields. Focused tests passed. Full validation is tracked separately.
+
+### Zero-price route admission
+
+Router and Council now distinguish an advertised free account tier from a verified zero-price route. Generic Groq, Cerebras and Gemini accounts cannot enter Strict Free or unpaid inference without route evidence. Official OpenRouter free IDs, configured OmniRoute free catalogue entries and validated local Nemotron endpoints remain eligible within their scopes. Custom OpenRouter endpoints do not inherit official free naming. Cross-provider Council requests clear the original endpoint.
+
+Fifty-nine focused routing and Council checks passed. The policy follows the published [OpenRouter free model guidance](https://openrouter.ai/collections/free-models), [Groq billing guidance](https://console.groq.com/docs/billing-faqs), [Cerebras rate-limit guidance](https://inference-docs.cerebras.ai/support/rate-limits) and [Google API billing guidance](https://ai.google.dev/gemini-api/docs/billing). No account or inference was accessed.

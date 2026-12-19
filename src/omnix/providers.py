@@ -45,6 +45,29 @@ PROVIDERS = {
 NVIDIA_NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 
 
+def verified_zero_price_route(provider: str, model: str, settings: Settings) -> bool:
+    """Recognise only explicitly scoped zero-price routes.
+
+    A provider offering a free account tier does not establish that the
+    configured account or model is free. Custom OpenRouter endpoints cannot
+    inherit the official service's free model naming convention.
+    """
+    if provider == "omniroute":
+        return settings.provider == provider and model in settings.free_models
+    if provider == "openrouter":
+        official = PROVIDERS[provider].base_url
+        return (settings.provider == provider and settings.base_url.rstrip("/") in {"", official}
+                and (model == "openrouter/free" or model.lower().endswith(":free")))
+    if provider == "nemotron-local" and settings.provider == provider:
+        from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, validate_nemotron_endpoint
+        try:
+            validate_nemotron_endpoint(settings.nemotron_local_endpoint or settings.base_url or DEFAULT_NEMOTRON_ENDPOINT)
+            return True
+        except ValueError:
+            return False
+    return False
+
+
 class ProviderError(RuntimeError):
     pass
 

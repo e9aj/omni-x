@@ -8,13 +8,13 @@ default and deterministic synthesis avoids an unbounded extra model call.
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from time import perf_counter
 from typing import Any, Callable, Literal
 
 from .config import Settings
 from .routing import Route, Router
-from .providers import PROVIDERS
+from .providers import PROVIDERS, verified_zero_price_route
 from .model_ranking import evidence_rank
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
@@ -75,14 +75,12 @@ class CouncilService:
         self.model_health_provider = model_health_provider or (lambda: {})
 
     def _free_route(self, ref: ModelRef) -> bool:
-        provider = PROVIDERS.get(ref.provider)
-        if not provider:
-            return False
-        if ref.provider == "omniroute":
-            return ref.model in self.settings.free_models
-        if ref.provider == "openrouter":
-            return ref.model == "openrouter/free" or ref.model.lower().endswith(":free")
-        return provider.free_eligible
+        settings = self.settings
+        if ref.provider != settings.provider:
+            if ref.provider != "openrouter":
+                return False
+            settings = replace(settings, provider=ref.provider, base_url="")
+        return verified_zero_price_route(ref.provider, ref.model, settings)
 
     def _rank_discovered(self, health: dict) -> list[str]:
         models = list(dict.fromkeys(model for model in self.settings.free_models
@@ -177,6 +175,8 @@ class CouncilService:
             settings = Settings(**{**self.settings.__dict__, "provider": ref.provider, "model": ref.model,
                                    "mode": mode, "allow_paid": False if config.free_only else self.settings.allow_paid,
                                    "max_cost_usd": 0.0 if config.free_only else config.max_cost_usd})
+            if ref.provider != self.settings.provider:
+                settings.base_url = ""
             router = self.router_factory(settings)
             if isinstance(router, Router):
                 existing_guard = router.route_guard

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .config import Settings
-from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort, supports_tool_calling
+from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort, supports_tool_calling, verified_zero_price_route
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 from .model_ranking import evidence_rank
@@ -54,7 +54,7 @@ class Router:
             requested_row = health.get(requested.model) or {}
             if not (int(requested_row.get("tested", 0) or 0) and not int(requested_row.get("available", 0) or 0)):
                 candidates.insert(0, requested)
-        if self.settings.mode in {"FREE", "SMART"} and not (self.settings.mode == "FREE" and self.settings.provider == "omniroute"):
+        if self.settings.mode == "SMART" and self.settings.allow_paid is True:
             # OmniRoute model IDs and discovery evidence are scoped to that
             # gateway. They cannot identify a free model at another provider.
             for name in ("groq", "cerebras", "gemini", "omniroute"):
@@ -111,13 +111,11 @@ class Router:
                 errors.append(f"{route.provider}: tool calling is not verified for this model")
                 continue
             chatgpt_plan = provider.kind == "chatgpt"
-            openrouter_free_model = (
-                route.provider == "openrouter"
-                and (route.model == "openrouter/free" or route.model.lower().endswith(":free"))
-            )
+            route_settings = self.settings if route.provider == self.settings.provider else self.settings.__class__(
+                **{**self.settings.__dict__, "provider": route.provider, "base_url": ""})
+            zero_price = (route.provider not in {"omniroute", "nemotron-local"} or route.provider == self.settings.provider) and verified_zero_price_route(route.provider, route.model, route_settings)
             if self.reserve_attempt is not None or self.reserve_budget is not None:
-                verified_free = (route.provider == 'omniroute' and route.model in self.settings.free_models) or openrouter_free_model
-                if not verified_free:
+                if not zero_price:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
                     continue
             if requires_tools and route.provider == "omniroute":
@@ -128,20 +126,16 @@ class Router:
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
                 errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")
                 continue
-            if not chatgpt_plan and route.provider != "nemotron-local" and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
+            if not chatgpt_plan and not zero_price and not self.settings.allow_paid:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
-            if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
+            if self.settings.mode == "FREE" and route.provider == "openrouter" and not (
+                    route.model == "openrouter/free" or route.model.lower().endswith(":free")):
                 errors.append("openrouter: model is not explicitly marked :free")
                 continue
-            if self.settings.mode == "FREE" and not provider.free_eligible and not openrouter_free_model:
+            if self.settings.mode == "FREE" and not zero_price:
                 errors.append(f"{route.provider}: Strict Free mode blocks this provider because zero-cost eligibility is not verified")
                 continue
-            if self.settings.mode == "FREE" and route.provider == "omniroute":
-                known_free = route.model in self.settings.free_models
-                if not known_free:
-                    errors.append(f"{route.provider}: model is not verified free by discovery")
-                    continue
             if route.provider == "omniroute" and route.model not in self.settings.free_models and not self.settings.allow_paid:
                 errors.append("omniroute: unverified model requires explicit paid-use authorisation")
                 continue

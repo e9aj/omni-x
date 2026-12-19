@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
+. (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
@@ -2401,6 +2402,14 @@ try {
   }
   [System.IO.File]::WriteAllText($laterSourcePath, (ConvertTo-Json -InputObject $laterConversations.ToArray() -Depth 12 -Compress), [System.Text.UTF8Encoding]::new($false))
   $laterHash = (Get-FileHash -LiteralPath $laterSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+  # Independent authenticated read of the exact synthetic backend page. This
+  # makes a later UI failure distinguishable from a malformed row-201 fixture.
+  $laterBackendCategory = 'unavailable'
+  try {
+    $laterBackendPage = Invoke-RestMethod -Uri "$Base/v1/brain/import/conversations?path=$([uri]::EscapeDataString($laterSourceName))&offset=200" -Headers $Headers -TimeoutSec 3
+    $laterBackendCategory = Get-LaterPageBackendCategory -Response $laterBackendPage -ExpectedSha256 $laterHash
+  } catch { $laterBackendCategory = 'unavailable' }
+  if ($laterBackendCategory -cne 'exact_row_201') { throw "Synthetic later-page backend fixture failed: $laterBackendCategory" }
   $taskCountBeforeLater = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   Invoke-DesktopButton 'Brain'
   Set-DesktopValueWithKeyboard 'ChatGPT export path' $laterSourceName
@@ -2438,7 +2447,50 @@ try {
   if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $taskCountBeforeLater) { throw 'Later-page import started a provider task' }
   Write-Host 'Packaged later-page selective import passed: row 201 reviewed, saved locally and verified without a provider task'
 } catch {
-  $laterMigrationFailure = "Later-page selective import journey: $($_.Exception.Message)"
+  $laterFailureReason = $_.Exception.Message
+  if ($laterFailureReason -ceq 'Packaged desktop text unavailable: Conversations 201–201 of 201') {
+    try {
+      Refresh-DesktopWindow
+      $pages = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Conversation export pages'))
+      $pageOne = $false; $pageTwo = $false; $nextEnabled = $false; $previousEnabled = $false; $row201Selected = $false
+      if ($pages) {
+        foreach ($entry in @(
+          @{ name='Conversations 1–200 of 201'; key='one' },
+          @{ name='Conversations 201–201 of 201'; key='two' },
+          @{ name='Next page'; key='next' },
+          @{ name='Previous page'; key='previous' }
+        )) {
+          $element = $pages.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $entry.name))
+          if ($element) {
+            switch ($entry.key) {
+              'one' { $pageOne = $true }
+              'two' { $pageTwo = $true }
+              'next' { $nextEnabled = [bool]$element.Current.IsEnabled }
+              'previous' { $previousEnabled = [bool]$element.Current.IsEnabled }
+            }
+          }
+        }
+      }
+      $selector = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Conversation to import'))
+      if ($selector) { try { $row201Selected = (Get-DesktopSelectedValue $selector) -ceq 'Synthetic later-page conversation · 2 messages' } catch { } }
+      $statusClass = 'unavailable'
+      $visible = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($element in $visible) {
+        $label = [string]$element.Current.Name
+        if ($label.Contains('Export page could not be verified:')) { $statusClass = 'error'; break }
+        if ($label.Contains('Checking the exact local export.')) { $statusClass = 'loading' }
+        elseif ($label.Contains('supported conversations on this page.')) { $statusClass = 'success' }
+      }
+      $targetForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
+      $category = Get-LaterPageUiCategory -PageOne $pageOne -PageTwo $pageTwo -NextEnabled $nextEnabled -PreviousEnabled $previousEnabled -Row201Selected $row201Selected -Status $statusClass -TargetForeground $targetForeground -Backend $laterBackendCategory
+      $activation = if ($script:LastDesktopButtonActivation -in @('pointer','InvokePattern','focused InvokePattern')) { $script:LastDesktopButtonActivation } else { 'unavailable' }
+      Write-Host "Later-page read-only failure snapshot: class=$category backend=$laterBackendCategory page_one=$pageOne page_two=$pageTwo next_enabled=$nextEnabled previous_enabled=$previousEnabled row_201_selected=$row201Selected status=$statusClass target_foreground=$targetForeground activation=$activation"
+    } catch { Write-Host 'Later-page read-only failure snapshot: class=snapshot_unavailable' }
+  }
+  $laterMigrationFailure = "Later-page selective import journey: $laterFailureReason"
   Write-Warning "Later-page selective import assertions failed; continuing independent desktop journeys. $laterMigrationFailure"
 } finally {
   Remove-Item -LiteralPath $laterSourcePath -Force -ErrorAction SilentlyContinue

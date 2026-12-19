@@ -421,8 +421,12 @@ class Store:
             if event["finding_id"] not in latest_remediation:
                 latest_remediation[event["finding_id"]] = dict(json.loads(event["detail"]), updated=event["created"],
                                                                 verification_current=event["id"] > latest_triage.get(event["finding_id"], 0))
+        latest_acceptance = {}
+        for event in self.db.execute("SELECT finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_risk_accepted' ORDER BY id DESC", (ident,)):
+            latest_acceptance.setdefault(event["finding_id"], dict(json.loads(event["detail"]), accepted_at=event["created"]))
         for finding in item["findings"]:
             finding["remediation"] = latest_remediation.get(finding["id"])
+            finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
         item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
         return item
 
@@ -671,8 +675,8 @@ class Store:
 
     @_locked
     def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
-        allowed = {"open": {"triaged", "accepted"}, "triaged": {"remediation_approved", "accepted"},
-                   "remediation_approved": {"fixed", "accepted"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
+        allowed = {"open": {"triaged"}, "triaged": {"remediation_approved"},
+                   "remediation_approved": {"fixed"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
         if not isinstance(state, str) or not isinstance(expected_state, str) or state not in allowed.get(expected_state, set()):
             raise ValueError("finding state transition is not permitted")
         now = time.time()
@@ -690,6 +694,31 @@ class Store:
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_state_changed',?,?)",
                             (assessment_id, finding_id, f"Finding state changed to {state}", now))
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
+
+    @_locked
+    def accept_security_risk(self, assessment_id: str, finding_id: str, body: dict) -> dict:
+        from .security_assessments import validate_risk_acceptance
+        clean = validate_risk_acceptance(body)
+        now = time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if (not assessment or assessment["state"] not in {"authorised", "active", "paused"}
+                    or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= now):
+                raise ValueError("risk acceptance requires a current authorised assessment")
+            finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
+            if not finding or finding["updated"] != clean["expected_updated"]:
+                raise ValueError("finding changed or was removed; reload before accepting risk")
+            if finding["state"] not in {"triaged", "remediation_approved"}:
+                raise ValueError("risk acceptance requires a reviewed finding")
+            cursor = self.db.execute("UPDATE security_assessment_findings SET state='accepted',updated=? WHERE id=? AND assessment_id=? AND state=? AND updated=?",
+                                     (now, finding_id, assessment_id, finding["state"], clean["expected_updated"]))
+            if cursor.rowcount != 1:
+                raise ValueError("finding changed before risk acceptance")
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            detail = json.dumps({key: clean[key] for key in ("rationale", "review_due_date")}, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_risk_accepted',?,?)",
+                            (assessment_id, finding_id, detail, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
     @_locked
@@ -813,7 +842,7 @@ class Store:
             if step["state"] != "pending" or step["job_id"]:
                 raise ValueError("goal milestone was already queued")
             if int(step.get("attempts", 0)) >= 3:
-                raise ValueError("milestone retry limit reached; revise or cancel the goal")
+                raise ValueError("milestone retry limit reached; cancel or create a new goal")
             queued_policy = dict(policy)
             queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
             goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
@@ -980,8 +1009,25 @@ class Store:
                 raise ValueError("active milestone must be cancelled before retry")
             if not old or old["state"] not in {"failed", "cancelled"}:
                 raise ValueError("only a failed or cancelled milestone can be replanned")
+            attempts = step.get("attempts", 0)
+            if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
+                raise ValueError("goal milestone attempt count is invalid")
+            if attempts >= 3:
+                raise ValueError("milestone retry limit reached; cancel or create a new goal")
+            old_job_id = step.get("job_id")
+            active = self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+                (old_job_id,)).fetchone()
+            if active:
+                raise ValueError("specialist tasks must settle before retry")
+            prior_jobs = step.get("prior_job_ids", [])
+            if (not isinstance(prior_jobs, list) or len(prior_jobs) > 2
+                    or any(not isinstance(value, str) or len(value) != 36 for value in prior_jobs)
+                    or old_job_id in prior_jobs):
+                raise ValueError("goal milestone retry history is invalid")
             replan_count = step.get("replan_count", 0)
-            if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
+            if isinstance(replan_count, bool) or not isinstance(replan_count, int) or not 0 <= replan_count < 3:
                 raise ValueError("goal recovery state is invalid")
             outcome = "failed" if old["state"] == "failed" else "cancelled"
             step["replan_count"] = replan_count + 1
@@ -989,7 +1035,7 @@ class Store:
                 f"Bounded recovery plan {replan_count + 1}: the previous milestone execution {outcome} before successful completion. "
                 "Recheck current task state and available evidence first. Do not repeat external, irreversible or already-completed actions merely because the earlier result is incomplete; perform only work still required by this milestone. If prior side effects or completion are uncertain, stop and report the uncertainty for owner review. Keep the original acceptance criteria unchanged."
             )
-            step.update({"state": "pending", "job_id": None})
+            step.update({"state": "pending", "job_id": None, "prior_job_ids": [*prior_jobs, old_job_id]})
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {step_index + 1} ready for explicit retry", now))

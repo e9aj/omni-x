@@ -228,6 +228,34 @@ def _load_export(extractor: DocumentExtractor, path: str) -> tuple[object, str]:
     return payload, digest
 
 
+def _conversation_source_note(path: str, digest: str) -> str:
+    # JSON quoting keeps attacker-controlled local filenames from introducing
+    # Markdown lines that masquerade as provenance.
+    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
+    return f"\n\n---\nSource export: `{quoted_source}`\nSource SHA-256: `{digest}`\n"
+
+
+def inspect_conversation(extractor: DocumentExtractor, path: str, conversation_id: str,
+                         expected_sha256: str) -> dict:
+    """Return the exact bounded note text for one reviewed export selection; no write."""
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise ConversationImportError("export preview is invalid; inspect the file again")
+    if not isinstance(conversation_id, str) or len(conversation_id) > 220:
+        raise ConversationImportError("selected conversation is invalid")
+    payload, digest = _load_export(extractor, path)
+    if digest != expected_sha256:
+        raise ConversationImportError("export changed since preview; inspect it again before importing")
+    conversations = _conversations(payload)
+    index_match = re.fullmatch(r".+@(\d{1,5})", conversation_id)
+    index = int(index_match.group(1)) if index_match else -1
+    selected = _parse_conversation(conversations[index], index) if 0 <= index < len(conversations) else None
+    if selected is None or selected.id != conversation_id:
+        raise ConversationImportError("selected conversation is unavailable; inspect the export again")
+    return {"conversation_id": selected.id, "source_sha256": digest,
+            "content": selected.content + _conversation_source_note(path, digest),
+            "message_count": selected.message_count, "import_truncated": selected.import_truncated}
+
+
 def import_conversation(extractor: DocumentExtractor, vault, path: str, conversation_id: str, expected_sha256: str, destination: str) -> dict:
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         raise ConversationImportError("export preview is invalid; inspect the file again")
@@ -240,11 +268,7 @@ def import_conversation(extractor: DocumentExtractor, vault, path: str, conversa
     selected = _parse_conversation(conversations[index], index) if 0 <= index < len(conversations) else None
     if selected is None or selected.id != conversation_id:
         raise ConversationImportError("selected conversation is unavailable; inspect the export again")
-    # JSON string quoting keeps attacker-controlled local filenames from
-    # introducing Markdown lines that masquerade as provenance.
-    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
-    source_note = f"\n\n---\nSource export: `{quoted_source}`\nSource SHA-256: `{digest}`\n"
-    content = selected.content + source_note
+    content = selected.content + _conversation_source_note(path, digest)
     saved_path = vault.create(destination, content)
     return {"path": saved_path, "title": selected.title, "message_count": selected.message_count, "source_sha256": digest,
             "source_path": path, "size": len(content.encode("utf-8"))}
@@ -274,8 +298,7 @@ def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, ex
     if digest != expected_sha256:
         raise ConversationImportError("export changed since preview; inspect it again before importing")
     conversations = _conversations(payload)
-    quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
-    source_note = f"\n\n---\nSource export: `{quoted_source}`\nSource SHA-256: `{digest}`\n"
+    source_note = _conversation_source_note(path, digest)
     prepared = []
     resolved_destinations = set()
     for item in selections:

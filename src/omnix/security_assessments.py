@@ -12,7 +12,7 @@ import time
 import os
 import stat
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
@@ -26,6 +26,29 @@ SECRET = re.compile(r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token
 EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 SEVERITIES = frozenset({"critical", "high", "medium", "low", "informational"})
 FINDING_STATES = frozenset({"open", "triaged", "remediation_approved", "fixed", "accepted"})
+
+
+def validate_risk_acceptance(body: object) -> dict:
+    """Require a bounded owner rationale and a review date for accepted risk."""
+    if not isinstance(body, dict) or set(body) != {"rationale", "review_due_date", "expected_updated"}:
+        raise ValueError("risk acceptance fields are invalid")
+    rationale, due, revision = body["rationale"], body["review_due_date"], body["expected_updated"]
+    if (not isinstance(rationale, str) or not 20 <= len(rationale.strip()) <= 500
+            or SECRET.search(rationale) or EMAIL.search(rationale)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in rationale)):
+        raise ValueError("risk acceptance rationale is invalid or sensitive")
+    if not isinstance(due, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+        raise ValueError("risk acceptance review date is invalid")
+    try:
+        review_date = date.fromisoformat(due)
+    except ValueError as exc:
+        raise ValueError("risk acceptance review date is invalid") from exc
+    today = datetime.now(timezone.utc).date()
+    if not today <= review_date <= today + timedelta(days=366):
+        raise ValueError("risk acceptance must be reviewed within one year")
+    if isinstance(revision, bool) or not isinstance(revision, (int, float)) or not math.isfinite(revision) or revision <= 0:
+        raise ValueError("risk acceptance revision is invalid")
+    return {"rationale": rationale.strip(), "review_due_date": due, "expected_updated": float(revision)}
 
 
 def validate_remediation(body: object) -> dict:
@@ -706,11 +729,22 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                 overdue += date.fromisoformat(due) < report_date
             except ValueError:
                 pass
+    accepted_due = 0
+    for item in findings:
+        if item.get("state") != "accepted" or not isinstance(item.get("risk_acceptance"), dict):
+            continue
+        review_due = item["risk_acceptance"].get("review_due_date")
+        if isinstance(review_due, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", review_due):
+            try:
+                accepted_due += date.fromisoformat(review_due) <= report_date
+            except ValueError:
+                pass
     lines.extend(["", "## Finding and remediation status", "",
                   "Counts reflect saved assessor states and plans, not independently verified security outcomes.", "",
                   f"- Open or under remediation: {len(unresolved)} (critical: {sum(item.get('severity') == 'critical' for item in unresolved)}, high: {sum(item.get('severity') == 'high' for item in unresolved)})",
                   f"- Owner-marked fixed: {sum(item.get('state') == 'fixed' for item in findings)}",
                   f"- Accepted risk: {sum(item.get('state') == 'accepted' for item in findings)}",
+                  f"- Accepted-risk reviews due as of {report_date.isoformat()} UTC: {accepted_due}",
                   f"- Overdue unresolved plans as of {report_date.isoformat()} UTC: {overdue}",
                   "", "## Findings", ""])
     if not findings:
@@ -726,6 +760,13 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                           f"Due date: {code(remediation.get('due_date') or 'not set')}",
                           f"Remediation plan: {redact(remediation.get('plan', ''))}",
                           f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}", ""])
+        if finding.get("state") == "accepted":
+            acceptance = finding.get("risk_acceptance")
+            if isinstance(acceptance, dict):
+                lines.extend([f"Owner-attested risk rationale: {redact(acceptance.get('rationale', ''))}",
+                              f"Risk review due: {code(acceptance.get('review_due_date', 'not recorded'))}", ""])
+            else:
+                lines.extend(["Legacy accepted risk has no recorded rationale or review date; reassess it before relying on this decision.", ""])
     lines.extend(["## Limitations", "", "This is a local record, not a scan result, penetration-test attestation or proof of remediation. The supplied authorisation reference is not retained or included in the export; target ownership and authorisation remain the assessor's responsibility to verify independently.", ""])
     return "\n".join(lines)
 

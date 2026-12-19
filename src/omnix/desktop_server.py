@@ -336,6 +336,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, DocumentExtractor(workspace_dir(), allow_ocr=allow_ocr).extract(relative))
             except (ValueError, OSError) as exc:
                 self._json(400, {"error": str(exc)[:300]})
+        elif urlsplit(self.path).path == "/v1/brain/import/conversations/full":
+            from .conversation_migration import inspect_conversation
+            from .document_intelligence import DocumentExtractor
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                if set(query) != {"path", "conversation_id", "source_sha256"} or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("conversation review request is invalid")
+                self._json(200, inspect_conversation(DocumentExtractor(workspace_dir()),
+                                                     query["path"][0], query["conversation_id"][0],
+                                                     query["source_sha256"][0]))
+            except (ValueError, OSError) as exc:
+                self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/import/conversations":
             from .conversation_migration import inspect_export
             from .document_intelligence import DocumentExtractor
@@ -1052,6 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"finding": self._store().transition_security_finding(assessment_id, parts[6], body["state"], body["expected_state"])})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "remediation":
                     self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-acceptance":
+                    self._json(200, {"finding": self._store().accept_security_risk(assessment_id, parts[6], self._body())})
                 elif len(parts) == 6 and parts[5] == "source-review":
                     body = self._body()
                     if set(body) != {"path"}:

@@ -1596,6 +1596,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_inspect_conversation(path: String, conversation_id: String, source_sha256: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("conversation review request is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations/full?path={}&conversation_id={}&source_sha256={}",
+            encode_query(&path), encode_query(&conversation_id), encode_query(&source_sha256)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_markdown(path: String) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md") {
             return Err("choose one Markdown (.md) file from the workspace".into());
@@ -1725,6 +1737,7 @@ blocking_backend_command! {
             "passive_http_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/passive-http-review", assessment_id.as_deref().unwrap_or_default()), payload),
             "finding_transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/state", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             "finding_remediation" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/remediation", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
+            "finding_risk_acceptance" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 3 && fields.get("rationale").and_then(Value::as_str).is_some_and(|value| (20..=500).contains(&value.chars().count())) && fields.get("review_due_date").and_then(Value::as_str).is_some_and(|value| value.len() == 10) && fields.get("expected_updated").and_then(Value::as_f64).is_some())) => ("POST", format!("/v1/security/assessments/{}/findings/{}/risk-acceptance", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             _ => return Err("security workspace request is invalid".into()),
         };
         request(&state, method, &path, body)
@@ -2665,6 +2678,7 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_brain_import_conversations,
+            backend_brain_inspect_conversation,
             backend_brain_import_conversation,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,

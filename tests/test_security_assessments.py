@@ -5,14 +5,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation
+from omnix.security_assessments import import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
 from omnix.store import Store
 
 
@@ -462,7 +462,12 @@ def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     })
     accepted = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic accepted finding", severity="low"), assessment))
-    store.transition_security_finding(assessment["id"], accepted["id"], "accepted", "open")
+    accepted = store.transition_security_finding(assessment["id"], accepted["id"], "triaged", "open")
+    store.accept_security_risk(assessment["id"], accepted["id"], {
+        "rationale": "Owner accepts this local fixture risk for a bounded period.",
+        "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
+        "expected_updated": accepted["updated"],
+    })
     fixed = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic fixed finding", severity="medium"), assessment))
     store.transition_security_finding(assessment["id"], fixed["id"], "triaged", "open")
@@ -480,6 +485,49 @@ def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     assert f"Finding ID: `{accepted['id']}`" in report
     assert "not independently verified security outcomes" in report
     assert "fixture approval" not in report
+    store.db.close()
+
+
+def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(tmp_path):
+    path = tmp_path / "risk-decision.sqlite3"
+    store = Store(path)
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    due = (date.today() + timedelta(days=30)).isoformat()
+    decision = {"rationale": "Owner accepts the synthetic fixture risk until the next review.",
+                "review_due_date": due, "expected_updated": finding["updated"]}
+    with pytest.raises(ValueError, match="not permitted"):
+        store.transition_security_finding(assessment["id"], finding["id"], "accepted", "open")
+    with pytest.raises(ValueError, match="reviewed finding"):
+        store.accept_security_risk(assessment["id"], finding["id"], decision)
+    for invalid in (decision | {"rationale": "short"}, decision | {"rationale": "api_key=synthetic-secret"},
+                    decision | {"rationale": "Contact person@example.org for this fixture decision."},
+                    decision | {"review_due_date": "2020-01-01"}, decision | {"review_due_date": "2027-02-30"}):
+        with pytest.raises(ValueError):
+            validate_risk_acceptance(invalid)
+    triaged = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "open")
+    with pytest.raises(ValueError, match="not permitted"):
+        store.transition_security_finding(assessment["id"], finding["id"], "accepted", "triaged")
+    with pytest.raises(ValueError, match="changed or was removed"):
+        store.accept_security_risk(assessment["id"], finding["id"], decision)
+    decision["expected_updated"] = triaged["updated"]
+    accepted = store.accept_security_risk(assessment["id"], finding["id"], decision)
+    assert accepted["state"] == "accepted"
+    assert accepted["risk_acceptance"]["review_due_date"] == due
+    assert accepted["risk_acceptance"]["rationale"] == decision["rationale"]
+    assert "Owner-attested risk rationale" in report_markdown(store.security_assessment(assessment["id"]))
+    due_report = report_markdown(store.security_assessment(assessment["id"]), as_of=date.fromisoformat(due))
+    assert f"Accepted-risk reviews due as of {due} UTC: 1" in due_report
+    store.db.close()
+    store = Store(path)
+    assert store.security_assessment(assessment["id"])["findings"][0]["risk_acceptance"]["review_due_date"] == due
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="current authorised assessment"):
+        store.accept_security_risk(assessment["id"], finding["id"], decision | {"expected_updated": accepted["updated"]})
+    reopened = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "accepted")
+    assert reopened["risk_acceptance"] is None
+    assert any(event["kind"] == "finding_risk_accepted" for event in store.security_assessment(assessment["id"])["events"])
     store.db.close()
 
 
@@ -685,11 +733,25 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert worklist["assessment_id"] == item["id"] and worklist["unresolved_count"] == 1
         assert worklist["items"] == [{"finding_id": finding["id"], "severity": "medium", "state": "triaged", "due_date": None, "timing": "unscheduled"}]
         assert "Fix fixture" not in json.dumps(worklist) and "Team" not in json.dumps(worklist)
+        risk_path = f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/risk-acceptance"
+        with pytest.raises(urllib.error.HTTPError) as denied_risk:
+            call("POST", risk_path, {"rationale": "Owner accepts synthetic fixture risk for review.",
+                                     "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
+                                     "expected_updated": remediation["updated"]}, authorised=False)
+        assert denied_risk.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as bypass:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "accepted", "expected_state": "triaged"})
+        assert bypass.value.code == 400
         with pytest.raises(urllib.error.HTTPError) as stale:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Stale plan", "verification_note": "", "expected_updated": finding["updated"]})
         assert stale.value.code == 400
+        accepted = json.loads(call("POST", risk_path, {"rationale": "Owner accepts synthetic fixture risk for review.",
+            "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
+            "expected_updated": remediation["updated"]}).read())["finding"]
+        assert accepted["state"] == "accepted" and accepted["risk_acceptance"]["rationale"].startswith("Owner accepts")
         report = json.loads(call("GET", f"/v1/security/assessments/{item['id']}/report").read())["markdown"]
         assert finding["state"] == "triaged" and "did not run scanners" in report and "Fix fixture" in report
+        assert "Owner-attested risk rationale" in report
         local_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["source_review"])
         local_item = json.loads(call("POST", "/v1/security/assessments", local_payload).read())["assessment"]
         scan = json.loads(call("POST", f"/v1/security/assessments/{local_item['id']}/source-review", {"path": "sample.py"}).read())

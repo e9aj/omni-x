@@ -173,7 +173,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type LearningReview = {
   id: string;
@@ -317,7 +317,7 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
-type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; created: number; updated: number };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
@@ -887,6 +887,7 @@ export function App() {
   const [migrationTotal, setMigrationTotal] = useState(0);
   const [migrationNextOffset, setMigrationNextOffset] = useState<number | null>(null);
   const [migrationSelection, setMigrationSelection] = useState("");
+  const [migrationFullReview, setMigrationFullReview] = useState<{ conversation_id: string; source_sha256: string; content: string; message_count: number; import_truncated: boolean }>();
   const [migrationImportedPath, setMigrationImportedPath] = useState("");
   const [migrationStatus, setMigrationStatus] = useState("");
   const [migrationBusy, setMigrationBusy] = useState(false);
@@ -2757,6 +2758,7 @@ export function App() {
     if (!path || migrationBusy) return;
     setMigrationBusy(true);
     setMigrationStatus("");
+    setMigrationFullReview(undefined);
     setMigrationImportedPath("");
     setMigrationBatchSelected([]);
     setMigrationBatchConfirming(false);
@@ -2775,6 +2777,20 @@ export function App() {
       setMigrationConfirming(false);
       setMigrationStatus(result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page.");
     } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+    finally { setMigrationBusy(false); }
+  }
+  async function inspectFullConversation() {
+    if (!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash) return;
+    const conversationId = migrationSelection;
+    const sourceSha256 = migrationSourceHash;
+    setMigrationBusy(true);
+    setMigrationFullReview(undefined);
+    try {
+      const result = await invoke<{ conversation_id: string; source_sha256: string; content: string; message_count: number; import_truncated: boolean }>("backend_brain_inspect_conversation", { path: migrationPath.trim(), conversationId, sourceSha256 });
+      if (!result || result.conversation_id !== conversationId || result.source_sha256 !== sourceSha256 || typeof result.content !== "string" || result.content.length > 500_000 || !Number.isInteger(result.message_count) || result.message_count < 1 || result.message_count > 100 || typeof result.import_truncated !== "boolean") throw new Error("Full conversation review was invalid.");
+      setMigrationFullReview(result);
+      setMigrationStatus(`Loaded the exact bounded note text for ${result.message_count} included messages. Private/tool messages remain excluded. Review before choosing import.`);
+    } catch (error) { setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
   function plannedBatchConversations() {
@@ -4072,6 +4088,21 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function acceptSecurityFindingRisk(event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const rationale = String(form.get("rationale") ?? "").trim();
+    const reviewDueDate = String(form.get("review_due_date") ?? "");
+    if (rationale.length < 20 || rationale.length > 500 || !/^\d{4}-\d{2}-\d{2}$/.test(reviewDueDate)) return;
+    if (!window.confirm("Record this risk as owner accepted until the selected review date? The finding remains in the report and can be reopened.")) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      await invoke("backend_security_workspace", { action: "finding_risk_acceptance", assessmentId: item.id, findingId: finding.id, payload: { rationale, review_due_date: reviewDueDate, expected_updated: finding.updated } });
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice("Owner-attested risk acceptance recorded locally with a review date.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
   async function previewSecurityReport(item: SecurityAssessment) {
     setSecurityBusy(true); setSecurityNotice(""); setSecurityReportPreview(null);
     try {
@@ -4448,7 +4479,15 @@ export function App() {
                     <button type="submit" disabled={securityBusy || !status.connected}>Save remediation record</button>
                   </form>}
                   {finding.state === "open" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
-                  {finding.state === "triaged" && <><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button><button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "accepted")}>Accept risk</button></>}
+                  {finding.state === "triaged" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button>}
+                  {(["triaged", "remediation_approved"].includes(finding.state)) && <form className="council-form" key={`risk-${finding.id}-${finding.updated}`} aria-label={`Accept risk for ${finding.title}`} onSubmit={(event) => void acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
+                    <strong>Owner risk decision</strong>
+                    <label>Reason for accepting this risk<textarea name="rationale" aria-label={`Risk acceptance rationale for ${finding.title}`} minLength={20} maxLength={500} rows={3} required /></label>
+                    <label>Review again by<input name="review_due_date" aria-label={`Risk acceptance review date for ${finding.title}`} type="date" min={new Date().toISOString().slice(0, 10)} max={new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10)} required /></label>
+                    <small>This is an owner attestation, not a verified fix. Do not enter secrets or personal contact details. The decision and review date appear in the local report.</small>
+                    <button type="submit" disabled={securityBusy || !status.connected}>Record owner risk acceptance</button>
+                  </form>}
+                  {finding.state === "accepted" && <p role="note">{finding.risk_acceptance ? `Owner-attested risk: ${finding.risk_acceptance.rationale} · review by ${finding.risk_acceptance.review_due_date}` : "Legacy accepted state has no recorded rationale or review date; reopen and review it."}</p>}
                   {finding.state === "remediation_approved" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
                   {(finding.state === "fixed" || finding.state === "accepted") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
                 </article>)}</section>
@@ -5000,12 +5039,14 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationSourceHash && migrationTotal > 200 && <div className="migration-pages" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span role="status" aria-live="polite" aria-label={`Conversations ${migrationOffset + 1}–${Math.min(migrationOffset + 200, migrationTotal)} of ${migrationTotal}`}>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
               {migrationItems.length > 0 && <>
-                <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
+                <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
+                <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
@@ -5119,6 +5160,7 @@ export function App() {
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}
+                      {Boolean(item.prior_job_ids?.length) && <p role="note">Earlier task attempts retained in the local checkpoint: {item.prior_job_ids?.length}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
                       {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
                       {waitingForEvidence && <div>
@@ -5149,9 +5191,10 @@ export function App() {
                   })}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
-                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected"} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && <button type="button" disabled={!status.connected || goalBusy || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
                   {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
-                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || (step?.task_state === "failed" && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" ? "start" : "pause")}>{step?.task_state === "failed" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
+                  {((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3) && <p role="alert">Milestone retry limit reached; cancel or create a new goal.</p>}
+                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || ((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3)} onClick={() => void actOnGoal(goal, step?.task_state === "failed" || step?.task_state === "cancelled" ? "start" : "pause")}>{step?.task_state === "failed" || step?.task_state === "cancelled" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
                   {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}
                   {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}
                 </article>;

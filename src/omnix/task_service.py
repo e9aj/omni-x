@@ -300,6 +300,12 @@ class TaskService:
                 raise ValueError("goal cannot be started in its current state")
             if goal["steps"][goal["current_step"]].get("state") == "rejected":
                 raise ValueError("rejected milestone requires an owner-reviewed revision before resuming")
+            current = goal["steps"][goal["current_step"]]
+            existing = self.store.job(current["job_id"]) if current.get("job_id") else None
+            if existing and existing["state"] in {"failed", "cancelled"}:
+                # Keep a paused goal paused, and its failed job bound, if the
+                # durable retry cap or unsettled specialist tree blocks reset.
+                goal = self.store.reset_goal_step(goal_id, goal["current_step"])
             if goal["state"] != "active":
                 goal = self.store.set_goal_state(goal_id, "active")
             current = goal["steps"][goal["current_step"]]
@@ -314,8 +320,6 @@ class TaskService:
                     task_id = self._queue_goal_step(goal)
                     return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
                 return {"goal": self.store.get_goal(goal_id), "task_id": existing["id"], "continued": False, "awaiting_review": True}
-            if existing and existing["state"] in {"failed", "cancelled"}:
-                goal = self.store.reset_goal_step(goal_id, goal["current_step"])
             task_id = self._queue_goal_step(goal)
             return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
         if action == "pause":

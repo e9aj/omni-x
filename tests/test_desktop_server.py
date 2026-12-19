@@ -1179,12 +1179,29 @@ def test_selective_chatgpt_export_import_is_authenticated_and_local(monkeypatch,
             preview = json.loads(response.read())
         assert len(preview["conversations"]) == 1
         selected = preview["conversations"][0]
+        review_url = (f"{base}/v1/brain/import/conversations/full?path=conversations.json"
+                      f"&conversation_id={selected['id']}&source_sha256={preview['source_sha256']}")
+        with pytest.raises(urllib.error.HTTPError) as review_denied:
+            urllib.request.urlopen(review_url, timeout=2)
+        assert review_denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(review_url, headers=headers), timeout=2) as response:
+            full_review = json.loads(response.read())
+        assert full_review["conversation_id"] == selected["id"]
+        assert full_review["source_sha256"] == preview["source_sha256"]
+        assert "A synthetic user question" in full_review["content"]
+        assert "private reasoning" not in full_review["content"]
+        stale_url = review_url.rsplit("source_sha256=", 1)[0] + "source_sha256=" + "0" * 64
+        with pytest.raises(urllib.error.HTTPError) as stale_review:
+            urllib.request.urlopen(urllib.request.Request(stale_url, headers=headers), timeout=2)
+        assert stale_review.value.code == 400
+        assert not vault.exists() or not list(vault.rglob("*.md"))
         body = json.dumps({"path": "conversations.json", "conversation_id": selected["id"], "source_sha256": preview["source_sha256"], "destination": "projects/fixture/imported.md"}).encode()
         request = urllib.request.Request(f"{base}/v1/brain/import/conversations", data=body, headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             imported = json.loads(response.read())
             assert response.status == 201
         note = (vault / imported["path"]).read_text(encoding="utf-8")
+        assert note == full_review["content"]
         assert "A synthetic user question" in note and "A synthetic answer" in note
         assert "private reasoning" not in note and preview["source_sha256"] in note
         assert server.tasks.store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0

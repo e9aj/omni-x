@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
-from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_export, inspect_markdown_source
+from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_conversation, inspect_export, inspect_markdown_source
 from omnix.document_intelligence import DocumentExtractor
 
 
@@ -312,9 +312,14 @@ def test_chatgpt_export_zip_previews_numbered_shards_in_order_and_imports_one(tm
     preview = inspect_export(extractor, export.name)
     assert [item["title"] for item in preview["conversations"]] == ["Synthetic migration fixture", "Second shard"]
     selected = preview["conversations"][1]
+    full_review = inspect_conversation(extractor, export.name, selected["id"], preview["source_sha256"])
+    assert "Only the second shard answer" in full_review["content"]
+    assert "The proposal has two risks." not in full_review["content"]
+    assert "private chain of thought" not in full_review["content"]
     result = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), export.name,
                                  selected["id"], preview["source_sha256"], "sharded.md")
     note = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
+    assert note == full_review["content"]
     assert "Only the second shard answer" in note
     assert "The proposal has two risks." not in note
 

@@ -311,10 +311,73 @@ def test_goal_resume_adapts_failed_milestone_without_repeating_failure_details(t
         recovered = store.get_goal(goal["id"])
         assert recovered["steps"][0]["task_state"] == "completed"
         assert recovered["steps"][0]["replan_count"] == 1
+        assert recovered["steps"][0]["prior_job_ids"] == [first["task_id"]]
         assert "Work only on this milestone: Verify the requested local result" in prompts[0]
         assert len(prompts) == 2
     finally:
         service.close()
+        store.db.close()
+
+
+def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_path):
+    store = Store(tmp_path / "goal-retry-stop.sqlite")
+    service = TaskService(Settings(), store=store,
+                          executor=lambda *_args: pytest.fail("exhausted goal must not dispatch"))
+    try:
+        goal = service.create_goal("Synthetic bounded recovery", ["Check local evidence"],
+                                   request_limit=8, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        attempts = []
+        for index in range(3):
+            task_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+            attempts.append(task_id)
+            assert store.claim_job(task_id)
+            assert store.finish_running_job(task_id, "failed", error="synthetic failure")
+            if index < 2:
+                reset = store.reset_goal_step(goal["id"], 0)
+                assert reset["steps"][0]["prior_job_ids"] == attempts
+        paused = store.set_goal_state(goal["id"], "paused")
+        assert paused["steps"][0]["job_id"] == attempts[-1]
+        before = (paused["request_budget"], paused["token_budget"], paused["history"])
+        with pytest.raises(ValueError, match="retry limit reached"):
+            service.goal_action(goal["id"], "resume")
+        current = store.get_goal(goal["id"])
+        assert current["state"] == "paused" and current["steps"][0]["state"] == "running"
+        assert current["steps"][0]["job_id"] == attempts[-1]
+        assert current["steps"][0]["prior_job_ids"] == attempts[:-1]
+        assert current["steps"][0]["attempts"] == 3
+        assert (current["request_budget"], current["token_budget"], current["history"]) == before
+        assert all(store.job(task_id)["state"] == "failed" for task_id in attempts)
+        reopened = Store(store.path)
+        try:
+            persisted = reopened.get_goal(goal["id"])
+            assert persisted["state"] == "paused"
+            assert persisted["steps"][0]["job_id"] == attempts[-1]
+            assert persisted["steps"][0]["prior_job_ids"] == attempts[:-1]
+        finally:
+            reopened.db.close()
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_goal_retry_waits_for_all_specialists_to_settle(tmp_path):
+    store = Store(tmp_path / "goal-retry-specialists.sqlite")
+    try:
+        goal = store.create_goal("Synthetic specialist recovery", ["Check result"])
+        store.set_goal_state(goal["id"], "active")
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        child = store.create_job("Synthetic specialist", parent_job_id=root)
+        assert store.finish_running_job(root, "failed", error="synthetic failure")
+        with pytest.raises(ValueError, match="specialist tasks must settle"):
+            store.reset_goal_step(goal["id"], 0)
+        assert store.get_goal(goal["id"])["steps"][0]["job_id"] == root
+        assert store.cancel_job(child)
+        reset = store.reset_goal_step(goal["id"], 0)
+        assert reset["steps"][0]["prior_job_ids"] == [root]
+        assert reset["steps"][0]["job_id"] is None
+    finally:
         store.db.close()
 
 

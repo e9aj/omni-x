@@ -296,6 +296,42 @@ def test_restart_recovers_other_goals_when_one_saved_checkpoint_fails(monkeypatc
         store.db.close()
 
 
+def test_restart_pauses_invalid_goal_cursor_without_blocking_other_goals(monkeypatch, tmp_path):
+    path = tmp_path / "goal-invalid-cursor.sqlite"
+    store = Store(path)
+    goals = [store.create_goal(f"Review local fixture {index}", [f"Check fixture {index}"])
+             for index in range(2)]
+    broken, healthy = sorted(goals, key=lambda goal: goal["id"])
+    store.set_goal_state(broken["id"], "active")
+    store.set_goal_state(healthy["id"], "active")
+    with store.db:
+        store.db.execute("UPDATE goals SET current_step=9 WHERE id=?", (broken["id"],))
+    store.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered, executor=lambda *_args: pytest.fail("recovery must not execute"))
+    try:
+        monkeypatch.setattr(service, "_queue_goal_step", lambda goal: recovered.queue_goal_step(
+            goal["id"], goal["current_step"], {}))
+        service._recover_goal_execution()
+        paused = recovered.get_goal(broken["id"])
+        resumed = recovered.get_goal(healthy["id"])
+        assert paused["state"] == "paused"
+        assert paused["current_step"] == 9
+        assert paused["steps"][0]["job_id"] is None
+        assert [event["kind"] for event in paused["history"]].count("goal_checkpoint_invalid") == 1
+        assert resumed["steps"][0]["job_id"] is not None
+        with pytest.raises(ValueError, match="milestone checkpoint is invalid"):
+            recovered.set_goal_state(broken["id"], "active")
+        service._recover_goal_execution()
+        assert [event["kind"] for event in recovered.get_goal(broken["id"])["history"]].count(
+            "goal_checkpoint_invalid") == 1
+        assert len(recovered.jobs(10)) == 1
+    finally:
+        service.close()
+        recovered.db.close()
+
+
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)

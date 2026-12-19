@@ -311,6 +311,7 @@ class TaskService:
         index = int(goal.get("current_step", -1))
         steps = goal.get("steps") or []
         if not 0 <= index < len(steps):
+            self.store.pause_invalid_goal_cursor(goal["id"], index)
             return
         current = steps[index]
         attempts = current.get("attempts")

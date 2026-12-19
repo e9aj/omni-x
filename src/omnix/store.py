@@ -1144,6 +1144,8 @@ class Store:
                 raise ValueError("finished goals cannot be resumed or changed")
             steps = json.loads(row["steps_json"])
             cursor = int(row["current_step"])
+            if not isinstance(steps, list) or not 0 <= cursor < len(steps):
+                raise ValueError("goal milestone checkpoint is invalid; owner review required")
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
                 if "_retry_restore" in current and not self._valid_goal_retry_marker_locked(ident, current):
@@ -1253,6 +1255,27 @@ class Store:
                 "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',?,?)",
                 (ident, "Next milestone was not queued under current execution or saved-evidence checks; owner review and explicit Resume required", now),
             )
+        return True
+
+    @_locked
+    def pause_invalid_goal_cursor(self, ident: str, expected_cursor: int) -> bool:
+        """Quarantine an active checkpoint whose saved cursor cannot name a milestone."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != expected_cursor:
+                return False
+            try:
+                steps = json.loads(row["steps_json"])
+            except (TypeError, ValueError):
+                steps = None
+            if isinstance(steps, list) and 0 <= expected_cursor < len(steps):
+                return False
+            now = time.time()
+            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active' AND current_step=?",
+                            (now, ident, expected_cursor))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_checkpoint_invalid',?,?)",
+                            (ident, "Saved milestone cursor is invalid; owner review required before further work", now))
         return True
 
     @_locked

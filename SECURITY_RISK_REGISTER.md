@@ -358,3 +358,9 @@ Medium — encrypted exports create a new file exclusively and verify the archiv
 ### Hosted loader capture follow-up — 19 December 2026
 
 High — exact `0f18b9a` Windows Desktop failed both real LPAC workers with access denied. The loader diagnostic attached but returned no status. The next diagnostic corrects the Windows byte length and verifies capture with a synthetic child before interpreting actual worker output. The control passed locally without changing host image flags. Hosted evidence is pending; no filesystem, network, process or credential permission has been broadened. Restricted execution remains disabled. Exact `c69b27a` Security passed. Cold accessible input and strict packaged acceptance remain unproven.
+
+### Packaged LPAC and startup follow-up — 19 December 2026
+
+High — exact `8775860` failed both packaged LPAC workers. Image mapping, file execute access, direct imports and a same-bundle control succeeded, but full Python loading still returned `0xc0000022`. The synthetic debugger control passed; actual workers emitted no recognised loader strings. A hosted-only diagnostic now uses the documented GFlags string representation, restoring the previous value. No capability or ACL was broadened. The cause and product isolation remain unproven.
+
+High — the same hosted run measured 28,642 ms to cold accessible input and 1,194 ms warm. Subsequent hidden builder samples had a 462 ms median. The three-second cold target remains unmet. Strict packaged acceptance remains a release gate. No host security settings were changed locally.

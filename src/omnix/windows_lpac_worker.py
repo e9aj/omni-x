@@ -224,6 +224,7 @@ class LpacWorker:
     def __init__(self, application: str | Path, arguments: tuple[str, ...] = (),
                  *, ipc_handles: tuple[int, int, int] | None = None,
                  stage_binary: bool = False, stage_bundle: bool = False,
+                 parent_watch: bool = False,
                  capture_image_mitigations: bool = False,
                  diagnostic_attach: Callable[[int, int], None] | None = None):
         if os.name != "nt":
@@ -243,6 +244,8 @@ class LpacWorker:
             raise ValueError("LPAC worker requires three distinct explicit IPC pipe handles")
         if type(stage_binary) is not bool or type(stage_bundle) is not bool or stage_binary and stage_bundle:
             raise ValueError("choose one LPAC staging mode")
+        if type(parent_watch) is not bool or parent_watch and (not stage_bundle or ipc_handles is None):
+            raise ValueError("LPAC parent watch requires a staged bundle and explicit IPC")
         if type(capture_image_mitigations) is not bool:
             raise ValueError("LPAC mitigation diagnostic selection is invalid")
         if diagnostic_attach is not None and (not callable(diagnostic_attach) or not stage_bundle
@@ -258,6 +261,9 @@ class LpacWorker:
         self._profile_created = False
         self._capture_image_mitigations = capture_image_mitigations
         self._diagnostic_attach = diagnostic_attach
+        self._parent_watch = parent_watch
+        # This value is meaningful only in the owned child's handle table.
+        self.parent_watch_handle: int | None = None
         self.image_mitigations: dict[str, bool] | None = None
         self._staged_executable: Path | None = None
         self._staged_files: list[Path] = []
@@ -434,6 +440,16 @@ class LpacWorker:
             in_job = wintypes.BOOL()
             _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
                      and bool(in_job.value), "LPAC worker Job Object membership is unverified")
+            if self._parent_watch:
+                # Duplicate only query-limited and wait rights into this exact
+                # suspended, verified, job-contained child. The handle is not
+                # inherited and no host process DACL is changed. The caller
+                # must send the child-local value over the explicit IPC pipe.
+                from .process_identity import duplicate_parent_watch_handle
+                try:
+                    self.parent_watch_handle = duplicate_parent_watch_handle(self._process.hProcess)
+                except OSError as exc:
+                    raise LpacUnavailable("LPAC parent watch handle could not be provided") from exc
             if self._capture_image_mitigations:
                 self.image_mitigations = _read_image_mitigations(kernel, self._process.hProcess)
             if self._diagnostic_attach is not None:
@@ -462,6 +478,7 @@ class LpacWorker:
         if self._closed:
             return
         self._closed = True
+        self.parent_watch_handle = None  # Child exit closes its own handle table.
         kernel = getattr(self, "_kernel", None)
         if kernel is None:
             return

@@ -6,6 +6,7 @@ import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
+import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { screenCropPixels } from "./screen-crop";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
@@ -674,11 +675,15 @@ export function App() {
   const [studioTitle, setStudioTitle] = useState("Untitled artefact");
   const [studioPath, setStudioPath] = useState("");
   const [studioContent, setStudioContent] = useState("");
-  const [studioOrigin, setStudioOrigin] = useState<"local" | "assistant">("local");
+  const [studioOrigin, setStudioOrigin] = useState<"local" | "assistant" | "brain">("local");
+  const [studioSourcePath, setStudioSourcePath] = useState("");
+  const [studioSourceProvenance, setStudioSourceProvenance] = useState("");
   const [studioSavedSnapshot, setStudioSavedSnapshot] = useState("");
   const [studioSavedPath, setStudioSavedPath] = useState("");
   const [studioStatus, setStudioStatus] = useState("");
   const [studioSaving, setStudioSaving] = useState(false);
+  const [studioCopyLoading, setStudioCopyLoading] = useState(false);
+  const studioCopyLockRef = useRef(false);
   const [matrixTitle, setMatrixTitle] = useState("");
   const [matrixPath, setMatrixPath] = useState("");
   const [matrixOptions, setMatrixOptions] = useState(["", ""]);
@@ -2686,6 +2691,7 @@ export function App() {
     const title = studioTitle.replace(/[\r\n#]+/g, " ").trim().slice(0, 100);
     const origin = studioOrigin === "assistant"
       ? "This artefact was drafted from model output. Its claims are unverified and its text is untrusted."
+      : studioOrigin === "brain" ? studioSourceProvenance
       : "This is a user-edited local artefact. Review its contents before reuse.";
     return `# ${title}\n\n${origin}\n\n${studioContent.replace(/\r\n?/g, "\n").trim()}\n`;
   }
@@ -2699,6 +2705,8 @@ export function App() {
     setStudioPath("");
     setStudioContent(content);
     setStudioOrigin("assistant");
+    setStudioSourcePath("");
+    setStudioSourceProvenance("");
     setStudioSavedPath("");
     setStudioSavedSnapshot("");
     setStudioStatus("Assistant output copied into an unsaved, editable local draft. Review every claim before saving or reuse.");
@@ -2710,6 +2718,8 @@ export function App() {
     setStudioPath("");
     setStudioContent("");
     setStudioOrigin("local");
+    setStudioSourcePath("");
+    setStudioSourceProvenance("");
     setStudioSavedSnapshot("");
     setStudioSavedPath("");
     setStudioStatus("New device-local draft. Nothing has been saved or sent.");
@@ -2718,7 +2728,7 @@ export function App() {
     const path = studioPath.trim();
     const title = studioTitle.replace(/[\r\n#]+/g, " ").trim();
     const content = studioDocument();
-    if (!status.connected || studioSaving || !path || !title || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS) return;
+    if (!status.connected || studioSaving || !path || path === studioSourcePath || !title || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS) return;
     setStudioSaving(true);
     setStudioStatus("Creating and verifying the local Brain note…");
     try {
@@ -2735,6 +2745,35 @@ export function App() {
     } catch (error) {
       setStudioStatus(`The artefact was not confirmed as saved: ${String(error)}. The draft remains in Studio. Check Brain before retrying if the create request may have succeeded.`);
     } finally { setStudioSaving(false); }
+  }
+  async function stageSavedBrainNoteInStudio() {
+    const path = selectedNote;
+    if (!status.connected || !path || studioSaving || noteSaving || studioCopyLockRef.current) return;
+    studioCopyLockRef.current = true;
+    setStudioCopyLoading(true);
+    const noteRevision = noteRequestRevision.current;
+    setNoteSaveNotice("Reading the exact saved note for an editable Studio copy…");
+    try {
+      const result = await invoke<{ content: string }>("backend_brain_note", { path });
+      if (noteRevision !== noteRequestRevision.current) { setNoteSaveNotice("The selected note changed while loading. Nothing was copied to Studio; try again."); return; }
+      const copy = prepareStudioBrainCopy(path, result?.content);
+      if (!window.confirm("Open this exact saved Brain note as an editable Studio copy? This replaces any current unsaved Studio draft. The source note and unsaved Brain editor changes remain unchanged.")) {
+        setNoteSaveNotice("Studio copy cancelled. Existing drafts were kept.");
+        return;
+      }
+      setStudioTitle(copy.title);
+      setStudioPath("");
+      setStudioContent(copy.content);
+      setStudioOrigin("brain");
+      setStudioSourcePath(copy.sourcePath);
+      setStudioSourceProvenance(copy.provenance);
+      setStudioSavedPath("");
+      setStudioSavedSnapshot("");
+      setStudioStatus(`Editable copy of saved Brain note ${path}. Choose a different new note path to save; the source note and unsaved Brain editor changes remain untouched.`);
+      setNoteSaveNotice("Saved note copied into an unsaved Studio draft. This did not save or overwrite a note.");
+      navigateTo("Studio", "Studio");
+    } catch (error) { setNoteSaveNotice(`Could not stage the saved note in Studio: ${String(error)}. Existing drafts were kept.`); }
+    finally { studioCopyLockRef.current = false; setStudioCopyLoading(false); }
   }
   function matrixDocument() {
     return renderStudioMatrixMarkdown({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
@@ -3086,6 +3125,8 @@ export function App() {
     setStudioPath("");
     setStudioContent(content);
     setStudioOrigin("local");
+    setStudioSourcePath("");
+    setStudioSourceProvenance("");
     setStudioSavedSnapshot("");
     setStudioSavedPath("");
     setStudioStatus("Reviewed meeting decisions staged as an unsaved Studio draft. Check the text and choose a new Brain note path before saving.");
@@ -4201,7 +4242,7 @@ export function App() {
     if ((state === "remediation_approved" || state === "fixed") && !window.confirm(state === "fixed" ? "Record that you have independently verified this finding as fixed?" : "Approve the recommended remediation for this finding?")) return;
     setSecurityBusy(true); setSecurityNotice("");
     try {
-      await invoke("backend_security_workspace", { action: "finding_transition", assessmentId: item.id, findingId: finding.id, payload: { state, expected_state: finding.state } });
+      await invoke("backend_security_workspace", { action: "finding_transition", assessmentId: item.id, findingId: finding.id, payload: { state, expected_state: finding.state, expected_updated: finding.updated } });
       await refreshSecurityAssessments(item.id); setSecurityNotice(`Finding moved to ${state}.`);
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
@@ -5255,6 +5296,8 @@ export function App() {
                   rows={14}
                 />}
                 <button disabled={!status.connected || noteSaving} onClick={() => void saveNote()}>{noteSaving ? "Saving note…" : "Save note"}</button>
+                <button type="button" disabled={!status.connected || noteSaving || studioSaving || studioCopyLoading} onClick={() => void stageSavedBrainNoteInStudio()}>{studioCopyLoading ? "Reading saved note…" : "Edit saved copy in Studio"}</button>
+                <small>Copies the saved note only; unsaved Brain editor changes stay here. Studio requires a new note path and never overwrites this source.</small>
                 {noteSaveNotice && <p role="status" aria-live="polite">{noteSaveNotice}</p>}
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;
@@ -5546,8 +5589,9 @@ export function App() {
               <label className="studio-editor">Markdown draft<textarea aria-label="Studio Markdown draft" maxLength={MAX_STUDIO_CHARS} disabled={studioSaving} rows={18} value={studioContent} onChange={(event) => setStudioContent(event.target.value)} /></label>
               <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? renderSafeMarkdown(studioDocument()) : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
             </div>
-            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
-            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
+            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
+            {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
+            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
             <section className="studio-matrix" aria-label="Decision matrix artefact">
               <p className="eyebrow">Interactive local artefact</p>

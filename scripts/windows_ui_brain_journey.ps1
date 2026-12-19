@@ -2229,7 +2229,8 @@ $markdownMigrationFailure = $null
 try {
 $markdownSourceName = 'omnix-ui-markdown-' + [guid]::NewGuid().ToString('N') + '.md'
 $markdownSourcePath = Join-Path $WorkspaceRoot $markdownSourceName
-$markdownFixture = "# Synthetic Obsidian import`n`nThis locally selected fixture is untrusted source material.`n"
+$markdownPageMarker = 'Second-page synthetic Markdown marker'
+$markdownFixture = "# Synthetic Obsidian import`n`nThis locally selected fixture is untrusted source material.`n" + ('A' * 8000) + "`n$markdownPageMarker`n"
 [System.IO.File]::WriteAllText($markdownSourcePath, $markdownFixture, [System.Text.UTF8Encoding]::new($false))
 $markdownDestination = 'projects/ui-markdown-' + [guid]::NewGuid().ToString('N') + '/imported.md'
 $markdownHash = (Get-FileHash -LiteralPath $markdownSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -2252,6 +2253,22 @@ $markdownPreviewControl = Find-DesktopNamedElement 'Markdown knowledge preview' 
 if ((Get-DesktopAccessibleText $markdownPreviewControl) -notmatch 'Synthetic Obsidian import') {
   throw "Markdown import preview did not expose the exact synthetic fixture through its read-only value (control=$($markdownPreviewControl.Current.ControlType.ProgrammaticName), name='$($markdownPreviewControl.Current.Name)')"
 }
+if ((Get-DesktopAccessibleText $markdownPreviewControl) -match [regex]::Escape($markdownPageMarker)) { throw 'Markdown review showed content outside the first bounded page' }
+$markdownPages = Find-DesktopNamedElement 'Markdown source review pages' 30
+$nextMarkdownPage = $markdownPages.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+  [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Next page'),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+if (-not $nextMarkdownPage) { throw 'Markdown review did not expose its scoped next-page action' }
+$nextMarkdownPage.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+$secondMarkdownPageVisible = $false
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  Refresh-DesktopWindow
+  $markdownPreviewControl = Find-DesktopNamedElement 'Markdown knowledge preview' 2
+  if ((Get-DesktopAccessibleText $markdownPreviewControl) -match [regex]::Escape($markdownPageMarker)) { $secondMarkdownPageVisible = $true; break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not $secondMarkdownPageVisible) { throw 'Markdown review did not show the exact second page through the packaged UI' }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 # Invoke once: a write action must not be repeated as a pointer fallback when
 # the semantic action's delivery is uncertain. The saved note and task count
@@ -2260,7 +2277,7 @@ Invoke-DesktopButton 'Import Markdown into Brain'
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3
-if ($markdownNote.content -notmatch 'content as untrusted' -or $markdownNote.content -notmatch [regex]::Escape($markdownHash) -or $markdownNote.content -notmatch 'Synthetic Obsidian import') { throw 'Imported Markdown note did not preserve its untrusted label, exact source provenance, and content' }
+if ($markdownNote.content -notmatch 'content as untrusted' -or $markdownNote.content -notmatch [regex]::Escape($markdownHash) -or $markdownNote.content -notmatch 'Synthetic Obsidian import' -or $markdownNote.content -notmatch [regex]::Escape($markdownPageMarker)) { throw 'Imported Markdown note did not preserve its untrusted label, exact source provenance, and full content' }
 $markdownTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
 if ($markdownTaskCountAfter -ne $markdownTaskCountBefore) { throw 'Markdown knowledge import started a task or provider request' }
 Remove-Item -LiteralPath $markdownSourcePath -Force

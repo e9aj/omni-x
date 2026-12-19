@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
-from omnix.windows_lpac_worker import LpacWorker
+from omnix.windows_lpac_worker import LpacUnavailable, LpacWorker
 
 
 def check_packaged_mitigations(bundle: Path) -> dict[str, bool]:
@@ -26,6 +27,16 @@ def check_packaged_mitigations(bundle: Path) -> dict[str, bool]:
             if not isinstance(result, dict) or not result or any(type(value) is not bool for value in result.values()):
                 raise RuntimeError("suspended worker mitigation snapshot is unavailable")
             return result
+    except LpacUnavailable as exc:
+        detail = str(exc)
+        # Only these fixed names and a numeric native error may leave the
+        # diagnostic. Other native errors can contain private bundle paths.
+        if re.fullmatch(
+            r"suspended worker (?:dynamic_code|signature|image_load) mitigation policy "
+            r"is unavailable \(Windows error \d+\)", detail,
+        ):
+            raise RuntimeError(f"packaged LPAC mitigation snapshot failed: {detail}") from None
+        raise RuntimeError("packaged LPAC mitigation snapshot failed during worker launch") from None
     except Exception:
         # The diagnostic must not publish private profile/build paths from an
         # unexpected native or staging exception into hosted logs.

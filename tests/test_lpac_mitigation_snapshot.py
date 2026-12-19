@@ -42,8 +42,25 @@ def test_failed_policy_query_fails_closed_before_a_snapshot():
         def GetProcessMitigationPolicy(self, _process, policy, _output, _size):
             return policy != 8
 
-    with pytest.raises(LpacUnavailable, match="policy is unavailable"):
+    with pytest.raises(LpacUnavailable, match=r"signature mitigation policy is unavailable \(Windows error \d+\)"):
         _read_image_mitigations(Kernel(), 73)
+
+
+def test_packaged_diagnostic_reports_only_fixed_failed_query(monkeypatch, tmp_path: Path):
+    bundle = tmp_path / "private-synthetic-bundle"
+    (bundle / "_internal").mkdir(parents=True)
+    (bundle / "_internal" / "python313.dll").write_bytes(b"synthetic")
+    (bundle / "omnix-backend.exe").write_bytes(b"synthetic")
+
+    class FailedWorker:
+        def __init__(self, *_args, **_kwargs):
+            raise LpacUnavailable("suspended worker image_load mitigation policy is unavailable (Windows error 87)")
+
+    monkeypatch.setattr(diagnostic, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(diagnostic, "LpacWorker", FailedWorker)
+    with pytest.raises(RuntimeError, match=r"image_load mitigation policy.*Windows error 87") as error:
+        diagnostic.check_packaged_mitigations(bundle)
+    assert str(bundle) not in str(error.value)
 
 
 def test_packaged_diagnostic_uses_actual_worker_without_ipc_or_private_output(monkeypatch, tmp_path: Path):

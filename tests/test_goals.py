@@ -161,6 +161,53 @@ def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milest
         store.db.close()
 
 
+@pytest.mark.parametrize("stop_action", ["pause", "cancel"])
+def test_stopping_goal_cancels_specialists_after_root_completion(tmp_path, stop_action):
+    store = Store(tmp_path / f"goal-stop-completed-root-{stop_action}.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda *_args: "Synthetic second result")
+    try:
+        goal = service.create_goal("Review a bounded local result", ["Check first result", "Check second result"],
+                                   request_limit=8, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        child = store.create_job("Synthetic reviewer", parent_job_id=root, delegation_role="Reviewer")
+        assert store.claim_job(child)
+        grandchild = store.create_job("Synthetic verifier", parent_job_id=child, delegation_role="Verifier")
+        assert store.claim_job(grandchild)
+        assert store.finish_running_job(root, "completed", result="Synthetic completed result")
+        assert store.advance_goal_after_completed_job(root)["steps"][0]["state"] == "completed"
+        budgets = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+
+        stopped = service.goal_action(goal["id"], stop_action)["goal"]
+        assert stopped["state"] == ("paused" if stop_action == "pause" else "cancelled")
+        assert stopped["steps"][0]["job_id"] == root
+        assert stopped["steps"][0]["state"] == "completed"
+        assert store.job(root)["state"] == "completed"
+        assert [store.job(ident)["state"] for ident in (child, grandchild)] == ["cancelled", "cancelled"]
+        assert store.delegations(root)[0]["state"] == "cancelled"
+        assert store.delegations(child)[0]["state"] == "cancelled"
+        assert stopped["steps"][1]["job_id"] is None
+        assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == budgets
+        assert not store.finish_running_job(child, "completed", result="late result")
+        assert not store.finish_running_job(grandchild, "completed", result="late result")
+
+        if stop_action == "pause":
+            reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first result after stopping specialists.",
+                                           stopped["steps"][0]["criterion_ids"], step_index=0)
+            assert reviewed["goal"]["state"] == "paused" and reviewed["task_id"] is None
+            assert reviewed["goal"]["steps"][1]["job_id"] is None
+            resumed = service.goal_action(goal["id"], "resume")
+            assert resumed["continued"] is True and resumed["task_id"] not in {root, child, grandchild}
+            assert wait_for(store, resumed["task_id"])["state"] == "completed"
+        else:
+            with pytest.raises(ValueError, match="cannot be started"):
+                service.goal_action(goal["id"], "resume")
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_exact_result_excerpt_binds_owner_evidence_and_detects_later_change(tmp_path):
     store = Store(tmp_path / "goal-result-binding.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("no provider call expected"))
@@ -1223,7 +1270,10 @@ def test_goal_replan_waits_for_child_and_never_retries_exhausted_milestone(tmp_p
         assert store.claim_job(root)
         child = store.create_job("Synthetic specialist", parent_job_id=root)
         assert store.finish_running_job(root, "failed", error="synthetic failure")
-        store.set_goal_state(goal["id"], "paused")
+        # Model a persisted pre-fix paused checkpoint whose failed root still
+        # has an unsettled child; the normal Pause path now cancels that tree.
+        store.db.execute("UPDATE goals SET state='paused' WHERE id=?", (goal["id"],))
+        store.db.commit()
         step = store.get_goal(goal["id"])["steps"][0]
         with pytest.raises(ValueError, match="specialist tasks must settle"):
             store.replan_goal_step(goal["id"], 0, step["id"], root, "New local criterion")

@@ -33,6 +33,15 @@ def finding_payload(**overrides):
     return value | overrides
 
 
+def transition_finding(store, assessment_id, finding_id, state, expected_state, *, expected_updated=None):
+    """Use the displayed revision for existing state-machine tests."""
+    if expected_updated is None:
+        current = store.security_assessment(assessment_id)
+        finding = next((item for item in current["findings"] if item["id"] == finding_id), None) if current else None
+        expected_updated = finding["updated"] if finding else 0.0
+    return store.transition_security_finding(assessment_id, finding_id, state, expected_state, expected_updated)
+
+
 def test_assessment_scope_rejects_wildcards_ranges_credentials_and_remote_http():
     for target in ("https://*.example.com", "192.0.2.0/24", "http://example.com", "https://user:pass@example.com", "https://example.com/path"):
         with pytest.raises(ValueError):
@@ -237,7 +246,7 @@ def test_identical_guardian_review_is_idempotent_without_resolving_old_findings(
     first = store.record_security_source_review(assessment["id"], first_review)
     assert len(first["findings"]) == 1
     finding_id = first["findings"][0]["id"]
-    store.transition_security_finding(assessment["id"], finding_id, "triaged", "open")
+    transition_finding(store, assessment["id"], finding_id, "triaged", "open")
     repeated = store.record_security_source_review(assessment["id"], first_review)
     assert len(repeated["findings"]) == 1
     assert repeated["findings"][0]["id"] == finding_id
@@ -438,24 +447,24 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     authorised = store.create_security_assessment(validate_create(assessment_payload()))
     active = store.transition_security_assessment(authorised["id"], "active", "authorised")
     finding = store.add_security_finding(active["id"], validate_finding(finding_payload(), active))
-    reviewed = store.transition_security_finding(active["id"], finding["id"], "triaged", "open")
-    approved = store.transition_security_finding(active["id"], finding["id"], "remediation_approved", "triaged")
+    reviewed = transition_finding(store, active["id"], finding["id"], "triaged", "open")
+    approved = transition_finding(store, active["id"], finding["id"], "remediation_approved", "triaged")
     with pytest.raises(ValueError, match="verification note"):
-        store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+        transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Reviewed the local fixture and reran its check", "expected_updated": approved["updated"]})
-    fixed = store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+    fixed = transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     assert (reviewed["state"], approved["state"], fixed["state"]) == ("triaged", "remediation_approved", "fixed")
-    reopened = store.transition_security_finding(active["id"], finding["id"], "triaged", "fixed")
+    reopened = transition_finding(store, active["id"], finding["id"], "triaged", "fixed")
     assert reopened["remediation"]["verification_current"] is False
-    store.transition_security_finding(active["id"], finding["id"], "remediation_approved", "triaged")
+    transition_finding(store, active["id"], finding["id"], "remediation_approved", "triaged")
     with pytest.raises(ValueError, match="current user-attested verification note"):
-        store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+        transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     refreshed = store.security_assessment(active["id"])["findings"][0]
     store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Rechecked after reopening", "expected_updated": refreshed["updated"]})
-    fixed = store.transition_security_finding(active["id"], finding["id"], "fixed", "remediation_approved")
+    fixed = transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     assert fixed["remediation"]["verification_current"] is True
     with pytest.raises(ValueError, match="changed"):
-        store.transition_security_finding(active["id"], finding["id"], "triaged", "open")
+        transition_finding(store, active["id"], finding["id"], "triaged", "open")
     report = report_markdown(store.security_assessment(active["id"]))
     assert "OMNI-X did not run scanners, connect to targets" in report
     assert "Fixture dependency advisory" in report
@@ -472,7 +481,7 @@ def test_remediation_is_bounded_scoped_revisioned_and_persistent(tmp_path):
     body = {"owner": "App team", "due_date": "2027-02-01", "plan": "Update the local fixture", "verification_note": "", "expected_updated": finding["updated"]}
     with pytest.raises(ValueError, match="triaged"):
         store.record_security_remediation(assessment["id"], finding["id"], body)
-    triaged = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "open")
+    triaged = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
     body["expected_updated"] = triaged["updated"]
     other = store.create_security_assessment(validate_create(assessment_payload(title="Other")))
     with pytest.raises(ValueError, match="changed or was removed"):
@@ -492,20 +501,42 @@ def test_remediation_is_bounded_scoped_revisioned_and_persistent(tmp_path):
     reopened.db.close()
 
 
+def test_finding_transition_cannot_approve_newer_remediation_from_stale_view(tmp_path):
+    store = Store(tmp_path / "stale-finding.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    triaged = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    revised = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": None, "plan": "Review the corrected fixture",
+        "verification_note": "", "expected_updated": triaged["updated"],
+    })
+    assert revised["updated"] > triaged["updated"]
+    before = store.security_assessment(assessment["id"])["events"]
+    with pytest.raises(ValueError, match="finding changed"):
+        transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged",
+                           expected_updated=triaged["updated"])
+    unchanged = store.security_assessment(assessment["id"])
+    assert unchanged["events"] == before and unchanged["findings"][0]["state"] == "triaged"
+    approved = transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged",
+                                  expected_updated=revised["updated"])
+    assert approved["state"] == "remediation_approved" and approved["updated"] > revised["updated"]
+    store.db.close()
+
+
 def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     store = Store(tmp_path / "guardian-report.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))
     overdue = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic high finding", severity="high"), assessment))
-    store.transition_security_finding(assessment["id"], overdue["id"], "triaged", "open")
-    approved = store.transition_security_finding(assessment["id"], overdue["id"], "remediation_approved", "triaged")
+    transition_finding(store, assessment["id"], overdue["id"], "triaged", "open")
+    approved = transition_finding(store, assessment["id"], overdue["id"], "remediation_approved", "triaged")
     store.record_security_remediation(assessment["id"], overdue["id"], {
         "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
         "verification_note": "", "expected_updated": approved["updated"],
     })
     accepted = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic accepted finding", severity="low"), assessment))
-    accepted = store.transition_security_finding(assessment["id"], accepted["id"], "triaged", "open")
+    accepted = transition_finding(store, assessment["id"], accepted["id"], "triaged", "open")
     store.accept_security_risk(assessment["id"], accepted["id"], {
         "rationale": "Owner accepts this local fixture risk for a bounded period.",
         "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
@@ -513,13 +544,13 @@ def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     })
     fixed = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic fixed finding", severity="medium"), assessment))
-    store.transition_security_finding(assessment["id"], fixed["id"], "triaged", "open")
-    approved_fixed = store.transition_security_finding(assessment["id"], fixed["id"], "remediation_approved", "triaged")
+    transition_finding(store, assessment["id"], fixed["id"], "triaged", "open")
+    approved_fixed = transition_finding(store, assessment["id"], fixed["id"], "remediation_approved", "triaged")
     store.record_security_remediation(assessment["id"], fixed["id"], {
         "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
         "verification_note": "Owner rechecked the synthetic fixture", "expected_updated": approved_fixed["updated"],
     })
-    store.transition_security_finding(assessment["id"], fixed["id"], "fixed", "remediation_approved")
+    transition_finding(store, assessment["id"], fixed["id"], "fixed", "remediation_approved")
     report = report_markdown(store.security_assessment(assessment["id"]), as_of=date(2026, 12, 17))
     assert "Open or under remediation: 1 (critical: 0, high: 1)" in report
     assert "Owner-marked fixed: 1" in report and "Accepted risk: 1" in report
@@ -540,7 +571,7 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     decision = {"rationale": "Owner accepts the synthetic fixture risk until the next review.",
                 "review_due_date": due, "expected_updated": finding["updated"]}
     with pytest.raises(ValueError, match="not permitted"):
-        store.transition_security_finding(assessment["id"], finding["id"], "accepted", "open")
+        transition_finding(store, assessment["id"], finding["id"], "accepted", "open")
     with pytest.raises(ValueError, match="reviewed finding"):
         store.accept_security_risk(assessment["id"], finding["id"], decision)
     for invalid in (decision | {"rationale": "short"}, decision | {"rationale": "api_key=synthetic-secret"},
@@ -548,9 +579,9 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
                     decision | {"review_due_date": "2020-01-01"}, decision | {"review_due_date": "2027-02-30"}):
         with pytest.raises(ValueError):
             validate_risk_acceptance(invalid)
-    triaged = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "open")
+    triaged = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
     with pytest.raises(ValueError, match="not permitted"):
-        store.transition_security_finding(assessment["id"], finding["id"], "accepted", "triaged")
+        transition_finding(store, assessment["id"], finding["id"], "accepted", "triaged")
     with pytest.raises(ValueError, match="changed or was removed"):
         store.accept_security_risk(assessment["id"], finding["id"], decision)
     decision["expected_updated"] = triaged["updated"]
@@ -572,12 +603,12 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current authorised assessment"):
         store.accept_security_risk(assessment["id"], finding["id"], decision | {"expected_updated": accepted["updated"]})
-    reopened = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "accepted")
+    reopened = transition_finding(store, assessment["id"], finding["id"], "triaged", "accepted")
     assert reopened["risk_acceptance"] is None
     assert any(event["kind"] == "finding_risk_accepted" for event in store.security_assessment(assessment["id"])["events"])
     store.transition_security_assessment(assessment["id"], "closed", "authorised")
     with pytest.raises(ValueError, match="open authorised assessment"):
-        store.transition_security_finding(assessment["id"], finding["id"], "remediation_approved", "triaged")
+        transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
     store.db.close()
 
 
@@ -777,9 +808,16 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         with pytest.raises(urllib.error.HTTPError) as unreviewed:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]})
         assert unreviewed.value.code == 400
-        finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "open"}).read())["finding"]
+        finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "open", "expected_updated": finding["updated"]}).read())["finding"]
         remediation = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]}).read())["finding"]
         assert remediation["remediation"]["plan"] == "Fix fixture"
+        before_stale_transition = json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]["events"]
+        with pytest.raises(urllib.error.HTTPError) as stale_transition:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "remediation_approved", "expected_state": "triaged", "expected_updated": finding["updated"]})
+        assert stale_transition.value.code == 400
+        unchanged = json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]
+        assert unchanged["events"] == before_stale_transition
+        assert next(entry for entry in unchanged["findings"] if entry["id"] == finding["id"])["state"] == "triaged"
         worklist_path = f"/v1/security/assessments/{item['id']}/remediation-worklist"
         with pytest.raises(urllib.error.HTTPError) as private_worklist:
             call("GET", worklist_path, authorised=False)
@@ -796,7 +834,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
                                      "expected_updated": remediation["updated"]}, authorised=False)
         assert denied_risk.value.code == 401
         with pytest.raises(urllib.error.HTTPError) as bypass:
-            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "accepted", "expected_state": "triaged"})
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "accepted", "expected_state": "triaged", "expected_updated": remediation["updated"]})
         assert bypass.value.code == 400
         with pytest.raises(urllib.error.HTTPError) as stale:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Stale plan", "verification_note": "", "expected_updated": finding["updated"]})
@@ -907,7 +945,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         closed = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/state", {"state": "closed", "expected_state": "authorised"}).read())["assessment"]
         assert closed["state"] == "closed"
         with pytest.raises(urllib.error.HTTPError) as closed_transition:
-            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted"})
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted", "expected_updated": accepted["updated"]})
         assert closed_transition.value.code == 400
         after_close = json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]
         assert after_close["findings"][0]["state"] == "accepted"

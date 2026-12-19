@@ -660,6 +660,7 @@ class Store:
             finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
             if not finding or finding["updated"] != clean["expected_updated"]:
                 raise ValueError("finding changed or was removed; reload before saving remediation")
+            now = max(now, math.nextafter(finding["updated"], math.inf))
             if finding["state"] not in {"triaged", "remediation_approved", "fixed"}:
                 raise ValueError("finding must be triaged before remediation is recorded")
             count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated'", (assessment_id, finding_id)).fetchone()["count"]
@@ -674,24 +675,32 @@ class Store:
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
     @_locked
-    def transition_security_finding(self, assessment_id: str, finding_id: str, state: str, expected_state: str) -> dict:
+    def transition_security_finding(self, assessment_id: str, finding_id: str, state: str,
+                                    expected_state: str, expected_updated: float) -> dict:
         allowed = {"open": {"triaged"}, "triaged": {"remediation_approved"},
                    "remediation_approved": {"fixed"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
         if not isinstance(state, str) or not isinstance(expected_state, str) or state not in allowed.get(expected_state, set()):
             raise ValueError("finding state transition is not permitted")
+        if (isinstance(expected_updated, bool) or not isinstance(expected_updated, (int, float))
+                or not math.isfinite(expected_updated) or expected_updated <= 0):
+            raise ValueError("finding revision is invalid")
         now = time.time()
         with self.db:
             assessment = self.db.execute("SELECT state FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment or assessment["state"] in {"draft", "closed"}:
                 raise ValueError("finding transitions require an open authorised assessment")
+            finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
+            if not finding or finding["state"] != expected_state or finding["updated"] != expected_updated:
+                raise ValueError("finding changed or was removed; reload before applying this transition")
+            now = max(now, math.nextafter(finding["updated"], math.inf))
             if state == "fixed":
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
                         or (triage is not None and remediation["id"] <= triage["id"])):
                     raise ValueError("a current user-attested verification note is required before recording a fix")
-            cursor = self.db.execute("UPDATE security_assessment_findings SET state=?,updated=? WHERE id=? AND assessment_id=? AND state=?",
-                                     (state, now, finding_id, assessment_id, expected_state))
+            cursor = self.db.execute("UPDATE security_assessment_findings SET state=?,updated=? WHERE id=? AND assessment_id=? AND state=? AND updated=?",
+                                     (state, now, finding_id, assessment_id, expected_state, expected_updated))
             if cursor.rowcount != 1:
                 raise ValueError("finding changed or was removed; reload before applying this transition")
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
@@ -712,6 +721,7 @@ class Store:
             finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
             if not finding or finding["updated"] != clean["expected_updated"]:
                 raise ValueError("finding changed or was removed; reload before accepting risk")
+            now = max(now, math.nextafter(finding["updated"], math.inf))
             if finding["state"] not in {"triaged", "remediation_approved"}:
                 raise ValueError("risk acceptance requires a reviewed finding")
             cursor = self.db.execute("UPDATE security_assessment_findings SET state='accepted',updated=? WHERE id=? AND assessment_id=? AND state=? AND updated=?",
@@ -792,7 +802,11 @@ class Store:
             current_job = steps[index].get("job_id") if 0 <= index < len(steps) else None
             if isinstance(current_job, str):
                 root = self.db.execute("SELECT state,attempts FROM jobs WHERE id=?", (current_job,)).fetchone()
-                if root and root["state"] in {"queued", "running"}:
+                if root:
+                    # A completed milestone can still own an unsettled
+                    # specialist. Stopping the goal must stop that child too;
+                    # keep the completed root bound for explicit evidence
+                    # review when the owner pauses rather than cancels.
                     cancelled = [item[0] for item in self.db.execute(
                         "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
                         "SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')", (current_job,)
@@ -807,7 +821,7 @@ class Store:
                             linked_goal_id = None
                         if isinstance(linked_goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled',?)", (linked_goal_id, now))
-                    if state == "paused":
+                    if state == "paused" and root["state"] in {"queued", "running"}:
                         # Preserve uncertain work only when dispatch reached the
                         # running boundary. A never-started queued row is safe to
                         # detach and must not create needless recovery guidance.

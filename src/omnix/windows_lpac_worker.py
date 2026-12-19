@@ -43,15 +43,20 @@ _WAIT_TIMEOUT = 0x102
 
 def _read_image_mitigations(kernel, process: int) -> dict[str, bool]:
     """Read fixed policy bits from the actual suspended worker, never set them."""
-    def flags(policy: int) -> int:
+    def flags(policy: int, name: str) -> int:
         value = wintypes.DWORD()
         if not kernel.GetProcessMitigationPolicy(process, policy, byref(value), sizeof(value)):
-            raise LpacUnavailable("suspended worker image mitigation policy is unavailable")
+            # A policy name and numeric Win32 code identify the failing query
+            # without exposing a profile path, process arguments or handles.
+            raise LpacUnavailable(
+                f"suspended worker {name} mitigation policy is unavailable "
+                f"(Windows error {ctypes.get_last_error()})"
+            )
         return value.value
 
     # PROCESS_MITIGATION_POLICY values from winnt.h: DynamicCode=2,
     # Signature=8 and ImageLoad=10. Each policy is one documented DWORD.
-    dynamic, signature, image = flags(2), flags(8), flags(10)
+    dynamic, signature, image = flags(2, "dynamic_code"), flags(8, "signature"), flags(10, "image_load")
     return {
         "prohibit_dynamic_code": bool(dynamic & 0x1),
         "dynamic_code_audit": bool(dynamic & 0x8),

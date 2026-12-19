@@ -31,6 +31,9 @@ import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } fro
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
+import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
+import { exactSearchRecord } from "./exact-search-record";
+import { compareLocalDiagnostics, LocalDiagnostics } from "./diagnostics-comparison";
 
 type BackendStatus = {
   connected: boolean;
@@ -39,7 +42,7 @@ type BackendStatus = {
   error?: string;
 };
 type LocalResourceMetrics = { cpu_percent: number | null; memory_bytes: number; process_count: number; sampled_at_ms: number; gpu_percent: number | null };
-type DiagnosticsSnapshot = { version: string; captured_at: number; database_check: "passed" | "failed" | "unavailable"; queued_jobs: number; running_jobs: number; active_goals: number; queue_items_needing_review: number };
+type DiagnosticsSnapshot = LocalDiagnostics;
 type ChatResult = {
   answer: string;
   session_id: string;
@@ -545,6 +548,7 @@ export function App() {
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences" | "Diagnostics">("Profile");
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot>();
+  const [previousDiagnostics, setPreviousDiagnostics] = useState<DiagnosticsSnapshot>();
   const [diagnosticsError, setDiagnosticsError] = useState("");
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
@@ -989,6 +993,8 @@ export function App() {
   const [workflowTaskTransforms, setWorkflowTaskTransforms] = useState("none");
   const [workflowDescription, setWorkflowDescription] = useState("");
   const [workflowDrafting, setWorkflowDrafting] = useState(false);
+  const [workflowDescriptionReview, setWorkflowDescriptionReview] = useState<ReviewedDescriptionDraft | null>(null);
+  const workflowDescriptionRevision = useRef(0);
   const [workflowNodes, setWorkflowNodes] = useState<WorkflowNode[]>([
     { id: "step-1", action: "agent", x: 40, y: 40, depends_on: [] },
   ]);
@@ -2942,7 +2948,8 @@ export function App() {
       setDiagnostics({ version: item.version, captured_at: item.captured_at, database_check: item.database_check,
         queued_jobs: item.queued_jobs, running_jobs: item.running_jobs, active_goals: item.active_goals,
         queue_items_needing_review: item.queue_items_needing_review });
-    } catch { setDiagnosticsError("Diagnostics are unavailable. No export was created; check the local runtime and try again."); setDiagnostics(undefined); }
+      setPreviousDiagnostics(diagnostics?.captured_at && item.captured_at > diagnostics.captured_at ? diagnostics : undefined);
+    } catch { setDiagnosticsError("Diagnostics are unavailable. No export was created; check the local runtime and try again."); setDiagnostics(undefined); setPreviousDiagnostics(undefined); }
     finally { setDiagnosticsBusy(false); }
   }
   function exportDiagnostics() {
@@ -4696,7 +4703,7 @@ export function App() {
       setModelsError(String(error));
     }
   }
-  function openUniversalSearchResult(result: UniversalSearchResult) {
+  async function openUniversalSearchResult(result: UniversalSearchResult) {
     setSearchTaskDetail(undefined);
     setSearchMemoryDetail(undefined);
     if (result.entity === "note") { navigateTo("Memory", "Brain"); void openNote(result.reference); return; }
@@ -4718,17 +4725,25 @@ export function App() {
       return;
     }
     if (result.entity === "workflow") {
-      navigateTo("Workflows");
-      const workflow = workflows.find((item) => item.id === result.reference);
-      if (workflow) loadWorkflowDefinition(workflow);
+      try {
+        const response = await invoke<{ workflows: WorkflowItem[] }>("backend_workflows");
+        const workflow = exactSearchRecord<WorkflowItem>(response?.workflows, result.reference, "workflow");
+        if (typeof workflow.name !== "string" || !workflow.name.trim() || !workflow.definition || !Array.isArray(workflow.definition.nodes) || workflow.definition.nodes.length < 1 || workflow.definition.nodes.length > 100) throw new Error("The saved workflow could not be verified.");
+        if ((workflowName.trim() || workflowNodes.length) && !window.confirm("Load this current saved workflow? This replaces the unsaved workflow editor; no workflow will run.")) return;
+        setWorkflows(response.workflows);
+        navigateTo("Workflows");
+        loadWorkflowDefinition(workflow);
+      } catch { setBrainSearchSummary("The exact saved workflow could not be opened. Search again after refreshing local data."); }
       return;
     }
     if (result.entity === "workforce" || result.entity === "agent") {
-      navigateTo("Agents", "Workforce"); setMissionTab("Team");
-      const team = workforce.find((item) => item.id === result.reference);
-      if (team && window.confirm(`Load “${team.name}” into the Workforce editor? This replaces its current unsaved contents.`)) {
+      try {
+        const teams = await refreshWorkforce();
+        const team = exactSearchRecord<Workforce>(teams, result.reference, "Workforce team");
+        if (!window.confirm(`Load “${team.name}” into the Workforce editor? This replaces its current unsaved contents. No specialist will run.`)) return;
+        navigateTo("Agents", "Workforce"); setMissionTab("Team");
         setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team);
-      }
+      } catch { setBrainSearchSummary("The exact saved Workforce team could not be opened. Search again after refreshing local data."); }
       return;
     }
     navigateTo("Memory", "Brain");
@@ -4856,20 +4871,31 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
   async function draftWorkflowFromDescription() {
-    const description = workflowDescription.trim();
+    const description = workflowDescription;
     if (!description || workflowDrafting) return;
-    const hasEditorContent = Boolean(selectedWorkflowId) || workflowName !== "My workflow" || workflowNodes.length > 1 || workflowNodes.some((node) => node.payload?.prompt?.trim() || node.payload?.text?.trim());
-    if (hasEditorContent && !window.confirm("Replace the current workflow editor with this unsaved instruction draft?")) return;
+    const revision = workflowDescriptionRevision.current;
     setWorkflowDrafting(true);
+    setWorkflowDescriptionReview(null);
     try {
-      const draft = await invoke<Omit<WorkflowItem, "id">>("backend_workflow_from_description", { description });
-      if (!draft || typeof draft.name !== "string" || !Array.isArray(draft.definition?.nodes) || draft.definition.nodes.length < 1 || draft.definition.nodes.length > 12) throw new Error("The workflow draft response was invalid.");
-      loadWorkflowDefinition({ ...draft, id: "" });
-      setWorkflowDescription("");
+      const draft = reviewDescriptionDraft(description, await invoke<unknown>("backend_workflow_from_description", { description }));
+      if (revision !== workflowDescriptionRevision.current) return;
+      setWorkflowDescriptionReview(draft);
       setModelsError(undefined);
-      navigateTo("Workflows", "Workflows");
-    } catch (error) { setModelsError(String(error)); }
+    } catch (error) { if (revision === workflowDescriptionRevision.current) setModelsError(String(error)); }
     finally { setWorkflowDrafting(false); }
+  }
+  function useDescriptionWorkflowDraft() {
+    if (!workflowDescriptionReview) return;
+    try {
+      const draft = useReviewedDescriptionDraft(workflowDescriptionReview, workflowDescription);
+      const hasEditorContent = Boolean(selectedWorkflowId) || workflowName !== "My workflow" || workflowNodes.length > 1 || workflowNodes.some((node) => node.payload?.prompt?.trim() || node.payload?.text?.trim());
+      if (hasEditorContent && !window.confirm("Replace the current workflow editor with these reviewed unsaved steps?")) return;
+      loadWorkflowDefinition({ id: "", name: draft.name, definition: { nodes: draft.definition.nodes.map((node, index) => ({ ...node, x: 40 + (index % 3) * 180, y: 40 + Math.floor(index / 3) * 110 })) } });
+      setWorkflowDescriptionReview(null);
+      setWorkflowDescription("");
+      workflowDescriptionRevision.current++;
+      setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
   }
   async function runWorkflow(id: string) {
     try {
@@ -6060,9 +6086,10 @@ export function App() {
               remain subject to your permissions and approvals.
             </p>
             <section className="workflow-natural-draft" aria-label="Create a workflow draft from instructions">
-              <label>Describe workflow steps, one instruction per line<textarea aria-label="Workflow instructions" rows={4} maxLength={10_000} value={workflowDescription} onChange={(event) => setWorkflowDescription(event.target.value)} placeholder="1. Review the project brief\n2. Draft a concise status update" /></label>
-              <p className="muted">Creates an editable draft only; no inference or task starts. Each line becomes a sequential agent step, and step outputs are not passed to later agents automatically. Simulate and review permissions before saving or running.</p>
-              <button type="button" disabled={!status.connected || workflowDrafting || !workflowDescription.trim()} onClick={() => void draftWorkflowFromDescription()}>{workflowDrafting ? "Creating draft…" : "Create workflow draft"}</button>
+              <label>Describe workflow steps, one instruction per line<textarea aria-label="Workflow instructions" rows={4} maxLength={10_000} value={workflowDescription} onChange={(event) => { workflowDescriptionRevision.current++; setWorkflowDescription(event.target.value); setWorkflowDescriptionReview(null); }} placeholder="1. Review the project brief\n2. Draft a concise status update" /></label>
+              <p className="muted">Inspect the exact sequential steps before replacing the editor. This review makes no inference, saves nothing and starts no task. Earlier outputs are not passed to later agents automatically. Simulate permissions before saving or running.</p>
+              <button type="button" disabled={!status.connected || workflowDrafting || !workflowDescription.trim()} onClick={() => void draftWorkflowFromDescription()}>{workflowDrafting ? "Preparing draft review…" : "Review workflow draft"}</button>
+              {workflowDescriptionReview && <section className="candidate" aria-label="Review instruction workflow draft"><strong>Exact local instruction draft · {workflowDescriptionReview.definition.nodes.length} sequential steps</strong><ol>{workflowDescriptionReview.definition.nodes.map((node) => <li key={node.id}><strong>{node.id}</strong><pre className="document-preview">{node.payload.prompt}</pre></li>)}</ol><p className="muted">No workflow has been saved or run. The current editor remains unchanged until you choose Use. Review each instruction and remove sensitive details before saving.</p><button type="button" onClick={useDescriptionWorkflowDraft}>Use reviewed steps in editor</button><button type="button" onClick={() => setWorkflowDescriptionReview(null)}>Discard draft review</button></section>}
             </section>
             {workflowFromTask && <p className="muted" role="status">This draft contains the original task instruction and any local text steps you selected; it is not a learned procedure. Review and remove sensitive details before saving. Results and task-specific permissions are not copied; workflow settings and approvals apply when it runs.</p>}
             <label>
@@ -7196,6 +7223,7 @@ export function App() {
                 <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>
                 {diagnosticsError && <p role="alert">{diagnosticsError}</p>}
                 {diagnostics && <><p className="muted" role="status">Captured {new Date(diagnostics.captured_at * 1000).toLocaleString()} · runtime {diagnostics.version}</p><dl><div><dt>Database quick check</dt><dd>{diagnostics.database_check}</dd></div><div><dt>Queued jobs</dt><dd>{diagnostics.queued_jobs}</dd></div><div><dt>Running jobs</dt><dd>{diagnostics.running_jobs}</dd></div><div><dt>Active goals</dt><dd>{diagnostics.active_goals}</dd></div><div><dt>Queued messages needing review</dt><dd>{diagnostics.queue_items_needing_review}</dd></div></dl><button type="button" onClick={exportDiagnostics}>Download sanitised JSON</button></>}
+                {previousDiagnostics && diagnostics && (() => { const comparison = compareLocalDiagnostics(previousDiagnostics, diagnostics); return <section className="candidate" aria-label="Compare local diagnostic captures"><h4>Since the previous check</h4><p className="muted">{new Date(comparison.earlier_at * 1000).toLocaleString()} → {new Date(comparison.later_at * 1000).toLocaleString()}{comparison.version_changed ? " · runtime version changed" : ""}</p><p>Database quick check: {comparison.database_before} → {comparison.database_after}</p><dl>{comparison.counts.map((item) => <div key={item.key}><dt>{({ queued_jobs: "Queued jobs", running_jobs: "Running jobs", active_goals: "Active goals", queue_items_needing_review: "Queued messages needing review" })[item.key]}</dt><dd>{item.earlier} → {item.later} ({item.change > 0 ? "+" : ""}{item.change})</dd></div>)}</dl><p className="muted">These are two local count snapshots. A change does not prove that work completed, failed or improved.</p>{diagnostics.queue_items_needing_review > 0 && <button type="button" onClick={() => navigateTo("Tasks", "Task Queue")}>Review queued messages</button>}{diagnostics.active_goals > 0 && <button type="button" onClick={() => navigateTo("Agents", "Mission Control")}>Review active goals</button>}<button type="button" onClick={() => setPreviousDiagnostics(undefined)}>Clear comparison</button></section>; })()}
               </section>
             </div> : <div className="settings-workbench">
               <section><h3>Runtime preferences</h3>

@@ -3209,7 +3209,7 @@ for ($attempt = 0; $attempt -lt 50; $attempt++) {
 }
 if (-not $goalFixture -or $goalFixture.paid_authorized -ne $false -or $goalFixture.workforce_id -cne $goalTeam.id -or $goalFixture.workforce_revision -cne $goalTeam.revision -or @($goalFixture.steps).Count -ne 2 -or @($goalFixture.history | Where-Object { $_.kind -ceq 'goal_created' -and $_.detail -ceq 'Draft created' }).Count -ne 1) { throw 'Packaged Goal Mode did not persist a default-off, two-milestone Workforce-bound draft and its privacy-limited history' }
 [void](Find-DesktopNamedElement "Goal $($goalFixture.id): $goalObjective")
-Expand-DesktopDetails "Execution history · $(@($goalFixture.history).Count) events"
+Expand-DesktopDetails "Execution history · $(@($goalFixture.history).Count) loaded events"
 if (-not (Find-DesktopTextContaining 'Execution history' 10)) { throw 'Packaged Goal Mode did not expose its expanded execution history heading' }
 if (-not (Find-DesktopTextContaining 'Draft created' 10)) { throw 'Packaged Goal Mode did not expose the persisted draft-created history event' }
 if (-not (Find-DesktopTextContaining "pinned revision $($goalTeam.revision.Substring(0, 12))" 10)) { throw 'Packaged Goal Mode did not expose the exact pinned Workforce revision' }

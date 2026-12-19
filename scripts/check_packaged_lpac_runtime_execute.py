@@ -8,10 +8,90 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
+import struct
 import subprocess
 
 from omnix.windows_lpac_worker import LpacWorker
+
+
+def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
+    """Read only bounded PE import names; no dependency content or path leaves CI."""
+    if runtime.stat().st_size > 64 * 1024 * 1024:
+        raise RuntimeError("packaged Python runtime exceeds diagnostic size limit")
+    data = runtime.read_bytes()
+
+    def word(offset: int) -> int:
+        if offset < 0 or offset + 2 > len(data):
+            raise RuntimeError("packaged Python import table is malformed")
+        return struct.unpack_from("<H", data, offset)[0]
+
+    def dword(offset: int) -> int:
+        if offset < 0 or offset + 4 > len(data):
+            raise RuntimeError("packaged Python import table is malformed")
+        return struct.unpack_from("<I", data, offset)[0]
+
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise RuntimeError("packaged Python runtime is not a PE image")
+    pe = dword(0x3C)
+    if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\x00\x00":
+        raise RuntimeError("packaged Python runtime PE signature is invalid")
+    section_count, optional_size = word(pe + 6), word(pe + 20)
+    if not 1 <= section_count <= 96 or optional_size < 120:
+        raise RuntimeError("packaged Python runtime PE headers are invalid")
+    optional = pe + 24
+    magic = word(optional)
+    if magic == 0x20B:
+        directory_count, import_entry = dword(optional + 108), optional + 112 + 8
+    elif magic == 0x10B:
+        directory_count, import_entry = dword(optional + 92), optional + 96 + 8
+    else:
+        raise RuntimeError("packaged Python runtime PE format is unsupported")
+    if directory_count < 2 or import_entry + 8 > optional + optional_size:
+        raise RuntimeError("packaged Python import directory is missing")
+    import_rva = dword(import_entry)
+    section_table = optional + optional_size
+    if section_table + section_count * 40 > len(data):
+        raise RuntimeError("packaged Python section table is malformed")
+
+    def file_offset(rva: int) -> int:
+        for index in range(section_count):
+            section = section_table + index * 40
+            virtual_size, virtual_address = dword(section + 8), dword(section + 12)
+            raw_size, raw_start = dword(section + 16), dword(section + 20)
+            if virtual_address <= rva < virtual_address + max(virtual_size, raw_size):
+                relative = rva - virtual_address
+                if relative < raw_size and raw_start + relative < len(data):
+                    return raw_start + relative
+        raise RuntimeError("packaged Python import RVA is outside file sections")
+
+    if import_rva == 0:
+        raise RuntimeError("packaged Python import directory is empty")
+    names: list[str] = []
+    for index in range(32):
+        descriptor = file_offset(import_rva + index * 20)
+        if descriptor + 20 > len(data):
+            raise RuntimeError("packaged Python import descriptor is truncated")
+        if data[descriptor:descriptor + 20] == b"\x00" * 20:
+            break
+        name_offset = file_offset(dword(descriptor + 12))
+        end = data.find(b"\x00", name_offset, min(len(data), name_offset + 81))
+        if end < 0:
+            raise RuntimeError("packaged Python import name is malformed")
+        try:
+            name = data[name_offset:end].decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise RuntimeError("packaged Python import name is malformed") from exc
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,76}\.dll", name, re.IGNORECASE):
+            raise RuntimeError("packaged Python import name is invalid")
+        if name.lower() not in {item.lower() for item in names}:
+            names.append(name)
+    else:
+        raise RuntimeError("packaged Python direct import count exceeds diagnostic limit")
+    if not names:
+        raise RuntimeError("packaged Python direct import table is empty")
+    return tuple(names)
 
 
 def check_runtime_execute(bundle: Path) -> str:
@@ -86,7 +166,25 @@ def check_runtime_execute(bundle: Path) -> str:
         }
         if load_code not in outcomes:
             raise RuntimeError("LPAC loader comparison did not return a recognised diagnostic category")
-        return "staged Python DLL read and FILE_EXECUTE allowed; " + outcomes[load_code]
+        detail = "staged Python DLL read and FILE_EXECUTE allowed; " + outcomes[load_code]
+        if load_code == 33:
+            names = direct_runtime_imports(runtime)
+            arguments = ("runtime-probe-imports", ",".join(names))
+            host_imports = subprocess.run([str(probe), *arguments], env=host_env,
+                                          timeout=15, capture_output=True)
+            if host_imports.returncode != 0:
+                return detail + "; direct-import host positive control was inconclusive"
+            with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+                import_code = worker.wait(15_000)
+            for base, category in ((100, "access denied"), (150, "missing"),
+                                   (200, "initialisation failed"), (250, "other load failure")):
+                index = import_code - base
+                if 0 <= index < len(names):
+                    return detail + f"; direct import {names[index]}: {category} inside LPAC"
+            if import_code == 0:
+                return detail + "; all direct Python imports loaded inside LPAC; investigate transitive imports or loader initialisation"
+            raise RuntimeError("LPAC direct-import probe did not return a recognised diagnostic category")
+        return detail
     finally:
         probe.unlink(missing_ok=True)
 

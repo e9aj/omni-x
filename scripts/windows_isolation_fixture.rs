@@ -143,6 +143,36 @@ fn run() -> i32 {
                 }
             }
         }
+        "runtime-probe-imports" => {
+            // Names come from the bounded import table of the exact packaged
+            // Python DLL. One staged LPAC process checks its direct imports;
+            // only the first failing index is returned, never a path or log.
+            let names: Vec<&str> = args[2].split(',').collect();
+            if names.is_empty() || names.len() > 32 || names.iter().any(|name| {
+                name.len() < 5 || name.len() > 80 || !name.to_ascii_lowercase().ends_with(".dll")
+                    || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+            }) { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            for (index, name) in names.iter().enumerate() {
+                let staged = std::path::Path::new(&root).join("_internal").join(name);
+                let (path, flags) = if staged.is_file() { (staged, 0x1100) }
+                    else { (std::path::PathBuf::from(*name), 0) };
+                let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+                unsafe {
+                    let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), flags);
+                    if module.is_null() {
+                        return match GetLastError() {
+                            5 => 100 + index as i32,
+                            126 => 150 + index as i32,
+                            1114 => 200 + index as i32,
+                            _ => 250 + index as i32,
+                        };
+                    }
+                    FreeLibrary(module);
+                }
+            }
+            0
+        }
         "loopback" => {
             let Ok(port) = args[2].parse::<u16>() else { return 92; };
             local_loopback(port)

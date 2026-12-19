@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import SafeMarkdown from "./SafeMarkdown";
 import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrixCriterion } from "./studio-matrix";
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
+import { matrixDestinationAvailable } from "./studio-matrix-recovery";
 
 export type StudioViewProps = {
   studioSaving: boolean;
@@ -40,11 +41,16 @@ export type StudioViewProps = {
   editMatrixCriterion: (index: number, changes: Partial<StudioMatrixCriterion>) => void;
   matrixLoading: boolean;
   matrixSavedPath: string;
+  matrixUnconfirmed: UnconfirmedStudioNote[];
+  matrixRecoveryIssue: string;
+  inspectUnconfirmedStudioMatrix: (note: UnconfirmedStudioNote) => void | Promise<void>;
+  reloadMatrixRecovery: () => void;
+  discardUnreadableMatrixRecovery: () => void;
   saveMatrixArtefact: () => void | Promise<void>;
   matrixStatus: string;
 };
 
-export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
+export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>
@@ -68,6 +74,8 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
               <p className="eyebrow">Interactive local artefact</p>
               <h3>Decision matrix</h3>
               <p className="muted">Compare options using your own criteria, weights and scores. Totals are arithmetic, not a recommendation or AI confidence. Nothing is sent to a provider. Save a snapshot to a new Brain note only when ready.</p>
+              {matrixRecoveryIssue && <div className="candidate" role="alert"><p>{matrixRecoveryIssue}</p><button type="button" disabled={matrixSaving} onClick={reloadMatrixRecovery}>Reload matrix recovery metadata</button><button type="button" disabled={matrixSaving} onClick={discardUnreadableMatrixRecovery}>Discard unreadable metadata after inspecting Brain</button></div>}
+              {matrixUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>Check each locked matrix destination through an authenticated Brain read. An exact match or confirmed absence resolves the lock. A different existing note requires your confirmation before the lock can be released. Only paths and content fingerprints are retained locally across restarts. No create is retried.</p>{matrixUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || matrixSaving || !!matrixRecoveryIssue} onClick={() => void inspectUnconfirmedStudioMatrix(note)}>Check exact matrix note {note.path}</button>)}</div>}
               <div className="studio-fields">
                 <label>Matrix title<input aria-label="Decision matrix title" maxLength={100} disabled={matrixSaving} value={matrixTitle} onChange={(event) => setMatrixTitle(event.target.value)} placeholder="Compare local options" /></label>
                 <label>New Brain note path<input aria-label="Decision matrix Brain note path" maxLength={400} disabled={matrixSaving} value={matrixPath} onChange={(event) => setMatrixPath(event.target.value)} placeholder="studio/decision-matrix.md" /></label>
@@ -95,7 +103,7 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
                   return <div className="candidate matrix-totals" aria-label="Calculated matrix totals"><h4>Weighted totals</h4><p className="muted">Each score is multiplied by its criterion weight. Equal totals remain tied; review the input before drawing a conclusion.</p><ul>{scoreStudioMatrix(checked).map((score) => <li key={score.option}>{score.option}: <strong>{score.weighted}/{score.maximum}</strong></li>)}</ul></div>;
                 } catch (error) { return <p className="muted" role="status">{String(error)}</p>; }
               })()}
-              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !matrixPath.trim() || matrixPath.trim() === matrixSavedPath} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
+              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !!matrixRecoveryIssue || !matrixDestinationAvailable(matrixPath.trim(), matrixUnconfirmed, matrixSavedPath)} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
               {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
             </section>
           </section>

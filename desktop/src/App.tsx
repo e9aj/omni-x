@@ -11,6 +11,7 @@ import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingSty
 import type { StudioMatrixCriterion } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
+import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery } from "./studio-matrix-recovery";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
@@ -699,6 +700,13 @@ export function App() {
   const [matrixOptions, setMatrixOptions] = useState(["", ""]);
   const [matrixCriteria, setMatrixCriteria] = useState<StudioMatrixCriterion[]>([{ label: "", weight: 1, scores: [null, null], note: "" }]);
   const [matrixSaving, setMatrixSaving] = useState(false);
+  const [initialMatrixRecovery] = useState(() => {
+    try { return { notes: readMatrixRecovery(localStorage), issue: "" }; }
+    catch { return { notes: [] as UnconfirmedStudioNote[], issue: "Matrix recovery metadata could not be read. New matrix saves are paused." }; }
+  });
+  const [matrixUnconfirmed, setMatrixUnconfirmed] = useState(initialMatrixRecovery.notes);
+  const [matrixRecoveryIssue, setMatrixRecoveryIssue] = useState(initialMatrixRecovery.issue);
+  const matrixSaveLockRef = useRef(false);
   const [matrixLoading, setMatrixLoading] = useState(false);
   const matrixLoadLockRef = useRef(false);
   const [matrixStatus, setMatrixStatus] = useState("");
@@ -3585,7 +3593,7 @@ export function App() {
   }
   async function resumeSavedStudioMatrix() {
     const path = selectedNote;
-    if (!status.connected || !path || noteSaving || matrixSaving || matrixLoadLockRef.current) return;
+    if (!status.connected || !path || noteSaving || matrixSaving || matrixSaveLockRef.current || matrixLoadLockRef.current) return;
     matrixLoadLockRef.current = true;
     setMatrixLoading(true);
     const noteRevision = noteRequestRevision.current;
@@ -3625,28 +3633,88 @@ export function App() {
   function editMatrixCriterion(index: number, changes: Partial<StudioMatrixCriterion>) {
     setMatrixCriteria((items) => items.map((item, position) => position === index ? { ...item, ...changes } : item));
   }
+  function persistMatrixRecovery(expected: UnconfirmedStudioNote[], next: UnconfirmedStudioNote[]) {
+    try {
+      replaceMatrixRecovery(localStorage, expected, next);
+      setMatrixUnconfirmed(next);
+    } catch (error) {
+      setMatrixRecoveryIssue("Matrix recovery metadata changed or could not be saved. Reload it before continuing.");
+      throw error;
+    }
+  }
+  function reloadMatrixRecovery() {
+    if (matrixSaveLockRef.current) return;
+    try { setMatrixUnconfirmed(readMatrixRecovery(localStorage)); setMatrixRecoveryIssue(""); setMatrixStatus("Local matrix recovery metadata reloaded."); }
+    catch { setMatrixRecoveryIssue("Matrix recovery metadata could not be read. New matrix saves are paused."); }
+  }
+  function discardUnreadableMatrixRecovery() {
+    if (matrixSaveLockRef.current || !window.confirm("Discard unreadable matrix recovery metadata after inspecting Brain for any created notes? Brain notes will not be deleted.")) return;
+    try {
+      try { readMatrixRecovery(localStorage); setMatrixStatus("Recovery metadata is readable. Reload it instead of discarding it."); return; }
+      catch { /* Only unreadable metadata may be discarded. */ }
+      localStorage.removeItem("omnix-studio-matrix-recovery-v1");
+      setMatrixUnconfirmed([]); setMatrixRecoveryIssue("");
+      setMatrixStatus("Unreadable matrix recovery metadata was removed. Existing Brain notes are unchanged.");
+    } catch { setMatrixRecoveryIssue("Matrix recovery metadata could not be removed. New matrix saves remain paused."); }
+  }
+  async function inspectUnconfirmedStudioMatrix(note: UnconfirmedStudioNote) {
+    if (!status.connected || matrixSaveLockRef.current) return;
+    matrixSaveLockRef.current = true; setMatrixSaving(true);
+    try {
+      const readback: unknown = await invoke("backend_brain_note", { path: note.path });
+      const other = readback && typeof readback === "object" ? readback as { path?: unknown; content?: unknown } : null;
+      if (other?.content === "" || !await exactStudioNoteReadback(note, readback)) {
+        if (!other || other.path !== note.path || typeof other.content !== "string" || other.content.length > 100_000) {
+          throw new Error("The saved note could not be verified.");
+        }
+        if (window.confirm("A different Brain note exists at this exact path. Release the recovery lock after reviewing this conflict? The existing note will remain unchanged; future saves are create-only.")) {
+          persistMatrixRecovery(matrixUnconfirmed, matrixUnconfirmed.filter((item) => item.path !== note.path));
+          setMatrixStatus(`A different note exists at ${note.path}. The recovery lock was released; no note was changed.`);
+        } else setMatrixStatus("The conflicting note was left unchanged and its recovery lock was kept.");
+        return;
+      }
+      persistMatrixRecovery(matrixUnconfirmed, matrixUnconfirmed.filter((item) => item.path !== note.path));
+      setMatrixSavedPath(note.path);
+      setMatrixStatus(`Authenticated Brain readback verified the exact attempted matrix at ${note.path}. Current edits may differ.`);
+    } catch (error) {
+      if (isExplicitMissingScreenNote(error)) {
+        try {
+          persistMatrixRecovery(matrixUnconfirmed, matrixUnconfirmed.filter((item) => item.path !== note.path));
+          setMatrixStatus(`Authenticated Brain read found no note at ${note.path}. Review the matrix before another create.`);
+        } catch { setMatrixRecoveryIssue("Matrix recovery metadata changed or could not be saved. Reload it before continuing."); }
+      } else setMatrixStatus("The exact matrix could not be verified. Its destination remains locked; inspect Brain or repeat the read-only check.");
+    } finally { matrixSaveLockRef.current = false; setMatrixSaving(false); }
+  }
   async function saveMatrixArtefact() {
     const path = matrixPath.trim();
-    if (!status.connected || matrixSaving || matrixLoading || !path || path === matrixSavedPath) return;
+    if (!status.connected || matrixSaveLockRef.current || matrixLoadLockRef.current || matrixRecoveryIssue ||
+        !matrixDestinationAvailable(path, matrixUnconfirmed, matrixSavedPath)) return;
     const matrix = { title: matrixTitle, options: matrixOptions, criteria: matrixCriteria };
-    setMatrixSaving(true);
+    matrixSaveLockRef.current = true; setMatrixSaving(true);
     let content: string;
     try { const { renderStudioMatrixMarkdown } = await import("./studio-matrix"); content = renderStudioMatrixMarkdown(matrix); }
-    catch (error) { setMatrixStatus(String(error)); setMatrixSaving(false); return; }
-    setMatrixStatus("Creating and verifying the local decision matrix note…");
+    catch (error) { setMatrixStatus(String(error)); matrixSaveLockRef.current = false; setMatrixSaving(false); return; }
+    let pending: UnconfirmedStudioNote[] | null = null;
     try {
+      const content_sha256 = await studioNoteDigest(content);
+      pending = [...matrixUnconfirmed, { path, content_sha256 }];
+      try { persistMatrixRecovery(matrixUnconfirmed, pending); }
+      catch { setMatrixRecoveryIssue("Matrix recovery metadata changed or could not be saved. No create was attempted; reload it before continuing."); return; }
+      setMatrixStatus("Creating and verifying the local decision matrix note…");
       const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
       if (!result || result.path !== path) throw new Error("The new note path did not match the requested destination.");
-      const readback = await invoke<{ content: string }>("backend_brain_note", { path });
-      if (!readback || readback.content !== content) throw new Error("The decision matrix could not be verified by readback.");
+      const readback = await invoke<{ path: string; content: string }>("backend_brain_note", { path });
+      if (!readback || readback.path !== path || readback.content !== content) throw new Error("The decision matrix could not be verified by readback.");
+      try { persistMatrixRecovery(pending, matrixUnconfirmed); }
+      catch { setMatrixRecoveryIssue("Matrix recovery metadata changed or could not be saved. Reload it before continuing."); throw new Error("Recovery cleanup failed."); }
       noteListRevision.current++;
-      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: content.length, updated: Date.now() / 1000 }]);
+      setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: new TextEncoder().encode(content).length, updated: Date.now() / 1000 }]);
       setMatrixSavedPath(path);
       setMatrixStatus(`Created and verified local Brain note: ${path}. Further edits need a new destination; this action never overwrites a note.`);
       void refreshBrainGraph().catch(() => setMatrixStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
     } catch (error) {
-      setMatrixStatus(`The matrix was not confirmed as saved: ${String(error)}. Check Brain before retrying if the create request may have succeeded.`);
-    } finally { setMatrixSaving(false); }
+      setMatrixStatus(pending ? "The matrix create outcome is unconfirmed. Its destination remains locked until authenticated Brain readback resolves it." : "Local hashing failed. No create was attempted.");
+    } finally { matrixSaveLockRef.current = false; setMatrixSaving(false); }
   }
   async function refreshBrainGraph() {
     const revision = ++brainGraphRevision.current;
@@ -7537,7 +7605,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></FeatureLoadBoundary>
+          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} /></Suspense></FeatureLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

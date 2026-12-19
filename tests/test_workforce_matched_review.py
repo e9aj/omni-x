@@ -1,4 +1,5 @@
 import json
+import hashlib
 
 import pytest
 
@@ -20,8 +21,8 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
         def record(version, state, model="fixture", tokens=10):
             child = store.create_job("Private task", parent_job_id=parent, delegation_role="Reviewer", policy={
                 "agent_id": version["tasks"][0]["agent_id"], "workforce_id": team_id,
-                "workforce_revision": version["revision"], "specialist_tools": [],
-                "specialist_model": None, "specialist_connection_id": None})
+                "workforce_revision": version["revision"], "specialist_tools": ["read_file"],
+                "specialist_model": "fixture-requested", "specialist_connection_id": None})
             assert store.claim_job(child)
             assert store.finish_job(child, state, result="Private result")
             store.record_usage(child, "local-fixture", model, tokens, 0)
@@ -49,8 +50,17 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
         first = matched_review_page(store, ident, "applied", 0, matched["review_sha256"])
         second = matched_review_page(store, ident, "applied", 10, matched["review_sha256"])
         assert first["pair_count"] == 12 and first["next_offset"] == 10 and second["next_offset"] is None
+        assert first["coverage"] == {"left": {"unusable_metadata": 0, "no_matching_scope": 0, "surplus_in_scope": 0},
+                                     "right": {"unusable_metadata": 0, "no_matching_scope": 1, "surplus_in_scope": 0}}
+        assert second["coverage"] == first["coverage"]
         assert len(first["pairs"]) == 10 and len(second["pairs"]) == 2
         assert all(p["left"]["failed"] and not p["right"]["failed"] for p in first["pairs"])
+        def fingerprint(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                             separators=(",", ":")).encode()).hexdigest()
+        assert all(p["scope"] == {"tools": ["read_file"], "route_sha256": fingerprint(["local-fixture", "fixture"]),
+                                  "requested_model_sha256": fingerprint("fixture-requested")} for p in first["pairs"])
+        assert "fixture-requested" not in json.dumps(first) and "local-fixture" not in json.dumps(first)
         assert first["left_revision"] == source["revision"] and first["right_revision"] == applied["revision"]
         assert "Private" not in json.dumps(first)
         with pytest.raises(ValueError, match="parameters"):

@@ -5,13 +5,26 @@ import json
 import re
 
 from .workforce_applied_monitor import applied_monitor_comparison
-from .workforce_matched_comparison import _matched_rows, _rows
+from .workforce_matched_comparison import _groups, _matched_rows, _rows
 from .workforce_restored_monitor import restored_monitor_comparison
 
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _coverage(db, left, right):
+    """Explain exclusions using the same eligibility groups as the comparison."""
+    left_groups, right_groups = _groups(db, left), _groups(db, right)
+
+    def side(rows, groups, other):
+        eligible = sum(len(group) for group in groups.values())
+        no_scope = sum(len(group) for key, group in groups.items() if not other.get(key))
+        surplus = sum(max(0, len(group) - len(other[key])) for key, group in groups.items() if other.get(key))
+        return {"unusable_metadata": len(rows) - eligible, "no_matching_scope": no_scope, "surplus_in_scope": surplus}
+
+    return {"left": side(left, left_groups, right_groups), "right": side(right, right_groups, left_groups)}
 
 
 def matched_review_page(store, ident, comparison, offset, expected_sha256):
@@ -45,7 +58,12 @@ def matched_review_page(store, ident, comparison, offset, expected_sha256):
         _, _, groups = _matched_rows(store.db, left, right)
         if _digest(groups) != expected_sha256:
             raise ValueError("Matched evidence changed; reload the comparison.")
-        pairs = [{"scope_sha256": _digest(key), "left": a, "right": b}
+        # Expose only allowlisted tool names and fingerprints of arbitrary route
+        # and model strings. The same canonical key is bound into the review digest.
+        pairs = [{"scope_sha256": _digest(key),
+                  "scope": {"tools": list(key[1]), "route_sha256": _digest(key[0]),
+                            "requested_model_sha256": _digest(key[2]) if key[2] is not None else None},
+                  "left": a, "right": b}
                  for key, left_group, right_group in groups for a, b in zip(left_group, right_group)]
         if offset >= len(pairs):
             raise ValueError("Matched evidence page is unavailable.")
@@ -54,4 +72,5 @@ def matched_review_page(store, ident, comparison, offset, expected_sha256):
                 "right_revision": right_revision, "review_sha256": expected_sha256,
                 "sample_sha256": matched["sample_sha256"], "pair_count": len(pairs),
                 "offset": offset, "next_offset": end if end < len(pairs) else None, "pairs": pairs[offset:end],
+                "coverage": _coverage(store.db, left, right),
                 "provenance": "exact_matched_observation_metadata_no_task_content"}

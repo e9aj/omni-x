@@ -408,6 +408,15 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"path": relative, "content": content})
         elif self.path == "/v1/connections":
             self._json(200, {"connections": self.server.tasks.store.custom_connections()})
+        elif re.fullmatch(r"/v1/connections/[a-f0-9-]{1,64}/compatibility", self.path):
+            from .connection_compatibility import connection_compatibility
+            try:
+                self._json(200, connection_compatibility(self.server.tasks.store, self.path.split("/")[3],
+                                                         self.server.tasks.settings_provider()))
+            except ValueError:
+                self._json(404, {"error": "connection compatibility unavailable"})
+            except Exception:
+                self._json(503, {"error": "connection compatibility unavailable"})
         elif re.fullmatch(r"/v1/connections/[a-f0-9-]{1,64}/readiness", self.path):
             from .remote_byom import RemoteModelError, readiness
             try:

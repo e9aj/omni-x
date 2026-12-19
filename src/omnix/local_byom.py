@@ -39,6 +39,8 @@ def _connection(store, ident: str, permission: str) -> tuple[dict, int]:
             url.hostname != "127.0.0.1" or not port or url.path.rstrip("/") != "/v1" or
             url.username is not None or url.password is not None or url.query or url.fragment):
         raise LocalModelError("only explicitly permitted, unauthenticated local free model connections are supported")
+    if permission == "inference" and item.get("execution_policy", "strict-free") not in {"strict-free", "managed"}:
+        raise LocalModelError("local model inference is disabled by the connection policy")
     return item, port
 
 

@@ -126,6 +126,13 @@ class Router:
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
                 errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")
                 continue
+            if route.provider == "omniroute" and not zero_price:
+                if self.settings.mode == "FREE":
+                    errors.append("omniroute: model is not verified free in the configured gateway catalogue")
+                    continue
+                if not self.settings.allow_paid:
+                    errors.append("omniroute: unverified model requires explicit paid-use authorisation")
+                    continue
             if not chatgpt_plan and not zero_price and not self.settings.allow_paid:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
@@ -135,9 +142,6 @@ class Router:
                 continue
             if self.settings.mode == "FREE" and not zero_price:
                 errors.append(f"{route.provider}: Strict Free mode blocks this provider because zero-cost eligibility is not verified")
-                continue
-            if route.provider == "omniroute" and route.model not in self.settings.free_models and not self.settings.allow_paid:
-                errors.append("omniroute: unverified model requires explicit paid-use authorisation")
                 continue
             if route.provider == "nvidia":
                 # A trial-labelled endpoint and a configured max_cost_usd do

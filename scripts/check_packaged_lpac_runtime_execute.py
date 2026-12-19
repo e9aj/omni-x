@@ -34,6 +34,14 @@ DIAGNOSTIC_LOAD_LABELS = {
 ACTIVATION_LABELS = {0: "created", 71: "access denied", 72: "resource missing",
                      73: "side-by-side configuration failed", 74: "manifest configuration failed",
                      75: "other failure"}
+# A fixed, dependency-free assembly identity distinguishes a general activation
+# context denial from one caused by declarations in the Python manifest.
+MINIMAL_CONTROL_MANIFEST = (
+    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+    b'<assemblyIdentity type="win32" name="OmniX.Diagnostic.Control" version="1.0.0.0"/>'
+    b'</assembly>'
+)
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -282,9 +290,13 @@ def check_external_activation_context(bundle: Path, probe: Path, host_env: dict[
     original = internal / "python313.dll"
     if original.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("Python image exceeds diagnostic limit")
-    manifests = validated_manifest_bytes(original.read_bytes())
+    original_manifest, stripped_manifest = validated_manifest_bytes(original.read_bytes())
     observations = []
-    for name, manifest in zip(("omnix-lpac-original.manifest", "omnix-lpac-no-controls.manifest"), manifests):
+    for name, manifest in (
+        ("omnix-lpac-original.manifest", original_manifest),
+        ("omnix-lpac-no-controls.manifest", stripped_manifest),
+        ("omnix-lpac-minimal.manifest", MINIMAL_CONTROL_MANIFEST),
+    ):
         path = internal / name
         created = False
         try:

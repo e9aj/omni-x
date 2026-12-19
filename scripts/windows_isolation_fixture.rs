@@ -106,7 +106,8 @@ fn probe_activation_context(resource: usize) -> i32 {
 // Same manifest bytes as the embedded resource, staged only by the hosted
 // diagnostic. The context is created and released without activation.
 fn probe_external_activation_context(name: &str) -> i32 {
-    if !matches!(name, "omnix-lpac-original.manifest" | "omnix-lpac-no-controls.manifest") { return 92; }
+    if !matches!(name, "omnix-lpac-original.manifest" | "omnix-lpac-no-controls.manifest" |
+        "omnix-lpac-minimal.manifest") { return 92; }
     let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
     let path = std::path::Path::new(&root).join("_internal").join(name);
     create_diagnostic_context(&path, None)

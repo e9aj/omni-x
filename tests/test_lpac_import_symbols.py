@@ -343,22 +343,30 @@ def test_external_activation_uses_exact_validated_bytes_and_host_controls(tmp_pa
     seen = []
     def host(args, **_kwargs):
         seen.append((args[1:], (internal / args[2]).read_bytes()))
-        return SimpleNamespace(returncode=0 if args[2].endswith("no-controls.manifest") else 73)
+        return SimpleNamespace(returncode=0 if not args[2].endswith("original.manifest") else 73)
     class Worker:
         def __init__(self, _probe, args, **_kwargs):
-            assert args == ("runtime-actctx-external", "omnix-lpac-no-controls.manifest")
+            assert args[0] == "runtime-actctx-external"
+            assert args[1] in {"omnix-lpac-no-controls.manifest", "omnix-lpac-minimal.manifest"}
+            self.minimal = args[1] == "omnix-lpac-minimal.manifest"
         def __enter__(self):
             return self
         def __exit__(self, *_args):
             pass
         def wait(self, _timeout):
-            return 71
+            return 0 if self.minimal else 71
     monkeypatch.setattr(diagnostic.subprocess, "run", host)
     monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
     result = diagnostic.check_external_activation_context(tmp_path, tmp_path / "probe.exe", {})
     assert seen[0][1] == DIFFERENTIAL_MANIFEST
     assert b"Common-Controls" not in seen[1][1]
+    import xml.etree.ElementTree as ET
+    minimal = ET.fromstring(seen[2][1])
+    assert minimal.tag == "{urn:schemas-microsoft-com:asm.v1}assembly"
+    assert [child.tag for child in minimal] == ["{urn:schemas-microsoft-com:asm.v1}assemblyIdentity"]
+    assert seen[2][1] == diagnostic.MINIMAL_CONTROL_MANIFEST
     assert "host side-by-side configuration failed" in result
     assert "host created, LPAC access denied" in result
+    assert "omnix-lpac-minimal.manifest host created, LPAC created" in result
     assert list(internal.iterdir()) == [internal / "python313.dll"]
     assert (internal / "python313.dll").read_bytes() == original

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { GoalDependencyImpact } from "./GoalDependencyImpact";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number; depends_on?: string[];
   removed_milestones?: Array<{ step: { id: string; title: string }; criterion: { text: string }; reason: string; restored_at?: number }> };
@@ -36,6 +37,7 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
   return <section className="candidate" aria-label="Review future milestones">
     <h4>Review future milestones</h4>
     <p className="muted">Only untouched, unreferenced future work can be archived while paused. Completed evidence and budgets remain unchanged.</p>
+    {state === "paused" && <GoalDependencyImpact steps={steps} />}
     {state === "paused" && <>
       {candidates.length > 0 ? <>
         <label>Future milestone<select value={target} onChange={(event) => setTarget(event.target.value)}>

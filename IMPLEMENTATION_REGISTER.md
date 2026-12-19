@@ -883,3 +883,13 @@ Exact 9bc1e12 passed the isolated local Python suite with 1,553 passed and 47 sk
 The batch adds saved Guardian scope comparison, checkpoint-bound Goal dispatch, interrupted-Goal review, imported skill revision review, AI Migration skipped-row reasons, Studio checklist recovery from Brain and adaptive monitoring drift review. Focused tests and frontend typecheck/build passed. These are local review journeys with existing permissions. Packaged acceptance remains open.
 
 The hosted startup samples at ea24ff4 were 780/622/646 ms for fresh profile processes and 625/633/663 ms for reused profiles. OS caches were uncontrolled. The control failure now reports fixed counts for the exact synthetic accessibility control, without relaxing the input requirement. The native socket loader experiment at 00bd98c remains pending.
+
+### 19 December 2026 - packaged loader and startup follow-up
+
+Exact 00bd98c passed CI and Security and failed Windows Desktop. The hosted fixed socket probe loaded on the host and returned module_missing (126) in LPAC. Both actual workers still failed in the Python bootstrap while importing _socket with access denied. The native access fixture passed. These results do not identify the missing transitive module or prove production isolation. A hosted-only core-preload discriminator is being added.
+
+The same run recorded fresh-profile accessible input at 923/1,094/876 ms and reused-profile input at 870/920/919 ms. Ten subsequent packaged launches passed at 1,147-1,159 ms. The strict smoke keyboard readback and separate control input still failed. OS caches were uncontrolled.
+
+The agent runtime is now imported only for actual task execution. An alternating source-import benchmark, run under concurrent local testing, measured medians of 787 ms before and 748 ms after. It excludes service initialisation, packaged execution, WebView2 and OS-cold startup. The new keyboard helper handles explicit multiline controls with Return and preserves UTF-16 pairs. Synthetic compilation and planning tests passed; packaged verification remains outstanding.
+
+Exact c54ed8a passed 1,554 local Python tests with 47 skipped and passed hosted Security. CI and Windows were running at review. Goal recovery now fences live cancelled workers, and Guardian can compare a selected Bandit report against its saved baseline without importing or scanning.

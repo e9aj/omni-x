@@ -703,3 +703,7 @@ The shared accessibility observer now requires a unique, visible, enabled, keybo
 ### 19 December 2026 - validation checkpoint
 
 Release remains blocked. Exact 9bc1e12 passed the local Python suite (1,553 passed, 47 skipped) and hosted Security; CI and Windows Desktop were still running at review. Exact ea24ff4 passed CI and Security and failed Windows Desktop on packaged keyboard readback and the separate WebView control. Product LPAC and OS-cold input remain unproven. No release or restricted execution is approved.
+
+### 19 December 2026 - packaged evidence
+
+Exact 00bd98c passed CI and Security and failed Windows Desktop. Actual LPAC workers remain unavailable and the separate WebView control failed. Fresh-profile input was 876-1,094 ms on that runner, with uncontrolled OS caches. The latest local work needs exact-head packaged validation. Release remains blocked.

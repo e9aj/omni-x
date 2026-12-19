@@ -461,3 +461,9 @@ High - Production LPAC remains unproven. The actual provider and Guardian worker
 Medium - Startup variance and packaged focus remain unverified. Exact ea24ff4 failed strict keyboard readback and the separate control input check. Fresh-profile measurements do not reset OS caches or establish the three-second OS-cold target. The new control diagnostic reports only fixed synthetic control counts.
 
 Local Guardian coverage comparison uses saved activity counts and does not independently verify security. Adaptive and Goal reviews retain existing owner and execution boundaries. No external testing, spending or deployment was performed.
+
+### 19 December 2026 - loader and keyboard evidence
+
+High - Exact 00bd98c failed actual provider and Guardian LPAC boot. The native socket probe returned 126 inside LPAC and the actual Python bootstrap reported access denied. A fixed hosted-only preload comparison is pending. Product gates remain disabled and all required boundaries remain unproved.
+
+Medium - Exact 00bd98c failed strict keyboard readback and separate control accessibility. New diagnostics and bounded multiline handling preserve exact readback and foreground checks. Hosted acceptance is pending. Source-import timings are not OS-cold or packaged startup evidence.

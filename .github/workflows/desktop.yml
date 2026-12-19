@@ -99,6 +99,9 @@ jobs:
       - name: Build Windows NSIS installer
         working-directory: desktop
         run: npm run tauri build
+      - name: Validate synthetic keyboard encoding helpers
+        shell: pwsh
+        run: ./scripts/test_windows_keyboard_encoding.ps1
       - name: Smoke install and launch on hosted Windows runner
         shell: pwsh
         timeout-minutes: 15

@@ -180,12 +180,24 @@ public static class OmnixUiNativeWindow {
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
   public static bool SendUnicodeText(string text, IntPtr expectedForeground) {
-    if (expectedForeground == IntPtr.Zero) return false;
+    return SendUnicodeText(text, expectedForeground, false);
+  }
+  public static bool SendUnicodeText(string text, IntPtr expectedForeground, bool allowLineBreaks) {
+    if (expectedForeground == IntPtr.Zero || text == null) return false;
+    if (!allowLineBreaks && (text.IndexOf('\r') >= 0 || text.IndexOf('\n') >= 0)) return false;
     const uint INPUT_KEYBOARD = 1, KEYEVENTF_UNICODE = 4, KEYEVENTF_KEYUP = 2;
-    const int CHUNK_CHARACTERS = 16;
-    for (int offset = 0; offset < text.Length; offset += CHUNK_CHARACTERS) {
+    for (int offset = 0; offset < text.Length;) {
       if (expectedForeground != IntPtr.Zero && GetForegroundWindow() != expectedForeground) return false;
-      int characters = Math.Min(CHUNK_CHARACTERS, text.Length - offset);
+      // HTML textareas receive line breaks through the Return key. VK_PACKET
+      // sends character messages and does not reliably perform that edit.
+      if (text[offset] == '\r' || text[offset] == '\n') {
+        if (!SendKey(0x0D, expectedForeground)) return false;
+        offset += text[offset] == '\r' && offset + 1 < text.Length && text[offset + 1] == '\n' ? 2 : 1;
+        System.Threading.Thread.Sleep(25);
+        continue;
+      }
+      int characters = UnicodeChunkLength(text, offset);
+      if (characters == 0) return false;
       var inputs = new Input[characters * 2];
       for (int i = 0; i < characters; i++) {
         inputs[i * 2].type = INPUT_KEYBOARD;
@@ -194,10 +206,26 @@ public static class OmnixUiNativeWindow {
         inputs[i * 2 + 1].value.keyboard = new KeyboardInput { scanCode = text[offset + i], flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP };
       }
       if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length) return false;
+      offset += characters;
       // Let WebView2 dispatch each bounded text batch before the next one.
       System.Threading.Thread.Sleep(25);
     }
     return true;
+  }
+  public static int UnicodeChunkLength(string text, int offset) {
+    if (text == null || offset < 0 || offset >= text.Length) return 0;
+    int end = offset;
+    while (end < text.Length && end - offset < 16 && text[end] != '\r' && text[end] != '\n') {
+      if (Char.IsHighSurrogate(text[end])) {
+        if (end + 1 >= text.Length || !Char.IsLowSurrogate(text[end + 1])) return 0;
+        if (end - offset == 15) break;
+        end += 2;
+      } else {
+        if (Char.IsLowSurrogate(text[end])) return 0;
+        end++;
+      }
+    }
+    return end - offset;
   }
 }
 '@
@@ -1768,6 +1796,11 @@ function Set-DesktopSemanticValue([string]$name, [string]$value) {
 }
 
 function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
+  # Return can submit single-line inputs. Only these known packaged multiline
+  # controls may receive it, and the exact HWND is still checked per batch.
+  $multiline = $name -cin @('Acceptance criteria · one per line', 'Transcription or text to speak',
+    'Studio Markdown draft', 'Assessment target allowlist', 'Evidence observed', 'Proposed instruction change')
+  if (-not $multiline -and $value -match '[\r\n]') { throw "Unexpected line break in packaged single-line edit: $name" }
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   try { $element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
   Start-Sleep -Milliseconds 100
@@ -1800,7 +1833,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   Start-Sleep -Milliseconds 80
   Assert-DesktopForeground "typing: $name"
   if (-not [OmnixUiNativeWindow]::SendSelectAll($WindowHandle)) { throw "Could not select packaged desktop edit text: $name" }
-  if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle, $multiline)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
     Refresh-DesktopWindow
     $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
@@ -1812,7 +1845,9 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $observed = ''
   try { $observed = (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
   $observedLength = $observed.Length
-  throw "Packaged desktop keyboard edit did not read back exactly (expected_chars=$($value.Length), observed_chars=$observedLength)"
+  $expectedLines = [regex]::Matches($value, '\r\n|\r|\n').Count
+  $observedLines = [regex]::Matches($observed, '\r\n|\r|\n').Count
+  throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed_chars=$observedLength, expected_breaks=$expectedLines, observed_breaks=$observedLines)"
 }
 
 function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {

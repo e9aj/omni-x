@@ -14,7 +14,7 @@ function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateCom
   return <section aria-label="Historical candidate comparison"><h5>Historical candidate comparison</h5>
     {c.status !== "observational" ? <p>{explanations[c.status]}</p> : c.baseline && c.candidate && c.deltas && <>
       <p>Latest equivalent saved team revision <code>{c.candidate_revision}</code> · sample <code>{c.candidate.sample_sha256}</code></p>
-      <p>The complete saved definition matches the proposal except for the internal revision token. These are observed outcomes from a previous run, with uncontrolled task mix and provider conditions. They do not prove the proposal caused a change.</p>
+      <p>The complete saved definition matches the proposal except for the internal revision token. The overall figures below include different provider conditions and task mixes. They do not establish causation.</p>
       {c.candidate.sample_truncated && <p>Only the latest 100 candidate tasks are included.</p>}
       <table><thead><tr><th>Measure</th><th>Source</th><th>Historical candidate</th><th>Change</th></tr></thead><tbody>
         <tr><th>Failed / settled</th><td>{c.baseline.failed_tasks}/{c.baseline.settled_tasks}</td><td>{c.candidate.failed_tasks}/{c.candidate.settled_tasks}</td><td>{show(c.deltas.failure_rate === null ? null : Math.round(c.deltas.failure_rate * 10000) / 100, " percentage points")}</td></tr>
@@ -23,6 +23,21 @@ function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateCom
         <tr><th>Provider tokens per task</th><td>{show(c.baseline.average_provider_reported_tokens)} ({c.baseline.provider_reported_token_samples})</td><td>{show(c.candidate.average_provider_reported_tokens)} ({c.candidate.provider_reported_token_samples})</td><td>{show(c.deltas.provider_tokens)}</td></tr>
       </tbody></table>
       <p>Changes require at least three observations per side. Token changes also require complete provider-reported usage on one identical provider/model route. No trial was run.</p>
+      {c.matched && <section aria-label="Matched historical outcomes">
+        <h5>Matched historical outcomes</h5>
+        <p>Matches recorded provider/model, specialist tool scope and requested model. Tasks with missing usage or scope, external connections or mixed routes are excluded. Task difficulty remains uncontrolled.</p>
+        {c.matched.status === "unavailable" ? <p>The saved source sample changed or could not be verified.</p> :
+          <p>{c.matched.matched_per_side} matched task(s) per side · {c.matched.baseline_excluded} source and {c.matched.candidate_excluded} candidate tasks excluded.</p>}
+        {c.matched.status === "matched" && c.matched.baseline && c.matched.candidate && c.matched.deltas ? <>
+          <p>Matched sample <code>{c.matched.sample_sha256}</code></p>
+          <table><thead><tr><th>Measure</th><th>Source</th><th>Candidate</th><th>Change</th></tr></thead><tbody>
+            <tr><th>Failed / settled</th><td>{c.matched.baseline.failed_tasks}/{c.matched.matched_per_side}</td><td>{c.matched.candidate.failed_tasks}/{c.matched.matched_per_side}</td><td>{show(c.matched.deltas.failure_rate === null ? null : Math.round(c.matched.deltas.failure_rate * 10000) / 100, " percentage points")}</td></tr>
+            <tr><th>Owner rating</th><td>{show(c.matched.baseline.average_user_rating)} ({c.matched.baseline.rating_count})</td><td>{show(c.matched.candidate.average_user_rating)} ({c.matched.candidate.rating_count})</td><td>{show(c.matched.deltas.owner_rating)}</td></tr>
+            <tr><th>Duration</th><td>{show(c.matched.baseline.average_duration_seconds, " s")}</td><td>{show(c.matched.candidate.average_duration_seconds, " s")}</td><td>{show(c.matched.deltas.duration_seconds, " s")}</td></tr>
+            <tr><th>Provider tokens</th><td>{show(c.matched.baseline.average_provider_reported_tokens)}</td><td>{show(c.matched.candidate.average_provider_reported_tokens)}</td><td>{show(c.matched.deltas.provider_tokens)}</td></tr>
+          </tbody></table>
+        </> : <p>At least three matched tasks per side are required for a comparison.</p>}
+      </section>}
     </>}
     {c.status === "no_candidate_outcomes" && <p>Historical revision <code>{c.candidate_revision}</code></p>}
   </section>;

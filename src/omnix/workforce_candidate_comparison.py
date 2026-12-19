@@ -74,7 +74,7 @@ def _observations(db, proposal: dict, revision: str) -> dict | None:
 def historical_candidate_comparison(db, proposal: dict, baseline_current: bool) -> dict:
     """Compare observed outcomes only when an equivalent historical team exists."""
     result = {"status": "not_applicable", "candidate_revision": None, "baseline": None, "candidate": None,
-              "deltas": None, "token_route_comparable": False,
+              "deltas": None, "token_route_comparable": False, "matched": None,
               "provenance": "historical_equivalent_definition_except_revision_token_no_execution"}
     if proposal["state"] not in {"pending", "approved"}:
         return result
@@ -137,4 +137,6 @@ def historical_candidate_comparison(db, proposal: dict, baseline_current: bool) 
         "failure_rate": failure_delta, "owner_rating": delta("average_user_rating", "rating_count"),
         "duration_seconds": delta("average_duration_seconds", "duration_samples"),
         "provider_tokens": delta("average_provider_reported_tokens", "provider_reported_token_samples") if comparable else None})
+    from .workforce_matched_comparison import matched_candidate_comparison
+    result["matched"] = matched_candidate_comparison(db, proposal, equivalent["revision"])
     return result

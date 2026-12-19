@@ -12,6 +12,9 @@ const metrics = { settled_tasks: 3, failed_tasks: 1, rating_count: 3, average_us
   duration_samples: 3, average_duration_seconds: 2, provider_reported_token_samples: 3, average_provider_reported_tokens: 25 };
 const candidate = { status: "observational", candidate_revision: hash, baseline: metrics,
   candidate: { ...metrics, sample_sha256: hash, sample_truncated: false },
+  matched: { status: "matched", matched_per_side: 3, baseline_excluded: 0, candidate_excluded: 0,
+    baseline: metrics, candidate: metrics, sample_sha256: hash,
+    deltas: { failure_rate: 0, owner_rating: 0, duration_seconds: 0, provider_tokens: 0 } },
   deltas: { failure_rate: 0, owner_rating: 0, duration_seconds: 0, provider_tokens: null },
   token_route_comparable: false, provenance: "historical_equivalent_definition_except_revision_token_no_execution" };
 const review = { proposal_id: id, baseline: null, follow_up: null, baseline_expected_sha256: null, applied_revision: null,
@@ -23,4 +26,6 @@ assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candid
   candidate: { ...candidate.candidate, settled_tasks: 101 } } }, null, id));
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, candidate_revision: "unverified" } }, null, id));
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, status: "no_historical_candidate" } }, null, id));
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate,
+  matched: { ...candidate.matched, matched_per_side: 2 } } }, null, id));
 console.log("workforce historical comparison checks passed");

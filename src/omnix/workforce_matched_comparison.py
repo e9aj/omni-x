@@ -1,0 +1,119 @@
+"""Conservative, read-only matching of historical specialist outcomes."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import defaultdict
+
+_TOOLS = {"read_file", "list_directory", "search_text", "write_file"}
+
+
+def _digest(ids: list[str]) -> str:
+    return hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+
+
+def _rows(db, proposal: dict, revision: str, limit: int):
+    return db.execute("""SELECT j.id,j.state,j.started,j.finished,j.policy_json
+        FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
+        WHERE j.parent_job_id IS NOT NULL AND j.state IN ('completed','failed')
+          AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END=?
+          AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.agent_id') END=?
+          AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_revision') END=?
+          AND COALESCE(d.role,'specialist')=? ORDER BY j.updated DESC,j.rowid DESC LIMIT ?""",
+        (proposal["workforce_id"], proposal["agent_id"], revision, proposal["agent_role"], limit)).fetchall()
+
+
+def _groups(db, rows):
+    ids = json.dumps([row["id"] for row in rows])
+    usage = defaultdict(list)
+    for row in db.execute("""SELECT task_id,provider,model,input_tokens,output_tokens FROM usage
+            WHERE task_id IN (SELECT value FROM json_each(?))""", (ids,)):
+        usage[row["task_id"]].append(row)
+    ratings = {row["task_id"]: row["rating"] for row in db.execute(
+        "SELECT task_id,rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))", (ids,))}
+    groups = defaultdict(list)
+    for row in rows:
+        try:
+            policy = json.loads(row["policy_json"] or "{}")
+            tools = policy["specialist_tools"]
+            model = policy["specialist_model"]
+            connection = policy["specialist_connection_id"]
+            if (not isinstance(tools, list) or any(not isinstance(t, str) or t not in _TOOLS for t in tools)
+                    or len(set(tools)) != len(tools) or len(tools) > 4
+                    or (model is not None and (not isinstance(model, str) or not model or len(model) > 200))
+                    or connection is not None):
+                continue
+            records = usage[row["id"]]
+            routes = {(u["provider"], u["model"]) for u in records}
+            if (len(routes) != 1 or not all(isinstance(v, str) and v for v in next(iter(routes)))
+                    or any(not isinstance(u["input_tokens"], int) or not isinstance(u["output_tokens"], int)
+                           or u["input_tokens"] < 0 or u["output_tokens"] < 0 for u in records)):
+                continue
+            tokens = sum(u["input_tokens"] + u["output_tokens"] for u in records)
+            if tokens <= 0:
+                continue
+            duration = None
+            if row["started"] is not None and row["finished"] is not None:
+                elapsed = float(row["finished"]) - float(row["started"])
+                if math.isfinite(elapsed) and elapsed >= 0:
+                    duration = elapsed
+            rating = ratings.get(row["id"])
+            if not isinstance(rating, int) or not 1 <= rating <= 5:
+                rating = None
+            key = (next(iter(routes)), tuple(sorted(tools)), model)
+            groups[key].append({"id": row["id"], "failed": row["state"] == "failed",
+                                "duration": duration, "rating": rating, "tokens": tokens})
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return groups
+
+
+def _metrics(rows):
+    ratings = [r["rating"] for r in rows if r["rating"] is not None]
+    durations = [r["duration"] for r in rows if r["duration"] is not None]
+    return {"settled_tasks": len(rows), "failed_tasks": sum(r["failed"] for r in rows),
+            "rating_count": len(ratings), "average_user_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+            "duration_samples": len(durations), "average_duration_seconds": round(sum(durations) / len(durations), 2) if durations else None,
+            "provider_reported_token_samples": len(rows),
+            "average_provider_reported_tokens": round(sum(r["tokens"] for r in rows) / len(rows)) if rows else None}
+
+
+def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) -> dict:
+    """Match equal counts within each recorded route and specialist scope.
+
+    The newest observations in each stratum are used. Matching controls only
+    recorded fields and cannot establish causation or equivalent task difficulty.
+    """
+    result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
+              "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
+              "sample_sha256": None}
+    baseline = _rows(db, proposal, proposal["source_revision"], 500)
+    if _digest([row["id"] for row in baseline]) != proposal["evidence"].get("sampled_task_ids_sha256"):
+        return result
+    candidate = _rows(db, proposal, candidate_revision, 100)
+    left, right = _groups(db, baseline), _groups(db, candidate)
+    matched_left, matched_right = [], []
+    for key in left:
+        count = min(len(left[key]), len(right.get(key, [])))
+        matched_left.extend(left[key][:count])
+        matched_right.extend(right.get(key, [])[:count])
+    count = len(matched_left)
+    result.update(status="insufficient" if count < 3 else "matched", matched_per_side=count,
+                  baseline_excluded=len(baseline) - count, candidate_excluded=len(candidate) - count)
+    if count < 3:
+        return result
+    before, after = _metrics(matched_left), _metrics(matched_right)
+
+    def delta(field, samples):
+        if before[samples] < 3 or after[samples] < 3:
+            return None
+        return round(after[field] - before[field], 2)
+
+    result.update(baseline=before, candidate=after, sample_sha256=_digest(
+        [r["id"] for r in matched_left] + ["candidate"] + [r["id"] for r in matched_right]),
+        deltas={"failure_rate": round((after["failed_tasks"] - before["failed_tasks"]) / count, 4),
+                "owner_rating": delta("average_user_rating", "rating_count"),
+                "duration_seconds": delta("average_duration_seconds", "duration_samples"),
+                "provider_tokens": delta("average_provider_reported_tokens", "provider_reported_token_samples")})
+    return result

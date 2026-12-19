@@ -10,6 +10,9 @@ export type CandidateComparison = {
   candidate_revision: string | null; baseline: HistoricalMetrics | null;
   candidate: (HistoricalMetrics & { sample_sha256: string; sample_truncated: boolean }) | null;
   deltas: { failure_rate: number | null; owner_rating: number | null; duration_seconds: number | null; provider_tokens: number | null } | null;
+  matched: { status: "unavailable" | "insufficient" | "matched"; matched_per_side: number;
+    baseline_excluded: number; candidate_excluded: number; baseline: HistoricalMetrics | null;
+    candidate: HistoricalMetrics | null; sample_sha256: string | null; deltas: CandidateComparison["deltas"] } | null;
   token_route_comparable: boolean; provenance: string;
 };
 export type WorkforceOutcomeReview = { baseline: OutcomeCohort | null; follow_up: OutcomeCohort | null;
@@ -32,8 +35,18 @@ function validCandidateComparison(value: unknown): value is CandidateComparison 
   if (!["not_applicable", "stale_baseline", "unverifiable_history", "no_historical_candidate", "no_candidate_outcomes", "observational"].includes(c.status) ||
       c.provenance !== "historical_equivalent_definition_except_revision_token_no_execution" ||
       !(c.candidate_revision === null || hash(c.candidate_revision)) || typeof c.token_route_comparable !== "boolean") return false;
-  if (c.status !== "observational") return c.baseline === null && c.candidate === null && c.deltas === null && !c.token_route_comparable &&
+  if (c.status !== "observational") return c.baseline === null && c.candidate === null && c.deltas === null && c.matched === null && !c.token_route_comparable &&
     (c.status === "no_candidate_outcomes" ? hash(c.candidate_revision) : c.candidate_revision === null);
+  const m = c.matched;
+  if (!m || !["unavailable", "insufficient", "matched"].includes(m.status) ||
+      !count(m.matched_per_side, 100) || !count(m.baseline_excluded, 500) || !count(m.candidate_excluded, 100)) return false;
+  if (m.status === "matched") {
+    if (m.matched_per_side < 3 || !metrics(m.baseline, 100) || !metrics(m.candidate, 100) ||
+        m.baseline?.settled_tasks !== m.matched_per_side || m.candidate?.settled_tasks !== m.matched_per_side ||
+        !hash(m.sample_sha256) || !m.deltas || !signed(m.deltas.failure_rate) || !signed(m.deltas.owner_rating) ||
+        !signed(m.deltas.duration_seconds) || !signed(m.deltas.provider_tokens)) return false;
+  } else if (m.baseline !== null || m.candidate !== null || m.deltas !== null || m.sample_sha256 !== null ||
+             (m.status === "insufficient" && m.matched_per_side >= 3)) return false;
   return hash(c.candidate_revision) && metrics(c.baseline, 500) && metrics(c.candidate, 100) &&
     !!c.candidate && hash(c.candidate.sample_sha256) && typeof c.candidate.sample_truncated === "boolean" &&
     !!c.deltas && signed(c.deltas.failure_rate) && signed(c.deltas.owner_rating) &&

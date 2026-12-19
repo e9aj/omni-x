@@ -1718,6 +1718,57 @@ def test_goal_paid_authorisation_is_scoped_and_requires_existing_runtime_policy(
         store.db.close()
 
 
+def test_startup_recovery_waits_for_live_goal_activation_before_checkpoint_review(tmp_path, monkeypatch):
+    store = Store(tmp_path / "goal-live-activation.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store,
+                          executor=lambda _prompt, _session: "synthetic")
+    goal = service.create_goal("Review local evidence", ["Check the fixture"])
+    activated = threading.Event()
+    release_activation = threading.Event()
+    recovery_entered = threading.Event()
+    original_set_state = store.set_goal_state
+    original_recover = service._recover_goal_execution
+    result = []
+    errors = []
+
+    def delayed_activation(*args, **kwargs):
+        saved = original_set_state(*args, **kwargs)
+        activated.set()
+        assert release_activation.wait(5)
+        return saved
+
+    def observed_recovery():
+        recovery_entered.set()
+        return original_recover()
+
+    monkeypatch.setattr(store, "set_goal_state", delayed_activation)
+    monkeypatch.setattr(service, "_recover_goal_execution", observed_recovery)
+
+    def start_goal():
+        try:
+            result.append(service.goal_action(goal["id"], "start"))
+        except Exception as exc:
+            errors.append(exc)
+
+    owner = threading.Thread(target=start_goal)
+    try:
+        owner.start()
+        assert activated.wait(5)
+        service.start()
+        assert recovery_entered.wait(5)
+        release_activation.set()
+        owner.join(timeout=5)
+        assert not owner.is_alive() and not errors
+        assert len(result) == 1 and result[0]["task_id"]
+        assert store.get_goal(goal["id"])["state"] == "active"
+        assert store.get_goal(goal["id"])["steps"][0]["job_id"] == result[0]["task_id"]
+    finally:
+        release_activation.set()
+        owner.join(timeout=5)
+        service.close()
+        store.db.close()
+
+
 def test_explicit_goal_start_reuses_step_queued_by_recovery_race(tmp_path, monkeypatch):
     store = Store(tmp_path / "goal-start-race.sqlite")
     service = TaskService(Settings(mode="FREE"), store=store,

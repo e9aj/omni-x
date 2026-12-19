@@ -74,6 +74,9 @@ class TaskService:
         self._child_threads_lock = threading.Lock()
         self._delegation_slots = threading.BoundedSemaphore(max(1, max_workers * 3))
         self._start_lock = threading.Lock()
+        # Startup recovery and an in-process owner Start/Resume must not
+        # inspect the same active, not-yet-queued milestone concurrently.
+        self._goal_activation_lock = threading.Lock()
         self._worker_lock = WorkerLock(self.store.path)
         self._recovered = False
         try:
@@ -280,6 +283,10 @@ class TaskService:
 
     def _recover_goal_execution(self) -> None:
         """Resume only goals already explicitly started; never retry uncertain failed calls."""
+        with self._goal_activation_lock:
+            self._recover_goal_execution_locked()
+
+    def _recover_goal_execution_locked(self) -> None:
         after_id = ""
         while True:
             batch = self.store.active_goal_batch(after_id, 100)
@@ -378,50 +385,54 @@ class TaskService:
             updated = self.store.modify_goal_draft(goal_id, objective or "", acceptance_criteria or [], priority, request_limit, token_limit, paid_authorized, workforce_id, workforce_revision)
             return {"goal": updated, "task_id": None, "continued": False}
         if action in {"start", "resume"}:
-            if goal["state"] not in {"draft", "paused", "active"}:
-                raise ValueError("goal cannot be started in its current state")
-            if goal["steps"][goal["current_step"]].get("state") == "rejected":
-                raise ValueError("rejected milestone requires an owner-reviewed revision before resuming")
-            current = goal["steps"][goal["current_step"]]
-            existing = self.store.job(current["job_id"]) if current.get("job_id") else None
-            failed_step_before_reset = None
-            prepared_retry_step = None
-            if existing and existing["state"] in {"failed", "cancelled"}:
-                # Keep a paused goal paused, and its failed job bound, if the
-                # durable retry cap or unsettled specialist tree blocks reset.
-                failed_step_before_reset = current
-                goal = self.store.reset_goal_step(goal_id, goal["current_step"])
-                prepared_retry_step = goal["steps"][goal["current_step"]]
-            previous_state = goal["state"]
-            activation_checkpoint = None
-            try:
-                if goal["state"] != "active":
-                    goal = self.store.set_goal_state(goal_id, "active", record_start_intent=True)
-                    activation_checkpoint = (goal["current_step"],
-                                             goal["steps"][goal["current_step"]]["id"], goal["updated"])
+            with self._goal_activation_lock:
+                goal = self.store.get_goal(goal_id)
+                if not goal:
+                    raise KeyError("goal not found")
+                if goal["state"] not in {"draft", "paused", "active"}:
+                    raise ValueError("goal cannot be started in its current state")
+                if goal["steps"][goal["current_step"]].get("state") == "rejected":
+                    raise ValueError("rejected milestone requires an owner-reviewed revision before resuming")
                 current = goal["steps"][goal["current_step"]]
                 existing = self.store.job(current["job_id"]) if current.get("job_id") else None
-                if existing and existing["state"] in {"queued", "running"}:
-                    self.start(); self._wake.set()
-                    return {"goal": goal, "task_id": existing["id"], "continued": False}
-                if existing and existing["state"] == "completed":
-                    goal = self.store.advance_goal_after_completed_job(existing["id"]) or goal
+                failed_step_before_reset = None
+                prepared_retry_step = None
+                if existing and existing["state"] in {"failed", "cancelled"}:
+                    # Keep a paused goal paused, and its failed job bound, if the
+                    # durable retry cap or unsettled specialist tree blocks reset.
+                    failed_step_before_reset = current
+                    goal = self.store.reset_goal_step(goal_id, goal["current_step"])
+                    prepared_retry_step = goal["steps"][goal["current_step"]]
+                previous_state = goal["state"]
+                activation_checkpoint = None
+                try:
+                    if goal["state"] != "active":
+                        goal = self.store.set_goal_state(goal_id, "active", record_start_intent=True)
+                        activation_checkpoint = (goal["current_step"],
+                                                 goal["steps"][goal["current_step"]]["id"], goal["updated"])
                     current = goal["steps"][goal["current_step"]]
-                    if current.get("state") == "pending" and not current.get("job_id"):
-                        task_id = self._queue_goal_step(goal)
-                        return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
-                    return {"goal": self.store.get_goal(goal_id), "task_id": existing["id"], "continued": False, "awaiting_review": True}
-                task_id = self._queue_goal_step(goal)
-                return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
-            except Exception:
-                if failed_step_before_reset is not None and prepared_retry_step is not None:
-                    self.store.restore_goal_failed_retry(goal_id, goal["current_step"],
-                                                         failed_step_before_reset, prepared_retry_step)
-                elif activation_checkpoint is not None:
-                    step_index, step_id, activated_at = activation_checkpoint
-                    self.store.restore_unqueued_goal_activation(
-                        goal_id, previous_state, step_index, step_id, activated_at)
-                raise
+                    existing = self.store.job(current["job_id"]) if current.get("job_id") else None
+                    if existing and existing["state"] in {"queued", "running"}:
+                        self.start(); self._wake.set()
+                        return {"goal": goal, "task_id": existing["id"], "continued": False}
+                    if existing and existing["state"] == "completed":
+                        goal = self.store.advance_goal_after_completed_job(existing["id"]) or goal
+                        current = goal["steps"][goal["current_step"]]
+                        if current.get("state") == "pending" and not current.get("job_id"):
+                            task_id = self._queue_goal_step(goal)
+                            return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+                        return {"goal": self.store.get_goal(goal_id), "task_id": existing["id"], "continued": False, "awaiting_review": True}
+                    task_id = self._queue_goal_step(goal)
+                    return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
+                except Exception:
+                    if failed_step_before_reset is not None and prepared_retry_step is not None:
+                        self.store.restore_goal_failed_retry(goal_id, goal["current_step"],
+                                                             failed_step_before_reset, prepared_retry_step)
+                    elif activation_checkpoint is not None:
+                        step_index, step_id, activated_at = activation_checkpoint
+                        self.store.restore_unqueued_goal_activation(
+                            goal_id, previous_state, step_index, step_id, activated_at)
+                    raise
         if action == "pause":
             updated, cancelled = self.store.stop_goal(goal_id, "paused")
             for job_id in cancelled:

@@ -119,6 +119,7 @@ type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; no
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const StudioView = lazy(() => import("./StudioView"));
+const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -7940,6 +7941,7 @@ export function App() {
                 </section>
               </div>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">
+              <FeatureLoadBoundary feature="Offline update verification"><Suspense fallback={<p role="status">Loading offline update verification…</p>}><SecureUpdateReview /></Suspense></FeatureLoadBoundary>
               <Suspense fallback={<p role="status">Loading recovery review...</p>}><BackupReview connected={status.connected} /></Suspense>
               <section><h3>Local diagnostics</h3><p className="muted">Refresh on demand. The export contains a runtime version, a database quick-check result and operational counts. It excludes prompts, results, credentials, paths, logs and account details. Counts may still reveal recent activity.</p>
                 <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>

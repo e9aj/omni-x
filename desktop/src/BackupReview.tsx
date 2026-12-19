@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { BackupStage } from "./BackupStage";
 
 type Review = {
   comparison: { database_counts: Record<string, { current: number; recovered: number }>; notes: Record<string, number> };
@@ -38,6 +39,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
   const changed = () => { setResult(undefined); setStatus(""); };
   return <section aria-label="Portable recovery review">
     <h3>Portable recovery review</h3>
+    <BackupStage connected={connected} />
     <p>Review an existing offline stage created with the portable backup command. This review compares local data and never replaces it. Credentials, attachments, history and WebView profiles are excluded.</p>
     <form onSubmit={(event) => { event.preventDefault(); if (connected && !busy) void review(event.currentTarget); }} onChange={changed}>
       <fieldset disabled={busy}>

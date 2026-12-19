@@ -1,8 +1,9 @@
-"""Local authenticated recovery review. Never writes or returns archive contents."""
+"""Local recovery review and explicitly confirmed private staging."""
 import sqlite3
 from pathlib import Path
 
-from .portable_backup import plan_offline_recovery, recovery_rollback_manifest
+from .portable_backup import (plan_offline_recovery, recovery_rollback_manifest,
+                              stage_encrypted_export, verify_staged_export)
 
 
 def _local_absolute_path(value: object) -> bool:
@@ -40,3 +41,36 @@ def review_backup(body: dict, database: Path, vault: Path) -> dict:
         return plan
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         raise ValueError("Recovery review failed. Check the archive, private stage, passphrases and current data availability.") from None
+
+
+def stage_backup(body: dict, database: Path, vault: Path) -> dict:
+    """Restore only to a new private directory, then verify against the archive.
+
+    Failed or unverified stages are retained for the owner to inspect. Live
+    database and vault paths are never accepted as staging destinations.
+    """
+    if not isinstance(body, dict) or set(body) != {"archive", "destination", "passphrase", "confirmed"} or body["confirmed"] is not True:
+        raise ValueError("explicit staging confirmation is required")
+    if not all(_local_absolute_path(body[name]) for name in ("archive", "destination")):
+        raise ValueError("invalid recovery path")
+    password = body["passphrase"]
+    if not isinstance(password, str) or not 12 <= len(password) <= 1024:
+        raise ValueError("invalid recovery passphrase")
+    try:
+        archive, destination = Path(body["archive"]), Path(body["destination"])
+        for path in (archive, destination):
+            if any(part.is_symlink() or getattr(part, "is_junction", lambda: False)()
+                   for part in (path, *path.parents)):
+                raise ValueError("redirected recovery path")
+        target = destination.resolve(strict=False)
+        protected = (database.resolve(strict=False).parent, vault.resolve(strict=False))
+        if any(target == root or root in target.parents or target in root.parents for root in protected):
+            raise ValueError("destination overlaps live data")
+        if target == archive.resolve(strict=True) or target in archive.resolve(strict=True).parents:
+            raise ValueError("destination overlaps archive")
+        stage_encrypted_export(archive, destination, password)
+        verify_staged_export(archive, destination, password)
+        return {"stage_verified": True, "live_cutover_supported": False,
+                "writes_confined_to_new_stage": True}
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        raise ValueError("Staging failed or could not be verified. If the new directory exists, inspect it before retrying. Live data was not replaced.") from None

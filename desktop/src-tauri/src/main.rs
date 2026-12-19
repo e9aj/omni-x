@@ -1451,6 +1451,26 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_stage(
+        archive: String,
+        destination: String,
+        passphrase: String,
+        confirmed: bool,
+    ) state {
+        if !confirmed || archive.is_empty() || archive.len() > 400
+            || destination.is_empty() || destination.len() > 400
+            || !(12..=1024).contains(&passphrase.chars().count())
+        {
+            return Err("invalid recovery staging request".into());
+        }
+        request(&state, "POST", "/v1/backup/stage", Some(json!({
+            "archive": archive, "destination": destination,
+            "passphrase": passphrase, "confirmed": confirmed
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_review(
         archive: String,
         stage: String,
@@ -3015,6 +3035,7 @@ fn main() {
             backend_provider_credential_action,
             backend_set_mode,
             backend_set_workspace_runtime,
+            backend_backup_stage,
             backend_backup_review,
             backend_brain_notes,
             backend_brain_graph,

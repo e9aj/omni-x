@@ -21,8 +21,12 @@ $failures = @{}
 $eventsRead = 0
 $workerEvents = 0
 $limit = 200000
+$xpath = '*[System[(EventID=64 or EventID=76 or EventID=100060 or EventID=100073 or Opcode=64 or Opcode=76)]]'
 try {
-  Get-WinEvent -Path $TracePath -Oldest -ErrorAction Stop | Select-Object -First $limit | ForEach-Object {
+  # Ask the ETL reader for only create/close events before applying the
+  # bounded cap. The unfiltered hosted trace previously hit 200,000 unrelated
+  # events, which could hide a later worker load failure.
+  Get-WinEvent -Path $TracePath -Oldest -FilterXPath $xpath -MaxEvents $limit -ErrorAction Stop | ForEach-Object {
     $eventsRead++
     # Microsoft's kernel FileIo manifest uses event IDs 100060/100073 and
     # opcodes 64/76. Older consumers may expose the opcode as the event ID.
@@ -65,7 +69,7 @@ try {
   exit 0
 }
 
-Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) events_read=$eventsRead worker_file_events=$workerEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC loader candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

@@ -1936,11 +1936,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_workforce_proposal_history(id: String) state {
+    backend_workforce_proposal_history(id: String, before: Option<u64>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err("invalid improvement proposal identifier".into());
         }
-        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/history"), None)
+        if before.is_some_and(|value| value == 0 || value > i64::MAX as u64) { return Err("invalid improvement history cursor".into()); }
+        let suffix = before.map(|value| format!("?before={value}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/history{suffix}"), None)
     }
 }
 

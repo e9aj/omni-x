@@ -16,16 +16,16 @@ const evidence = { signal: 'repeated_failures', source_revision: digest, settled
   comparison_note: 'Observational baseline; task mix and provider conditions are uncontrolled.' };
 
 test('projects only saved aggregate proposal evidence and decisions', () => {
-  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: false,
+  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: false, older_cursor: null,
     historical_baseline_recorded: true, events: [
-      { kind: 'generated', created: 10, evidence_sha256: digest, evidence },
-      { kind: 'refreshed', created: 20, evidence_sha256: digest, previous_evidence_sha256: digest,
+      { id: 1, kind: 'generated', created: 10, evidence_sha256: digest, evidence },
+      { id: 2, kind: 'refreshed', created: 20, evidence_sha256: digest, previous_evidence_sha256: digest,
         approval_revoked: true, evidence },
-      { kind: 'approved', created: 30, evidence_sha256: digest },
-      { kind: 'rejected', created: 32, evidence_sha256: digest, reason_category: 'wrong_role' },
-      { kind: 'withdrawn', created: 35, evidence_sha256: digest },
-      { kind: 'applied', created: 40, evidence_sha256: digest, applied_revision: digest },
-      { kind: 'rolled_back', created: 50, applied_revision: digest },
+      { id: 3, kind: 'approved', created: 30, evidence_sha256: digest },
+      { id: 4, kind: 'rejected', created: 32, evidence_sha256: digest, reason_category: 'wrong_role' },
+      { id: 5, kind: 'withdrawn', created: 35, evidence_sha256: digest },
+      { id: 6, kind: 'applied', created: 40, evidence_sha256: digest, applied_revision: digest },
+      { id: 7, kind: 'rolled_back', created: 50, applied_revision: digest },
     ] }, id);
   assert.deepEqual(result.events.map((event) => event.kind), ['generated', 'refreshed', 'approved', 'rejected', 'withdrawn', 'applied', 'rolled_back']);
   assert.equal(result.events[3].reason_category, 'wrong_role');
@@ -36,8 +36,8 @@ test('projects only saved aggregate proposal evidence and decisions', () => {
 });
 
 test('rejects raw task fields, wrong proposal identity and unrecognised events', () => {
-  const base = { proposal_id: id, truncated: false, historical_baseline_recorded: true,
-    events: [{ kind: 'generated', created: 10, evidence_sha256: digest, evidence }] };
+  const base = { proposal_id: id, truncated: false, older_cursor: null, historical_baseline_recorded: true,
+    events: [{ id: 1, kind: 'generated', created: 10, evidence_sha256: digest, evidence }] };
   assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
     { ...base.events[0], private_prompt: 'private task' }] }, id), /event is invalid/);
   assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
@@ -52,8 +52,17 @@ test('rejects raw task fields, wrong proposal identity and unrecognised events',
 });
 
 test('retains an honest legacy and truncated-history disclosure', () => {
-  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: true,
+  const result = parseWorkforceProposalHistory({ proposal_id: id, truncated: false, older_cursor: null,
     historical_baseline_recorded: false, events: [] }, id);
-  assert.equal(result.truncated, true);
+  assert.equal(result.truncated, false);
   assert.equal(result.historical_baseline_recorded, false);
+});
+
+test('older saved decisions require a complete ordered page and exact cursor', () => {
+  const events = Array.from({ length: 100 }, (_, index) => ({ id: index + 2, kind: 'approved', created: index + 2, evidence_sha256: digest }));
+  const page = { proposal_id: id, truncated: true, older_cursor: 2,
+    historical_baseline_recorded: true, events };
+  assert.equal(parseWorkforceProposalHistory(page, id).older_cursor, 2);
+  assert.throws(() => parseWorkforceProposalHistory({ ...page, older_cursor: 3 }, id), /cursor is invalid/);
+  assert.throws(() => parseWorkforceProposalHistory({ ...page, events: [...events.slice(0, 99), events[98]] }, id), /cursor is invalid/);
 });

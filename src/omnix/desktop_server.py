@@ -432,7 +432,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
-                    self._json(200, self.server.tasks.store.workforce_improvement_history(parts[5]))
+                    query = parse_qs(urlsplit(self.path).query)
+                    if set(query) - {"before"} or len(query.get("before", [])) > 1:
+                        raise ValueError("improvement history cursor is invalid")
+                    value = query.get("before", [None])[0]
+                    if value is not None and not re.fullmatch(r"[1-9][0-9]{0,18}", value):
+                        raise ValueError("improvement history cursor is invalid")
+                    self._json(200, self.server.tasks.store.workforce_improvement_history(
+                        parts[5], before=int(value) if value is not None else None))
                 except KeyError:
                     self._json(404, {"error": "improvement proposal not found"})
                 except ValueError as exc:

@@ -3166,18 +3166,20 @@ class Store:
         return value
 
     @_locked
-    def workforce_improvement_history(self, ident: str, limit: int = 100) -> dict:
+    def workforce_improvement_history(self, ident: str, limit: int = 100, before: int | None = None) -> dict:
         """Project a bounded, metadata-only history for one generated proposal."""
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
             raise ValueError("improvement proposal identifier is invalid")
         if not self.db.execute("SELECT 1 FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone():
             raise KeyError("improvement proposal not found")
+        if before is not None and (isinstance(before, bool) or not isinstance(before, int) or not 1 <= before <= 9223372036854775807):
+            raise ValueError("improvement history cursor is invalid")
         safe_limit = max(1, min(int(limit), 100))
         rows = self.db.execute(
-            "SELECT kind,detail,created FROM events WHERE task_id=? AND kind IN "
+            "SELECT id,kind,detail,created FROM events WHERE task_id=? AND id<? AND kind IN "
             "('workforce_improvement_generated','workforce_improvement_refreshed','workforce_improvement_approved',"
             "'workforce_improvement_rejected','workforce_improvement_withdrawn','workforce_improvement_applied','workforce_improvement_rolled_back') "
-            "ORDER BY id DESC LIMIT ?", (ident, safe_limit + 1)).fetchall()
+            "ORDER BY id DESC LIMIT ?", (ident, before if before is not None else 9223372036854775807, safe_limit + 1)).fetchall()
         events = []
         for row in reversed(rows[:safe_limit]):
             kind = row["kind"].removeprefix("workforce_improvement_")
@@ -3227,11 +3229,12 @@ class Store:
                                 evidence["average_provider_reported_tokens"]))
                         or self._improvement_evidence_sha256(evidence) != detail["evidence_sha256"]):
                     raise ValueError("improvement history contains invalid aggregate evidence")
-            events.append({"kind": kind, "created": row["created"], **detail})
+            events.append({"id": row["id"], "kind": kind, "created": row["created"], **detail})
         baseline_recorded = bool(self.db.execute(
             "SELECT 1 FROM events WHERE task_id=? AND kind='workforce_improvement_generated' LIMIT 1",
             (ident,)).fetchone())
         return {"proposal_id": ident, "events": events, "truncated": len(rows) > safe_limit,
+                "older_cursor": events[0]["id"] if len(rows) > safe_limit else None,
                 "historical_baseline_recorded": baseline_recorded}
 
     @_locked

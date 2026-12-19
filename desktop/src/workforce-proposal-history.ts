@@ -1,8 +1,10 @@
 export type WorkforceProposalHistory = {
   proposal_id: string;
   truncated: boolean;
+  older_cursor: number | null;
   historical_baseline_recorded: boolean;
   events: Array<{
+    id: number;
     kind: "generated" | "refreshed" | "approved" | "rejected" | "withdrawn" | "applied" | "rolled_back";
     created: number;
     evidence_sha256?: string;
@@ -29,23 +31,24 @@ const exactKeys = (value: Record<string, unknown>, keys: string[]) =>
 export function parseWorkforceProposalHistory(value: unknown, expectedId: string): WorkforceProposalHistory {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Proposal history is invalid.");
   const history = value as Record<string, unknown>;
-  if (!exactKeys(history, ["proposal_id", "events", "truncated", "historical_baseline_recorded"]) ||
+  if (!exactKeys(history, ["proposal_id", "events", "truncated", "historical_baseline_recorded", "older_cursor"]) ||
       history.proposal_id !== expectedId || !Array.isArray(history.events) || history.events.length > 100 ||
-      typeof history.truncated !== "boolean" || typeof history.historical_baseline_recorded !== "boolean") {
+      typeof history.truncated !== "boolean" || typeof history.historical_baseline_recorded !== "boolean" ||
+      (history.older_cursor !== null && (!Number.isSafeInteger(history.older_cursor) || Number(history.older_cursor) < 1))) {
     throw new Error("Proposal history is invalid.");
   }
   const events: WorkforceProposalHistory["events"] = history.events.map((item: unknown) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Proposal history event is invalid.");
     const row = item as Record<string, unknown>;
     const kind = row.kind;
-    const base = ["kind", "created"];
+    const base = ["id", "kind", "created"];
     const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
       kind === "refreshed" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
       kind === "approved" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
       kind === "rejected" ? [...base, "evidence_sha256", ...("reason_category" in row ? ["reason_category"] : [])] :
       kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
       kind === "rolled_back" ? [...base, "applied_revision"] : [];
-    if (!expected.length || !exactKeys(row, expected) || typeof row.created !== "number" ||
+    if (!expected.length || !exactKeys(row, expected) || !Number.isSafeInteger(row.id) || Number(row.id) < 1 || typeof row.created !== "number" ||
         !Number.isFinite(row.created) || row.created < 0 ||
         ("evidence_sha256" in row && !digest(row.evidence_sha256)) ||
         ("previous_evidence_sha256" in row && !digest(row.previous_evidence_sha256)) ||
@@ -88,6 +91,7 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
       };
     }
     return {
+      id: row.id as number,
       kind: kind as WorkforceProposalHistory["events"][number]["kind"],
       created: row.created as number,
       ...(digest(row.evidence_sha256) ? { evidence_sha256: row.evidence_sha256 } : {}),
@@ -98,6 +102,10 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
       ...(evidence ? { evidence } : {}),
     };
   });
+  if (events.some((event, index) => index && events[index - 1].id >= event.id) ||
+      (history.truncated && (events.length !== 100 || history.older_cursor !== events[0]?.id)) ||
+      (!history.truncated && history.older_cursor !== null)) throw new Error("Proposal history cursor is invalid.");
   return { proposal_id: expectedId, truncated: history.truncated as boolean,
+           older_cursor: history.older_cursor as number | null,
            historical_baseline_recorded: history.historical_baseline_recorded as boolean, events };
 }

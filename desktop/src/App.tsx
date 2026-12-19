@@ -4228,14 +4228,20 @@ export function App() {
       if (decision === "withdraw") setWorkforceLearningStatus("Approval withdrawn. The proposal can no longer be staged or applied; saved evidence and decisions remain available.");
     } catch { setWorkforceLearningStatus("The proposal evidence or team changed. Refresh the learning history before deciding again."); }
   }
-  async function loadWorkforceProposalHistory(proposalId: string) {
+  async function loadWorkforceProposalHistory(proposalId: string, before?: number) {
     if (!status.connected || workforceProposalHistoryBusy) return;
     setWorkforceProposalHistoryBusy(proposalId);
     setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "" }));
     try {
-      const result = await invoke<unknown>("backend_workforce_proposal_history", { id: proposalId });
+      const result = await invoke<unknown>("backend_workforce_proposal_history", { id: proposalId, before: before ?? null });
       const history = parseWorkforceProposalHistory(result, proposalId);
-      setWorkforceProposalHistory((items) => ({ ...items, [proposalId]: history }));
+      if (before !== undefined && (workforceProposalHistory[proposalId]?.older_cursor !== before || history.events.some((event) => event.id >= before))) throw new Error("Saved improvement history changed.");
+      setWorkforceProposalHistory((items) => {
+        if (before === undefined) return { ...items, [proposalId]: history };
+        const current = items[proposalId];
+        if (!current || current.older_cursor !== before || history.events.some((event) => current.events.some((saved) => saved.id === event.id))) return items;
+        return { ...items, [proposalId]: { ...history, events: [...history.events, ...current.events] } };
+      });
     } catch {
       setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "Saved proposal history could not be loaded or verified." }));
     } finally { setWorkforceProposalHistoryBusy(undefined); }
@@ -6602,9 +6608,10 @@ export function App() {
                     {workforceProposalHistoryError[proposal.id] && <p role="alert">{workforceProposalHistoryError[proposal.id]}</p>}
                     {workforceProposalHistory[proposal.id] && <>
                       {!workforceProposalHistory[proposal.id].historical_baseline_recorded && <p role="note">This proposal predates the local history ledger; earlier evidence and decisions may be unavailable.</p>}
-                      {workforceProposalHistory[proposal.id].truncated && <p role="note">Showing the latest 100 saved events. Earlier events remain outside this view.</p>}
+                      {workforceProposalHistory[proposal.id].older_cursor !== null && <button type="button" disabled={!status.connected || Boolean(workforceProposalHistoryBusy)} onClick={() => void loadWorkforceProposalHistory(proposal.id, workforceProposalHistory[proposal.id].older_cursor!)}>Load earlier saved decisions</button>}
+                      {workforceProposalHistory[proposal.id].older_cursor !== null && <p role="note">Earlier saved events remain available in bounded pages.</p>}
                       {!workforceProposalHistory[proposal.id].events.length && <p className="muted">No saved proposal events are available.</p>}
-                      <ol>{workforceProposalHistory[proposal.id].events.map((event, index) => <li key={`${event.created}:${event.kind}:${index}`}>
+                      <ol>{workforceProposalHistory[proposal.id].events.map((event) => <li key={event.id}>
                         <strong>{event.kind.replaceAll("_", " ")}</strong> · {new Date(event.created * 1000).toLocaleString()}
                         {event.evidence && <span> · {event.evidence.failed_tasks}/{event.evidence.settled_tasks} failed; {event.evidence.rating_count} owner ratings ({event.evidence.average_user_rating ?? "n/a"}/5); {event.evidence.duration_samples} duration samples ({event.evidence.average_duration_seconds ?? "n/a"} s average); {event.evidence.provider_reported_token_samples} provider usage samples ({event.evidence.average_provider_reported_tokens ?? "n/a"} tokens per task with usage)</span>}
                         {event.evidence_sha256 && <span> · evidence {event.evidence_sha256.slice(0, 12)}</span>}

@@ -420,6 +420,13 @@ def test_generated_improvement_apply_requires_fresh_exact_outcome_evidence(tmp_p
                   json.dumps({"evidence_sha256": applied["evidence_sha256"]}), time.time()) for _ in range(101)])
         bounded = reopened.workforce_improvement_history(proposal_id)
         assert len(bounded["events"]) == 100 and bounded["truncated"] is True
+        assert bounded["older_cursor"] == bounded["events"][0]["id"]
+        earlier = reopened.workforce_improvement_history(proposal_id, before=bounded["older_cursor"])
+        assert earlier["older_cursor"] is None
+        assert earlier["events"][0]["kind"] == "generated"
+        assert len({event["id"] for event in earlier["events"] + bounded["events"]}) == 107
+        with pytest.raises(ValueError, match="cursor"):
+            reopened.workforce_improvement_history(proposal_id, before=True)
         assert bounded["historical_baseline_recorded"] is True
         assert all(item["kind"] != "generated" for item in bounded["events"])
         with reopened.db:
@@ -1034,6 +1041,15 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
         assert [item["kind"] for item in history["events"]] == ["generated", "refreshed", "approved"]
         assert [item["evidence"]["settled_tasks"] for item in history["events"] if "evidence" in item] == [3, 4]
         assert "private API fixture" not in json.dumps(history)
+        with urllib.request.urlopen(urllib.request.Request(
+                f"{history_url}?before={history['events'][-1]['id']}", headers=headers), timeout=3) as response:
+            earlier = json.load(response)
+        assert [item["kind"] for item in earlier["events"]] == ["generated", "refreshed"]
+        for bad in ("0", "-1", "1%20OR%201=1"):
+            with pytest.raises(urllib.error.HTTPError) as invalid_cursor:
+                urllib.request.urlopen(urllib.request.Request(f"{history_url}?before={bad}", headers=headers), timeout=3)
+            assert invalid_cursor.value.code == 409
+            invalid_cursor.value.close()
         missing_withdraw_digest = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
             data=json.dumps({"decision": "withdraw"}).encode(), headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as unbound_withdraw:

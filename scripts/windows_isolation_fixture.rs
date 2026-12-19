@@ -143,6 +143,24 @@ fn run() -> i32 {
                 }
             }
         }
+        "runtime-load-control" => {
+            // A disposable DLL in the same staged _internal folder separates
+            // a general loader restriction from a Python-image-specific one.
+            if args[2] != "omnix-lpac-loader-control.dll" { return 92; }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let path = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                if module.is_null() {
+                    return match GetLastError() {
+                        5 => 80, 126 => 81, 1114 => 82, _ => 83,
+                    };
+                }
+                FreeLibrary(module);
+            }
+            0
+        }
         "runtime-probe-imports" => {
             // Names come from the bounded import table of the exact packaged
             // Python DLL. One staged LPAC process checks its direct imports;

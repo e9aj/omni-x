@@ -1301,7 +1301,7 @@ jobs:
         run: |
           & logman.exe stop OMNIX-LPAC-CI -ets *> $null
           if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC Code Integrity ETW trace did not stop cleanly; no policy cause is inferred' }
-      - name: Summarise bounded LPAC loader File I/O trace
+      - name: Stop bounded LPAC loader File I/O trace
         if: always() && env.OMNIX_LPAC_TRACE_ACTIVE == '1'
         shell: pwsh
         timeout-minutes: 2
@@ -1309,9 +1309,11 @@ jobs:
           $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-fileio.etl'
           & wpr.exe -stop $trace *> $null
           if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC File I/O trace could not be stopped; no loader cause is inferred'; exit 0 }
+          # The bounded TraceEvent decoder below correlates the same worker
+          # File I/O, registry and image events. The older PowerShell ETL walk
+          # exceeded this step's deadline on the hosted runner while adding no
+          # denied DLL request, obscuring the subsequent loader probes.
           ./scripts/test_lpac_fileio_summary.ps1
-          ./scripts/summarise_lpac_fileio_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
-          ./scripts/summarise_lpac_registry_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Decode worker file requests with Microsoft TraceEvent
         if: always() && env.OMNIX_LPAC_TRACE_ACTIVE == '1'
         shell: pwsh

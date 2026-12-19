@@ -106,6 +106,10 @@ def check_runtime_execute(bundle: Path) -> str:
     if probe.exists():
         raise RuntimeError("disposable LPAC execute probe path is already occupied")
     source = Path(__file__).with_name("windows_isolation_fixture.rs").resolve(strict=True)
+    control_source = Path(__file__).with_name("lpac_loader_control.rs").resolve(strict=True)
+    control = bundle / "_internal" / "omnix-lpac-loader-control.dll"
+    if control.exists():
+        raise RuntimeError("disposable LPAC loader control path is already occupied")
     try:
         # This is the trusted CI compiler, not the isolated worker. Use the
         # same runner toolchain environment as test_windows_lpac_boundary.ps1;
@@ -168,6 +172,31 @@ def check_runtime_execute(bundle: Path) -> str:
             raise RuntimeError("LPAC loader comparison did not return a recognised diagnostic category")
         detail = "staged Python DLL read and FILE_EXECUTE allowed; " + outcomes[load_code]
         if load_code == 33:
+            # Compare a tiny trusted DLL in the same staged bundle and LPAC
+            # token without changing an ACL, capability or product setting.
+            control_build = subprocess.run(
+                [rustc, "-O", "--edition=2021", "--crate-type=cdylib", str(control_source), "-o", str(control)],
+                timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if control_build.returncode != 0 or not control.is_file():
+                raise RuntimeError("trusted native LPAC loader control compilation failed")
+            control_args = ("runtime-load-control", control.name)
+            host_control = subprocess.run([str(probe), *control_args], env=host_env,
+                                          timeout=10, capture_output=True)
+            if host_control.returncode != 0:
+                raise RuntimeError("host positive control could not load the disposable DLL")
+            with LpacWorker(probe, control_args, stage_bundle=True) as worker:
+                control_code = worker.wait(15_000)
+            control_outcomes = {
+                0: "same-bundle native DLL loaded inside LPAC",
+                80: "same-bundle native DLL load denied inside LPAC",
+                81: "same-bundle native DLL dependency missing inside LPAC",
+                82: "same-bundle native DLL initialisation failed inside LPAC",
+                83: "same-bundle native DLL load failed for another redacted reason inside LPAC",
+            }
+            if control_code not in control_outcomes:
+                raise RuntimeError("LPAC loader control returned an unrecognised category")
+            detail += "; " + control_outcomes[control_code]
             names = direct_runtime_imports(runtime)
             arguments = ("runtime-probe-imports", ",".join(names))
             host_imports = subprocess.run([str(probe), *arguments], env=host_env,
@@ -191,6 +220,7 @@ def check_runtime_execute(bundle: Path) -> str:
         return detail
     finally:
         probe.unlink(missing_ok=True)
+        control.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

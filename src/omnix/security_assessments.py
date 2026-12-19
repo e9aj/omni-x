@@ -1674,8 +1674,14 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])
+        if any(item["results_seen"] > item["findings_imported"] for item in sarif_imports):
+            lines.extend(["Legacy partial SARIF import: one or more saved reports contain scanner results with no corresponding saved finding. The missing claims were not assessed by OMNI-X; review the original report before relying on this assessment.", ""])
         for imported in sarif_imports:
-            lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['findings_imported']} findings imported · provenance unverified")
+            missing = imported["results_seen"] - imported["findings_imported"]
+            omission = f" · {missing} {'result' if missing == 1 else 'results'} not represented by saved findings" if missing else ""
+            result_word = "result" if imported["results_seen"] == 1 else "results"
+            finding_word = "finding" if imported["findings_imported"] == 1 else "findings"
+            lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['results_seen']} scanner {result_word} reported · {imported['findings_imported']} {finding_word} imported{omission} · provenance unverified")
     findings = assessment.get("findings", [])
     finding_ids = {item["id"] for item in findings if isinstance(item, dict) and isinstance(item.get("id"), str)}
     reopen_by_finding = {}

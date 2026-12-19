@@ -1205,6 +1205,8 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
     report = report_markdown(updated)
     assert "External scanner reports were imported as unverified evidence only" in report
     assert parsed["sha256"] in report and "OMNI-X did not run scanners" in report and "REPORTED HIGH" in report
+    assert "1 scanner result reported · 1 finding imported" in report
+    assert "Legacy partial SARIF import" not in report
     no_import = store.create_security_assessment(validate_create(assessment_payload(
         engagement="internal", targets=["workspace://current"], methods=["source_review"])))
     with pytest.raises(ValueError, match="report-import method"):
@@ -1221,6 +1223,30 @@ def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp
         store.record_security_sarif_import(assessment["id"], parsed | {"sha256": "0" * 64})
     with pytest.raises(ValueError, match="current exact-target"):
         compare_saved_sarif_report(store.security_report_assessment(assessment["id"]), parsed)
+    store.db.close()
+
+
+def test_report_discloses_legacy_partial_sarif_import_without_assessing_missing_claims(tmp_path):
+    result = {"ruleId": "python.test-rule", "level": "warning"}
+    first_200, _ = sarif_b64([result] * 200)
+    old_findings = import_sarif_base64(first_200, "workspace://current")["findings"]
+    original_201, _ = sarif_b64([result] * 201)
+    legacy = {
+        "sha256": hashlib.sha256(base64.b64decode(original_201)).hexdigest(),
+        "target": "workspace://current", "results_seen": 201, "findings": old_findings,
+    }
+    store = Store(tmp_path / "legacy-sarif.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["report_import"])))
+    store.record_security_sarif_import(assessment["id"], legacy)
+    before = store.security_report_assessment(assessment["id"])
+    report = report_markdown(before)
+    assert "Legacy partial SARIF import" in report
+    assert "missing claims were not assessed by OMNI-X" in report
+    assert "201 scanner results reported · 200 findings imported · 1 result not represented by saved findings" in report
+    assert legacy["sha256"] in report and "provenance unverified" in report
+    after = store.security_report_assessment(assessment["id"])
+    assert after["findings"] == before["findings"] and after["report_events"] == before["report_events"]
     store.db.close()
 
 

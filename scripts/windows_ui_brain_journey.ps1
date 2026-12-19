@@ -1004,6 +1004,7 @@ function Open-DesktopProfileImport {
   if (-not (Test-DesktopControlPresent 'Theme' ([System.Windows.Automation.ControlType]::ComboBox))) {
     throw 'Packaged profile import requires the current Appearance settings panel'
   }
+  $openedSeen = $false
   for ($delivery = 0; $delivery -lt 2; $delivery++) {
     Refresh-DesktopWindow
     if (Test-DesktopControlPresent 'Workspace profile JSON' ([System.Windows.Automation.ControlType]::Edit)) { return }
@@ -1013,14 +1014,20 @@ function Open-DesktopProfileImport {
     for ($observe = 0; $observe -lt 50; $observe++) {
       Refresh-DesktopWindow
       if (Test-DesktopControlPresent 'Workspace profile JSON' ([System.Windows.Automation.ControlType]::Edit)) { return }
+      if (Test-DesktopControlPresent 'Close profile import' ([System.Windows.Automation.ControlType]::Button)) { $openedSeen = $true }
       Start-Sleep -Milliseconds 100
     }
+    Write-Host "Packaged profile import delivery: attempt=$($delivery + 1) toggle_open_seen=$openedSeen editor_exposed=False"
+    # An opened toggle proves React handled the click even if WebView2 did not
+    # expose its textarea. Clicking again would close the form and erase that
+    # diagnostic distinction.
+    if ($openedSeen) { break }
   }
   Refresh-DesktopWindow
   $closed = Test-DesktopControlPresent 'Import from JSON' ([System.Windows.Automation.ControlType]::Button)
   $opened = Test-DesktopControlPresent 'Close profile import' ([System.Windows.Automation.ControlType]::Button)
   $foreground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
-  throw "Packaged profile import editor unavailable: closed=$closed toggle_open=$opened exact_foreground=$foreground"
+  throw "Packaged profile import editor unavailable: closed=$closed toggle_open=$opened toggle_open_seen=$openedSeen exact_foreground=$foreground"
 }
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'

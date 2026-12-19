@@ -63,7 +63,10 @@ def check_runtime_execute(bundle: Path) -> str:
             raise RuntimeError("LPAC execute probe did not return a recognised diagnostic category")
         host_load = subprocess.run([str(probe), "runtime-load-bundle", "python313.dll"],
                                    env=host_env, timeout=10, capture_output=True)
-        if host_load.returncode != 0:
+        # The ordinary search may omit _internal in this standalone fixture.
+        # Require at least one host load mode to succeed before interpreting
+        # the LPAC comparison; 31/32 mean the scoped search succeeded.
+        if host_load.returncode not in {0, 31, 32}:
             raise RuntimeError("host positive control could not resolve the staged Python DLL dependencies")
         with LpacWorker(probe, ("runtime-load-bundle", "python313.dll"), stage_bundle=True) as worker:
             load_code = worker.wait(15_000)

@@ -338,6 +338,13 @@ class TaskService:
                 except Exception:
                     pass
             return
+        if (current.get("task_state") == "failed" and current.get("job_id")
+                and current.get("task_error") == "interrupted by process restart"):
+            for child_id in self.store.pause_interrupted_goal_job(goal["id"], index, current["id"], current["job_id"]):
+                child_cancel = self._cancel.get(child_id)
+                if child_cancel:
+                    child_cancel.set()
+            return
         if current.get("task_state") == "completed" and current.get("job_id"):
             goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
         # A crash may land between an owner-approved failed-step reset

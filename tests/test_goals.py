@@ -1375,10 +1375,49 @@ def test_failed_goal_recovery_review_survives_restart_without_automatic_retry(tm
         reopened.db.close()
 
 
+def test_interrupted_goal_pauses_exact_milestone_and_requires_fresh_review(tmp_path, monkeypatch):
+    path = tmp_path / "interrupted-goal.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Review restart", ["Verify local output", "Review dependent output"],
+                             request_limit=5, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(job)
+    step = store.get_goal(goal["id"])["steps"][0]
+    assert store.recover_orphaned_jobs() == 0
+    assert store.pause_interrupted_goal_job(goal["id"], 0, "wrong-step", job) == []
+    assert store.get_goal(goal["id"])["state"] == "active"
+    service = TaskService(Settings(), store=store, executor=lambda *_: pytest.fail("recovery must not execute"))
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        service._recover_goal_execution()
+        paused = store.get_goal(goal["id"])
+        assert paused["state"] == "paused" and paused["steps"][0]["job_id"] == job
+        assert paused["steps"][1]["job_id"] is None
+        assert paused["steps"][0]["id"] == step["id"]
+        service._recover_goal_execution()
+        assert len([e for e in store.goal_history(goal["id"]) if e["kind"] == "goal_restart_review_required"]) == 1
+        proposal = store.goal_recovery_proposal(goal["id"], 0)
+        assert proposal["failure_category"] == "interrupted_restart"
+        with pytest.raises(ValueError, match="owner recovery review"):
+            service.goal_action(goal["id"], "resume")
+        store.review_goal_recovery(goal["id"], 0, proposal["step_id"], job, proposal["proposal_sha256"],
+                                   "Checked the saved task and any effects before retry.")
+        resumed = service.goal_action(goal["id"], "resume")
+        assert resumed["task_id"] != job
+        current = store.get_goal(goal["id"])
+        assert current["steps"][0]["prior_job_ids"] == [job]
+        assert current["steps"][1]["job_id"] is None
+    finally:
+        service.close()
+        store.db.close()
+
+
 @pytest.mark.parametrize("state,error,clear_started,category", [
     ("cancelled", "private cancellation detail", False, "cancelled"),
     ("failed", "goal milestone repeats an accepted criterion", False, "duplicate_criterion"),
     ("failed", "task deadline exceeded", False, "deadline"),
+    ("failed", "interrupted by process restart", False, "interrupted_restart"),
     ("failed", "private provider failure detail", True, "not_recorded_started"),
     ("failed", "private provider failure detail", False, "execution_failed"),
 ])
@@ -1401,6 +1440,8 @@ def test_goal_recovery_classifies_only_fixed_local_outcomes_without_error_text(
             assert proposal["retry_available"] is False
         if category == "deadline":
             assert "timeout does not prove" in proposal["next_step"]
+        if category == "interrupted_restart":
+            assert "restart does not prove" in proposal["next_step"]
     finally:
         store.db.close()
 
@@ -1833,7 +1874,8 @@ def test_nonexhausted_goal_restart_cancels_orphaned_children_without_retry(tmp_p
         assert [recovered.job(job_id)["state"] for job_id in (child, grandchild)] == ["cancelled", "cancelled"]
         assert recovered.delegations(root)[0]["state"] == "cancelled"
         assert recovered.delegations(child)[0]["state"] == "cancelled"
-        assert recovered.get_goal(goal["id"])["state"] == "active"
+        assert recovered.get_goal(goal["id"])["state"] == "paused"
+        assert recovered.goal_recovery_proposal(goal["id"], 0)["failure_category"] == "interrupted_restart"
         assert recovered.get_goal(goal["id"])["steps"][0]["job_id"] == root
         assert (recovered.request_budget(goal["id"]), recovered.token_budget(goal["id"])) == before_budget
         assert not any(row["id"] not in {root, child, grandchild} for row in recovered.jobs())

@@ -177,7 +177,7 @@ function requireGoalListPage(result: GoalListPage): GoalListPage {
 }
 type GoalHistoryEvent = GoalItem["history"][number];
 type OlderGoalHistory = { events: GoalHistoryEvent[]; cursor: number | null; notice: string };
-type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; failure_category: "cancelled" | "duplicate_criterion" | "deadline" | "not_recorded_started" | "execution_failed"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
+type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; failure_category: "cancelled" | "duplicate_criterion" | "deadline" | "interrupted_restart" | "not_recorded_started" | "execution_failed"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
 type GoalExecutionPreview = { goal_id: string; goal_state: string; step_index: number; step_id: string | null; step_state: string | null; job_id: string | null; next_action: "finished" | "review_checkpoint" | "revise_milestone" | "review_failed_task" | "review_result" | "wait_for_task" | "review_exhausted_allowance" | "review_and_start" | "review_and_resume" | "await_queue" | "review_workforce_binding"; request_allowance: { limit: number; used: number }; token_allowance: { limit: number; reserved: number; reported: number; unreported: number }; workforce: { id: string; revision: string; specialist_count: number; requested_tools: string[] } | null; prior_evidence_issue: { step_index: number; status: "legacy_owner_evidence" | "changed_or_missing" } | null; runtime_mode: string; paid_use_enabled_now: boolean; disclosure: string };
 function goalPreviewWorkforceMatches(preview: GoalExecutionPreview, goal: GoalItem): boolean {
   return ((preview.workforce?.id ?? null) === (goal.workforce_id ?? null) &&
@@ -4544,7 +4544,7 @@ export function App() {
       const response = await invoke<{ proposal: GoalRecoveryProposal }>("backend_goal_recovery_proposal", { id: goal.id });
       const proposal = response?.proposal;
       if (!proposal || proposal.goal_id !== goal.id || proposal.step_index !== stepIndex || proposal.step_id !== step.id || proposal.job_id !== step.job_id ||
-          !["failed", "cancelled"].includes(proposal.task_state) || !["cancelled", "duplicate_criterion", "deadline", "not_recorded_started", "execution_failed"].includes(proposal.failure_category) ||
+          !["failed", "cancelled"].includes(proposal.task_state) || !["cancelled", "duplicate_criterion", "deadline", "interrupted_restart", "not_recorded_started", "execution_failed"].includes(proposal.failure_category) ||
           typeof proposal.retry_available !== "boolean" || !/^[a-f0-9]{64}$/.test(proposal.proposal_sha256)) {
         throw new Error("The saved recovery proposal changed.");
       }

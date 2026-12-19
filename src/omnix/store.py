@@ -1593,6 +1593,38 @@ class Store:
         return True
 
     @_locked
+    def pause_interrupted_goal_job(self, ident: str, step_index: int, step_id: str, job_id: str) -> list[str]:
+        """Pause only the exact current job abandoned by a previous process."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            job = self.db.execute("SELECT state,error,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if (not row or row["state"] != "active" or row["current_step"] != step_index or not job
+                    or job["state"] != "failed" or job["error"] != "interrupted by process restart"):
+                return []
+            try:
+                steps = json.loads(row["steps_json"])
+                policy = json.loads(job["policy_json"] or "{}")
+                step = steps[step_index] if 0 <= step_index < len(steps) else None
+            except (TypeError, ValueError, IndexError):
+                return []
+            if (not isinstance(step, dict) or not isinstance(policy, dict) or step.get("id") != step_id
+                    or step.get("job_id") != job_id or step.get("state") != "running"
+                    or policy.get("goal_id") != ident or policy.get("goal_step_id") != step_id):
+                return []
+            active = [item["id"] for item in self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')", (job_id,))]
+            now = time.time()
+            for child in active:
+                self.db.execute("UPDATE jobs SET state='cancelled',result=NULL,error='goal restart review required',finished=?,updated=? WHERE id=? AND state IN ('queued','running')", (now, now, child))
+                self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='goal restart review required',updated=? WHERE child_job_id=? AND state IN ('queued','running')", (now, child))
+            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_restart_review_required',?,?)",
+                            (ident, f"Milestone {step_index + 1} was interrupted; owner review required before retry", now))
+        return active
+
+    @_locked
     def pause_invalid_goal_cursor(self, ident: str, expected_cursor: int) -> bool:
         """Quarantine an active checkpoint whose saved cursor cannot name a milestone."""
         with self.db:
@@ -2058,6 +2090,7 @@ class Store:
             "cancelled" if job["state"] == "cancelled" else
             "duplicate_criterion" if job["error"] == "goal milestone repeats an accepted criterion" else
             "deadline" if job["error"] == "task deadline exceeded" else
+            "interrupted_restart" if job["error"] == "interrupted by process restart" else
             "not_recorded_started" if job["started"] is None else
             "execution_failed"
         )
@@ -2074,6 +2107,7 @@ class Store:
             "cancelled": "Cancellation does not prove the task had no external effects. Check the saved task and any effects before deciding what remains.",
             "duplicate_criterion": "This milestone repeats accepted work. Revise its criterion or cancel; a direct retry is blocked.",
             "deadline": "The local task deadline was reached. Check the saved task and any effects; timeout does not prove no provider accepted the request.",
+            "interrupted_restart": "The previous process stopped before the task settled. Check the saved task and any effects; a restart does not prove the work was never performed.",
             "not_recorded_started": "Execution was not recorded as started. Check the saved task before deciding whether work is still needed.",
             "execution_failed": "Execution failed for an unclassified reason. Inspect the saved task privately and check any effects before deciding what remains.",
         }[failure_category]

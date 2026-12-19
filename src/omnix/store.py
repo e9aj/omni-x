@@ -2878,9 +2878,11 @@ class Store:
                LEFT JOIN task_learning l ON l.task_id=j.id
                LEFT JOIN (SELECT task_id, SUM(input_tokens + output_tokens) AS total_tokens,
                                  MAX(CASE WHEN input_tokens > 0 OR output_tokens > 0 THEN 1 ELSE 0 END) AS usage_samples
-                          FROM usage WHERE task_id IS NOT NULL GROUP BY task_id) u ON u.task_id=j.id
+                          FROM usage WHERE task_id IN
+                              (SELECT id FROM jobs WHERE parent_job_id IS NOT NULL ORDER BY updated DESC,id DESC LIMIT ?)
+                          GROUP BY task_id) u ON u.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
-               ORDER BY j.updated DESC LIMIT ?""", (safe_limit,)
+               ORDER BY j.updated DESC,j.id DESC LIMIT ?""", (safe_limit, safe_limit)
         ).fetchall()
         groups: dict[str, dict] = {}
         agent_groups: dict[tuple[str, str, str], dict] = {}

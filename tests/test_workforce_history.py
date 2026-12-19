@@ -674,6 +674,35 @@ def test_applied_revision_follow_up_is_bounded_to_latest_settled_tasks(tmp_path:
         store.db.close()
 
 
+def test_workforce_dashboard_usage_reads_only_selected_recent_tasks(tmp_path: Path):
+    store = Store(tmp_path / "bounded-dashboard-usage.sqlite3")
+    try:
+        team_id = store.save_workforce("Usage team", [{"role": "Reviewer", "prompt": "Review"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        def child(label: str) -> str:
+            return store.create_job(label, parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]},
+                delegation_role="Reviewer")
+        old = child("private old task")
+        store.record_usage(old, "synthetic-provider", "synthetic-model", 1000, 2000)
+        recent = child("private recent task")
+        store.record_usage(recent, "synthetic-provider", "synthetic-model", 7, 5)
+        store.record_usage(recent, "synthetic-provider", "synthetic-model", 3, 2)
+        item = store.workforce_learning_overview(limit=1)["agents"][0]
+        assert item["observed_tasks"] == 1
+        assert item["provider_reported_tokens"] == 17
+        assert item["provider_reported_token_samples"] == 1
+        store.db.execute("UPDATE jobs SET updated=123 WHERE id IN (?,?)", (old, recent))
+        tied = store.workforce_learning_overview(limit=1)["agents"][0]
+        assert tied["observed_tasks"] == 1
+        assert tied["provider_reported_tokens"] == (3000 if old > recent else 17)
+        assert tied["provider_reported_token_samples"] == 1
+    finally:
+        store.db.close()
+
+
 def test_settled_workforce_execution_generates_proposal_automatically(tmp_path: Path):
     store = Store(tmp_path / "automatic-improvement.sqlite3")
     service = TaskService(Settings(), store=store, executor=lambda prompt, _session: (_ for _ in ()).throw(RuntimeError("synthetic failure")) if "fail" in prompt else "synthetic success")

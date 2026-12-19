@@ -667,9 +667,102 @@ def review_python_pyproject(root, relative_path: object, *, max_bytes: int = 512
             "candidate_count": candidates, "truncated": candidates > len(findings), "findings": findings}
 
 
+_PACKAGE_JSON_RULES = {
+    "npm.non-registry-reference": ("informational", "Review this package source and its integrity before installing from a trusted lockfile."),
+    "npm.version-range": ("medium", "Review the allowed version range and use a reproducible lockfile in deployment."),
+}
+_PACKAGE_JSON_SECTIONS = frozenset({"dependencies", "devDependencies", "optionalDependencies"})
+_NPM_EXACT_VERSION = re.compile(
+    r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+)
+
+
+def _package_json_finding(rule_id: str, section: str, entry: int) -> dict:
+    if (rule_id not in _PACKAGE_JSON_RULES or section not in _PACKAGE_JSON_SECTIONS
+            or type(entry) is not int or not 1 <= entry <= 500):
+        raise ValueError("package.json review rule metadata is invalid")
+    severity, recommendation = _PACKAGE_JSON_RULES[rule_id]
+    return {"title": f"Potential {rule_id} configuration", "severity": severity,
+            "target": "workspace://current", "source": "OMNI-X local package.json review v1",
+            "summary": (f"Heuristic rule `{rule_id}` matched declaration {entry} in [{section}]. "
+                        "Package names and values were not retained; inspect the manifest and lockfile before treating this as a risk."),
+            "recommendation": recommendation, "rule_id": rule_id, "section": section, "entry": entry}
+
+
+def review_npm_package_json(root, relative_path: object, *, max_bytes: int = 512_000) -> dict:
+    """Review one exact package.json; never resolve, install or execute packages."""
+    from .document_intelligence import DocumentError, DocumentExtractor
+
+    if (not isinstance(relative_path, str) or not relative_path or len(relative_path) > 400
+            or SECRET.search(relative_path) or EMAIL.search(relative_path)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in relative_path)):
+        raise ValueError("package.json review path is invalid or sensitive")
+    portable = relative_path.replace("\\", "/")
+    if (portable.startswith("/") or ":" in portable or portable.split("/")[-1].casefold() != "package.json"
+            or any(part in {"", ".", ".."} for part in portable.split("/"))):
+        raise ValueError("package.json review requires one workspace-relative package.json")
+    if type(max_bytes) is not int or not 1 <= max_bytes <= 512_000:
+        raise ValueError("package.json review size limit is invalid")
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("package.json has duplicate keys")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("package.json contains unsupported numeric data")
+
+    try:
+        raw = DocumentExtractor(Path(root)).read_bytes(portable, max_bytes=max_bytes)
+        source = raw.decode("utf-8-sig")
+        document = json.loads(source, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (DocumentError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("package.json is unavailable, redirected or invalid UTF-8 JSON") from exc
+    if (not isinstance(document, dict) or "\x00" in source or len(source.splitlines()) > 10_000):
+        raise ValueError("package.json is invalid or exceeds the line limit")
+    entries = []
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        declarations = document.get(section, {})
+        if not isinstance(declarations, dict) or len(declarations) > 500:
+            raise ValueError("package.json dependency declarations are invalid or too numerous")
+        for name in sorted(declarations):
+            value = declarations[name]
+            if (not isinstance(name, str) or not 1 <= len(name) <= 200
+                    or not isinstance(value, str) or not 1 <= len(value) <= 500
+                    or any(unicodedata.category(char) in {"Cc", "Cf"} for char in name + value)):
+                raise ValueError("package.json dependency declaration is invalid")
+            entries.append((section, value.strip()))
+    if not 1 <= len(entries) <= 500:
+        raise ValueError("package.json has no supported dependencies or exceeds the declaration limit")
+    findings = []
+    candidates = 0
+    for entry, (section, value) in enumerate(entries, 1):
+        if value.startswith(("file:", "link:", "workspace:", "git+", "github:", "http:", "https:", "npm:")) or "://" in value:
+            rule = "npm.non-registry-reference"
+        elif _NPM_EXACT_VERSION.fullmatch(value):
+            continue
+        else:
+            rule = "npm.version-range"
+        candidates += 1
+        if len(findings) < 50:
+            findings.append(_package_json_finding(rule, section, entry))
+    return {"path": portable, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+            "line_count": len(source.splitlines()), "rule_set": "omnix-package-json-heuristics-v1",
+            "declaration_count": len(entries), "candidate_count": candidates,
+            "truncated": candidates > len(findings), "findings": findings}
+
+
 def review_python_dependency_manifest(root, relative_path: object) -> dict:
-    if isinstance(relative_path, str) and relative_path.replace("\\", "/").split("/")[-1].casefold() == "pyproject.toml":
-        return review_python_pyproject(root, relative_path)
+    if isinstance(relative_path, str):
+        filename = relative_path.replace("\\", "/").split("/")[-1].casefold()
+        if filename == "pyproject.toml":
+            return review_python_pyproject(root, relative_path)
+        if filename == "package.json":
+            return review_npm_package_json(root, relative_path)
     return review_python_requirements(root, relative_path)
 
 
@@ -680,22 +773,24 @@ def _dependency_review_provenance(event: dict) -> dict:
         raise ValueError("assessment dependency provenance is invalid") from None
     legacy_fields = {"path", "sha256", "bytes", "line_count", "rule_set",
                      "candidate_count", "truncated", "findings_recorded"}
-    pyproject = isinstance(review, dict) and review.get("rule_set") == "omnix-pyproject-heuristics-v1"
+    structured = isinstance(review, dict) and review.get("rule_set") in {
+        "omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1"}
     if (not isinstance(review, dict)
-            or set(review) != (legacy_fields | {"declaration_count"} if pyproject else legacy_fields)
+            or set(review) != (legacy_fields | {"declaration_count"} if structured else legacy_fields)
             or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
             or any(not char.isprintable() for char in review["path"])
             or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
-            or review["rule_set"] not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1"}
+            or review["rule_set"] not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1",
+                                          "omnix-package-json-heuristics-v1"}
             or type(review["truncated"]) is not bool
             or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
             or not 0 <= review["bytes"] <= 512_000
             or not 0 <= review["line_count"] <= 10_000
             or not 0 <= review["findings_recorded"] <= 50
-            or pyproject and (type(review["declaration_count"]) is not int
-                              or not 1 <= review["declaration_count"] <= 500)
+            or structured and (type(review["declaration_count"]) is not int
+                               or not 1 <= review["declaration_count"] <= 500)
             or not review["findings_recorded"] <= review["candidate_count"] <= (
-                review["declaration_count"] if pyproject else review["line_count"])
+                review["declaration_count"] if structured else review["line_count"])
             or review["truncated"] != (review["candidate_count"] > review["findings_recorded"])):
         raise ValueError("assessment dependency provenance is invalid")
     return review
@@ -1397,7 +1492,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         for review in secret_reviews:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     if dependency_reviews:
-        lines.extend(["OMNI-X read one local requirements.txt or PEP 621 pyproject.toml per entry using bounded, read-only heuristics. It did not resolve or install packages, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files and dynamic build output were not followed.", ""])
+        lines.extend(["OMNI-X read one local requirements.txt, PEP 621 pyproject.toml or package.json per entry using bounded, read-only heuristics. It did not resolve or install packages, inspect lockfiles, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files and dynamic build output were not followed.", ""])
         for review in dependency_reviews:
             partial = " · candidate list truncated to 50" if review["truncated"] else ""
             declarations = f" · {review['declaration_count']} declarations" if "declaration_count" in review else ""

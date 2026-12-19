@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, compare_saved_sarif_report, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, review_python_pyproject, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, compare_saved_sarif_report, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, review_python_pyproject, review_npm_package_json, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -377,6 +377,65 @@ def test_pyproject_review_persists_fixed_metadata_and_supports_read_only_recheck
     changed = compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)
     assert changed["status"] == "changed_requires_owner_review"
     assert changed["baseline_candidate_count"] == 1 and changed["current_candidate_count"] == 0
+    assert store.security_assessment(assessment["id"]) == saved
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="authorisation"):
+        compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)
+    store.db.close()
+
+
+def test_package_json_review_discards_names_and_rejects_ambiguous_manifests(tmp_path):
+    folder = tmp_path / "desktop"
+    folder.mkdir()
+    source = folder / "package.json"
+    source.write_text(json.dumps({
+        "dependencies": {"synthetic-fixed": "1.2.3", "synthetic-range": "^2.0.0",
+                         "synthetic-private-name": "https://example.invalid/private-package.tgz"},
+        "devDependencies": {"synthetic-dev": "~3.0.0"},
+    }), encoding="utf-8")
+    review = review_npm_package_json(tmp_path, "desktop/package.json")
+    assert review["rule_set"] == "omnix-package-json-heuristics-v1"
+    assert review["declaration_count"] == 4 and review["candidate_count"] == 3
+    assert [item["rule_id"] for item in review["findings"]] == [
+        "npm.non-registry-reference", "npm.version-range", "npm.version-range"]
+    assert not any(value in json.dumps(review) for value in (
+        "synthetic-fixed", "synthetic-range", "private-package", "example.invalid", "synthetic-dev"))
+    for invalid in ("../package.json", "C:/package.json", "other.json", "api_key=synthetic-secret/package.json"):
+        with pytest.raises(ValueError):
+            review_npm_package_json(tmp_path, invalid)
+    source.write_text('{"dependencies":{"fixture":"1.0.0","fixture":"^2.0.0"}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate keys"):
+        review_npm_package_json(tmp_path, "desktop/package.json")
+    source.write_text('{"dependencies":{"fixture":"^2.0.0"', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid UTF-8 JSON"):
+        review_npm_package_json(tmp_path, "desktop/package.json")
+
+
+def test_package_json_review_scope_store_comparison_and_report(tmp_path):
+    source = tmp_path / "package.json"
+    source.write_text('{"dependencies":{"synthetic-package":"^1.0.0"}}', encoding="utf-8")
+    store = Store(tmp_path / "package-review.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["dependency_review"])))
+    review = review_npm_package_json(tmp_path, source.name)
+    for forged in (review | {"findings": [review["findings"][0] | {"summary": "synthetic-package"}]},
+                   review | {"declaration_count": 0},
+                   review | {"findings": [review["findings"][0] | {"entry": 0}]},
+                   review | {"path": "other.json"}):
+        with pytest.raises(ValueError):
+            store.record_security_dependency_review(assessment["id"], forged)
+    saved = store.record_security_dependency_review(assessment["id"], review)
+    assert len(saved["findings"]) == 1 and saved["findings"][0]["state"] == "open"
+    assert store.record_security_dependency_review(assessment["id"], review) == saved
+    assert "synthetic-package" not in json.dumps(saved)
+    report = report_markdown(store.security_report_assessment(assessment["id"]))
+    assert "package.json" in report and "1 declarations" in report and "not confirmed vulnerabilities" in report
+    assert "synthetic-package" not in report
+    assert compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)["status"] == "unchanged"
+    source.write_text('{"dependencies":{"synthetic-package":"1.0.0"}}', encoding="utf-8")
+    changed = compare_saved_requirements_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name)
+    assert changed["status"] == "changed_requires_owner_review" and changed["finding_states_changed"] is False
     assert store.security_assessment(assessment["id"]) == saved
     with store.db:
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
@@ -1781,6 +1840,9 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
     (workspace / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["synthetic-build>=1"]\n[project]\ndependencies = ["synthetic-package==1.0"]\n',
         encoding="utf-8")
+    (workspace / "desktop").mkdir()
+    (workspace / "desktop" / "package.json").write_text(
+        '{"dependencies":{"synthetic-ui":"^1.0.0","synthetic-fixed":"2.0.0"}}', encoding="utf-8")
     server.tasks = SimpleNamespace(store=store, workspace=workspace)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -2031,6 +2093,21 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         pyproject_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
         assert "pyproject.toml" in pyproject_report and "2 declarations" in pyproject_report
         assert "synthetic-build" not in pyproject_report
+        npm_result = json.loads(call("POST", dependency_path, {"path": "desktop/package.json"}).read())
+        assert npm_result["execution"] == "bounded_read_only_local_package_json_review_no_resolution_or_network_execution"
+        assert npm_result["review"]["rule_set"] == "omnix-package-json-heuristics-v1"
+        assert npm_result["review"]["declaration_count"] == 2 and npm_result["finding_count"] == 1
+        assert "synthetic-ui" not in json.dumps(npm_result)
+        npm_same = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "compare"}).read())
+        assert npm_same["comparison"]["status"] == "unchanged"
+        assert npm_same["execution"] == "bounded_read_only_local_package_json_comparison_no_write_or_network_execution"
+        (workspace / "desktop" / "package.json").write_text(
+            '{"dependencies":{"synthetic-ui":"1.0.0","synthetic-fixed":"2.0.0"}}', encoding="utf-8")
+        npm_changed = json.loads(call("POST", dependency_path, {"path": "desktop/package.json", "mode": "compare"}).read())
+        assert npm_changed["comparison"]["status"] == "changed_requires_owner_review"
+        assert npm_changed["comparison"]["finding_states_changed"] is False
+        npm_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
+        assert "desktop/package.json" in npm_report and "synthetic-ui" not in npm_report
         reopen_item = json.loads(call("POST", "/v1/security/assessments", assessment_payload()).read())["assessment"]
         reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings", finding_payload()).read())["finding"]
         reopen_finding = json.loads(call("POST", f"/v1/security/assessments/{reopen_item['id']}/findings/{reopen_finding['id']}/state", {

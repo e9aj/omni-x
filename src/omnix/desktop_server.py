@@ -1247,7 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = self._body()
                     if (not isinstance(body, dict) or set(body) not in ({"path"}, {"path", "mode"})
                             or ("mode" in body and body["mode"] != "compare")):
-                        raise ValueError("dependency review accepts one requirements.txt or pyproject.toml path and optional compare mode")
+                        raise ValueError("dependency review accepts one requirements.txt, pyproject.toml or package.json path and optional compare mode")
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:
                         self._json(404, {"error": "security assessment not found"})
@@ -1264,7 +1264,9 @@ class Handler(BaseHTTPRequestHandler):
                         saved = self._store().security_report_assessment(assessment_id)
                         comparison = compare_saved_requirements_review(self.server.tasks.workspace, saved, body["path"])
                         self._json(200, {"comparison": comparison,
-                                         "execution": ("bounded_read_only_local_pyproject_comparison_no_write_or_network_execution"
+                                         "execution": ("bounded_read_only_local_package_json_comparison_no_write_or_network_execution"
+                                                       if comparison["rule_set"] == "omnix-package-json-heuristics-v1" else
+                                                       "bounded_read_only_local_pyproject_comparison_no_write_or_network_execution"
                                                        if comparison["rule_set"] == "omnix-pyproject-heuristics-v1" else
                                                        "bounded_read_only_local_requirements_comparison_no_write_or_network_execution")})
                     else:
@@ -1276,7 +1278,9 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(200, {"assessment": updated,
                                          "review": {key: review[key] for key in fields if key in review},
                                          "finding_count": len(review["findings"]),
-                                         "execution": ("bounded_read_only_local_pyproject_review_no_resolution_or_network_execution"
+                                         "execution": ("bounded_read_only_local_package_json_review_no_resolution_or_network_execution"
+                                                       if review["rule_set"] == "omnix-package-json-heuristics-v1" else
+                                                       "bounded_read_only_local_pyproject_review_no_resolution_or_network_execution"
                                                        if review["rule_set"] == "omnix-pyproject-heuristics-v1" else
                                                        "bounded_read_only_local_requirements_review_no_resolution_or_network_execution")})
                 elif len(parts) == 6 and parts[5] == "source-review-workspace":

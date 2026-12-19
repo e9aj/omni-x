@@ -5509,35 +5509,41 @@ export function App() {
   async function runSecurityDependencyReview(item: SecurityAssessment) {
     const path = securityDependencyPath.trim();
     if (!path || !window.confirm(`Review only the local ${path} file for dependency declaration signals? No package resolution, install, advisory lookup or network request will occur.`)) return;
-    const pyproject = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() === "pyproject.toml";
+    const filename = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase();
+    const pyproject = filename === "pyproject.toml";
+    const packageJson = filename === "package.json";
+    const expectedRuleSet = packageJson ? "omnix-package-json-heuristics-v1" : pyproject ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1";
+    const expectedExecution = packageJson ? "bounded_read_only_local_package_json_review_no_resolution_or_network_execution" : pyproject ? "bounded_read_only_local_pyproject_review_no_resolution_or_network_execution" : "bounded_read_only_local_requirements_review_no_resolution_or_network_execution";
     setSecurityBusy(true); setSecurityNotice("");
     try {
       const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; rule_set: string; candidate_count: number; declaration_count?: number; truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", {
         action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path },
       });
-      if (result?.assessment?.id !== item.id || result.execution !== (pyproject ? "bounded_read_only_local_pyproject_review_no_resolution_or_network_execution" : "bounded_read_only_local_requirements_review_no_resolution_or_network_execution")
+      if (result?.assessment?.id !== item.id || result.execution !== expectedExecution
           || result.review?.path !== path.replaceAll("\\", "/") || !Number.isInteger(result.review?.candidate_count)
-          || result.review.rule_set !== (pyproject ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1")
-          || (pyproject && (!Number.isInteger(result.review.declaration_count) || (result.review.declaration_count ?? 0) < 1))
+          || result.review.rule_set !== expectedRuleSet
+          || ((pyproject || packageJson) && (!Number.isInteger(result.review.declaration_count) || (result.review.declaration_count ?? 0) < 1))
           || !Number.isInteger(result.finding_count) || typeof result.review.truncated !== "boolean") throw new Error("The local dependency review acknowledgement was invalid.");
       await refreshSecurityAssessments(item.id);
-      setSecurityNotice(`Read-only ${pyproject ? "PEP 621 pyproject" : "requirements"} review recorded ${result.finding_count} heuristic finding(s) from ${result.review.candidate_count} signal(s).${result.review.truncated ? " The saved candidate list is capped at 50; review the file manually for the remainder." : ""} No vulnerability advisory was queried or confirmed.`);
+      setSecurityNotice(`Read-only ${packageJson ? "package.json" : pyproject ? "PEP 621 pyproject" : "requirements"} review recorded ${result.finding_count} heuristic finding(s) from ${result.review.candidate_count} signal(s).${result.review.truncated ? " The saved candidate list is capped at 50; review the file manually for the remainder." : ""} No vulnerability advisory was queried or confirmed.`);
     } catch (error) { setSecurityNotice(`Dependency review was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
   async function compareSecurityDependencyReview(item: SecurityAssessment) {
     const path = securityDependencyPath.trim();
     if (!path) return;
-    const pyproject = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() === "pyproject.toml";
+    const filename = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase();
+    const expectedRuleSet = filename === "package.json" ? "omnix-package-json-heuristics-v1" : filename === "pyproject.toml" ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1";
+    const expectedExecution = filename === "package.json" ? "bounded_read_only_local_package_json_comparison_no_write_or_network_execution" : filename === "pyproject.toml" ? "bounded_read_only_local_pyproject_comparison_no_write_or_network_execution" : "bounded_read_only_local_requirements_comparison_no_write_or_network_execution";
     setSecurityBusy(true); setSecurityNotice("");
     try {
       const result = await invoke<{ comparison: { path: string; rule_set: string; status: string; baseline_candidate_count: number; current_candidate_count: number; baseline_truncated: boolean; current_truncated: boolean; finding_states_changed: boolean; provenance: string }; execution: string }>("backend_security_workspace", {
         action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path, mode: "compare" },
       });
       const comparison = result?.comparison;
-      if (result.execution !== (pyproject ? "bounded_read_only_local_pyproject_comparison_no_write_or_network_execution" : "bounded_read_only_local_requirements_comparison_no_write_or_network_execution")
+      if (result.execution !== expectedExecution
           || comparison?.path !== path.replaceAll("\\", "/")
-          || comparison.rule_set !== (pyproject ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1")
+          || comparison.rule_set !== expectedRuleSet
           || !["unchanged", "changed_requires_owner_review"].includes(comparison.status)
           || !Number.isInteger(comparison.baseline_candidate_count) || !Number.isInteger(comparison.current_candidate_count)
           || typeof comparison.baseline_truncated !== "boolean" || typeof comparison.current_truncated !== "boolean"
@@ -6165,7 +6171,7 @@ export function App() {
               <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
               <label>Assessment type<select aria-label="Assessment type" value={securityEngagement} onChange={(event) => setSecurityEngagement(event.target.value as typeof securityEngagement)}><option value="internal">Internal defensive review</option><option value="authorised_test">Authorised test</option></select></label>
               <label>Exact target allowlist · one host or origin per line<textarea aria-label="Assessment target allowlist" maxLength={6000} rows={3} value={securityTargets} onChange={(event) => setSecurityTargets(event.target.value)} placeholder="https://example.org&#10;127.0.0.1:8080&#10;workspace://current for local source review" /></label>
-              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source, requirements.txt or PEP 621 pyproject.toml dependency review, secret-candidate review and report import. Listing a target does not contact it.</small>
+              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source, requirements.txt, PEP 621 pyproject.toml or package.json dependency review, secret-candidate review and report import. Listing a target does not contact it.</small>
               <fieldset><legend>Permitted review methods</legend>{[
                 ["source_review", "Source review"], ["dependency_review", "Dependency review"], ["secret_review", "Secret review"],
                 ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
@@ -6207,8 +6213,8 @@ export function App() {
                   </>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("dependency_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local dependency manifest" onSubmit={(event) => { event.preventDefault(); void runSecurityDependencyReview(selectedSecurityAssessment); }}>
                     <h4>Local dependency manifest review</h4>
-                    <label>Workspace-relative requirements.txt or pyproject.toml path<input aria-label="Dependency manifest review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="pyproject.toml" /></label>
-                    <small>Reads one UTF-8 file of at most 512 KB. requirements.txt checks pins, direct references, index options and included files without following them. pyproject.toml checks PEP 621 project and build requirements, including optional and dynamic dependency declarations; Poetry-specific and generated dependencies are not inspected. Package names, URLs and file text are discarded. These are limited configuration heuristics, not a vulnerability scan or CVE check.</small>
+                    <label>Workspace-relative requirements.txt, pyproject.toml or package.json path<input aria-label="Dependency manifest review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="desktop/package.json" /></label>
+                    <small>Reads one UTF-8 file of at most 512 KB. requirements.txt checks pins, direct references, index options and included files without following them. pyproject.toml checks PEP 621 project and build requirements; Poetry-specific and generated dependencies are not inspected. package.json checks direct, development and optional dependencies, without inspecting its lockfile or executing scripts. Package names, URLs and file text are discarded. These are limited configuration heuristics, not a vulnerability scan or CVE check.</small>
                     <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local dependency manifest</button>
                     <button type="button" onClick={() => void compareSecurityDependencyReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Check file against saved review</button>
                   </form>}

@@ -959,17 +959,20 @@ class Store:
 
     @_locked
     def record_security_dependency_review(self, assessment_id: str, review: dict) -> dict:
-        from .security_assessments import EMAIL, SECRET, _pyproject_finding, _redacted_review_path, _requirement_finding
+        from .security_assessments import EMAIL, SECRET, _package_json_finding, _pyproject_finding, _redacted_review_path, _requirement_finding
 
         fields = {"path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated", "findings"}
-        pyproject = isinstance(review, dict) and review.get("rule_set") == "omnix-pyproject-heuristics-v1"
-        if not isinstance(review, dict) or set(review) != (fields | {"declaration_count"} if pyproject else fields):
+        rule_set = review.get("rule_set") if isinstance(review, dict) else None
+        structured = rule_set in {"omnix-pyproject-heuristics-v1", "omnix-package-json-heuristics-v1"}
+        filename = {"omnix-pyproject-heuristics-v1": "pyproject.toml",
+                    "omnix-package-json-heuristics-v1": "package.json"}.get(rule_set, "requirements.txt")
+        if not isinstance(review, dict) or set(review) != (fields | {"declaration_count"} if structured else fields):
             raise ValueError("requirements review evidence is invalid")
         path = review["path"]
         if (not isinstance(path, str) or not 1 <= len(path) <= 400 or path.startswith("/")
                 or "\\" in path or ":" in path or SECRET.search(path) or EMAIL.search(path)
                 or any(part in {"", ".", ".."} for part in path.split("/"))
-                or path.split("/")[-1].casefold() != ("pyproject.toml" if pyproject else "requirements.txt")
+                or path.split("/")[-1].casefold() != filename
                 or any(not char.isprintable() for char in path)):
             raise ValueError("requirements review path is invalid or sensitive")
         if (not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
@@ -977,11 +980,12 @@ class Store:
                 or not 0 <= review["bytes"] <= 512_000
                 or isinstance(review["line_count"], bool) or not isinstance(review["line_count"], int)
                 or not 0 <= review["line_count"] <= 10_000
-                or review["rule_set"] not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1"}
+                or rule_set not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1",
+                                    "omnix-package-json-heuristics-v1"}
                 or isinstance(review["candidate_count"], bool) or not isinstance(review["candidate_count"], int)
-                or pyproject and (type(review["declaration_count"]) is not int
-                                  or not 1 <= review["declaration_count"] <= 500)
-                or not 0 <= review["candidate_count"] <= (review["declaration_count"] if pyproject else review["line_count"])
+                or structured and (type(review["declaration_count"]) is not int
+                                   or not 1 <= review["declaration_count"] <= 500)
+                or not 0 <= review["candidate_count"] <= (review["declaration_count"] if structured else review["line_count"])
                 or type(review["truncated"]) is not bool
                 or not isinstance(review["findings"], list) or len(review["findings"]) > 50
                 or (review["truncated"] != (review["candidate_count"] > len(review["findings"])))
@@ -989,14 +993,15 @@ class Store:
             raise ValueError("requirements review counts or digest are invalid")
         previous_line = 0
         for item in review["findings"]:
-            if pyproject:
+            if structured:
                 if (not isinstance(item, dict) or type(item.get("entry")) is not int
                         or not previous_line < item["entry"] <= review["declaration_count"]):
-                    raise ValueError("pyproject review finding is invalid")
+                    raise ValueError("dependency manifest review finding is invalid")
                 try:
-                    expected = _pyproject_finding(item.get("rule_id"), item.get("section"), item["entry"])
+                    fixed_finding = _pyproject_finding if rule_set == "omnix-pyproject-heuristics-v1" else _package_json_finding
+                    expected = fixed_finding(item.get("rule_id"), item.get("section"), item["entry"])
                 except (TypeError, ValueError):
-                    raise ValueError("pyproject review finding is invalid") from None
+                    raise ValueError("dependency manifest review finding is invalid") from None
                 previous_line = item["entry"]
             else:
                 if (not isinstance(item, dict) or isinstance(item.get("line"), bool)
@@ -1012,7 +1017,7 @@ class Store:
                 raise ValueError("requirements review finding must use fixed rule metadata")
         now = time.time()
         detail = {key: review[key] for key in ("sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")}
-        if pyproject:
+        if structured:
             detail["declaration_count"] = review["declaration_count"]
         detail["path"] = _redacted_review_path(path)
         detail["findings_recorded"] = len(review["findings"])

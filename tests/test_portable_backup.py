@@ -13,6 +13,7 @@ from omnix.brain import MarkdownVault
 from omnix.portable_backup import (
     compare_staged_recovery,
     plan_offline_recovery,
+    recovery_rollback_manifest,
     MAGIC,
     _key,
     create_encrypted_export,
@@ -351,3 +352,14 @@ def test_compare_stage_reports_changes_without_mutating_data(tmp_path):
     assert database.read_bytes() == before
     with pytest.raises(ValueError, match="authentication"):
         plan_offline_recovery(archive, stage, "wrong synthetic passphrase", database, vault.root)
+    rollback = tmp_path / "rollback.omx"
+    create_encrypted_export(database, vault.root, rollback, password)
+    receipt = recovery_rollback_manifest(archive, stage, password, rollback, password)
+    assert receipt["stage_verified"] is True
+    assert receipt["recovery_content_sha256"] != receipt["rollback_content_sha256"]
+    assert receipt["writes_performed"] is False
+    with pytest.raises(ValueError, match="separate file"):
+        recovery_rollback_manifest(archive, stage, password, archive, password)
+    with pytest.raises(ValueError, match="authentication"):
+        recovery_rollback_manifest(archive, stage, password, rollback, "wrong synthetic passphrase")
+    assert database.read_bytes() == before

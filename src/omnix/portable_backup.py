@@ -442,6 +442,29 @@ def plan_offline_recovery(source: Path, staged_directory: Path, passphrase: str,
             ], "writes_performed": False}
 
 
+def recovery_rollback_manifest(source: Path, staged_directory: Path, passphrase: str,
+                               rollback_archive: Path, rollback_passphrase: str) -> dict[str, object]:
+    """Verify both recovery and a separate rollback archive before producing a local receipt."""
+    if source.samefile(rollback_archive):
+        raise ValueError("rollback archive must be a separate file")
+    verify_staged_export(source, staged_directory, passphrase)
+    _, database, notes = _verified_contents(source, passphrase)
+    _, rollback_db, rollback_notes = _verified_contents(rollback_archive, rollback_passphrase)
+
+    def fingerprint(snapshot: bytes, entries: list[tuple[str, bytes]]) -> str:
+        manifest = {"database": hashlib.sha256(snapshot).hexdigest(),
+                    "notes": sorted((path, hashlib.sha256(content).hexdigest()) for path, content in entries)}
+        return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    return {"format": "omnix-offline-recovery-receipt-v1", "stage_verified": True,
+            "recovery_content_sha256": fingerprint(database, notes),
+            "rollback_content_sha256": fingerprint(rollback_db, rollback_notes),
+            "rollback_notes": len(rollback_notes), "live_cutover_supported": False,
+            "writes_performed": False,
+            "scope": ["sqlite", "brain_markdown_notes"],
+            "excluded": ["credential_store", "brain_attachments", "brain_history", "webview_profiles"]}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
     action = parser.add_subparsers(dest="action", required=True)
@@ -470,6 +493,10 @@ def main() -> None:
     plan.add_argument("--staged-directory", type=Path, required=True)
     plan.add_argument("--database", type=Path, required=True)
     plan.add_argument("--vault", type=Path, required=True)
+    receipt = action.add_parser("verify-rollback", help="verify an offline stage and a separate rollback archive")
+    receipt.add_argument("--input", type=Path, required=True)
+    receipt.add_argument("--staged-directory", type=Path, required=True)
+    receipt.add_argument("--rollback-archive", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
@@ -486,6 +513,10 @@ def main() -> None:
         result = compare_staged_recovery(args.input, args.staged_directory, password, args.database, args.vault)
     elif args.action == "plan-stage":
         result = plan_offline_recovery(args.input, args.staged_directory, password, args.database, args.vault)
+    elif args.action == "verify-rollback":
+        rollback_password = getpass.getpass("Rollback archive passphrase: ")
+        result = recovery_rollback_manifest(args.input, args.staged_directory, password,
+                                            args.rollback_archive, rollback_password)
     else:
         result = preview_staged_recovery(args.input, args.staged_directory, password)
     print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,

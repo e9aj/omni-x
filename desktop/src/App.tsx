@@ -1064,9 +1064,11 @@ export function App() {
   }
 
   async function reviewClipboardImage() {
+    if (screenOcrText.trim() && !window.confirm("Read a new screenshot and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
+    const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
     let image: Awaited<ReturnType<typeof readImage>> | undefined;
-    clearClipboardImage();
-    const revision = clipboardImageRevisionRef.current;
+    const revision = ++clipboardImageRevisionRef.current;
+    setClipboardImageStatus("Reading a new screenshot from the clipboard…");
     try {
       image = await readImage();
       const { width, height } = await image.size();
@@ -1082,13 +1084,16 @@ export function App() {
       if (!blob) throw new Error("Local image preview could not be encoded.");
       if (revision !== clipboardImageRevisionRef.current) return;
       const url = URL.createObjectURL(blob);
+      // Keep the previous image and any edited transcription until the new
+      // image has been decoded and bounded successfully.
+      clearClipboardImage();
       clipboardImageUrlRef.current = url;
       clipboardImageBlobRef.current = blob;
       setClipboardImageUrl(url);
       setScreenImageSize({ width, height });
       setClipboardImageStatus(`Reviewed a ${width} × ${height} screenshot locally. It has not been saved or sent. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "Local OCR is optional."}`);
     } catch (error) {
-      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${String(error)}`);
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`Screenshot was not read: ${String(error)}${hadReview ? " The previous review was kept." : ""}`);
     } finally {
       if (image) await image.close().catch(() => undefined);
     }

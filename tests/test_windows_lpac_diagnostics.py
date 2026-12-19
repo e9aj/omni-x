@@ -1,3 +1,5 @@
+import pytest
+
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
 
 
@@ -74,3 +76,17 @@ def test_bootstrap_importer_can_report_later_application_failure():
     assert result["bootstrap_site"] == "guardian_worker"
     assert result["bootstrap_missing"] == "_cffi_backend"
     assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(("reason", "expected"), [
+    (b"Access is denied.", "access_denied"),
+    (b"The specified module could not be found.", "module_not_found"),
+    (b"[WinError 127] private path", "procedure_not_found"),
+    (b"private unknown detail", "unclassified"),
+])
+def test_extension_load_reason_is_fixed_and_never_returns_private_text(reason, expected):
+    trace = b'File "pyimod02_importers.py", line 12\nImportError: DLL load failed while importing _socket: ' + reason
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_extension_cause"] == expected
+    assert "private" not in str(result)
+    assert classify_lpac_boot(b"unrelated private text", b"", 1, "exit")["bootstrap_extension_cause"] == "unavailable"

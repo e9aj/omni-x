@@ -43,6 +43,27 @@ def _bootstrap_context(sample: str) -> tuple[str, str]:
     return site, missing.group(1) if missing else "unavailable"
 
 
+def _extension_load_cause(sample: str) -> str:
+    """Classify only fixed Windows DLL-loader messages for known extensions."""
+    match = re.search(r"\bdll load failed while importing (?:_ctypes|_socket|_ssl|zlib|_struct|_hashlib):\s*([^\r\n]{1,120})", sample)
+    if not match:
+        return "unavailable"
+    reason = match.group(1).strip().rstrip(".")
+    phrases = {
+        "access is denied": "access_denied",
+        "the specified module could not be found": "module_not_found",
+        "the system cannot find the file specified": "module_not_found",
+        "the specified procedure could not be found": "procedure_not_found",
+        "a dynamic link library (dll) initialization routine failed": "dll_initialisation_failed",
+        "%1 is not a valid win32 application": "bad_image_format",
+    }
+    if reason in phrases:
+        return phrases[reason]
+    code = re.match(r"\[winerror (5|126|127|193|1114)\]", reason)
+    return {"5": "access_denied", "126": "module_not_found", "127": "procedure_not_found",
+            "193": "bad_image_format", "1114": "dll_initialisation_failed"}.get(code.group(1), "unclassified") if code else "unclassified"
+
+
 def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str) -> dict[str, object]:
     """Return only allowlisted labels/counts; never return worker output or paths."""
     if not isinstance(stderr, bytes) or not isinstance(stdout, bytes):
@@ -102,6 +123,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
             "bootstrap_module": bootstrap_module, "bootstrap_error": bootstrap_error,
             "bootstrap_winerror": bootstrap_winerror, "bootstrap_extension": bootstrap_extension,
+            "bootstrap_extension_cause": _extension_load_cause(sample),
             "bootstrap_site": bootstrap_site, "bootstrap_missing": bootstrap_missing,
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,

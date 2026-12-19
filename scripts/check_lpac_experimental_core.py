@@ -129,6 +129,7 @@ def diagnostic_bootstrap_details(output: bytes) -> dict[str, str]:
         "bootstrap_error": rb"permissionerror|modulenotfounderror|importerror|oserror|runtimeerror|valueerror|systemerror|filenotfounderror",
         "bootstrap_winerror": rb"2|3|5|32|126|127|193|1114|14000|14001",
         "bootstrap_extension": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib",
+        "bootstrap_extension_cause": rb"access_denied|module_not_found|procedure_not_found|dll_initialisation_failed|bad_image_format|unclassified",
         "bootstrap_site": rb"archive|importer|ctypes_hook|win32_hook|boot_script|backend_entry|provider_worker|guardian_worker|other",
         "bootstrap_missing": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust",
     }
@@ -155,6 +156,31 @@ def check_protected_workers(destination: Path, environment: dict[str, str]) -> s
     complete = (len(checks) == len(required) and {name for name, _, _ in checks} == required
                 and all(state == "passed" and category == "none" for _, state, category in checks))
     return "passed" if result.returncode == 0 and complete else "failed"
+
+
+def check_socket_extension(destination: Path, environment: dict[str, str]) -> bool:
+    """Forward only a complete fixed-format hosted extension observation."""
+    env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
+    try:
+        result = subprocess.run([sys.executable, "scripts/check_lpac_extension_load.py"],
+                                env=env, capture_output=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        print("LPAC socket extension observation: unavailable")
+        return False
+    pattern = re.compile(rb"LPAC socket extension load: host=loaded host_code=0 lpac="
+                         rb"(loaded|access_denied|module_missing|initialisation_failed|unclassified|"
+                         rb"sxs_configuration|invalid_image|invalid_parameter|signature_failed|procedure_missing) "
+                         rb"lpac_code=(0|80|81|82|83|84|85|86|87|88)")
+    matches = [pattern.fullmatch(line) for line in result.stdout[:16384].splitlines() if line.startswith(b"LPAC socket extension load:")]
+    codes = {b"loaded": b"0", b"access_denied": b"80", b"module_missing": b"81", b"initialisation_failed": b"82",
+             b"unclassified": b"83", b"sxs_configuration": b"84", b"invalid_image": b"85", b"invalid_parameter": b"86",
+             b"signature_failed": b"87", b"procedure_missing": b"88"}
+    if result.returncode != 0 or len(matches) != 1 or not matches[0] or codes[matches[0].group(1)] != matches[0].group(2):
+        print("LPAC socket extension observation: unavailable")
+        return False
+    print("LPAC socket extension load: host=loaded host_code=0 lpac=" + matches[0].group(1).decode("ascii")
+          + " lpac_code=" + matches[0].group(2).decode("ascii"))
+    return True
 
 
 def protected_worker_summary(output: bytes) -> list[tuple[str, str, str]]:
@@ -193,7 +219,7 @@ def main() -> None:
     env["OMNIX_LPAC_ONEDIR"] = str(args.destination)
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     env.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)
-    failed = False
+    failed = not check_socket_extension(args.destination, env)
     for kind, script in (("provider", "scripts/check_packaged_lpac_worker.py"),
                          ("guardian", "scripts/check_packaged_lpac_guardian.py"),
                          ("protocol-boundaries", "scripts/check_packaged_lpac_protocol_boundaries.py")):

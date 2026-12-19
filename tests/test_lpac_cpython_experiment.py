@@ -72,7 +72,8 @@ def test_diagnostics_never_return_raw_output():
         b'"bootstrap_winerror": "126", "bootstrap_extension": "_ctypes"')
     assert details == {"bootstrap_module": "pyimod03_ctypes", "bootstrap_error": "importerror",
                        "bootstrap_winerror": "126", "bootstrap_extension": "_ctypes",
-                       "bootstrap_site": "unavailable", "bootstrap_missing": "unavailable"}
+                       "bootstrap_site": "unavailable", "bootstrap_missing": "unavailable",
+                       "bootstrap_extension_cause": "unavailable"}
     assert set(diagnostic_bootstrap_details(b'"bootstrap_module": "private"').values()) == {"unavailable"}
 
 
@@ -122,6 +123,23 @@ def test_protected_experiment_timeout_is_inconclusive(tmp_path, monkeypatch):
         raise experiment.subprocess.TimeoutExpired("synthetic", 180)
     monkeypatch.setattr(experiment.subprocess, "run", timeout)
     assert experiment.check_protected_workers(tmp_path, {}) == "timeout"
+
+
+@pytest.mark.parametrize(("marker", "returncode", "expected"), [
+    (b"LPAC socket extension load: host=loaded host_code=0 lpac=access_denied lpac_code=80", 0, True),
+    (b"LPAC socket extension load: host=loaded host_code=0 lpac=access_denied lpac_code=0", 0, False),
+    (b"LPAC socket extension load: host=loaded host_code=0 lpac=loaded lpac_code=0", 1, False),
+    (b"private diagnostic text", 0, False),
+])
+def test_socket_observation_requires_a_fixed_consistent_marker(tmp_path, monkeypatch, capsys, marker, returncode, expected):
+    from types import SimpleNamespace
+    from scripts import check_lpac_experimental_core as experiment
+    def run(_arguments, **options):
+        assert options["env"]["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] == "1"
+        return SimpleNamespace(returncode=returncode, stdout=marker + b"\nprivate output")
+    monkeypatch.setattr(experiment.subprocess, "run", run)
+    assert experiment.check_socket_extension(tmp_path, {}) is expected
+    assert "private" not in capsys.readouterr().out
 
 
 def test_protected_summary_accepts_only_fixed_worker_categories():

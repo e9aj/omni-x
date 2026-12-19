@@ -66,20 +66,78 @@ export function migrationDestinationsAvailable(paths: string[], uncertain: Uncon
     keys.every((key) => !uncertain.some((note) => destinationKey(note.path) === key));
 }
 
-/** An authenticated read may settle an uncertain create without reissuing a write. */
-export async function verifyUnconfirmedMigrationNote(note: UnconfirmedMigrationNote, value: unknown): Promise<number> {
+async function migrationReadbackFingerprint(note: UnconfirmedMigrationNote, value: unknown, allowEmpty = false): Promise<{ bytes: number; matches: boolean; sha256: string }> {
   if (!note.path || !sourceDigest.test(note.source_sha256) || !sourceDigest.test(note.content_sha256) ||
       !value || typeof value !== "object" || Array.isArray(value)) throw new Error("The exact Brain note could not be verified.");
   const readback = value as Record<string, unknown>;
-  if (readback.path !== note.path || typeof readback.content !== "string" || !readback.content || readback.content.length > 500_000) {
+  if (readback.path !== note.path || typeof readback.content !== "string" || (!allowEmpty && !readback.content) || readback.content.length > 500_000) {
     throw new Error("The exact Brain note could not be verified.");
   }
   const bytes = new TextEncoder().encode(readback.content);
-  if (bytes.length < 1 || bytes.length > 5_000_000 || !globalThis.crypto?.subtle) throw new Error("The exact Brain note could not be verified.");
+  if ((!allowEmpty && bytes.length < 1) || bytes.length > 5_000_000 || !globalThis.crypto?.subtle) throw new Error("The exact Brain note could not be verified.");
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (actual !== note.content_sha256) throw new Error("The Brain note differs from the exact reviewed text.");
-  return bytes.length;
+  return { bytes: bytes.length, matches: actual === note.content_sha256, sha256: actual };
+}
+
+/** Preview a different existing note before releasing its recovery lock. Never writes the note. */
+export async function reviewDifferentMigrationNote(note: UnconfirmedMigrationNote, value: unknown): Promise<{ path: string; content: string; sha256: string }> {
+  const fingerprint = await migrationReadbackFingerprint(note, value, true);
+  if (fingerprint.matches) throw new Error("The existing note now matches the reviewed import. Check it again.");
+  return { path: note.path, content: (value as { content: string }).content, sha256: fingerprint.sha256 };
+}
+
+/** Re-read at the moment of release, so an earlier preview cannot unlock a changed note. */
+export async function requireCurrentDifferentMigrationNote(note: UnconfirmedMigrationNote, reviewedSha256: string, value: unknown): Promise<void> {
+  const fingerprint = await migrationReadbackFingerprint(note, value, true);
+  if (!sourceDigest.test(reviewedSha256) || fingerprint.matches || fingerprint.sha256 !== reviewedSha256) {
+    throw new Error("The existing note changed. Review it again before releasing the lock.");
+  }
+}
+
+/** An authenticated read may settle an uncertain create without reissuing a write. */
+export async function verifyUnconfirmedMigrationNote(note: UnconfirmedMigrationNote, value: unknown): Promise<number> {
+  const result = await migrationReadbackFingerprint(note, value);
+  if (!result.matches) throw new Error("The Brain note differs from the exact reviewed text.");
+  return result.bytes;
+}
+
+export type MigrationRecoveryCheck = {
+  path: string;
+  state: "verified" | "absent" | "different" | "unavailable";
+  bytes?: number;
+};
+
+/** Read only. The caller must recheck the durable journal before settling any result. */
+export async function inspectMigrationRecoveryBatch(notes: UnconfirmedMigrationNote[],
+  readNote: (path: string) => Promise<unknown>, isCurrent: () => boolean = () => true): Promise<MigrationRecoveryCheck[]> {
+  if (!notes.length || notes.length > maxRecoveryNotes) throw new Error("The recovery selection is invalid.");
+  // Validate the same bounded, duplicate-free metadata accepted on restart.
+  writeMigrationRecovery({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined }, notes);
+  const results: MigrationRecoveryCheck[] = [];
+  const requireCurrent = () => { if (!isCurrent()) throw new Error("Recovery check cancelled. No locks were cleared."); };
+  for (const note of notes) {
+    requireCurrent();
+    let value: unknown;
+    try { value = await readNote(note.path); }
+    catch (error) {
+      requireCurrent();
+      const absent = error === "Brain note not found" || (error instanceof Error && error.message === "Brain note not found");
+      results.push({ path: note.path, state: absent ? "absent" : "unavailable" });
+      continue;
+    }
+    requireCurrent();
+    try {
+      const result = await migrationReadbackFingerprint(note, value, true);
+      requireCurrent();
+      results.push(result.matches ? { path: note.path, state: "verified", bytes: result.bytes } : { path: note.path, state: "different" });
+    } catch {
+      requireCurrent();
+      results.push({ path: note.path, state: "unavailable" });
+    }
+  }
+  requireCurrent();
+  return results;
 }
 
 /** A failed page read suspends review actions without discarding in-window receipts. */

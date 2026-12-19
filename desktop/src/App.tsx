@@ -37,7 +37,7 @@ import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportable
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
-import { migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
+import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
@@ -1047,6 +1047,10 @@ export function App() {
   const [migrationUnconfirmedNotes, setMigrationUnconfirmedNotes] = useState<UnconfirmedMigrationNote[]>(initialMigrationRecovery.notes);
   const [migrationRecoveryIssue, setMigrationRecoveryIssue] = useState(initialMigrationRecovery.issue);
   const migrationImportInFlightRef = useRef(false);
+  const migrationRecoveryBatchCancelRef = useRef(false);
+  const [migrationRecoveryChecking, setMigrationRecoveryChecking] = useState(false);
+  const [migrationRecoveryChecks, setMigrationRecoveryChecks] = useState<MigrationRecoveryCheck[]>([]);
+  const [migrationRecoveryReview, setMigrationRecoveryReview] = useState<{ note: UnconfirmedMigrationNote; content: string; sha256: string }>();
   const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
   const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
@@ -3891,6 +3895,8 @@ export function App() {
     setMigrationNextOffset(null);
     setMigrationSelection("");
     setMigrationFullReview(undefined);
+    setMigrationRecoveryReview(undefined);
+    setMigrationRecoveryChecks([]);
     setMigrationReviewError("");
     setMigrationSingleReviewed(null);
     setMigrationImportedPath("");
@@ -3993,6 +3999,87 @@ export function App() {
         setMigrationStatus(`The note at ${note.path} could not be verified against its exact review. This destination remains locked; inspect it manually or retry the authenticated check.`);
       }
     } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
+  async function inspectAllUnconfirmedMigrationNotes() {
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue || !migrationUnconfirmedNotes.length) return;
+    const snapshot = migrationUnconfirmedNotes.map((note) => ({ ...note }));
+    migrationImportInFlightRef.current = true;
+    migrationRecoveryBatchCancelRef.current = false;
+    setMigrationRecoveryChecking(true);
+    setMigrationRecoveryChecks([]);
+    setMigrationRecoveryReview(undefined);
+    setMigrationBusy(true);
+    try {
+      const checks = await inspectMigrationRecoveryBatch(snapshot,
+        (path) => invoke<unknown>("backend_brain_note", { path }),
+        () => !migrationRecoveryBatchCancelRef.current);
+      const settled = checks.filter((check) => check.state === "verified" || check.state === "absent");
+      // A second journal comparison prevents clearing locks written by another window.
+      try {
+        if (!migrationRecoveryMatches(readMigrationRecovery(localStorage), snapshot)) throw new Error("Recovery journal changed.");
+        if (settled.length) settleMigrationNotes(settled.map((check) => check.path), snapshot);
+      } catch {
+        setMigrationRecoveryIssue("Conversation recovery changed or could not be updated locally. Restart OMNI-X to reload the journal before importing.");
+        throw new Error("Recovery locks were retained. Restart to reload the journal.");
+      }
+      const verified = checks.filter((check) => check.state === "verified");
+      const verifiedIds = snapshot.filter((note) => note.conversation_id && verified.some((check) => check.path === note.path)).map((note) => note.conversation_id);
+      if (verifiedIds.length) {
+        setMigrationBatchSelected((items) => items.filter((item) => !verifiedIds.includes(item.id)));
+        setMigrationBatchReviewed((items) => items.filter((item) => !verifiedIds.includes(item.conversation_id)));
+        setMigrationSingleReviewed((receipt) => receipt && verifiedIds.includes(receipt.conversation_id) ? null : receipt);
+      }
+      if (verified.length) {
+        noteListRevision.current++;
+        setNotes((items) => [...items.filter((item) => !verified.some((check) => check.path === item.path)),
+          ...verified.map((check) => ({ path: check.path, size: check.bytes!, updated: Date.now() / 1000 }))].sort((a, b) => a.path.localeCompare(b.path)));
+        void refreshBrainGraph().catch(() => undefined);
+      }
+      setMigrationRecoveryChecks(checks);
+      setMigrationStatus("Recovery checks finished. Exact and absent destinations were unlocked. Different or unavailable notes remain locked. No imports were retried.");
+    } catch (error) {
+      setMigrationStatus(`Recovery check stopped: ${String(error)}`);
+    } finally {
+      migrationImportInFlightRef.current = false;
+      setMigrationRecoveryChecking(false);
+      setMigrationBusy(false);
+    }
+  }
+  async function reviewDifferentUnconfirmedMigrationNote(path: string) {
+    const note = migrationUnconfirmedNotes.find((entry) => entry.path === path);
+    if (!note || !status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue) return;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    setMigrationRecoveryReview(undefined);
+    try {
+      const review = await reviewDifferentMigrationNote(note, await invoke<unknown>("backend_brain_note", { path }));
+      setMigrationRecoveryReview({ note: { ...note }, content: review.content, sha256: review.sha256 });
+      setMigrationStatus("Review the different existing Brain note before choosing whether to keep it. No note was changed.");
+    } catch (error) { setMigrationStatus(`The existing note could not be reviewed: ${String(error)}. Its recovery lock remains.`); }
+    finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
+  async function keepReviewedDifferentMigrationNote() {
+    const review = migrationRecoveryReview;
+    if (!review || !status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue ||
+        !migrationUnconfirmedNotes.some((note) => migrationRecoveryMatches([note], [review.note]))) return;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    try {
+      await requireCurrentDifferentMigrationNote(review.note, review.sha256,
+        await invoke<unknown>("backend_brain_note", { path: review.note.path }));
+      try { settleMigrationNotes([review.note.path], migrationUnconfirmedNotes); }
+      catch {
+        setMigrationRecoveryIssue("Conversation recovery changed or could not be updated locally. Restart OMNI-X to reload the journal before importing.");
+        throw new Error("The recovery lock could not be updated.");
+      }
+      setMigrationRecoveryChecks((checks) => checks.filter((check) => check.path !== review.note.path));
+      setMigrationStatus(`Kept the existing Brain note at ${review.note.path}. Its recovery lock was released. Future imports still require a new, unoccupied destination.`);
+    } catch (error) { setMigrationStatus(`The recovery lock was retained: ${String(error)}`); }
+    finally {
+      setMigrationRecoveryReview(undefined);
+      migrationImportInFlightRef.current = false;
+      setMigrationBusy(false);
+    }
   }
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
@@ -7320,7 +7407,25 @@ export function App() {
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
-              {migrationUnconfirmedNotes.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each exact destination stays locked across restart and export changes until an authenticated read verifies its reviewed text or confirms it is absent. No import is retried by this check.</p>{migrationUnconfirmedNotes.map((note) => <button type="button" key={note.path} disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void inspectUnconfirmedMigrationNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
+              {migrationUnconfirmedNotes.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each exact destination stays locked across restart and export changes until an authenticated read verifies its reviewed text or confirms it is absent. No import is retried by this check.</p>
+                <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void inspectAllUnconfirmedMigrationNotes()}>Check all unconfirmed destinations</button>
+                {migrationRecoveryChecking && <button type="button" onClick={() => { migrationRecoveryBatchCancelRef.current = true; }}>Stop recovery check</button>}
+                {migrationUnconfirmedNotes.map((note) => <button type="button" key={note.path} disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void inspectUnconfirmedMigrationNote(note)}>Check exact Brain note {note.path}</button>)}
+              </div>}
+              {migrationRecoveryChecks.length > 0 && <section className="candidate" aria-label="Last batch recovery check" role="status">
+                <h4>Last batch recovery check</h4>
+                <ul>{migrationRecoveryChecks.map((check) => <li key={check.path}>{check.path} · {check.state === "verified" ? "Exact reviewed text verified" : check.state === "absent" ? "No note found" : check.state === "different" ? "Different note exists, still locked" : "Read could not be verified, still locked"}
+                  {check.state === "verified" && <button type="button" disabled={!status.connected} onClick={() => void openNote(check.path)}>Open verified note</button>}
+                  {check.state === "different" && migrationUnconfirmedNotes.some((note) => note.path === check.path) && <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void reviewDifferentUnconfirmedMigrationNote(check.path)}>Review different existing note</button>}</li>)}</ul>
+                <p className="muted">This check read local Brain notes only. It did not create, replace or retry any note.</p>
+              </section>}
+              {migrationRecoveryReview && <section className="candidate" aria-label="Review different existing Brain note">
+                <h4>Existing note at {migrationRecoveryReview.note.path}</h4>
+                <p>Keeping this note releases only the recovery lock. The note stays unchanged and future imports cannot overwrite it.</p>
+                <textarea className="document-preview" aria-label="Exact existing Brain note" readOnly value={migrationRecoveryReview.content} />
+                <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
+                <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
+              </section>}
               {(migrationItems.length > 0 || migrationBatchSelected.length > 0) && <details className="migration-batch">
                 <summary>Import several reviewed conversations (up to 10)</summary>
                 <p className="muted">Select conversations across pages, inspect each exact full bounded note, then mark it reviewed before batch import. Selections and review marks remain only while the exact export is unchanged. Generated filenames use only export position, not titles, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>

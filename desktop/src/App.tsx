@@ -130,6 +130,7 @@ const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ def
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
+const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((module) => ({ default: module.GoalFutureMilestones })));
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
@@ -162,7 +163,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; depends_on?: string[]; automatic_json_check?: { criterion_id: string; pointer: string; expected_json: string }; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; depends_on?: string[]; automatic_json_check?: { criterion_id: string; pointer: string; expected_json: string }; removed_milestones?: Array<{ step: { id: string; title: string }; criterion: { text: string }; reason: string; restored_at?: number }>; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; checkpoint_unavailable?: boolean; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalListPage = { goals: GoalItem[]; older_cursor: string | null; page_limit: number };
 function requireGoalListPage(result: GoalListPage): GoalListPage {
@@ -7383,6 +7384,10 @@ export function App() {
                     <button type="button" onClick={() => setGoalPrerequisiteReview(null)}>Discard prerequisite draft</button>
                   </section>}
                   {goalPrerequisiteNotice?.goalId === goal.id && <p role="status">{goalPrerequisiteNotice.text}</p>}
+                  <FeatureLoadBoundary key={`future-milestones:${goal.id}`} feature="Goal future milestones"><Suspense fallback={<p role="status">Loading future milestone review…</p>}>
+                    <GoalFutureMilestones goalId={goal.id} state={goal.state} cursor={goal.current_step} steps={goal.steps} connected={status.connected && !goalBusy}
+                      onSaved={(saved) => setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current))} />
+                  </Suspense></FeatureLoadBoundary>
                   {goal.steps.map((item, index) => {
                     const reviewKey = `${goal.id}:${index}`;
                     const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;

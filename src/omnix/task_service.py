@@ -491,7 +491,8 @@ class TaskService:
                     ordered_future_step_ids: list[str] | None = None,
                     before_step_id: str | None = None, dependency_id: str | None = None,
                     expected_dependencies: list[str] | None = None, expected_criterion_id: str | None = None,
-                    check_pointer: str | None = None, check_expected_json: str | None = None) -> dict:
+                    check_pointer: str | None = None, check_expected_json: str | None = None,
+                    target_step_id: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -602,6 +603,14 @@ class TaskService:
         if action == "configure_json_check":
             goal = self.store.configure_goal_json_check(goal_id, step_index, expected_step_id,
                 expected_criterion_id, check_pointer, check_expected_json)
+            return {"goal": goal, "task_id": None, "continued": False}
+        if action == "remove_future":
+            goal = self.store.remove_goal_future_milestone(goal_id, expected_current_step,
+                expected_step_ids, target_step_id, owner_note)
+            return {"goal": goal, "task_id": None, "continued": False}
+        if action == "restore_future":
+            goal = self.store.restore_goal_future_milestone(goal_id, expected_current_step,
+                expected_step_ids, target_step_id)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "reorder_future":
             goal = self.store.reorder_goal_future(goal_id, expected_current_step,

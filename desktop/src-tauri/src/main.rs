@@ -2216,6 +2216,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_future_milestone(id: String, expected_current_step: u32, expected_step_ids: Vec<String>, target_step_id: String, owner_note: Option<String>, restore: bool) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !valid_id(&id) || !valid_id(&target_step_id) || expected_current_step >= 10
+            || !(1..=10).contains(&expected_step_ids.len()) || expected_step_ids.iter().any(|value| !valid_id(value))
+            || (restore && owner_note.is_some())
+            || (!restore && !owner_note.as_ref().is_some_and(|note| (20..=500).contains(&note.trim().chars().count()))) {
+            return Err("goal future milestone review is invalid".into());
+        }
+        let mut body = json!({"action": if restore { "restore_future" } else { "remove_future" },
+            "expected_current_step": expected_current_step, "expected_step_ids": expected_step_ids, "target_step_id": target_step_id});
+        if !restore { body["owner_note"] = json!(owner_note); }
+        request(&state, "POST", &format!("/v1/goals/{id}"), Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_configure_json_check(id: String, step_index: u32, step_id: String, criterion_id: String, pointer: Option<String>, expected_json: Option<String>) state {
         let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
         if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&criterion_id) || step_index >= 10
@@ -3326,6 +3342,7 @@ fn main() {
             backend_goal_history_page,
             backend_goal_create,
             backend_goal_configure_json_check,
+            backend_goal_future_milestone,
             backend_goal_suggest_milestones,
             backend_goal_action,
             backend_goal_recovery_proposal,

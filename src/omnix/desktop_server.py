@@ -1575,6 +1575,15 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_criterion_id=body["expected_criterion_id"],
                         check_pointer=body["check_pointer"], check_expected_json=body["check_expected_json"])
+                elif action in {"remove_future", "restore_future"}:
+                    required = {"action", "expected_current_step", "expected_step_ids", "target_step_id"}
+                    if action == "remove_future":
+                        required.add("owner_note")
+                    if set(body) != required:
+                        raise ValueError("goal future milestone review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action,
+                        expected_current_step=body["expected_current_step"], expected_step_ids=body["expected_step_ids"],
+                        target_step_id=body["target_step_id"], owner_note=body.get("owner_note"))
                 elif action == "reorder_future":
                     if set(body) != {"action", "expected_current_step", "expected_step_ids", "ordered_future_step_ids"}:
                         raise ValueError("goal reorder fields are invalid")

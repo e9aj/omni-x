@@ -601,6 +601,8 @@ class Store:
                                        "Do not perform actions outside this milestone or weaken security policy."),
                             "criterion_ids": [criterion_id], "state": "pending", "job_id": None,
                             "evidence": None, "accepted_at": None, "attempts": 0}
+            if position == 0 and "removed_milestones" in steps[0]:
+                prerequisite["removed_milestones"] = steps[0].pop("removed_milestones")
             target["depends_on"] = [*target.get("depends_on", []), prerequisite["id"]]
             steps.insert(position, prerequisite)
             criteria.insert(position, {"id": criterion_id, "text": criterion})
@@ -609,6 +611,100 @@ class Store:
                             (json.dumps(steps, ensure_ascii=False), json.dumps(criteria, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_prerequisite_added',?,?)",
                             (ident, f"Owner added a prerequisite before milestone {position + 1}; explicit resume required", now))
+        return self.get_goal(ident)
+
+    @_locked
+    def remove_goal_future_milestone(self, ident: str, expected_current_step: int,
+                                     expected_step_ids: list[str], target_step_id: str, reason: str) -> dict:
+        """Archive an untouched, unreferenced future milestone after owner review."""
+        valid_id = lambda value: isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f-]{36}", value))
+        if (isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int)
+                or expected_current_step < 0 or not isinstance(expected_step_ids, list)
+                or not 2 <= len(expected_step_ids) <= 10 or not all(map(valid_id, expected_step_ids))
+                or not valid_id(target_step_id) or not isinstance(reason, str)
+                or not 20 <= len(reason.strip()) <= 500 or "\x00" in reason or _LEARNING_SECRET_MARKERS.search(reason)):
+            raise ValueError("goal milestone removal review is invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "paused":
+                raise ValueError("pause the goal before removing a future milestone")
+            steps, criteria, cursor = json.loads(row["steps_json"]), json.loads(row["acceptance_json"]), row["current_step"]
+            if (not _valid_goal_checkpoint_shape(steps, criteria, cursor) or cursor != expected_current_step
+                    or [step["id"] for step in steps] != expected_step_ids or target_step_id not in expected_step_ids):
+                raise ValueError("goal removal checkpoint changed; reload before editing")
+            index = expected_step_ids.index(target_step_id)
+            step = steps[index]
+            if (index <= cursor or step.get("state") != "pending" or step.get("job_id") is not None
+                    or step.get("attempts") != 0 or step.get("accepted_at") is not None or step.get("evidence") is not None
+                    or step.get("prior_job_ids") or step.get("recovery_review") or step.get("replan_count")
+                    or step.get("_start_intent") or step.get("_retry_restore")):
+                raise ValueError("only an untouched future milestone can be removed")
+            if any(target_step_id in item.get("depends_on", []) for item in steps):
+                raise ValueError("remove reviewed dependency edges before removing this milestone")
+            archive = steps[0].setdefault("removed_milestones", [])
+            if not isinstance(archive, list) or len(archive) >= 20:
+                raise ValueError("goal removal archive limit reached")
+            now = time.time()
+            archive.append({"step": dict(step), "criterion": dict(criteria[index]), "original_index": index,
+                            "reason": reason.strip(), "removed_at": now})
+            steps.pop(index)
+            criteria.pop(index)
+            if not _valid_goal_checkpoint_shape(steps, criteria, cursor):
+                raise ValueError("goal removal would invalidate the checkpoint")
+            self._require_prior_goal_bindings_locked(ident, cursor)
+            self.db.execute("UPDATE goals SET steps_json=?,acceptance_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), json.dumps(criteria, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_future_removed',?,?)",
+                            (ident, f"Owner archived untouched milestone {target_step_id}; resume remains separate", now))
+        return self.get_goal(ident)
+
+    @_locked
+    def restore_goal_future_milestone(self, ident: str, expected_current_step: int,
+                                      expected_step_ids: list[str], archived_step_id: str) -> dict:
+        """Restore a reviewed archived milestone at the end of a paused plan."""
+        valid_id = lambda value: isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f-]{36}", value))
+        if (isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int)
+                or expected_current_step < 0 or not isinstance(expected_step_ids, list)
+                or not 1 <= len(expected_step_ids) < 10 or not all(map(valid_id, expected_step_ids))
+                or not valid_id(archived_step_id)):
+            raise ValueError("goal restoration checkpoint is invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "paused":
+                raise ValueError("pause the goal before restoring a future milestone")
+            steps, criteria, cursor = json.loads(row["steps_json"]), json.loads(row["acceptance_json"]), row["current_step"]
+            if (not _valid_goal_checkpoint_shape(steps, criteria, cursor) or cursor != expected_current_step
+                    or [step["id"] for step in steps] != expected_step_ids):
+                raise ValueError("goal restoration checkpoint changed; reload before editing")
+            archive = steps[0].get("removed_milestones", [])
+            if not isinstance(archive, list):
+                raise ValueError("goal removal archive is invalid")
+            matches = [entry for entry in archive if isinstance(entry, dict) and isinstance(entry.get("step"), dict)
+                       and entry["step"].get("id") == archived_step_id and not entry.get("restored_at")]
+            if len(matches) != 1:
+                raise ValueError("archived goal milestone is unavailable")
+            entry = matches[0]
+            restored, criterion = dict(entry["step"]), dict(entry.get("criterion") or {})
+            if (restored.get("state") != "pending" or restored.get("job_id") is not None or restored.get("attempts") != 0
+                    or restored.get("accepted_at") is not None or restored.get("evidence") is not None
+                    or restored.get("prior_job_ids") or restored.get("recovery_review") or restored.get("replan_count")
+                    or not isinstance(criterion.get("text"), str)
+                    or any(_goal_criterion_key(item["text"]) == _goal_criterion_key(criterion["text"]) for item in criteria)):
+                raise ValueError("archived goal milestone cannot be restored")
+            restored.pop("automatic_json_check", None)  # restoring work requires a fresh verification decision
+            now = time.time()
+            entry["restored_at"] = now
+            steps.append(restored)
+            criteria.append(criterion)
+            if not _valid_goal_checkpoint_shape(steps, criteria, cursor):
+                raise ValueError("restored milestone dependencies or criterion are invalid")
+            self._require_prior_goal_bindings_locked(ident, cursor)
+            self.db.execute("UPDATE goals SET steps_json=?,acceptance_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), json.dumps(criteria, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_future_restored',?,?)",
+                            (ident, f"Owner restored milestone {archived_step_id} at the end; resume remains separate", now))
         return self.get_goal(ident)
 
     @_locked

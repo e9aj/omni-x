@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod screen_png_export;
+#[cfg(windows)]
+mod startup_io;
 mod startup_log;
 
 use serde::Serialize;
@@ -3422,6 +3424,8 @@ fn main() {
             ));
             #[cfg(windows)]
             let build_cpu_start = window_build_cpu_sample();
+            #[cfg(windows)]
+            let build_io_start = startup_io::sample();
             let window_result = tauri::WebviewWindowBuilder::from_config(
                 app.handle(),
                 &app.config().app.windows[0],
@@ -3430,7 +3434,17 @@ fn main() {
             // its Ready event and can dispatch close messages normally.
             .and_then(|builder| builder.visible(false).build());
             #[cfg(windows)]
+            let build_io_end = startup_io::sample();
+            #[cfg(windows)]
             let build_cpu_end = window_build_cpu_sample();
+            #[cfg(windows)]
+            let build_io_marker = match (build_io_start, build_io_end) {
+                (Some(start), Some(end)) => end
+                    .delta(start)
+                    .map(|delta| delta.marker())
+                    .unwrap_or_else(|| "desktop_io=unavailable".into()),
+                _ => "desktop_io=unavailable".into(),
+            };
             supervisor_log(&format!(
                 "window builder returned elapsed_ms={}",
                 app.state::<BackendState>()
@@ -3442,11 +3456,15 @@ fn main() {
             match (build_cpu_start.as_ref(), build_cpu_end.as_ref()) {
                 (Some(start), Some(end)) => match window_build_cpu_delta(start, end) {
                     Some((thread_ms, process_ms, system_busy_percent)) => supervisor_log(&format!(
-                        "window builder CPU ui_thread_ms={thread_ms} desktop_process_ms={process_ms} system_busy_percent={system_busy_percent} (system-wide, not WebView-only)"
+                        "window builder CPU ui_thread_ms={thread_ms} desktop_process_ms={process_ms} system_busy_percent={system_busy_percent} {build_io_marker} (system-wide CPU; desktop-only I/O, not disk-only)"
                     )),
-                    None => supervisor_log("window builder CPU sample unavailable"),
+                    None => supervisor_log(&format!(
+                        "window builder CPU sample unavailable {build_io_marker}"
+                    )),
                 },
-                _ => supervisor_log("window builder CPU sample unavailable"),
+                _ => supervisor_log(&format!(
+                    "window builder CPU sample unavailable {build_io_marker}"
+                )),
             }
             let window = match window_result {
                 Ok(window) => window,

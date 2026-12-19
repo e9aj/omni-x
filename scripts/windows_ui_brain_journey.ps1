@@ -2407,10 +2407,10 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 if (-not $secondMarkdownPageVisible) { throw 'Markdown review did not show the exact second page through the packaged UI' }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 Write-FocusCheckpoint 'after-markdown-destination-edit'
-# Invoke once: a write action must not be repeated as a pointer fallback when
-# the semantic action's delivery is uncertain. The saved note and task count
-# checks below remain the acceptance gate.
-Invoke-DesktopButton 'Import Markdown into Brain'
+# Click the exact verified foreground control once. A semantic InvokePattern
+# may acknowledge this WebView button without dispatching its React handler;
+# a write action must not be retried when delivery is uncertain.
+Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
 Write-FocusCheckpoint 'after-markdown-write-invoke'
 $markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
@@ -3027,7 +3027,7 @@ $instructionTwo = Find-DesktopControlAfterRefresh 'Agent instruction for step-2'
     $instructionTwo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'Draft a concise status update') {
   throw 'Natural-language workflow draft did not preserve the two authored instructions'
 }
-[void](Find-DesktopTextContaining 'step outputs are not passed to later agents automatically')
+[void](Find-DesktopTextContaining 'Earlier outputs are not passed to later agents automatically')
 Invoke-DesktopButton 'Preview order'
 [void](Find-DesktopTextContaining 'Simulation only · no workflow started')
 Invoke-DesktopButton 'Save workflow'

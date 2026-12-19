@@ -763,3 +763,10 @@ Exact 9c9791c Windows Desktop failed strict later-page foreground ownership and 
 The same run measured 7,530 ms cold accessible input, 6,464 ms hidden WebView construction and 1,126 ms warm input. Ten later builders had a 367.5 ms median. These samples do not meet or establish the three-second cold target. Exact 07b4f45 Security passed after the static SQL correction. Exact 384a858 full local Python validation passed in the separate checkout. Rust tests at 360b8cc passed 26 with one ignored and Clippy passed, with local placeholder packaging resources. Frontend build and tests passed at 360b8cc.
 
 Later commits add exact reviewed Workforce outcome pages, lazy saved-prompt loading, reviewed Guardian remediation evidence and signed Python runtime integrity verification in Windows packaging. Focused tests and builds passed. Hosted validation for these later changes remains pending.
+
+
+### 19 December 2026 — LPAC source experiment and Windows measurements
+
+Exact 9c9791c CI passed; Security failed on the integration-history query and Windows failed the actual LPAC workers and foreground check. The fixed SQL was confirmed by the successful 254d9ba Security run. The 9c Windows trace measured 7,530 ms cold accessible input, 6,464 ms hidden construction and 1,126 ms warm input. The full manifest removal loaded a disposable copy. The Common Controls-only comparison requires hosted confirmation.
+
+The signed source-runtime integrity check, three paired fresh-profile/warm startup measurements, actual-worker protocol cases, and opt-in least-privilege parent supervision are committed. The 8b66d3a one-shot hosted experiment builds pinned CPython and zlib source with only the Common Controls dependency removed from the source manifest. It checks the actual workers in a separate disposable bundle. Product binaries and restricted execution remain unchanged. Local focused tests, full Python at 254d9ba, Rust tests and Clippy at 92b6f20, and the frontend build and tests at 92b6f20 passed. Hosted experiment results remain pending.

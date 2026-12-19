@@ -1602,3 +1602,8 @@ Exact `43bdc71` CI and Security passed. Windows Desktop failed later-page import
 The remote reached 6c1e47f before later local batches. Exact 9c9791c Windows Desktop failed, Security failed on B608 and CI was still running at review. The SQL correction is in 457219e and exact 07b4f45 Security passed. The hosted manifest comparison isolated embedded-manifest involvement but did not prove the underlying denied resource. Actual worker isolation and cold startup remain open.
 
 Subsequent batches cover governed Goal dependency removal, encrypted stage verification, Studio checklists, Screen and Migration excerpts, Workforce evidence paging, saved prompt lazy loading and Guardian remediation review. Focused tests passed. The signed-runtime packaging check and narrower manifest diagnostic need hosted confirmation.
+
+
+### 19 December 2026 — hosted experiment checkpoint
+
+The remote 8b66d3a includes one opt-in hosted CPython source-build experiment. The push marker activates it once. Existing signed product runtime checks and strict acceptance gates remain. Local Python, Rust, frontend and focused protocol tests passed at the checkpoints recorded in the implementation register. Hosted execution, actual worker isolation and cold-start target remain unverified.

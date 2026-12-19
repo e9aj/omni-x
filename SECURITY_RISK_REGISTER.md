@@ -396,3 +396,10 @@ High — exact 9c9791c packaged Python failed under LPAC. Removing the whole man
 The Windows package build now checks that the staged Python DLL has a valid Python Software Foundation signature and matches the source SHA-256. UPX is disabled for this package. Positive and invalid-file local checks passed. Custom or modified runtime copies must not be substituted for signed product files. Hosted confirmation remains pending.
 
 High — cold input measured 7,530 ms at 9c9791c, exceeding the three-second target. Hosted variability and the WebView process chain remain unresolved. No host settings were changed.
+
+
+### 19 December 2026 — isolation experiment and measurement privacy
+
+High — actual product LPAC boot remains unproven. The opt-in hosted experiment uses pinned source and a separate disposable bundle. It does not replace the signed product runtime or grant a capability. A successful experiment would still require an approved production supply-chain design and actual filesystem, network, process and credential boundary proof. Parent supervision uses a child-local, non-inheritable handle with query-limited and wait rights only. Existing provider routing remains unchanged.
+
+The startup diagnostic now requests command lines only for owned WebView processes. Paired fresh-profile measurements cannot establish OS-cold startup. Strict packaged acceptance and the three-second target remain open.

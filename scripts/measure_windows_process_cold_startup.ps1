@@ -93,7 +93,7 @@ try {
 
       # Verify the override on an owned browser after measuring input. Never log
       # command lines or paths. Hold process handles to distinguish PID reuse.
-      $processes = @(Get-CimInstance Win32_Process)
+      $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)
       $owned = [Collections.Generic.HashSet[int]]::new()
       [void]$owned.Add($desktop.Id)
       do {
@@ -103,8 +103,12 @@ try {
         }
       } while ($changed)
       $browser = @($processes | Where-Object {
-        if (-not $owned.Contains([int]$_.ProcessId) -or $_.Name -ne 'msedgewebview2.exe') { return $false }
-        if ($_.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
+        $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe'
+      } | Where-Object {
+        # Read command lines only for the owned WebView processes.
+        $id = [int]$_.ProcessId
+        $detail = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property CommandLine
+        if (-not $detail -or $detail.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
         $candidate = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         try { [IO.Path]::GetFullPath($candidate).TrimEnd('\') -ieq [IO.Path]::GetFullPath($udf).TrimEnd('\') } catch { $false }
       })

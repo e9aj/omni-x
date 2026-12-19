@@ -956,6 +956,15 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "Reviewed the local fixture and reran its check", "expected_updated": approved["updated"]})
     fixed = transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
     assert (reviewed["state"], approved["state"], fixed["state"]) == ("triaged", "remediation_approved", "fixed")
+    fixed_snapshot = store.security_assessment(active["id"])
+    with pytest.raises(ValueError, match="reopen a fixed finding"):
+        store.record_security_remediation(active["id"], finding["id"], {
+            "owner": "Security team", "due_date": "2027-01-15",
+            "plan": "Different work after the claimed fix",
+            "verification_note": "Reviewed the local fixture and reran its check",
+            "expected_updated": fixed["updated"],
+        })
+    assert store.security_assessment(active["id"]) == fixed_snapshot
     reopened = transition_finding(store, active["id"], finding["id"], "triaged", "fixed",
                                   reopen_cause="suspected_regression",
                                   reopen_reason="The synthetic fixture behaviour needs another owner review.")

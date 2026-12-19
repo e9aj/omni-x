@@ -1000,7 +1000,9 @@ class Store:
             if not finding or finding["updated"] != clean["expected_updated"]:
                 raise ValueError("finding changed or was removed; reload before saving remediation")
             now = max(now, math.nextafter(finding["updated"], math.inf))
-            if finding["state"] not in {"triaged", "remediation_approved", "fixed"}:
+            if finding["state"] == "fixed":
+                raise ValueError("reopen a fixed finding before changing its remediation or verification")
+            if finding["state"] not in {"triaged", "remediation_approved"}:
                 raise ValueError("finding must be triaged before remediation is recorded")
             count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated'", (assessment_id, finding_id)).fetchone()["count"]
             if count >= 20:
@@ -1011,8 +1013,6 @@ class Store:
                 raise ValueError("changing a remediation due date requires an owner reason of at least 20 characters")
             if not due_changed and clean["due_change_reason"]:
                 raise ValueError("a due-date change reason is valid only when the saved due date changes")
-            if finding["state"] == "fixed" and not clean["verification_note"]:
-                raise ValueError("a fixed finding requires a verification note")
             self.db.execute("UPDATE security_assessment_findings SET updated=? WHERE id=? AND assessment_id=?", (now, finding_id, assessment_id))
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             detail_fields = ("owner", "due_date", "plan", "verification_note", "due_change_reason") if due_changed else ("owner", "due_date", "plan", "verification_note")

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exactScreenNoteReadback, isExplicitMissingScreenNote } from '../src/screen-note-recovery.ts';
+import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote } from '../src/screen-note-recovery.ts';
 
 const note = { path: 'reviews/screen.md', content: '# Reviewed screenshot text\nprivate local text' };
 
-test('only an exact authenticated note readback confirms an ambiguous create', () => {
-  assert.equal(exactScreenNoteReadback(note, { ...note }), true);
-  assert.equal(exactScreenNoteReadback(note, { ...note, content: note.content + ' changed' }), false);
-  assert.equal(exactScreenNoteReadback(note, { ...note, path: 'reviews/other.md' }), false);
-  assert.equal(exactScreenNoteReadback(note, null), false);
+test('only an exact authenticated note readback confirms an ambiguous create', async () => {
+  const pending = await fingerprintScreenNote(note.path, note.content);
+  assert.equal(await exactScreenNoteReadback(pending, { ...note }), true);
+  assert.equal(await exactScreenNoteReadback(pending, { ...note, content: note.content + ' changed' }), false);
+  assert.equal(await exactScreenNoteReadback(pending, { ...note, path: 'reviews/other.md' }), false);
+  assert.equal(await exactScreenNoteReadback(pending, null), false);
 });
 
 test('only the fixed missing-note response permits a fresh create attempt', () => {

@@ -741,6 +741,14 @@ def test_improvement_approval_fails_when_owner_rating_signal_disappears(tmp_path
         with pytest.raises(ValueError, match="signal or Workforce revision is no longer current"):
             store.decide_workforce_improvement_proposal(proposal["id"], "refresh", proposal["evidence_sha256"])
         assert store.workforce_improvement_proposal(proposal["id"])["state"] == "pending"
+        with pytest.raises(ValueError, match="exact reviewed improvement evidence"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "rejected")
+        with pytest.raises(ValueError, match="proposal evidence changed"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "rejected", "0" * 64)
+        rejected = store.decide_workforce_improvement_proposal(proposal["id"], "rejected", proposal["evidence_sha256"])
+        assert rejected["state"] == "rejected"
+        assert [item["kind"] for item in store.workforce_improvement_history(proposal["id"])["events"]] == [
+            "generated", "rejected"]
     finally:
         store.db.close()
 
@@ -915,6 +923,12 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
             urllib.request.urlopen(missing_digest, timeout=3)
         assert unbound.value.code == 400
         unbound.value.close()
+        missing_reject_digest = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "rejected"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as unbound_reject:
+            urllib.request.urlopen(missing_reject_digest, timeout=3)
+        assert unbound_reject.value.code == 400
+        unbound_reject.value.close()
         decide = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
             data=json.dumps({"decision": "approved", "expected_evidence_sha256": proposal["evidence_sha256"]}).encode(), headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as stale:
@@ -931,6 +945,13 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
             urllib.request.urlopen(decide, timeout=3)
         assert old_card.value.code == 400
         old_card.value.close()
+        stale_reject = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "rejected", "expected_evidence_sha256": proposal["evidence_sha256"]}).encode(),
+            headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as old_reject_card:
+            urllib.request.urlopen(stale_reject, timeout=3)
+        assert old_reject_card.value.code == 400
+        old_reject_card.value.close()
         decide = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
             data=json.dumps({"decision": "approved", "expected_evidence_sha256": refreshed["evidence_sha256"]}).encode(),
             headers=headers, method="POST")

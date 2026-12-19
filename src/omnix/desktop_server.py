@@ -1151,6 +1151,28 @@ class Handler(BaseHTTPRequestHandler):
                     updated = self._store().record_security_source_review(assessment_id, review)
                     self._json(200, {"assessment": updated, "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set")},
                                      "finding_count": len(review["findings"]), "execution": "read_only_local_python_pattern_review_no_code_or_network_execution"})
+                elif len(parts) == 6 and parts[5] == "dependency-review":
+                    body = self._body()
+                    if not isinstance(body, dict) or set(body) != {"path"}:
+                        raise ValueError("dependency review accepts one workspace-relative requirements.txt path")
+                    assessment = self._store().security_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    if (assessment["engagement"] != "internal" or assessment["targets"] != ["workspace://current"]
+                            or "dependency_review" not in assessment["methods"]
+                            or assessment["state"] not in {"authorised", "active"}
+                            or assessment["authorization_expires"] is None
+                            or assessment["authorization_expires"] <= time.time()):
+                        raise ValueError("a current internal workspace dependency-review authorisation is required")
+                    from .security_assessments import review_python_requirements
+
+                    review = review_python_requirements(self.server.tasks.workspace, body["path"])
+                    updated = self._store().record_security_dependency_review(assessment_id, review)
+                    self._json(200, {"assessment": updated,
+                                     "review": {key: review[key] for key in ("path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")},
+                                     "finding_count": len(review["findings"]),
+                                     "execution": "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "source-review-workspace":
                     body = self._body()
                     if set(body) != {"directory"}:
@@ -1263,7 +1285,7 @@ class Handler(BaseHTTPRequestHandler):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
                 decision = body.get("decision")
-                fields = {"decision", "expected_evidence_sha256"} if decision in {"approved", "refresh"} else {"decision"}
+                fields = {"decision", "expected_evidence_sha256"}
                 if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != fields:
                     raise ValueError("improvement proposal decision is invalid")
                 self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(
@@ -1392,9 +1414,10 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/v1/skills/draft":
                 body = self._body()
                 fields = {"name", "description", "instructions"}
-                if set(body) not in (fields, fields | {"source_workforce"}):
+                if set(body) not in (fields, fields | {"source_workforce"}, fields | {"source_workflow"}):
                     raise ValueError("skill draft fields are invalid")
                 source = body.get("source_workforce")
+                workflow_source = body.get("source_workflow")
                 source_check = None
                 approve = self.server.approvals.request
                 if "source_workforce" in body:
@@ -1410,6 +1433,20 @@ class Handler(BaseHTTPRequestHandler):
                     def approve(action):
                         return self.server.approvals.request(
                             f"{action}; reviewed Workforce source {source['workforce_id']} agent {source['agent_id']} revision {source['revision']}")
+                elif "source_workflow" in body:
+                    if (not isinstance(workflow_source, dict) or set(workflow_source) != {"workflow_id", "sha256"}
+                            or not isinstance(workflow_source["workflow_id"], str)
+                            or not re.fullmatch(r"[a-f0-9-]{36}", workflow_source["workflow_id"])
+                            or not isinstance(workflow_source["sha256"], str)
+                            or not re.fullmatch(r"[a-f0-9]{64}", workflow_source["sha256"])):
+                        raise ValueError("workflow skill candidate source is invalid")
+                    def source_check():
+                        self.server.tasks.verify_workflow_skill_candidate(
+                            workflow_source["workflow_id"], workflow_source["sha256"],
+                            body["name"], body["description"], body["instructions"])
+                    def approve(action):
+                        return self.server.approvals.request(
+                            f"{action}; reviewed workflow source {workflow_source['workflow_id']} definition SHA-256 {workflow_source['sha256']}")
                 record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"],
                                                          approve, source_check=source_check)
                 self._json(200, {"skill": self.server.skill_payload(record)})

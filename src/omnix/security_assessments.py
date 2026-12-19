@@ -191,8 +191,8 @@ def validate_create(body: object) -> dict:
             raise ValueError("explicit current authorisation and expiry are required")
     elif expires is not None:
         raise ValueError("an expiry can only be saved with an explicit authorisation")
-    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method not in {"source_review", "secret_review", "report_import"} for method in methods)):
-        raise ValueError("the current workspace target is available only for internal source review, secret review or report import")
+    if "workspace://current" in clean_targets and (engagement != "internal" or clean_targets != ["workspace://current"] or any(method not in {"source_review", "secret_review", "dependency_review", "report_import"} for method in methods)):
+        raise ValueError("the current workspace target is available only for internal source, secret, dependency or report review")
     return {"title": title.strip(), "engagement": engagement, "targets": clean_targets,
             "methods": methods, "authorization_expires": float(expires) if attested else None,
             "state": "authorised" if attested else "draft"}
@@ -223,7 +223,7 @@ def validate_saved_assessment_create(item: object) -> dict:
         raise ValueError("saved assessment methods are invalid")
     if ("workspace://current" in targets and
             (engagement != "internal" or targets != ["workspace://current"]
-             or any(method not in {"source_review", "secret_review", "report_import"} for method in methods))):
+             or any(method not in {"source_review", "secret_review", "dependency_review", "report_import"} for method in methods))):
         raise ValueError("saved workspace assessment scope is invalid")
     expiry, state = item["authorization_expires"], item["state"]
     if state == "draft":
@@ -434,6 +434,89 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
             "line_count": len(lines), "rule_set": "omnix-python-patterns-v2", "findings": matches}
+
+
+_REQUIREMENT_RULES = {
+    "requirements.unpinned-version": ("medium", "Use an exact reviewed version pin for this dependency."),
+    "requirements.wildcard-version": ("medium", "Replace the wildcard with an exact reviewed version pin."),
+    "requirements.direct-reference": ("medium", "Review and pin this direct source reference by immutable digest."),
+    "requirements.editable-install": ("medium", "Review this editable source and pin a reproducible release."),
+    "requirements.index-option": ("medium", "Review the configured package source and its credential handling."),
+    "requirements.nested-file": ("informational", "Review the included requirements file separately; it was not followed."),
+    "requirements.unparsed-line": ("informational", "Review this unsupported requirements syntax manually."),
+}
+_EXACT_REQUIREMENT = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_,.-]+\])?\s*==\s*"
+    r"[A-Za-z0-9][A-Za-z0-9_.!+-]*(?:\s*;[^#]*)?(?:\s+--hash=sha256:[a-fA-F0-9]{64})*$"
+)
+
+
+def _requirement_finding(rule_id: str, line: int) -> dict:
+    if rule_id not in _REQUIREMENT_RULES or isinstance(line, bool) or not isinstance(line, int) or line < 1:
+        raise ValueError("requirements review rule metadata is invalid")
+    severity, recommendation = _REQUIREMENT_RULES[rule_id]
+    return {"title": f"Potential {rule_id} configuration", "severity": severity,
+            "target": "workspace://current", "source": f"OMNI-X local requirements review v1 · line {line}",
+            "summary": (f"Heuristic rule `{rule_id}` matched requirements line {line}. "
+                        "Package names, source text and values were not retained; review the line before treating this as a risk."),
+            "recommendation": recommendation, "rule_id": rule_id, "line": line}
+
+
+def review_python_requirements(root, relative_path: object, *, max_bytes: int = 512_000) -> dict:
+    """Read one exact local requirements.txt; never resolve packages or indexes."""
+    from .document_intelligence import DocumentError, DocumentExtractor
+
+    if (not isinstance(relative_path, str) or not relative_path or len(relative_path) > 400
+            or SECRET.search(relative_path) or EMAIL.search(relative_path)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in relative_path)):
+        raise ValueError("requirements review path is invalid or sensitive")
+    portable = relative_path.replace("\\", "/")
+    parts = portable.split("/")
+    if (portable.startswith("/") or any(part in {"", ".", ".."} for part in parts)
+            or ":" in portable or parts[-1].casefold() != "requirements.txt"):
+        raise ValueError("requirements review requires one workspace-relative requirements.txt")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 512_000:
+        raise ValueError("requirements review size limit is invalid")
+    try:
+        raw = DocumentExtractor(Path(root)).read_bytes(portable, max_bytes=max_bytes)
+        source = raw.decode("utf-8-sig")
+    except (DocumentError, UnicodeDecodeError) as exc:
+        raise ValueError("requirements file is unavailable, redirected or not UTF-8") from exc
+    if "\x00" in source:
+        raise ValueError("requirements file contains unsupported control data")
+    lines = source.splitlines()
+    if len(lines) > 10_000:
+        raise ValueError("requirements file exceeds its line limit")
+    findings = []
+    candidates = 0
+    for number, original in enumerate(lines, 1):
+        line = original.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "://" not in line:
+            line = re.split(r"\s+#", line, maxsplit=1)[0].rstrip()
+        if re.match(r"^(?:-r|--requirement|-c|--constraint)(?:\s|=|$)", line):
+            rule = "requirements.nested-file"
+        elif re.match(r"^(?:-e|--editable)(?:\s|=|$)", line):
+            rule = "requirements.editable-install"
+        elif re.match(r"^(?:-i|-f|--index-url|--extra-index-url|--find-links|--trusted-host)(?:\s|=|$)", line):
+            rule = "requirements.index-option"
+        elif "://" in line or re.search(r"\s@\s", line) or line.startswith(("git+", "hg+", "svn+")):
+            rule = "requirements.direct-reference"
+        elif re.search(r"==\s*[^\s;]*\*", line):
+            rule = "requirements.wildcard-version"
+        elif _EXACT_REQUIREMENT.fullmatch(line):
+            continue
+        elif re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_,.-]+\])?(?:\s|[<>=!~]|$)", line):
+            rule = "requirements.unpinned-version"
+        else:
+            rule = "requirements.unparsed-line"
+        candidates += 1
+        if len(findings) < 50:
+            findings.append(_requirement_finding(rule, number))
+    return {"path": portable, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+            "line_count": len(lines), "rule_set": "omnix-requirements-heuristics-v1",
+            "candidate_count": candidates, "truncated": candidates > len(findings), "findings": findings}
 
 
 def _secret_candidate_finding(line: int, file: str | None = None) -> dict:
@@ -776,6 +859,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
 
     source_reviews = []
     secret_reviews = []
+    dependency_reviews = []
     passive_reviews = []
     sarif_imports = []
     closure_decision = None
@@ -840,6 +924,28 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                     and isinstance(imported.get("findings_imported"), int) and 0 <= imported["findings_imported"] <= 200):
                 sarif_imports.append(imported)
             continue
+        if event.get("kind") == "dependency_review_completed":
+            try:
+                review = json.loads(event.get("detail", ""))
+            except (TypeError, ValueError):
+                raise ValueError("assessment dependency provenance is invalid") from None
+            if (not isinstance(review, dict)
+                    or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set",
+                                       "candidate_count", "truncated", "findings_recorded"}
+                    or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
+                    or any(not char.isprintable() for char in review["path"])
+                    or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
+                    or review["rule_set"] != "omnix-requirements-heuristics-v1"
+                    or type(review["truncated"]) is not bool
+                    or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
+                    or not 0 <= review["bytes"] <= 512_000
+                    or not 0 <= review["line_count"] <= 10_000
+                    or not 0 <= review["findings_recorded"] <= 50
+                    or not review["findings_recorded"] <= review["candidate_count"] <= review["line_count"]
+                    or review["truncated"] != (review["candidate_count"] > review["findings_recorded"])):
+                raise ValueError("assessment dependency provenance is invalid")
+            dependency_reviews.append(review)
+            continue
         if event.get("kind") == "passive_http_review_completed":
             try:
                 review = json.loads(event.get("detail", "{}"))
@@ -900,12 +1006,17 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         lines.extend(["OMNI-X performed a bounded, read-only local Python secret-candidate review. It parsed the selected file or subtree without executing source or contacting a provider/network. Only fixed rule identifiers, line numbers, workspace-relative file hints, digests and counts were retained; matched values and source text were discarded. These are heuristic candidates, not confirmation that a credential exists or was exposed.", ""])
         for review in secret_reviews:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
+    if dependency_reviews:
+        lines.extend(["OMNI-X read one local requirements.txt per entry using bounded, read-only heuristics. It did not resolve or install packages, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files were not followed.", ""])
+        for review in dependency_reviews:
+            partial = " · candidate list truncated to 50" if review["truncated"] else ""
+            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['candidate_count']} heuristic signals · {review['findings_recorded']} findings recorded{partial} · `{review['rule_set']}`")
     if passive_reviews:
         lines.extend(["OMNI-X did not run a scanner or active test for these requests. It sent one unauthenticated HTTPS HEAD request per recorded origin, did not follow redirects, and did not read or retain a response body or header values. The result checks only fixed header presence on one root response; it is not a website/API security assessment.", ""])
         for review in passive_reviews:
             present = sum(review["header_presence"].values())
             lines.append(f"- `{code(review['target'])}` · HTTPS HEAD status {review['status']} · {present}/6 selected headers present · {review['findings_recorded']} informational signals · response body not retained")
-    if not source_reviews and not secret_reviews and not passive_reviews:
+    if not source_reviews and not secret_reviews and not dependency_reviews and not passive_reviews:
         lines.extend(["OMNI-X did not run scanners, connect to targets or perform security testing for this report. Findings below were manually recorded or imported as unverified evidence and require independent validation.", ""])
     if sarif_imports:
         lines.extend(["External scanner reports were imported as unverified evidence only. OMNI-X did not run the scanners, validate their claims or preserve raw report content.", ""])

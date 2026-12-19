@@ -1743,6 +1743,7 @@ blocking_backend_command! {
             "renew_authorization" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/authorization-renewal", assessment_id.as_deref().unwrap_or_default()), payload),
             "add_finding" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/source-review", assessment_id.as_deref().unwrap_or_default()), payload),
+            "dependency_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/dependency-review", assessment_id.as_deref().unwrap_or_default()), payload),
             "review_compare" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none()
                 && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
                     fields.len() == 2
@@ -1831,11 +1832,9 @@ blocking_backend_command! {
     backend_workforce_proposal_decide(id: String, decision: String, expected_evidence_sha256: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid improvement proposal identifier".into()); }
         if !matches!(decision.as_str(), "approved" | "rejected" | "refresh") { return Err("invalid improvement proposal decision".into()); }
-        let body = if decision == "rejected" { json!({"decision": decision}) } else {
-            let digest = expected_evidence_sha256.ok_or("improvement evidence digest is required")?;
-            if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("improvement evidence digest is invalid".into()); }
-            json!({"decision": decision, "expected_evidence_sha256": digest})
-        };
+        let digest = expected_evidence_sha256.ok_or("improvement evidence digest is required")?;
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("improvement evidence digest is invalid".into()); }
+        let body = json!({"decision": decision, "expected_evidence_sha256": digest});
         request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}"), Some(body))
     }
 }
@@ -2025,11 +2024,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_skill_draft(name: String, description: String, instructions: String, source_workforce: Option<Value>) state {
+    backend_skill_draft(name: String, description: String, instructions: String, source_workforce: Option<Value>, source_workflow: Option<Value>) state {
+        if source_workforce.is_some() && source_workflow.is_some() { return Err("skill draft has conflicting sources".into()); }
         let mut body = json!({"name": name, "description": description, "instructions": instructions});
         if let Some(source) = source_workforce {
             if !source.is_object() { return Err("skill candidate source is invalid".into()); }
             body["source_workforce"] = source;
+        }
+        if let Some(source) = source_workflow {
+            let id = source.get("workflow_id").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
+            let digest = source.get("sha256").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
+            if source.as_object().map_or(true, |fields| fields.len() != 2)
+                || id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+                || digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+                return Err("workflow skill candidate source is invalid".into());
+            }
+            body["source_workflow"] = source;
         }
         request(&state, "POST", "/v1/skills/draft", Some(body))
     }

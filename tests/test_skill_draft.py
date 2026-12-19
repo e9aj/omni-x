@@ -224,6 +224,140 @@ def test_completed_workflow_stages_review_only_skill_candidate(tmp_path, monkeyp
     service.close(); store.db.close()
 
 
+def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    store = Store(tmp_path / "workflow-source-check.sqlite3")
+    service = TaskService(Settings(), store=store)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    definition = {"nodes": [{"id": "review", "action": "agent",
+                             "payload": {"prompt": "Review the selected local fixture."}, "depends_on": []}]}
+    workflow_id = store.save_workflow("Local review", definition)
+    try:
+        for _ in range(3):
+            run_id = store.start_workflow_run(workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {"review": "private synthetic result"})
+        candidate = service.skill_draft_from_workflow(workflow_id)
+
+        def check_source(draft):
+            return lambda: service.verify_workflow_skill_candidate(
+                workflow_id, draft["source_workflow_sha256"], draft["name"],
+                draft["description"], draft["instructions"])
+
+        check_source(candidate)()
+        with pytest.raises(ValueError, match="workflow candidate changed"):
+            service.verify_workflow_skill_candidate(workflow_id, candidate["source_workflow_sha256"],
+                candidate["name"], candidate["description"], candidate["instructions"] + "\nUnreviewed edit")
+        with pytest.raises(ValueError, match="source digest is invalid"):
+            service.verify_workflow_skill_candidate(workflow_id, "0", candidate["name"],
+                candidate["description"], candidate["instructions"])
+
+        approvals = []
+        def change_source_after_approval(action):
+            approvals.append(action)
+            store.save_workflow("Renamed local review", definition, workflow_id)
+            return True
+
+        with pytest.raises(ValueError, match="three consecutive"):
+            manager.create_draft(candidate["name"], candidate["description"], candidate["instructions"],
+                                 change_source_after_approval, source_check=check_source(candidate))
+        assert len(approvals) == 1 and manager.browse() == []
+        for _ in range(3):
+            run_id = store.start_workflow_run(workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {"review": "private new synthetic result"})
+        with pytest.raises(ValueError, match="workflow candidate changed"):
+            check_source(candidate)()
+        fresh = service.skill_draft_from_workflow(workflow_id)
+        assert fresh["source_workflow_sha256"] == candidate["source_workflow_sha256"]
+        assert fresh["name"] != candidate["name"]
+        created = manager.create_draft(fresh["name"], fresh["description"], fresh["instructions"],
+                                       lambda _action: True, source_check=check_source(fresh))
+        assert created.installed and not created.enabled
+        assert "private synthetic" not in fresh["instructions"]
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-workflow-skill-token")
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    store = Store(tmp_path / "workflow-draft-api.sqlite3")
+    service = TaskService(Settings(), store=store)
+    definition = {"nodes": [{"id": "review", "action": "agent",
+                             "payload": {"prompt": "Review the selected local fixture."}, "depends_on": []}]}
+    workflow_id = store.save_workflow("Saved local review", definition)
+    for _ in range(3):
+        run_id = store.start_workflow_run(workflow_id)
+        assert store.finish_workflow_run(run_id, "completed", {"review": "private synthetic result"})
+    candidate = service.skill_draft_from_workflow(workflow_id)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    approvals = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = service
+    server.skills = manager
+    server.approvals = SimpleNamespace(request=lambda action: approvals.append(action) or True)
+    server.skill_payload = DesktopServer.skill_payload
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/skills/draft"
+    headers = {"Authorization": "Bearer synthetic-workflow-skill-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    payload = {"name": candidate["name"], "description": candidate["description"],
+               "instructions": candidate["instructions"],
+               "source_workflow": {"workflow_id": workflow_id, "sha256": candidate["source_workflow_sha256"]}}
+
+    def send(body, *, authenticated=True):
+        request = urllib.request.Request(url, data=json.dumps(body).encode(),
+            headers=headers if authenticated else {"Origin": "tauri://localhost", "Content-Type": "application/json"},
+            method="POST")
+        return urllib.request.urlopen(request, timeout=5)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            send(payload, authenticated=False)
+        assert denied.value.code == 401
+        denied.value.close()
+        for invalid in ({**payload, "instructions": candidate["instructions"] + "\nUnreviewed edit"},
+                        {**payload, "source_workflow": {"workflow_id": workflow_id, "sha256": "0" * 64}},
+                        {**payload, "source_workforce": {"workforce_id": "unrelated"}}):
+            with pytest.raises(urllib.error.HTTPError) as rejected:
+                send(invalid)
+            assert rejected.value.code == 400
+            rejected.value.close()
+        assert approvals == [] and manager.browse() == []
+
+        def change_during_approval(action):
+            approvals.append(action)
+            store.save_workflow("Renamed local review", definition, workflow_id)
+            return True
+
+        server.approvals.request = change_during_approval
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            send(payload)
+        assert stale.value.code == 400
+        stale.value.close()
+        assert len(approvals) == 1 and manager.browse() == []
+        for _ in range(3):
+            run_id = store.start_workflow_run(workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {"review": "private new result"})
+        fresh = service.skill_draft_from_workflow(workflow_id)
+        payload.update(name=fresh["name"], description=fresh["description"], instructions=fresh["instructions"],
+                       source_workflow={"workflow_id": workflow_id, "sha256": fresh["source_workflow_sha256"]})
+        server.approvals.request = lambda action: approvals.append(action) or True
+        with send(payload) as response:
+            created = json.load(response)["skill"]
+        assert created["name"] == fresh["name"] and created["installed"] is True and created["enabled"] is False
+        assert workflow_id in approvals[-1] and fresh["source_workflow_sha256"] in approvals[-1]
+        assert "private new result" not in json.dumps(created)
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=5)
+        service.close(); store.db.close()
+
+
 @pytest.mark.parametrize("nodes, error", [
     ([{"id": "one", "action": "agent", "payload": {"prompt": "First"}, "depends_on": []},
       {"id": "two", "action": "agent", "payload": {"prompt": "Second"}, "depends_on": []}], "parallel"),

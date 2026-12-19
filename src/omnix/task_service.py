@@ -821,6 +821,17 @@ class TaskService:
                 "completed_runs": source["completed_runs"],
                 "disclosure": "Local run states only; no independent quality validation. Draft remains disabled and requires separate creation and enable approvals."}
 
+    def verify_workflow_skill_candidate(self, workflow_id: str, source_sha256: str,
+                                        name: str, description: str, instructions: str) -> None:
+        """Recheck the exact reviewed workflow candidate before a disabled draft write."""
+        if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+            raise ValueError("workflow candidate source digest is invalid")
+        candidate = self.skill_draft_from_workflow(workflow_id)
+        if (candidate["source_workflow_sha256"] != source_sha256
+                or candidate["name"] != name or candidate["description"] != description
+                or candidate["instructions"] != instructions):
+            raise ValueError("workflow candidate changed; reload it or create an independent manual draft")
+
     def skill_draft_from_workforce(self, workforce_id: str, agent_id: str, revision: str) -> dict:
         """Stage, but never create or enable, a current saved specialist procedure."""
         source = self.store.workforce_skill_candidate(workforce_id, agent_id, revision)

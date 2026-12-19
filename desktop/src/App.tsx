@@ -9,6 +9,7 @@ import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, v
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
+import { redactScreenImagePixels } from "./screen-image-redaction";
 import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
@@ -24,6 +25,7 @@ import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
+import { migrationReviewAllowed, reconcileMigrationReinspection } from "./migration-recovery";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 
 type BackendStatus = {
@@ -590,6 +592,7 @@ export function App() {
   const [screenCropReview, setScreenCropReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
   const [screenResizeReview, setScreenResizeReview] = useState<({ blob: Blob; url: string } & Parameters<typeof screenResizeReviewMatches>[0]) | null>(null);
   const [screenResizeBusy, setScreenResizeBusy] = useState(false);
+  const [screenRedactReview, setScreenRedactReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
@@ -604,10 +607,11 @@ export function App() {
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
   const screenCropReviewRef = useRef<typeof screenCropReview>(null);
   const screenResizeReviewRef = useRef<typeof screenResizeReview>(null);
+  const screenRedactReviewRef = useRef<typeof screenRedactReview>(null);
   const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
-  useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
+  useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); if (screenRedactReviewRef.current) URL.revokeObjectURL(screenRedactReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
   const [securityAssessmentId, setSecurityAssessmentId] = useState("");
@@ -615,6 +619,7 @@ export function App() {
   const [securityEngagement, setSecurityEngagement] = useState<"internal" | "authorised_test">("internal");
   const [securityTargets, setSecurityTargets] = useState("");
   const [securitySourcePath, setSecuritySourcePath] = useState("");
+  const [securityDependencyPath, setSecurityDependencyPath] = useState("requirements.txt");
   const [securitySecretPath, setSecuritySecretPath] = useState("");
   const [securitySecretDirectory, setSecuritySecretDirectory] = useState("");
   const [securitySourceDirectory, setSecuritySourceDirectory] = useState("");
@@ -837,6 +842,7 @@ export function App() {
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillRevisionSource, setSkillRevisionSource] = useState<{ name: string; sha256: string }>();
   const [skillCandidateSource, setSkillCandidateSource] = useState<{ workforce_id: string; agent_id: string; revision: string }>();
+  const [skillWorkflowSource, setSkillWorkflowSource] = useState<{ workflow_id: string; sha256: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
@@ -904,6 +910,7 @@ export function App() {
   const [migrationDestination, setMigrationDestination] = useState("imports/chatgpt-conversation.md");
   const [migrationItems, setMigrationItems] = useState<MigrationConversation[]>([]);
   const [migrationSourceHash, setMigrationSourceHash] = useState("");
+  const [migrationSourceVerified, setMigrationSourceVerified] = useState(false);
   const [migrationTitleQuery, setMigrationTitleQuery] = useState("");
   const [migrationTitleSearch, setMigrationTitleSearch] = useState<MigrationTitleSearch>();
   const [migrationTitleSearchNotice, setMigrationTitleSearchNotice] = useState("");
@@ -1094,6 +1101,7 @@ export function App() {
     screenCropDragRef.current = null;
     clearScreenCropReview();
     clearScreenResizeReview();
+    clearScreenRedactReview();
     screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
@@ -1121,6 +1129,12 @@ export function App() {
     setScreenResizeReview(null);
   }
 
+  function clearScreenRedactReview() {
+    if (screenRedactReviewRef.current) URL.revokeObjectURL(screenRedactReviewRef.current.url);
+    screenRedactReviewRef.current = null;
+    setScreenRedactReview(null);
+  }
+
   function screenCropOutlineStyle(): CSSProperties | undefined {
     if (!screenImageSize) return undefined;
     try {
@@ -1144,7 +1158,7 @@ export function App() {
     const selected = screenCropFromDrag(drag.startX, drag.startY, event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height);
     if (!selected) return;
     if (selected.left === drag.last.left && selected.top === drag.last.top && selected.width === drag.last.width && selected.height === drag.last.height) return;
-    if (!drag.changed) clearScreenCropReview();
+    if (!drag.changed) { clearScreenCropReview(); clearScreenRedactReview(); }
     drag.changed = true;
     drag.last = selected;
     setScreenCrop(selected);
@@ -1230,6 +1244,7 @@ export function App() {
       if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
       clearScreenCropReview();
       clearScreenResizeReview();
+      clearScreenRedactReview();
       const review = { blob, url, sourceRevision: revision, sourceUrl, bounds };
       screenCropReviewRef.current = review;
       setScreenCropReview(review);
@@ -1257,6 +1272,7 @@ export function App() {
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
     clearScreenResizeReview();
+    clearScreenRedactReview();
     screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
     screenCropReviewRef.current = null;
     setScreenCropReview(null);
@@ -1271,11 +1287,86 @@ export function App() {
     setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. The original can be restored until this review is cleared or replaced. ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
   }
 
+  async function previewReviewedScreenshotRedaction() {
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    let bounds: ReturnType<typeof screenCropPixels>;
+    try { bounds = screenCropPixels(dimensions.width, dimensions.height, screenCrop); }
+    catch (error) { setClipboardImageStatus(String(error)); return; }
+    const revision = clipboardImageRevisionRef.current;
+    const sourceUrl = clipboardImageUrlRef.current;
+    setScreenCropBusy(true);
+    setClipboardImageStatus("Preparing an opaque local redaction preview. The screenshot and reviewed text are unchanged.");
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(original);
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
+      if (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height) throw new Error("The reviewed image dimensions changed.");
+      const canvas = document.createElement("canvas");
+      canvas.width = dimensions.width; canvas.height = dimensions.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Local image redaction is unavailable.");
+      context.drawImage(bitmap, 0, 0);
+      const pixels = context.getImageData(0, 0, dimensions.width, dimensions.height);
+      pixels.data.set(redactScreenImagePixels(pixels.data, dimensions.width, dimensions.height, bounds));
+      context.putImageData(pixels, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The redacted image could not be encoded.");
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
+      const url = URL.createObjectURL(blob);
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
+      clearScreenRedactReview();
+      clearScreenCropReview();
+      clearScreenResizeReview();
+      const review = { blob, url, sourceRevision: revision, sourceUrl, bounds };
+      screenRedactReviewRef.current = review;
+      setScreenRedactReview(review);
+      setClipboardImageStatus(`Previewing an opaque ${bounds.width} × ${bounds.height} pixel redaction locally. Check that it covers the intended private detail before applying. The current image and reviewed text are unchanged.`);
+    } catch (error) {
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The image redaction could not be previewed: ${String(error)}. The screenshot and reviewed text were kept.`);
+    } finally {
+      bitmap?.close();
+      if (revision === clipboardImageRevisionRef.current) setScreenCropBusy(false);
+    }
+  }
+
+  function applyReviewedScreenshotRedaction() {
+    const review = screenRedactReviewRef.current;
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!review || !original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!screenCropReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height, screenCrop)) {
+      clearScreenRedactReview();
+      setClipboardImageStatus("The image or redaction region changed. Preview it again before applying. The current screenshot and text were kept.");
+      return;
+    }
+    if (screenOcrText.trim() && !window.confirm("Apply this opaque image redaction and clear current screenshot text? Existing Brain notes and the OS clipboard will remain unchanged.")) return;
+    ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    screenCropDragRef.current = null;
+    clearScreenCropReview();
+    clearScreenResizeReview();
+    screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
+    screenRedactReviewRef.current = null;
+    setScreenRedactReview(null);
+    clipboardImageUrlRef.current = review.url;
+    clipboardImageBlobRef.current = review.blob;
+    setClipboardImageUrl(review.url);
+    setScreenImageSize({ width: dimensions.width, height: dimensions.height });
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenOriginalAvailable(true);
+    setScreenOcrText("");
+    setScreenNoteSavedPath("");
+    setClipboardImageStatus(`Applied the opaque image redaction locally. Review the image before OCR. The original remains available in this window for Restore until the screenshot review is cleared or replaced. ${review.blob.size <= 700_000 ? "This image meets the optional local OCR input size limit." : "This image is still above the optional local OCR input size limit."} Nothing was saved or sent.`);
+  }
+
   function restoreOriginalScreenshot() {
     if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     if (screenOcrText.trim() && !window.confirm("Restore the original screenshot and clear the current reviewed text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
     clearScreenCropReview();
     clearScreenResizeReview();
+    clearScreenRedactReview();
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -1323,6 +1414,7 @@ export function App() {
       if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
       clearScreenResizeReview();
       clearScreenCropReview();
+      clearScreenRedactReview();
       const review = { blob, url, sourceRevision: revision, sourceUrl, sourceWidth: dimensions.width,
         sourceHeight: dimensions.height, percent, width: size.width, height: size.height };
       screenResizeReviewRef.current = review;
@@ -1351,6 +1443,7 @@ export function App() {
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
     clearScreenCropReview();
+    clearScreenRedactReview();
     screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
     screenResizeReviewRef.current = null;
     setScreenResizeReview(null);
@@ -3098,7 +3191,7 @@ export function App() {
   async function searchConversationTitles(offset = 0) {
     const query = migrationTitleQuery.trim();
     const sourceSha256 = migrationSourceHash;
-    if (!status.connected || migrationBusy || !sourceSha256 || query.length < 2 || query.length > 80 || /[\u0000-\u001f\u007f]/.test(query) || !Number.isInteger(offset) || offset < 0 || offset > 10000 || offset % 50 !== 0) return;
+    if (!status.connected || migrationBusy || !migrationSourceVerified || !sourceSha256 || query.length < 2 || query.length > 80 || /[\u0000-\u001f\u007f]/.test(query) || !Number.isInteger(offset) || offset < 0 || offset > 10000 || offset % 50 !== 0) return;
     setMigrationBusy(true);
     setMigrationTitleSearch(undefined);
     setMigrationTitleSearchNotice("Searching only titles in the unchanged local export…");
@@ -3109,39 +3202,38 @@ export function App() {
     } catch (error) { setMigrationTitleSearchNotice(`Title search could not be confirmed: ${String(error)} Reinspect the export if it changed.`); }
     finally { setMigrationBusy(false); }
   }
-  async function inspectConversationExport(offset = 0, focusId?: string) {
+  async function inspectConversationExport(offset = 0, focusId?: string, revalidate = false) {
     const path = migrationPath.trim();
-    if (!path || migrationBusy) return;
+    if (!path || migrationBusy || (migrationSourceHash && !migrationSourceVerified && !revalidate)) return;
     setMigrationBusy(true);
-    setMigrationStatus("");
-    setMigrationFullReview(undefined);
-    setMigrationReviewError("");
-    setMigrationSingleReviewed(null);
-    setMigrationImportedPath("");
+    setMigrationSourceVerified(false);
+    setMigrationStatus("Checking the exact local export. Previous reviews are visible but locked until this read succeeds.");
     setMigrationBatchConfirming(false);
-    setMigrationBatchStatus("");
-    setMigrationBatchImportedPaths([]);
+    setMigrationConfirming(false);
     try {
       const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; offset: number; total_conversations: number; next_offset: number | null }>("backend_brain_import_conversations", { path, offset });
       if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || result.offset !== offset || !Number.isInteger(result.total_conversations) || result.total_conversations < offset || result.total_conversations > 10000 || result.next_offset !== (offset + 200 < result.total_conversations ? offset + 200 : null) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => { const position = typeof item?.id === "string" ? Number(item.id.match(/@([0-9]+)$/)?.[1]) : NaN; return Number.isSafeInteger(position) && position >= offset && position < offset + 200 && typeof item.title === "string" && Array.from(item.title).length <= 200 && typeof item.preview === "string" && Array.from(item.preview).length <= 400 && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean"; }) || new Set(result.conversations.map((item) => item.id)).size !== result.conversations.length) throw new Error("Conversation export preview was invalid.");
-      if ((offset > 0 || focusId) && result.source_sha256 !== migrationSourceHash) throw new Error("Export changed since preview. Inspect it again before importing.");
-      if (focusId && !result.conversations.some((item) => item.id === focusId)) throw new Error("The searched conversation is unavailable on its exact page. Search the export again.");
-      const selectionsCleared = migrationBatchSelected.length > 0 && result.source_sha256 !== migrationSourceHash;
-      if (result.source_sha256 !== migrationSourceHash) { setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); }
+      const recovery = reconcileMigrationReinspection(migrationSourceHash, result.source_sha256, focusId ?? migrationSelection, result.conversations.map((item) => item.id));
+      if (!revalidate && (offset > 0 || focusId) && migrationSourceHash && !recovery.retainReviews) throw new Error("Export changed since preview. Recheck the export before importing.");
+      if (focusId && recovery.retainReviews && !result.conversations.some((item) => item.id === focusId)) throw new Error("The searched conversation is unavailable on its exact page. Recheck the export before importing.");
+      const selectionsCleared = migrationBatchSelected.length > 0 && !!migrationSourceHash && !recovery.retainReviews;
+      if (!recovery.retainReviews) { setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationSingleReviewed(null); setMigrationFullReview(undefined); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationBatchStatus(""); }
+      else if (!revalidate) setMigrationFullReview(undefined);
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
+      setMigrationSourceVerified(true);
+      setMigrationReviewError("");
       setMigrationOffset(offset);
       setMigrationTotal(result.total_conversations);
       setMigrationNextOffset(result.next_offset);
-      setMigrationSelection(focusId ?? result.conversations[0]?.id ?? "");
-      setMigrationConfirming(false);
-      setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous batch selections were cleared. Review the new export before importing." : ""}`);
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationSingleReviewed(null); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+      setMigrationSelection(recovery.selection);
+      setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous selections and review receipts were cleared. Review this source again before importing." : revalidate && recovery.retainReviews ? " The exact export was rechecked; prior review receipts are available again." : ""}`);
+    } catch (error) { setMigrationSourceVerified(false); setMigrationStatus(`Export page could not be verified: ${String(error)} Previous previews and receipts remain visible but cannot be used. Recheck the exact export before searching, reviewing or importing.`); }
     finally { setMigrationBusy(false); }
   }
   async function inspectFullConversation(conversationId = migrationSelection) {
     const selected = migrationItems.find((item) => item.id === conversationId) ?? migrationBatchSelected.find((item) => item.id === conversationId && item.source_sha256 === migrationSourceHash);
-    if (!status.connected || migrationBusy || !conversationId || !migrationSourceHash || !selected) return;
+    if (!status.connected || migrationBusy || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || !conversationId || !selected) return;
     const sourceSha256 = migrationSourceHash;
     setMigrationBusy(true);
     setMigrationFullReview(undefined);
@@ -3151,7 +3243,7 @@ export function App() {
       if (!result || result.conversation_id !== conversationId || result.source_sha256 !== sourceSha256 || typeof result.content !== "string" || !result.content || result.content.length > 500_000 || result.message_count !== selected.message_count || result.import_truncated !== selected.import_truncated) throw new Error("Full conversation review was invalid.");
       setMigrationFullReview(result);
       setMigrationStatus(`Loaded the exact bounded note text for ${result.message_count} included messages. Private/tool messages remain excluded. Review before choosing import.`);
-    } catch (error) { setMigrationReviewError(`Full note review failed: ${String(error)} No note was created. Reinspect the export if it changed.`); setMigrationStatus(String(error)); }
+    } catch (error) { setMigrationSourceVerified(false); setMigrationReviewError(`Full note review failed: ${String(error)} No note was created. Recheck the export to resume reviewed selections.`); setMigrationStatus("The export must be rechecked before any review or import continues."); }
     finally { setMigrationBusy(false); }
   }
   function plannedBatchConversations() {
@@ -3159,7 +3251,7 @@ export function App() {
   }
   function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
-    if (!selected || !migrationFullReview || migrationBusy || !migrationSourceHash) return;
+    if (!selected || !migrationFullReview || migrationBusy || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationFullReview.source_sha256)) return;
     try {
       const receipt = markMigrationConversationReviewed([], { ...selected, source_sha256: migrationSourceHash }, migrationFullReview)[0];
       setMigrationSingleReviewed(receipt);
@@ -3169,7 +3261,7 @@ export function App() {
     } catch (error) { setMigrationStatus(String(error)); }
   }
   function markBatchConversationReviewed(item: MigrationBatchItem) {
-    if (!migrationFullReview || migrationBusy || !migrationBatchSelected.some((selected) => selected.id === item.id && selected.source_sha256 === migrationSourceHash)) return;
+    if (!migrationFullReview || migrationBusy || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, item.source_sha256) || !migrationBatchSelected.some((selected) => selected.id === item.id && selected.source_sha256 === migrationSourceHash)) return;
     try {
       setMigrationBatchReviewed(markMigrationConversationReviewed(migrationBatchReviewed, item, migrationFullReview));
       setMigrationFullReview(undefined);
@@ -3179,7 +3271,7 @@ export function App() {
   }
   async function importSelectedConversationBatch(confirm = false) {
     const planned = plannedBatchConversations();
-    if (!status.connected || migrationBusy || !migrationSourceHash || planned.length < 1 || planned.length > 10) return;
+    if (!status.connected || migrationBusy || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || planned.length < 1 || planned.length > 10) return;
     if (reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== planned.length || planned.length !== migrationBatchSelected.length) { setMigrationBatchConfirming(false); setMigrationBatchStatus("Review and mark the exact full note text for every selected conversation before batch import. Nothing was created."); return; }
     if (!confirm) { setMigrationBatchConfirming(true); setMigrationBatchStatus(`Review the exact ${planned.length} local destination${planned.length === 1 ? "" : "s"} below. Only checked conversations will be imported; private analysis is excluded. Existing Brain notes cannot be overwritten. No provider request or agent-memory update will occur.`); return; }
     setMigrationBatchConfirming(false);
@@ -3199,13 +3291,14 @@ export function App() {
         : `Imported ${result.imported.length} of ${result.selected_count} reviewed conversations, then stopped at ${result.failed!.destination}. Created notes remain; check Brain before retrying. No provider was called.`);
       void refreshBrainGraph().catch(() => setMigrationBatchStatus("Imported notes were confirmed, but the Brain graph could not be refreshed."));
     } catch (error) {
-      setMigrationBatchStatus(`The batch outcome could not be confirmed: ${String(error)} Check Brain for any created notes before retrying; existing notes are never overwritten.`);
+      setMigrationSourceVerified(false);
+      setMigrationBatchStatus(`The batch outcome could not be confirmed: ${String(error)} Check Brain for any created notes, then recheck the export before retrying; existing notes are never overwritten.`);
     } finally { setMigrationBusy(false); }
   }
   async function importSelectedConversation(confirmed = false) {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     const destination = migrationDestination.trim();
-    if (!selected || !migrationSourceHash || !destination || migrationBusy) return;
+    if (!selected || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || !destination || migrationBusy) return;
     if (reviewedMigrationSelectionCount([{ ...selected, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) !== 1) {
       setMigrationConfirming(false); setMigrationStatus("Review and mark the exact full note text before importing this conversation. Nothing was created."); return;
     }
@@ -3225,7 +3318,7 @@ export function App() {
       setMigrationStatus(`Imported ${result.message_count} messages from “${result.title}” as a new Brain note. No provider was called.`);
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
-    } catch (error) { setMigrationStatus(String(error)); }
+    } catch (error) { setMigrationSourceVerified(false); setMigrationStatus(`The import outcome could not be confirmed: ${String(error)} Check Brain for a created note, then recheck the export before retrying.`); }
     finally { setMigrationBusy(false); }
   }
 
@@ -3866,7 +3959,7 @@ export function App() {
   }
   async function decideWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number], decision: "approved" | "rejected" | "refresh") {
     try {
-      const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: decision === "rejected" ? undefined : proposal.evidence_sha256 });
+      const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: proposal.evidence_sha256 });
       if (result?.proposal?.id !== proposal.id || result.proposal.state !== (decision === "refresh" ? "pending" : decision)) throw new Error("Proposal review result did not match the selected proposal.");
       setWorkforceProposalHistory((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
       await refreshWorkforceLearning();
@@ -3959,10 +4052,10 @@ export function App() {
     try {
       const result = skillRevisionSource
         ? await invoke<{ skill: SkillItem }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
-        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null });
+        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null, sourceWorkflow: skillWorkflowSource ?? null });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
-      setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined); setSkillCandidateSource(undefined);
+      setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined); setSkillCandidateSource(undefined); setSkillWorkflowSource(undefined);
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
@@ -3976,12 +4069,14 @@ export function App() {
     if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with this exact local revision source?")) return;
     setSkillRevisionSource({ name: review.name, sha256: review.sha256 });
     setSkillCandidateSource(undefined);
+    setSkillWorkflowSource(undefined);
     setSkillDraftName(`${review.name.slice(0, 61).replace(/-+$/, "")}-v2`);
     setSkillDraftDescription(match[2]); setSkillDraftInstructions(match[3].trim());
     setSkillDraftSourceNotice(`Revision of ${review.name} · exact source SHA-256 ${review.sha256}. Edit and request approval to create a separate disabled draft. The source stays available for a future restore.`);
     setSkillReview(undefined); setModelsError(undefined);
   }
   async function stageWorkflowSkillDraft(workflowId: string) {
+    if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the current unsaved skill draft with this saved workflow candidate? No skill will be created or enabled by this review.")) return;
     try {
       const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workflow_sha256: string; completed_runs: number; disclosure: string } }>("backend_workflow_skill_draft", { id: workflowId });
       const draft = result?.draft;
@@ -3989,7 +4084,8 @@ export function App() {
       setSkillDraftName(draft.name); setSkillDraftDescription(draft.description); setSkillDraftInstructions(draft.instructions);
       setSkillRevisionSource(undefined);
       setSkillCandidateSource(undefined);
-      setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Review and edit the content before requesting a disabled draft.`);
+      setSkillWorkflowSource({ workflow_id: workflowId, sha256: draft.source_workflow_sha256 });
+      setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Exact sourced creation rechecks the saved workflow and three-run evidence. To edit the candidate, switch to an independent manual draft before requesting creation.`);
       navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
   }
@@ -4005,6 +4101,7 @@ export function App() {
       setSkillDraftName(draft.name);
       setSkillRevisionSource(undefined);
       setSkillCandidateSource({ workforce_id: draft.workforce_id, agent_id: draft.agent_id, revision: draft.source_workforce_revision });
+      setSkillWorkflowSource(undefined);
       setSkillDraftDescription(draft.description);
       setSkillDraftInstructions(draft.instructions);
       setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} Editing the description or instructions requires switching to an independent manual draft. Creating a disabled skill and enabling it each require separate review.`);
@@ -4513,6 +4610,22 @@ export function App() {
       await refreshSecurityAssessments(item.id);
       setSecurityNotice(`Read-only Python pattern review completed for ${result.review.path}: ${result.finding_count} candidate finding(s). This limited heuristic check is not a complete SAST assessment.`);
     } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
+  async function runSecurityDependencyReview(item: SecurityAssessment) {
+    const path = securityDependencyPath.trim();
+    if (!path || !window.confirm(`Review only the local ${path} file for dependency declaration signals? No package resolution, install, advisory lookup or network request will occur.`)) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; candidate_count: number; truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", {
+        action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path },
+      });
+      if (result?.assessment?.id !== item.id || result.execution !== "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"
+          || result.review?.path !== path.replaceAll("\\", "/") || !Number.isInteger(result.review?.candidate_count)
+          || !Number.isInteger(result.finding_count) || typeof result.review.truncated !== "boolean") throw new Error("The local dependency review acknowledgement was invalid.");
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice(`Read-only requirements review recorded ${result.finding_count} heuristic finding(s) from ${result.review.candidate_count} signal(s).${result.review.truncated ? " The saved candidate list is capped at 50; review the file manually for the remainder." : ""} No vulnerability advisory was queried or confirmed.`);
+    } catch (error) { setSecurityNotice(`Dependency review was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
   async function runSecuritySecretReview(item: SecurityAssessment) {
@@ -5053,7 +5166,7 @@ export function App() {
               <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
               <label>Assessment type<select aria-label="Assessment type" value={securityEngagement} onChange={(event) => setSecurityEngagement(event.target.value as typeof securityEngagement)}><option value="internal">Internal defensive review</option><option value="authorised_test">Authorised test</option></select></label>
               <label>Exact target allowlist · one host or origin per line<textarea aria-label="Assessment target allowlist" maxLength={6000} rows={3} value={securityTargets} onChange={(event) => setSecurityTargets(event.target.value)} placeholder="https://example.org&#10;127.0.0.1:8080&#10;workspace://current for local source review" /></label>
-              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source or secret-candidate review. Listing a target does not contact it.</small>
+              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source, requirements or secret-candidate review and report import. Listing a target does not contact it.</small>
               <fieldset><legend>Permitted review methods</legend>{[
                 ["source_review", "Source review"], ["dependency_review", "Dependency review"], ["secret_review", "Secret review"],
                 ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
@@ -5093,6 +5206,12 @@ export function App() {
                     <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text and matched values are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>
                     <form className="council-form" aria-label="Review a local Python source directory" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSourceReview(selectedSecurityAssessment); }}><h4>Workspace Python review</h4><label>Workspace-relative directory<input aria-label="Python source review directory" maxLength={360} value={securitySourceDirectory} onChange={(event) => setSecuritySourceDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Up to 100 UTF-8 Python files, 512 KB per file and 4 MB total. Traversal is capped at 2,000 directories and 20,000 entries; common generated, dependency and build directories are excluded. Symlinks and Windows reparse points are skipped; every file is reopened through the pinned workspace reader. At most 50 candidate findings are stored; a truncated walk is reported as partial. File text is never persisted.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourceDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace Python source</button></form>
                   </>}
+                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("dependency_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python requirements" onSubmit={(event) => { event.preventDefault(); void runSecurityDependencyReview(selectedSecurityAssessment); }}>
+                    <h4>Local requirements review</h4>
+                    <label>Workspace-relative requirements.txt path<input aria-label="Requirements review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="requirements.txt" /></label>
+                    <small>Reads one UTF-8 requirements.txt of at most 512 KB. Checks pins, direct references, index options and included files without following them. Package names, URLs and file text are discarded. This is a limited configuration heuristic, not a vulnerability scan or CVE check.</small>
+                    <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local requirements</button>
+                  </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python file for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecuritySecretReview(selectedSecurityAssessment); }}><h4>Local secret-candidate review</h4><label>Workspace-relative Python path<input aria-label="Secret candidate review path" maxLength={400} value={securitySecretPath} onChange={(event) => setSecuritySecretPath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>Read-only, bounded and limited to one Python file. The assessment must explicitly authorise this method. Candidate values, source snippets and file content are never returned to the desktop or stored in findings. Results are heuristic and require manual verification.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review local secret candidates</button></form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python workspace for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSecretReview(selectedSecurityAssessment); }}><h4>Bounded workspace secret-candidate review</h4><label>Workspace-relative directory<input aria-label="Secret candidate review directory" maxLength={360} value={securitySecretDirectory} onChange={(event) => setSecuritySecretDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Only bounded Python source under this directory is read. Symlinks and generated folders are skipped; candidate values and source text are never stored. A truncated walk is reported as partial. This does not establish whether any credential is valid or exposed.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace secret candidates</button></form>}
                   {selectedSecurityAssessment.methods.includes("website_passive") && ["authorised", "active"].includes(selectedSecurityAssessment.state) && selectedSecurityAssessment.authorization_expires != null && selectedSecurityAssessment.authorization_expires > Date.now() / 1000 && selectedSecurityAssessment.targets.filter((target) => target.startsWith("https://")).map((target) => <button key={target} type="button" disabled={!status.connected || securityBusy} onClick={() => void runPassiveWebsiteReview(selectedSecurityAssessment, target)}>Review HTTPS headers · {target}</button>)}
@@ -5744,31 +5863,33 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
-              <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSourceVerified(false); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
+              <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport(migrationSourceHash && !migrationSourceVerified ? migrationOffset : 0, migrationSourceHash && !migrationSourceVerified ? migrationSelection : undefined, true)}>{migrationBusy ? "Reading export…" : migrationSourceHash && !migrationSourceVerified ? "Recheck exact export and resume" : "Inspect export"}</button>
+              {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
+              {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">
                 <h4>Find by conversation title</h4>
                 <p className="muted">Search only titles in this exact inspected local export. Results contain no message text. Opening a result selects its page for the normal full-note review and create-only import; search itself saves nothing and calls no provider.</p>
-                <form onSubmit={(event) => { event.preventDefault(); void searchConversationTitles(); }}><label>Title contains<input aria-label="Search ChatGPT conversation titles" maxLength={80} value={migrationTitleQuery} disabled={migrationBusy} onChange={(event) => { setMigrationTitleQuery(event.target.value); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); }} placeholder="At least two characters" /></label><button type="submit" disabled={migrationBusy || migrationTitleQuery.trim().length < 2}>Search titles</button></form>
+                <form onSubmit={(event) => { event.preventDefault(); void searchConversationTitles(); }}><label>Title contains<input aria-label="Search ChatGPT conversation titles" maxLength={80} value={migrationTitleQuery} disabled={migrationBusy || !migrationSourceVerified} onChange={(event) => { setMigrationTitleQuery(event.target.value); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); }} placeholder="At least two characters" /></label><button type="submit" disabled={migrationBusy || !migrationSourceVerified || migrationTitleQuery.trim().length < 2}>Search titles</button></form>
                 {migrationTitleSearchNotice && <p role="status" aria-live="polite">{migrationTitleSearchNotice}</p>}
                 {migrationTitleSearch && <>
-                  <ul>{migrationTitleSearch.matches.map((item) => <li key={item.id}><button type="button" disabled={migrationBusy} onClick={() => void inspectConversationExport(item.page_offset, item.id)}>Open conversation {item.title} on page {item.page_offset / 200 + 1}</button><small> · {item.message_count} messages{item.import_truncated ? " · import will be truncated" : ""}</small></li>)}</ul>
-                  {migrationTitleSearch.title_matches > 50 && <div className="migration-pages" role="group" aria-label="Conversation title search pages"><button type="button" disabled={migrationBusy || migrationTitleSearch.offset === 0} onClick={() => void searchConversationTitles(migrationTitleSearch.offset - 50)}>Previous title matches</button><span role="status">Title matches {migrationTitleSearch.offset + 1}–{Math.min(migrationTitleSearch.offset + 50, migrationTitleSearch.title_matches)} of {migrationTitleSearch.title_matches}</span><button type="button" disabled={migrationBusy || migrationTitleSearch.next_offset === null} onClick={() => void searchConversationTitles(migrationTitleSearch.next_offset!)}>Next title matches</button></div>}
+                  <ul>{migrationTitleSearch.matches.map((item) => <li key={item.id}><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={() => void inspectConversationExport(item.page_offset, item.id)}>Open conversation {item.title} on page {item.page_offset / 200 + 1}</button><small> · {item.message_count} messages{item.import_truncated ? " · import will be truncated" : ""}</small></li>)}</ul>
+                  {migrationTitleSearch.title_matches > 50 && <div className="migration-pages" role="group" aria-label="Conversation title search pages"><button type="button" disabled={migrationBusy || !migrationSourceVerified || migrationTitleSearch.offset === 0} onClick={() => void searchConversationTitles(migrationTitleSearch.offset - 50)}>Previous title matches</button><span role="status">Title matches {migrationTitleSearch.offset + 1}–{Math.min(migrationTitleSearch.offset + 50, migrationTitleSearch.title_matches)} of {migrationTitleSearch.title_matches}</span><button type="button" disabled={migrationBusy || !migrationSourceVerified || migrationTitleSearch.next_offset === null} onClick={() => void searchConversationTitles(migrationTitleSearch.next_offset!)}>Next title matches</button></div>}
                 </>}
               </section>}
-              {migrationSourceHash && migrationTotal > 200 && <div className="migration-pages" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span role="status" aria-live="polite" aria-label={`Conversations ${migrationOffset + 1}–${Math.min(migrationOffset + 200, migrationTotal)} of ${migrationTotal}`}>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
+              {migrationSourceHash && migrationTotal > 200 && <div className="migration-pages" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || !migrationSourceVerified || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span role="status" aria-live="polite" aria-label={`Conversations ${migrationOffset + 1}–${Math.min(migrationOffset + 200, migrationTotal)} of ${migrationTotal}`}>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || !migrationSourceVerified || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
               {migrationItems.length > 0 && <>
-                <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationReviewError(""); setMigrationSingleReviewed(null); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
+                <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy || !migrationSourceVerified} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationReviewError(""); setMigrationSingleReviewed(null); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
-                <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
+                <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
                 {migrationReviewError && <p role="alert" aria-live="assertive">{migrationReviewError}</p>}
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
-                {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export.</p>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
+                {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export{migrationSourceVerified ? "." : ", pending source recheck."}</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
-                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim() || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationDestination.trim() || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
+              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
@@ -5779,12 +5900,12 @@ export function App() {
                 {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Selections or destination are invalid. Reinspect the unchanged export and use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
                 <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
                   const checked = migrationBatchSelected.some((selected) => selected.id === item.id);
-                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { try { setMigrationBatchSelected(updateMigrationBatchSelection(migrationBatchSelected, item, migrationSourceHash, event.target.checked)); setMigrationBatchStatus(""); } catch (error) { setMigrationBatchStatus(String(error)); } if (!event.target.checked) { setMigrationBatchReviewed((items) => items.filter((receipt) => receipt.conversation_id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); } setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label></div>;
+                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || !migrationSourceVerified || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { try { setMigrationBatchSelected(updateMigrationBatchSelection(migrationBatchSelected, item, migrationSourceHash, event.target.checked)); setMigrationBatchStatus(""); } catch (error) { setMigrationBatchStatus(String(error)); } if (!event.target.checked) { setMigrationBatchReviewed((items) => items.filter((receipt) => receipt.conversation_id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); } setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label></div>;
                 })}</div>
-                <p className="muted" role="status" aria-live="polite">{migrationBatchSelected.length} of 10 selected; {reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash)} fully reviewed. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
-                <div className="migration-batch-list" role="group" aria-label="Review selected conversations across export pages">{migrationBatchSelected.map((item) => <div className="migration-batch-item" key={item.id}><strong>{item.title} · export position {Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1} · {item.message_count} messages</strong><small>{reviewedMigrationSelectionCount([item], migrationBatchReviewed, migrationSourceHash) ? "Exact full note marked reviewed for this export." : "Full note review required before batch import."}</small><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchSelected((items) => items.filter((selected) => selected.id !== item.id)); setMigrationBatchReviewed((items) => items.filter((receipt) => receipt.conversation_id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }}>Remove {item.title} from batch</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy} onClick={() => markBatchConversationReviewed(item)}>Mark exact note reviewed for batch</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</div>)}</div>
-                {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10 || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
-                {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
+                <p className="muted" role="status" aria-live="polite">{migrationBatchSelected.length} of 10 selected; {reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash)} fully reviewed{migrationSourceVerified ? "" : " but locked pending exact export recheck"}. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
+                <div className="migration-batch-list" role="group" aria-label="Review selected conversations across export pages">{migrationBatchSelected.map((item) => <div className="migration-batch-item" key={item.id}><strong>{item.title} · export position {Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1} · {item.message_count} messages</strong><small>{reviewedMigrationSelectionCount([item], migrationBatchReviewed, migrationSourceHash) ? migrationSourceVerified ? "Exact full note marked reviewed for this export." : "Review mark retained; exact export recheck required." : "Full note review required before batch import."}</small><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={() => { setMigrationBatchSelected((items) => items.filter((selected) => selected.id !== item.id)); setMigrationBatchReviewed((items) => items.filter((receipt) => receipt.conversation_id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }}>Remove {item.title} from batch</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={() => markBatchConversationReviewed(item)}>Mark exact note reviewed for batch</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</div>)}</div>
+                {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10 || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
+                {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || plannedBatchConversations().length < 1 || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
                 {migrationBatchStatus && !migrationBatchConfirming && <p role="status" aria-live="polite">{migrationBatchStatus}</p>}
                 {migrationBatchImportedPaths.map((path) => <button type="button" key={path} disabled={!status.connected} onClick={() => void openNote(path)}>Open imported note {path}</button>)}
               </details>}
@@ -6235,12 +6356,14 @@ export function App() {
               <p className="muted">Copy a screenshot yourself, then read it here. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
               <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
-                <legend>Crop before local OCR</legend>
-                <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. The outline follows the exact pixels that will be cropped. Preview the local result before applying it. Previewing leaves the image and reviewed text unchanged; applying clears the text after confirmation. The OS clipboard is unchanged.</p>
+                <legend>Select a region before local OCR</legend>
+                <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. Crop to keep the region, or cover the region with opaque black pixels while keeping the rest of the image. Preview the exact result before applying it. Applying clears reviewed text after confirmation; the OS clipboard is unchanged.</p>
                 <div className="screen-crop-image" role="group" aria-label="Reviewed screenshot with selected crop region"><img className="clipboard-image-preview" src={clipboardImageUrl} alt="Local screenshot preview; drag to choose a crop or use the percentage fields" draggable={false} onPointerDown={beginScreenCropDrag} onPointerMove={updateScreenCropDrag} onPointerUp={endScreenCropDrag} onPointerCancel={cancelScreenCropDrag} onLostPointerCapture={cancelScreenCropDrag} />{screenCropOutline && <span className="screen-crop-outline" style={screenCropOutline} aria-hidden="true" />}</div>
-                <div className="screen-crop-fields">{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => { clearScreenCropReview(); setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) })); }} /></label>)}</div>
+                <div className="screen-crop-fields">{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => { clearScreenCropReview(); clearScreenRedactReview(); setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) })); }} /></label>)}</div>
                 <button type="button" onClick={() => void previewReviewedScreenshotCrop()}>{screenCropBusy ? "Preparing preview…" : "Preview selected crop"}</button>
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
+                <button type="button" onClick={() => void previewReviewedScreenshotRedaction()}>{screenCropBusy ? "Preparing preview…" : "Preview opaque redaction of selected region"}</button>
+                {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">The selected {screenRedactReview.bounds.width} × {screenRedactReview.bounds.height} pixel area is opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged; the original remains in memory for Restore after applying.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
                 {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
               </fieldset>}
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenResizeBusy || screenCropBusy || screenOcrBusy || screenNoteSaving}>
@@ -6292,10 +6415,11 @@ export function App() {
             )}
             <h3>Skills catalogue</h3>
             <details open={Boolean(skillDraftSourceNotice)}>
-              <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : "Create a local skill draft"}</summary>
+              <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : skillWorkflowSource ? "Create a reviewed workflow skill draft" : "Create a local skill draft"}</summary>
               <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>
               {skillDraftSourceNotice && <p className="muted" role="status">{skillDraftSourceNotice}</p>}
               {skillCandidateSource && <p className="muted">Before asking for approval and again before creating the disabled draft, OMNI-X rechecks this specialist's exact saved revision, latest three outcomes, description and instructions. A changed or failed source blocks sourced creation. To edit the procedure, choose an independent manual draft below.</p>}
+              {skillWorkflowSource && <p className="muted">Before approval and before creating the disabled draft, OMNI-X rechecks the saved workflow, its latest three completed runs and the exact candidate name, description and instructions. Changed source or edited content blocks sourced creation. Switch to an independent manual draft to use edited text.</p>}
               <form className="council-form" onSubmit={createSkillDraft}>
                 <label>Skill name (lowercase, digits and hyphens)<input maxLength={64} value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} /></label>
                 <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>
@@ -6306,6 +6430,11 @@ export function App() {
                   if (!window.confirm("Remove the saved-specialist evidence check and treat this as an independent manual draft? Creation will still require approval and the skill will stay disabled.")) return;
                   setSkillCandidateSource(undefined);
                   setSkillDraftSourceNotice("Saved-specialist evidence check removed. This is now an independent manual draft; review every instruction before requesting approval.");
+                }}>Use as independent manual draft</button>}
+                {skillWorkflowSource && <button type="button" onClick={() => {
+                  if (!window.confirm("Remove the saved-workflow evidence check and treat this as an independent manual draft? Creation will still require approval and the skill will stay disabled.")) return;
+                  setSkillWorkflowSource(undefined);
+                  setSkillDraftSourceNotice("Saved-workflow evidence check removed. This is now an independent manual draft; review every instruction before requesting approval.");
                 }}>Use as independent manual draft</button>}
               </form>
             </details>

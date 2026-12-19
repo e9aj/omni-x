@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -157,6 +157,75 @@ def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
             validate_finding(finding_payload(**{field: value}), assessment)
     prose = validate_finding(finding_payload(summary="First synthetic line\nSecond synthetic line\twith context"), assessment)
     assert "\n" in prose["summary"] and "\t" in prose["summary"]
+
+
+def test_local_requirements_review_is_bounded_heuristic_and_discards_source(tmp_path):
+    source = tmp_path / "requirements.txt"
+    raw = ("pinned==1.2.3 # reviewed locally\n"
+           "loose>=2.0\n"
+           "range==3.*\n"
+           "-e git+https://example.invalid/private-repo\n"
+           "--extra-index-url https://user:synthetic-private-marker@example.invalid/simple\n"
+           "-r nested.txt\n"
+           "direct @ https://example.invalid/private.whl\n"
+           "--unsupported synthetic-private-marker\n")
+    source.write_bytes(raw.encode("utf-8"))
+    review = review_python_requirements(tmp_path, source.name)
+    assert review["candidate_count"] == len(review["findings"]) == 7
+    assert review["truncated"] is False and review["bytes"] == len(raw.encode())
+    assert [item["rule_id"] for item in review["findings"]] == [
+        "requirements.unpinned-version", "requirements.wildcard-version",
+        "requirements.editable-install", "requirements.index-option",
+        "requirements.nested-file", "requirements.direct-reference", "requirements.unparsed-line"]
+    assert not any(value in json.dumps(review) for value in (
+        "pinned==1.2.3", "loose>=", "private-repo", "synthetic-private-marker", "private.whl"))
+    for invalid in ("../requirements.txt", "C:/requirements.txt", "other.txt",
+                    "api_key=synthetic-secret/requirements.txt"):
+        with pytest.raises(ValueError):
+            review_python_requirements(tmp_path, invalid)
+    with pytest.raises(ValueError, match="size limit|unavailable"):
+        review_python_requirements(tmp_path, source.name, max_bytes=10)
+    source.write_text("loose\n" * 51, encoding="utf-8")
+    capped = review_python_requirements(tmp_path, source.name)
+    assert capped["candidate_count"] == 51 and capped["truncated"] is True
+    assert len(capped["findings"]) == 50
+
+
+def test_requirements_review_store_rechecks_scope_and_fixed_metadata(tmp_path):
+    source = tmp_path / "requirements.txt"
+    source.write_text("private-package>=1\n", encoding="utf-8")
+    store = Store(tmp_path / "dependency-review.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["dependency_review"])))
+    other = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    review = review_python_requirements(tmp_path, source.name)
+    before = store.security_assessment(assessment["id"])
+    with pytest.raises(ValueError, match="dependency-review authorisation"):
+        store.record_security_dependency_review(other["id"], review)
+    for forged in (review | {"findings": [review["findings"][0] | {"summary": "private-package"}]},
+                   review | {"candidate_count": 2},
+                   review | {"candidate_count": 2, "findings": review["findings"] * 2},
+                   review | {"path": "password=synthetic-secret/requirements.txt"}):
+        with pytest.raises(ValueError):
+            store.record_security_dependency_review(assessment["id"], forged)
+    assert store.security_assessment(assessment["id"]) == before
+    saved = store.record_security_dependency_review(assessment["id"], review)
+    assert len(saved["findings"]) == 1 and saved["findings"][0]["state"] == "open"
+    assert store.record_security_dependency_review(assessment["id"], review) == saved
+    event = saved["events"][-1]
+    assert event["kind"] == "dependency_review_completed"
+    assert "private-package" not in json.dumps(saved)
+    report = report_markdown(store.security_report_assessment(assessment["id"]))
+    assert "did not resolve or install packages" in report
+    assert "private-package" not in report
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?",
+                         (time.time() - 1, assessment["id"]))
+    source.write_text("different-package>=2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="dependency-review authorisation"):
+        store.record_security_dependency_review(assessment["id"], review_python_requirements(tmp_path, source.name))
+    store.db.close()
 
 
 def test_store_rechecks_manual_finding_against_persisted_scope_and_sensitive_fields(tmp_path):
@@ -414,6 +483,7 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
 
 @pytest.mark.parametrize("kind,limit", [
     ("source_review_completed", 20), ("secret_review_completed", 20),
+    ("dependency_review_completed", 20),
     ("passive_http_review_completed", 20), ("sarif_imported", 20),
     ("authorization_renewed", 20),
     ("closure_acknowledged", 1),
@@ -502,9 +572,9 @@ def test_workspace_python_review_discloses_bounded_directory_traversal(tmp_path)
 def test_internal_assessment_accepts_only_current_workspace_python_review_scope():
     payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["source_review"])
     assert validate_create(payload)["state"] == "authorised"
-    with pytest.raises(ValueError, match="only for internal source review"):
+    with pytest.raises(ValueError, match="only for internal source"):
         validate_create(payload | {"methods": ["source_review", "network_discovery"]})
-    with pytest.raises(ValueError, match="only for internal source review"):
+    with pytest.raises(ValueError, match="only for internal source"):
         validate_create(payload | {"engagement": "authorised_test"})
 
 
@@ -1180,6 +1250,7 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
     (workspace / "sample.py").write_text("result = eval(user_input)\n", encoding="utf-8")
     (workspace / "src").mkdir()
     (workspace / "src" / "module.py").write_text('result = eval(user_input)\npassword = "tree-private-marker"\n', encoding="utf-8")
+    (workspace / "requirements.txt").write_bytes(b"synthetic-private-package>=1\n--index-url https://synthetic-private-user@example.invalid/simple\n")
     server.tasks = SimpleNamespace(store=store, workspace=workspace)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1329,6 +1400,26 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert "tree-private-marker" not in json.dumps(tree)
         local_report = json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}/report").read())["markdown"]
         assert "bounded, read-only Python pattern review" in local_report and "1 files scanned" in local_report
+        dependency_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["dependency_review"])
+        dependency_item = json.loads(call("POST", "/v1/security/assessments", dependency_payload).read())["assessment"]
+        dependency_path = f"/v1/security/assessments/{dependency_item['id']}/dependency-review"
+        with pytest.raises(urllib.error.HTTPError) as private_dependency:
+            call("POST", dependency_path, {"path": "requirements.txt"}, authorised=False)
+        assert private_dependency.value.code == 401
+        private_dependency.value.close()
+        with pytest.raises(urllib.error.HTTPError) as wrong_dependency_method:
+            call("POST", f"/v1/security/assessments/{local_item['id']}/dependency-review", {"path": "requirements.txt"})
+        assert wrong_dependency_method.value.code == 400
+        wrong_dependency_method.value.close()
+        dependency_result = json.loads(call("POST", dependency_path, {"path": "requirements.txt"}).read())
+        assert dependency_result["execution"] == "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"
+        assert dependency_result["review"]["candidate_count"] == dependency_result["finding_count"] == 2
+        assert len(dependency_result["assessment"]["findings"]) == 2
+        assert "synthetic-private-package" not in json.dumps(dependency_result)
+        assert "synthetic-private-user" not in json.dumps(dependency_result)
+        dependency_report = json.loads(call("GET", f"/v1/security/assessments/{dependency_item['id']}/report").read())["markdown"]
+        assert "did not resolve or install packages" in dependency_report
+        assert "synthetic-private-package" not in dependency_report and "synthetic-private-user" not in dependency_report
         secret_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["secret_review"])
         secret_item = json.loads(call("POST", "/v1/security/assessments", secret_payload).read())["assessment"]
         with pytest.raises(urllib.error.HTTPError) as wrong_method:

@@ -537,6 +537,7 @@ class Store:
         if item is None:
             return None
         limits = {"source_review_completed": 20, "secret_review_completed": 20,
+                  "dependency_review_completed": 20,
                   "passive_http_review_completed": 20, "sarif_imported": 20,
                   "authorization_renewed": 20,
                   "closure_acknowledged": 1}
@@ -784,6 +785,82 @@ class Store:
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
                             (assessment_id, event_kind, json.dumps(details, separators=(",", ":")), now))
+        return self.security_assessment(assessment_id)
+
+    @_locked
+    def record_security_dependency_review(self, assessment_id: str, review: dict) -> dict:
+        from .security_assessments import EMAIL, SECRET, _redacted_review_path, _requirement_finding
+
+        fields = {"path", "sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated", "findings"}
+        if not isinstance(review, dict) or set(review) != fields:
+            raise ValueError("requirements review evidence is invalid")
+        path = review["path"]
+        if (not isinstance(path, str) or not 1 <= len(path) <= 400 or path.startswith("/")
+                or "\\" in path or ":" in path or SECRET.search(path) or EMAIL.search(path)
+                or any(part in {"", ".", ".."} for part in path.split("/"))
+                or path.split("/")[-1].casefold() != "requirements.txt"
+                or any(not char.isprintable() for char in path)):
+            raise ValueError("requirements review path is invalid or sensitive")
+        if (not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
+                or isinstance(review["bytes"], bool) or not isinstance(review["bytes"], int)
+                or not 0 <= review["bytes"] <= 512_000
+                or isinstance(review["line_count"], bool) or not isinstance(review["line_count"], int)
+                or not 0 <= review["line_count"] <= 10_000
+                or review["rule_set"] != "omnix-requirements-heuristics-v1"
+                or isinstance(review["candidate_count"], bool) or not isinstance(review["candidate_count"], int)
+                or not 0 <= review["candidate_count"] <= review["line_count"]
+                or type(review["truncated"]) is not bool
+                or not isinstance(review["findings"], list) or len(review["findings"]) > 50
+                or (review["truncated"] != (review["candidate_count"] > len(review["findings"])))
+                or (review["truncated"] and len(review["findings"]) != 50)):
+            raise ValueError("requirements review counts or digest are invalid")
+        previous_line = 0
+        for item in review["findings"]:
+            if (not isinstance(item, dict) or isinstance(item.get("line"), bool)
+                    or not isinstance(item.get("line"), int)
+                    or not previous_line < item["line"] <= review["line_count"]):
+                raise ValueError("requirements review finding is invalid")
+            try:
+                expected = _requirement_finding(item.get("rule_id"), item["line"])
+            except (TypeError, ValueError):
+                raise ValueError("requirements review finding is invalid") from None
+            if item != expected:
+                raise ValueError("requirements review finding must use fixed rule metadata")
+            previous_line = item["line"]
+        now = time.time()
+        detail = {key: review[key] for key in ("sha256", "bytes", "line_count", "rule_set", "candidate_count", "truncated")}
+        detail["path"] = _redacted_review_path(path)
+        detail["findings_recorded"] = len(review["findings"])
+        with self.db:
+            assessment = self.db.execute("SELECT engagement,targets_json,methods_json,state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment:
+                raise KeyError("assessment not found")
+            if (assessment["engagement"] != "internal"
+                    or json.loads(assessment["targets_json"]) != ["workspace://current"]
+                    or "dependency_review" not in json.loads(assessment["methods_json"])
+                    or assessment["state"] not in {"authorised", "active"}
+                    or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= now):
+                raise ValueError("a current internal workspace dependency-review authorisation is required")
+            previous = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND kind='dependency_review_completed' ORDER BY id DESC LIMIT 20", (assessment_id,)).fetchall()
+            for event in previous:
+                earlier = json.loads(event["detail"])
+                if earlier.get("path") != detail["path"] or earlier.get("sha256") != detail["sha256"]:
+                    continue
+                if earlier != detail:
+                    raise ValueError("matching requirements digest has inconsistent review evidence")
+                return self.security_assessment(assessment_id)
+            if len(previous) >= 20:
+                raise ValueError("this assessment reached its limit of 20 requirements reviews")
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
+            if count + len(review["findings"]) > 1000:
+                raise ValueError("this assessment reached its 1,000 finding limit")
+            for item in review["findings"]:
+                self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
+                                (str(uuid.uuid4()), assessment_id, item["title"], item["severity"],
+                                 "workspace://current", item["source"], item["summary"], item["recommendation"], now, now))
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'dependency_review_completed',?,?)",
+                            (assessment_id, json.dumps(detail, sort_keys=True, separators=(",", ":")), now))
         return self.security_assessment(assessment_id)
 
     @_locked
@@ -2833,8 +2910,7 @@ class Store:
                                               expected_evidence_sha256: str | None = None) -> dict:
         if decision not in {"approved", "rejected", "refresh"}:
             raise ValueError("proposal decision must be approved, rejected or refresh")
-        if decision in {"approved", "refresh"} and (not isinstance(expected_evidence_sha256, str)
-                or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256)):
+        if not isinstance(expected_evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256):
             raise ValueError("exact reviewed improvement evidence is required")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -2842,10 +2918,10 @@ class Store:
             if not proposal_row or proposal_row["state"] not in ({"pending", "approved"} if decision == "refresh" else {"pending"}):
                 raise ValueError("improvement proposal is no longer reviewable")
             proposal = dict(proposal_row)
+            saved = json.loads(proposal["evidence_json"])
+            if self._improvement_evidence_sha256(saved) != expected_evidence_sha256:
+                raise ValueError("proposal evidence changed; reload before deciding")
             if decision in {"approved", "refresh"}:
-                saved = json.loads(proposal["evidence_json"])
-                if self._improvement_evidence_sha256(saved) != expected_evidence_sha256:
-                    raise ValueError("proposal evidence changed; reload before deciding")
                 current = self._current_improvement_evidence(proposal)
                 if current is None:
                     raise ValueError("improvement signal or Workforce revision is no longer current")

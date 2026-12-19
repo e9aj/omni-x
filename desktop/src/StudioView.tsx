@@ -7,6 +7,7 @@ import { StudioMatrixScenario } from "./StudioMatrixScenario";
 import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
 import { StudioMatrixImport } from "./StudioMatrixImport";
+import { StudioMatrixBrain } from "./StudioMatrixBrain";
 import { StudioLocalMarkdown } from "./StudioLocalMarkdown";
 
 export type StudioViewProps = {
@@ -116,6 +117,7 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
                 onApply={(criterion, weight) => editMatrixCriterion(criterion, { weight })} />
               <StudioMatrixExport matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} />
               <StudioMatrixImport disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />
+              <StudioMatrixBrain connected={status.connected} disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />
               <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !!matrixRecoveryIssue || !matrixDestinationAvailable(matrixPath.trim(), matrixUnconfirmed, matrixSavedPath)} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
               {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
             </section>

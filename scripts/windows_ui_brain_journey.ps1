@@ -354,8 +354,18 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
         }
       } catch { }
     }
+    $fixtureAccepted = 'unavailable'
+    if ($queueProviderPort) {
+      try { $fixtureAccepted = [string]([bool](Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2).accepted) }
+      catch { }
+    }
+    $firstTaskSeen = 'unavailable'
+    if ($queueAutoFirst) {
+      try { $firstTaskSeen = [string](@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks | Where-Object { $_.prompt -ceq $queueAutoFirst }).Count -gt 0) }
+      catch { }
+    }
     $exactForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
-    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground; backend_count=$backendCount; backend_head=$backendHead"
+    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground; backend_count=$backendCount; backend_head=$backendHead; queue_stage=$script:QueueStartStage; fixture_accepted=$fixtureAccepted; first_task_seen=$firstTaskSeen"
   }
   throw "Packaged desktop control unavailable: $name"
 }
@@ -3822,6 +3832,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   [void](Find-DesktopTextContaining $QueueFirst 10)
   $queueUrl = "$Base/v1/sessions/$QueueSessionId/queue"
   function Invoke-QueuedStartAtStage([string]$stage) {
+    $script:QueueStartStage = $stage
     # Check the exact visible control and durable state before the one allowed
     # click. A missing control is a failed product acceptance check; no retry
     # or alternate dispatch path follows it.

@@ -373,3 +373,10 @@ High — the `d853365` packaged run failed both actual Python LPAC workers with 
 High — cold input at `d853365` took 8,779 ms, including 7,572 ms in hidden WebView creation. Warm input was 2,629 ms. Ten later builder samples had a 693.5 ms median and do not represent cold starts. Three-second cold input and complete packaged acceptance remain open.
 
 Medium — a development test initially opened the default store before being corrected to use an isolated fixture. The attempted rating correction returned 400 and was not applied. Store initialisation can perform schema checks, backfills or backups, so effects of initialisation were not established. No owner database was inspected afterwards. Owner may review existing backups if concerned.
+
+
+### Hosted loader and input follow-up
+
+High — exact `43bdc71` CI and Security passed, but Windows Desktop failed. Both actual LPAC workers returned access denied despite all 388 imported functions resolving. No permission was broadened. The entry-point comparison is diagnostic only and has not established a product fix.
+
+High — the same Windows run measured 10,894 ms cold input and 9,633 ms hidden WebView construction. Explorer and a Windows CoreWindow took foreground during later UI journeys. The new native pointer check rejects a different window or foreground immediately before input. Hosted acceptance and the three-second cold target remain open.

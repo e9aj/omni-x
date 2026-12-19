@@ -738,3 +738,12 @@ Exact `8775860` Security passed. Windows Desktop failed both actual LPAC workers
 Through `28e1b58`, the desktop adds restart-safe Goal milestone review, Studio matrix save recovery, disjoint Markdown page import, redacted Brain search, metadata-only Guardian SARIF export, audited learning-rating corrections and deferred feature views. Signed local update review requires an independently pinned key. The native log writer reuses its append handle. The hosted LPAC diagnostic now resolves each imported Python export without invoking it.
 
 At `ef411e7`, the full Python suite passed with 1,134 passed and 55 skipped. At `39f71e7`, 26 Rust tests passed, one benchmark was ignored by default, and Clippy passed. The native diagnostic resolved 409 imports on the local host interpreter, which is not LPAC evidence. The new diagnostic tests passed. Frontend typecheck/build and synthetic UI tests passed in the individual batches. Identical Vite builds reduced initial JavaScript from 744,903 to 739,295 bytes (gzip 208,203 to 206,290). The 1,000-record synthetic log benchmark measured 171,441 us reopening versus 3,158 us reusing the handle, with identical bytes. Neither measurement establishes a cold WebView improvement.
+
+
+### Hosted evidence and bounded local search
+
+Exact `43bdc71` CI and Security passed. Windows Desktop failed after successful profile, Brain Markdown, Studio and first selective import journeys. The later-page import remained on page one when Explorer owned foreground. Both real LPAC workers failed; all 388 imported Python symbols resolved inside LPAC. A disposable entry-point comparison now distinguishes a renamed control from a copy without its entry point. A native pointer guard checks the foreground and window under the cursor before sending paired input. These changes need hosted verification.
+
+The local search tool now caches exact query results in memory for a single tool runtime. Every search re-reads the file and compares exact bytes, and tool policy is checked on each call. Five synthetic benchmark rounds, including the first pass, measured 849.7 ms uncached versus 728.2 ms cached median with identical results. This measures repeated identical queries on synthetic files.
+
+Full Python validation at `39f71e7` passed with 1,135 passed and 55 skipped. Further local focused tests covered Bandit import, SARIF export, Extension Hub history, meeting minutes and model capability boundaries. Packaged acceptance for these changes remains pending.

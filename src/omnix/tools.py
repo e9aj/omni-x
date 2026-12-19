@@ -18,6 +18,7 @@ from .native_browser import inspect_html, inspect_html_outline, inspect_html_for
 from .public_page import fetch_public_html
 from .process_control import terminate_process_tree, wait_owned_process
 from .process_isolation import OwnedProcessJob
+from .search_index import SearchTextCache
 
 
 class PermissionDenied(RuntimeError):
@@ -95,6 +96,7 @@ class ToolRegistry:
         self.policy_guard: Callable[[], bool] | None = None
         self._active: set[subprocess.Popen] = set()
         self._active_lock = threading.Lock()
+        self._search_text_cache = SearchTextCache()
         self.tools: dict[str, Callable[..., str]] = {"read_file": self.read_file, "list_directory": self.list_directory, "search_text": self.search_text, "write_file": self.write_file, "run_command": self.run_command}
         self.tools["inspect_local_html"] = self.inspect_local_html
         self.tools["inspect_local_html_outline"] = self.inspect_local_html_outline
@@ -205,18 +207,25 @@ class ToolRegistry:
     def search_text(self, pattern: str, path: str = ".") -> str:
         root = self._inside(path)
         matches = []
+        needle = pattern.lower()
         for file in root.rglob("*"):
+            self._check_active()
             # A file entry can be a symlink to content outside the workspace.
             # Do not follow links while collecting search results.
             resolved = file.resolve()
             if (not file.is_symlink() and self.workspace in resolved.parents
                     and file.is_file() and file.stat().st_size < 2_000_000):
                 try:
-                    for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
-                        if pattern.lower() in line.lower():
-                            matches.append(f"{file.relative_to(self.workspace)}:{number}:{line[:300]}")
-                            if len(matches) >= 200:
-                                return "\n".join(matches)
+                    # Re-read the exact current bytes on every search. The
+                    # cache only reuses results for the same bytes and query.
+                    with file.open("rb") as source:
+                        raw = source.read(2_000_000)
+                        if source.read(1):
+                            continue
+                    for number, line in self._search_text_cache.matches(raw, needle):
+                        matches.append(f"{file.relative_to(self.workspace)}:{number}:{line}")
+                        if len(matches) >= 200:
+                            return "\n".join(matches)
                 except UnicodeDecodeError:
                     continue
         return "\n".join(matches) or "No matches."

@@ -659,3 +659,8 @@ Release remains blocked. Exact `8775860` Security passed and Linux CI jobs passe
 ### Development gate — 28e1b58, 19 December 2026
 
 Release remains blocked. The latest pushed batch adds governed product journeys and measured asset/log overhead reductions. Full local Python passed at `ef411e7`; Rust tests and Clippy passed at `39f71e7`, and frontend builds passed. Exact `43bdc71` Security passed while CI and Windows Desktop were still running at review. Actual Python LPAC workers failed at `d853365`; the new export-resolution diagnostic has not yet established a correction. Cold accessible input remains above three seconds. Require exact-head packaged acceptance and adversarial isolation proof before enabling restricted execution. No deployment or release occurred.
+
+
+### Hosted gate follow-up, 19 December 2026
+
+Release remains blocked. Exact `43bdc71` CI and Security passed and Windows Desktop failed. The actual Python workers still returned access denied after all imported functions resolved. Cold accessible input was 10,894 ms. Later-page import failed with Explorer in foreground. New diagnostic and pointer ownership checks require exact-head Windows validation. No release or deployment occurred.

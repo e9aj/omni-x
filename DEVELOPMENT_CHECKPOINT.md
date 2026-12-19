@@ -1590,3 +1590,8 @@ Remote `codex/critical-overhaul` was verified at `d8533657efc0943a57d95c9c53f4cf
 ### 19 December 2026 — governed journeys and diagnostics
 
 Remote `codex/critical-overhaul` verified at `28e1b58`. Full Python passed at `ef411e7` (1,134 passed, 55 skipped); Rust tests and Clippy passed at `39f71e7` (26 passed, one ignored benchmark). Exact `43bdc71` Security passed; CI and Windows Desktop were in progress at review. Actual LPAC loading and three-second cold input remain unproven. Newer packaged journeys require exact-head validation. Owner edits and directories remain uncommitted.
+
+
+### Hosted follow-up, 19 December 2026
+
+Exact `43bdc71` CI and Security passed. Windows Desktop failed later-page import after foreground moved to Explorer and both actual LPAC workers failed. All 388 imported functions resolved in LPAC. Cold input was 10,894 ms, including 9,633 ms hidden construction. A diagnostic-only entry-point comparison and strict pointer ownership guard are committed for the next hosted run. Full local Python at `39f71e7` passed with 1,135 passed and 55 skipped.

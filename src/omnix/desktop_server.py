@@ -570,6 +570,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"sessions": self._store().recent_sessions()})
         elif self.path == "/v1/skills":
             self._json(200, {"skills": [self.server.skill_payload(item) for item in self.server.skills.browse()]})
+        elif self.path.startswith("/v1/skills/") and self.path.endswith("/revision-history"):
+            import sqlite3
+            from urllib.parse import unquote
+            from .skill_revision_history import skill_revision_history
+            name = unquote(self.path[len("/v1/skills/"):-len("/revision-history")])
+            try:
+                self._json(200, skill_revision_history(self._store(), name))
+            except (ValueError, OSError, sqlite3.Error):
+                self._json(400, {"error": "skill revision history is unavailable"})
         elif self.path.startswith("/v1/skills/") and self.path.endswith("/inspect"):
             from urllib.parse import unquote
             name = unquote(self.path[len("/v1/skills/"):-len("/inspect")])
@@ -1803,6 +1812,8 @@ class Handler(BaseHTTPRequestHandler):
                                                          approve, source_check=source_check)
                 self._json(200, {"skill": self.server.skill_payload(record)})
             elif self.path == "/v1/skills/draft-revision":
+                import sqlite3
+                from .skill_revision_history import revision_detail
                 body = self._body()
                 if set(body) != {"source_name", "source_sha256", "name", "description", "instructions"}:
                     raise ValueError("skill revision fields are invalid")
@@ -1810,8 +1821,23 @@ class Handler(BaseHTTPRequestHandler):
                     body["source_name"], body["source_sha256"], body["name"],
                     body["description"], body["instructions"], self.server.approvals.request,
                 )
+                # The draft already exists. If recording its provenance fails,
+                # disclose that outcome rather than retrying a filesystem write.
+                lineage_recorded = False
+                try:
+                    snapshot = self.server.skills.inspect(record.name)
+                    expected = f"---\nname: {body['name']}\ndescription: {body['description'].strip()}\n---\n\n{body['instructions'].strip()}\n"
+                    if snapshot["content"] != expected or len(snapshot["manifest"]["files"]) != 1:
+                        raise ValueError("created skill changed before its history was recorded")
+                    digest = snapshot["sha256"]
+                    detail = revision_detail(body["source_name"], body["source_sha256"], digest)
+                    self._store().record_skill_event(record.name, "revision-staged", detail)
+                    lineage_recorded = True
+                except (KeyError, ValueError, OSError, sqlite3.Error):
+                    pass
                 self._json(200, {"skill": self.server.skill_payload(record),
-                                 "source_name": body["source_name"], "source_sha256": body["source_sha256"]})
+                                 "source_name": body["source_name"], "source_sha256": body["source_sha256"],
+                                 "lineage_recorded": lineage_recorded})
             elif self.path.startswith("/v1/skills/"):
                 from urllib.parse import unquote
                 name = unquote(self.path.rsplit("/", 1)[-1])

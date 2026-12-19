@@ -355,7 +355,7 @@ class SkillsManager:
             checked_source()
             return True
 
-        return self.create_draft(name, description, instructions, approved)
+        return self.create_draft(name, description, instructions, approved, source_check=checked_source)
 
     def inspect(self, name: str) -> dict[str, Any]:
         record = next((item for item in self.browse() if item.name == name), None)

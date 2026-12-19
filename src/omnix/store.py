@@ -4962,6 +4962,19 @@ class Store:
         return [dict(row) for row in rows]
 
     @_locked
+    def skill_revision_events(self, name: str, limit: int = 21) -> list[dict]:
+        from .skill_revision_history import valid_skill_name
+        if not valid_skill_name(name) or type(limit) is not int or not 1 <= limit <= 21:
+            raise ValueError("skill revision history request is invalid")
+        prefix = json.dumps({"source_name": name}, separators=(",", ":"))[:-1] + ","
+        rows = self.db.execute(
+            """SELECT skill,detail,created FROM skill_events WHERE event='revision-staged'
+               AND (skill=? OR substr(detail,1,?)=?) ORDER BY id DESC LIMIT ?""",
+            (name, len(prefix), prefix, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @_locked
     def integration_state(self, name: str) -> dict | None:
         row = self.db.execute("SELECT * FROM integration_states WHERE name=?", (name,)).fetchone()
         return dict(row) if row else None

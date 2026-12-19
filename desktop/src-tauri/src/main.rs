@@ -2602,6 +2602,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_revision_history(name: String) state {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+            return Err("skill name is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/skills/{}/revision-history", encode_query(&name)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_skill_action(
         name: String,
         action: String,
@@ -3477,6 +3486,7 @@ fn main() {
             backend_skill_draft_revision,
             backend_skill_action,
             backend_skill_inspect,
+            backend_skill_revision_history,
             backend_integrations,
             backend_integration_history,
             backend_connections,

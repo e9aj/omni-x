@@ -131,6 +131,7 @@ const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
+const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -5432,12 +5433,13 @@ export function App() {
     setSkillDraftSaving(true);
     try {
       const result = skillRevisionSource
-        ? await invoke<{ skill: SkillItem }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
+        ? await invoke<{ skill: SkillItem; lineage_recorded: boolean }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
         : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null, sourceWorkflow: skillWorkflowSource ?? null });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
       setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined); setSkillCandidateSource(undefined); setSkillWorkflowSource(undefined);
-      setModelsError(undefined);
+      setModelsError(skillRevisionSource && !("lineage_recorded" in result && result.lineage_recorded)
+        ? "The disabled draft was created, but its revision history could not be recorded. Review the saved skill before trying again." : undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
   }
@@ -5455,6 +5457,11 @@ export function App() {
     setSkillDraftDescription(match[2]); setSkillDraftInstructions(match[3].trim());
     setSkillDraftSourceNotice(`Revision of ${review.name} · exact source SHA-256 ${review.sha256}. Edit and request approval to create a separate disabled draft. The source stays available for a future restore.`);
     setSkillReview(undefined); setModelsError(undefined);
+  }
+  async function stageRetainedSkillVersion(name: string, digest: string) {
+    const review = await invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name });
+    if (review.name !== name || review.sha256 !== digest) throw new Error("Retained skill changed.");
+    stageSkillRevision(review);
   }
   async function stageWorkflowSkillDraft(workflowId: string) {
     if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the current unsaved skill draft with this saved workflow candidate? No skill will be created or enabled by this review.")) return;
@@ -8125,6 +8132,7 @@ export function App() {
                     {skill.enabled ? "Disable" : "Review"}
                   </button>
                   {skill.source === "omnix-custom" && skill.installed && <button type="button" disabled={!status.connected} onClick={() => void invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name: skill.name }).then(stageSkillRevision).catch((error) => setModelsError(String(error)))}>Stage revision</button>}
+                  {skill.source === "omnix-custom" && skill.installed && <FeatureLoadBoundary feature="Skill revision history"><Suspense fallback={<p role="status">Loading revision history…</p>}><SkillRevisionHistory name={skill.name} connected={status.connected} onStage={stageRetainedSkillVersion} /></Suspense></FeatureLoadBoundary>}
                 </article>
               ))
             )}

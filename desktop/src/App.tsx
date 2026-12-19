@@ -23,6 +23,7 @@ import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./m
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
+import { moveScreenTextHistory, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import type { SecuritySarifPreview } from "./security-sarif-preview";
@@ -607,6 +608,7 @@ export function App() {
   const screenRedactionQueueRef = useRef<{ revision: number; url: string; regions: ReturnType<typeof screenCropPixels>[] } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
+  const [screenTextHistory, setScreenTextHistory] = useState<ScreenTextHistory | null>(null);
   const [screenComparisonEpoch, setScreenComparisonEpoch] = useState(0);
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
   const [screenSensitiveScan, setScreenSensitiveScan] = useState<{ source: string; imageUrl: string; revision: number; counts: Record<ScreenSensitiveCategory, number> } | null>(null);
@@ -638,6 +640,19 @@ export function App() {
   const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
+  function applyScreenTextChange(text: string) {
+    setScreenTextHistory(recordScreenTextChange(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, text));
+    setScreenOcrText(text);
+  }
+  function moveScreenText(direction: "undo" | "redo") {
+    const next = moveScreenTextHistory(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, direction);
+    if (!next || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    setScreenTextHistory(next);
+    setScreenOcrText(next.current);
+    setScreenAllRedactionReview(null);
+    setScreenSensitiveScan(null);
+    setClipboardImageStatus("Reviewed text restored locally. The screenshot and saved or staged copies are unchanged. Restored text may contain private information.");
+  }
   useEffect(() => {
     if (screenAllRedactionReview && !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText,
       clipboardImageUrlRef.current, clipboardImageRevisionRef.current)) setScreenAllRedactionReview(null);
@@ -1263,7 +1278,7 @@ export function App() {
     setScreenCropBusy(false);
     setScreenResizeBusy(false);
     setScreenOriginalAvailable(false);
-    setScreenOcrText("");
+    setScreenTextHistory(null); setScreenOcrText("");
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
@@ -1478,7 +1493,7 @@ export function App() {
     setScreenImageSize({ width: review.bounds.width, height: review.bounds.height });
     setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "crop" }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
-    setScreenOcrText("");
+    setScreenTextHistory(null); setScreenOcrText("");
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. ${screenImageHistoryRef.current.canRestore ? "The source can be restored until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
@@ -1585,7 +1600,7 @@ export function App() {
     setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "redact", regions: review.regions?.length ?? 1 }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
-    setScreenOcrText("");
+    setScreenTextHistory(null); setScreenOcrText("");
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the opaque image redaction locally. Review the image before OCR. ${screenImageHistoryRef.current.canRestore ? "The source remains available for Restore until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "This image meets the optional local OCR input size limit." : "This image is still above the optional local OCR input size limit."} Nothing was saved or sent.`);
@@ -1609,7 +1624,7 @@ export function App() {
     setScreenImageLineage(restoreScreenImageLineage);
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOriginalAvailable(false);
-    setScreenOcrText("");
+    setScreenTextHistory(null); setScreenOcrText("");
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Restored the original ${original.width} × ${original.height} screenshot in this window. The current review text was cleared; saved notes and the OS clipboard were not changed.`);
@@ -1694,7 +1709,7 @@ export function App() {
     setScreenImageSize({ width: review.width, height: review.height });
     setScreenImageLineage((lineage) => recordScreenImageOperation(lineage, { kind: "resize" }));
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
-    setScreenOcrText("");
+    setScreenTextHistory(null); setScreenOcrText("");
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. ${screenImageHistoryRef.current.canRestore ? "The source can be restored." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
@@ -1729,7 +1744,7 @@ export function App() {
       const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
       const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
-      if (review.outcome === "replaced") { setScreenOcrText(review.text); setScreenNoteSavedPath(review.savedPath); setScreenNoteVerifiedContent(""); }
+      if (review.outcome === "replaced") { applyScreenTextChange(review.text); setScreenNoteSavedPath(review.savedPath); setScreenNoteVerifiedContent(""); }
       setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Your current review was left unchanged." :
         review.outcome === "unchanged" ? "Local OCR matched the current review. No changes were made." :
         `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.`);
@@ -1770,7 +1785,7 @@ export function App() {
     try {
       const redacted = redactScreenTextSelection(screenOcrText, editor.selectionStart, editor.selectionEnd);
       setScreenAllRedactionReview(null);
-      setScreenOcrText(redacted);
+      applyScreenTextChange(redacted);
       setScreenNoteSavedPath("");
       setScreenNoteVerifiedContent("");
       setClipboardImageStatus("Selected review text was replaced locally with [REDACTED]. Check the remaining text before Chat or Brain handoff. The screenshot image, OS clipboard and previously saved notes were not changed.");
@@ -1822,7 +1837,7 @@ export function App() {
       setClipboardImageStatus("The screenshot or reviewed text changed. Preview exact matches again; no redaction was applied.");
       return;
     }
-    setScreenOcrText(preview.redactedText);
+    applyScreenTextChange(preview.redactedText);
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setScreenAllRedactionReview(null);
@@ -8020,9 +8035,15 @@ export function App() {
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
-                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
-                <FeatureLoadBoundary feature="Screenshot text excerpt"><Suspense fallback={<p role="status">Loading text selection…</p>}><ScreenTextExcerpt key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(text); setClipboardImageStatus("Reviewed excerpt applied to the text only. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
-                <FeatureLoadBoundary feature="Selective screenshot text redaction"><Suspense fallback={<p role="status">Loading text redaction…</p>}><ScreenSelectiveRedaction key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(text); setClipboardImageStatus("Selected text occurrences redacted locally. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
+                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenTextHistory(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                {screenTextHistory?.revision === clipboardImageRevisionRef.current && screenTextHistory.current === screenOcrText && <div className="candidate" aria-label="Screenshot text change history">
+                  <p className="muted">Temporary history for applied text changes. Undo may restore private text. Typing manually clears this history. The image and saved copies are unaffected.</p>
+                  <button type="button" disabled={!screenTextHistory.past.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("undo")}>Undo text change</button>
+                  <button type="button" disabled={!screenTextHistory.future.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("redo")}>Redo text change</button>
+                  <button type="button" onClick={() => setScreenTextHistory(null)}>Clear temporary text history</button>
+                </div>}
+                <FeatureLoadBoundary feature="Screenshot text excerpt"><Suspense fallback={<p role="status">Loading text selection…</p>}><ScreenTextExcerpt key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); applyScreenTextChange(text); setClipboardImageStatus("Reviewed excerpt applied to the text only. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
+                <FeatureLoadBoundary feature="Selective screenshot text redaction"><Suspense fallback={<p role="status">Loading text redaction…</p>}><ScreenSelectiveRedaction key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); applyScreenTextChange(text); setClipboardImageStatus("Selected text occurrences redacted locally. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={previewEverySelectedScreenshotTextMatch}>Preview all exact matches</button>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={scanScreenshotReviewForSensitiveText}>Find possible private text locally</button>

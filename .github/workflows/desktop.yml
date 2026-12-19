@@ -1273,6 +1273,14 @@ jobs:
           & wpr.exe -start FileIO -start Registry -filemode -recordtempto $env:RUNNER_TEMP *> $null
           if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
           else { Write-Host 'LPAC File I/O trace unavailable: WPR could not start on this disposable runner' }
+      - name: Start bounded LPAC Code Integrity ETW trace
+        if: always()
+        shell: pwsh
+        run: |
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-code-integrity.etl'
+          & logman.exe create trace OMNIX-LPAC-CI -o $trace -p Microsoft-Windows-CodeIntegrity 0xffffffffffffffff 0xff -f bincirc -max 64 -ets *> $null
+          if ($LASTEXITCODE -eq 0) { 'OMNIX_LPAC_CI_TRACE_ACTIVE=1' >> $env:GITHUB_ENV }
+          else { Write-Host 'LPAC Code Integrity ETW trace unavailable on this disposable runner' }
       - name: Validate actual packaged worker LPAC boot with synthetic input
         if: always()
         shell: pwsh
@@ -1287,6 +1295,12 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_guardian.py
+      - name: Stop bounded LPAC Code Integrity ETW trace
+        if: always() && env.OMNIX_LPAC_CI_TRACE_ACTIVE == '1'
+        shell: pwsh
+        run: |
+          & logman.exe stop OMNIX-LPAC-CI -ets *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC Code Integrity ETW trace did not stop cleanly; no policy cause is inferred' }
       - name: Summarise bounded LPAC loader File I/O trace
         if: always() && env.OMNIX_LPAC_TRACE_ACTIVE == '1'
         shell: pwsh
@@ -1320,6 +1334,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: ./scripts/summarise_lpac_code_integrity.ps1 -StartUtc $env:OMNIX_LPAC_TRACE_START -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
+      - name: Summarise bounded LPAC Code Integrity ETW trace
+        if: always() && env.OMNIX_LPAC_CI_TRACE_ACTIVE == '1'
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./scripts/summarise_lpac_code_integrity_etw.ps1 -TracePath (Join-Path $env:RUNNER_TEMP 'omnix-lpac-code-integrity.etl') -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Diagnose staged Python DLL execute access inside LPAC
         if: always()
         shell: pwsh

@@ -1,0 +1,35 @@
+param(
+  [Parameter(Mandatory = $true)][string]$TracePath,
+  [Parameter(Mandatory = $true)][string]$PidFile
+)
+
+# The short, disposable ETL stays on the hosted runner. Never emit event
+# messages, payload values, image paths, process command lines or account data.
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $TracePath -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $PidFile -PathType Leaf)) {
+  Write-Host 'LPAC Code Integrity ETW trace or actual worker PID list unavailable; no policy cause is inferred.'
+  exit 0
+}
+$workerPids = [Collections.Generic.HashSet[int]]::new()
+foreach ($line in @(Get-Content -LiteralPath $PidFile -TotalCount 4)) {
+  $candidate = 0
+  if ([int]::TryParse($line, [ref]$candidate) -and $candidate -gt 0) { [void]$workerPids.Add($candidate) }
+}
+if ($workerPids.Count -eq 0) {
+  Write-Host 'LPAC Code Integrity ETW has no actual worker PIDs; no policy cause is inferred.'
+  exit 0
+}
+try {
+  $events = @(Get-WinEvent -Path $TracePath -MaxEvents 5000 -ErrorAction Stop)
+} catch {
+  Write-Host 'LPAC Code Integrity ETW events could not be decoded; no policy cause is inferred.'
+  exit 0
+}
+$providerEvents = @($events | Where-Object { $_.ProviderName -ceq 'Microsoft-Windows-CodeIntegrity' })
+$workerEvents = @($providerEvents | Where-Object { $workerPids.Contains([int]$_.ProcessId) })
+$ids = @($workerEvents | Group-Object Id | Sort-Object Count -Descending | Select-Object -First 12 |
+  ForEach-Object { "id=$([int]$_.Name) count=$($_.Count)" })
+Write-Host "LPAC Code Integrity ETW: worker_pids=$($workerPids.Count) events_read=$($events.Count) provider_events=$($providerEvents.Count) worker_header_pid_events=$($workerEvents.Count) capped=$($events.Count -ge 5000)"
+foreach ($item in $ids) { Write-Host "LPAC Code Integrity ETW worker event: $item" }
+Write-Host 'An empty or unmatched trace does not prove that the Windows loader permitted the image.'

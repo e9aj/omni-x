@@ -674,6 +674,8 @@ export function App() {
   const [matrixStatus, setMatrixStatus] = useState("");
   const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const queueReadRevisionRef = useRef(0);
+  const queueShownSessionRef = useRef<string | null>(null);
   const [queueRefreshBusy, setQueueRefreshBusy] = useState(false);
   const [queueRefreshStatus, setQueueRefreshStatus] = useState("");
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
@@ -1295,11 +1297,32 @@ export function App() {
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession]);
   useEffect(() => {
-    if (!sessionId || !status.connected || temporarySession) { setQueuedMessages([]); setQueuedDraftId(undefined); return; }
+    const revision = ++queueReadRevisionRef.current;
+    if (!sessionId || temporarySession) {
+      queueShownSessionRef.current = null;
+      setQueuedMessages([]);
+      setQueuedDraftId(undefined);
+      return;
+    }
+    if (queueShownSessionRef.current !== sessionId) {
+      // Never show or start the previous conversation's queue while the new
+      // conversation is loading, even when its backend read is slow.
+      queueShownSessionRef.current = sessionId;
+      setQueuedMessages([]);
+    }
+    if (!status.connected) return;
     let current = true;
     void invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "list", itemId: null, content: null, position: null })
-      .then((result) => { if (current && Array.isArray(result?.queue)) setQueuedMessages(result.queue); })
-      .catch(() => { if (current) setQueuedMessages([]); });
+      .then((result) => {
+        if (current && revision === queueReadRevisionRef.current && sessionIdRef.current === sessionId && Array.isArray(result?.queue)) {
+          setQueuedMessages(result.queue);
+        }
+      })
+      .catch(() => {
+        if (current && revision === queueReadRevisionRef.current && sessionIdRef.current === sessionId) {
+          setQueueRefreshStatus("Could not refresh this conversation's saved queue. Use Refresh saved queue to see the current items.");
+        }
+      });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession]);
   useEffect(() => { setQueuedDraftId(undefined); setQueueRefreshStatus(""); }, [sessionId]);
@@ -1763,8 +1786,10 @@ export function App() {
       const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean; claimed?: boolean; updated?: boolean }>("backend_session_queue", {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
       });
+      if (sessionIdRef.current !== sessionId) return false;
       if (action === "add" && result.item) setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
-      else if (result.queue) setQueuedMessages(result.queue);
+      else if (result.queue) publishQueuedMessages(result.queue);
+      if (action === "add" && result.item) queueReadRevisionRef.current++;
       return action !== "remove" && action !== "complete" || result.removed === true;
     } catch (error) { setModelsError(String(error)); return false; }
   }
@@ -1774,24 +1799,32 @@ export function App() {
     if (!selectedSession || temporarySession || !status.connected || runningRef.current || queueRefreshBusy) return;
     setQueueRefreshBusy(true);
     setQueueRefreshStatus("");
+    const revision = ++queueReadRevisionRef.current;
     try {
       const result = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
         sessionId: selectedSession, action: "list", itemId: null, content: null, position: null,
       });
-      if (sessionIdRef.current !== selectedSession || runningRef.current) return;
+      if (sessionIdRef.current !== selectedSession || runningRef.current || revision !== queueReadRevisionRef.current) return;
       if (!Array.isArray(result?.queue) || result.queue.length > 50 ||
           !result.queue.every((item) => item && typeof item.id === "string" &&
             typeof item.content === "string" && ["pending", "dispatching", "review"].includes(item.dispatch_state))) {
         throw new Error("Saved queue readback was invalid.");
       }
       if (autoQueueBatchRef.current || pendingQueueContinuation) stopQueueContinuation();
-      setQueuedMessages(result.queue);
+      publishQueuedMessages(result.queue);
       setQueueRefreshStatus(`Saved queue refreshed: ${result.queue.length} item${result.queue.length === 1 ? "" : "s"}. Nothing was sent.`);
     } catch {
       if (sessionIdRef.current === selectedSession) setQueueRefreshStatus("Could not refresh the saved queue. Nothing was sent; try again before starting a message.");
     } finally {
       setQueueRefreshBusy(false);
     }
+  }
+
+  function publishQueuedMessages(queue: QueuedMessage[]) {
+    // A completed queue operation supersedes any older navigation read. The
+    // backend still decides whether a row can be claimed for dispatch.
+    queueReadRevisionRef.current++;
+    setQueuedMessages(queue);
   }
 
   async function editQueuedMessage(item: QueuedMessage) {
@@ -1850,7 +1883,7 @@ export function App() {
       const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "list", itemId: null, content: null, position: null });
       if (sessionIdRef.current !== sessionId) return;
       const head = current.queue?.[0];
-      setQueuedMessages(current.queue ?? []);
+      publishQueuedMessages(current.queue ?? []);
       if (!head || head.id !== item.id || head.content !== item.content || head.dispatch_state !== item.dispatch_state) {
         autoQueueRemainingRef.current = 0;
         autoQueueBatchRef.current = null;
@@ -1896,21 +1929,22 @@ export function App() {
       const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
         sessionId: pending.sessionId, action: "list", itemId: null, content: null, position: null,
       });
+      if (sessionIdRef.current !== pending.sessionId) return;
       const next = current.queue?.[0];
       if (!next || next.id !== pending.item.id || next.dispatch_state !== "pending") {
         autoQueueRemainingRef.current = 0;
         setPendingQueueContinuation(undefined);
-        setQueuedMessages(current.queue ?? []);
+        publishQueuedMessages(current.queue ?? []);
         setModelsError("The next queued item changed before confirmation. Nothing was sent; review the current queue before continuing.");
         return;
       }
       if (next.content !== pending.item.content) {
-        setQueuedMessages(current.queue);
+        publishQueuedMessages(current.queue);
         setPendingQueueContinuation({ ...pending, item: next });
         setModelsError("The queued text changed after it was shown. Review the updated text and authorise it separately before sending.");
         return;
       }
-      setQueuedMessages(current.queue);
+      publishQueuedMessages(current.queue);
       setPendingQueueContinuation(undefined);
       setModelsError(undefined);
       stageQueuedMessage(next);
@@ -1970,7 +2004,7 @@ export function App() {
         });
         if (!claim?.claimed) throw new Error("Queued message could not be claimed for sending.");
         queuedClaimed = true;
-        if (claim.queue) setQueuedMessages(claim.queue);
+        if (claim.queue) publishQueuedMessages(claim.queue);
         if (sessionIdRef.current !== sendingQueueSessionId) {
           await invoke("backend_session_queue", { sessionId: sendingQueueSessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
           runningRef.current = false;
@@ -2036,16 +2070,16 @@ export function App() {
       if (sendingQueuedId) {
         try {
           const removed = await invoke<{ removed: boolean; queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "complete", itemId: sendingQueuedId, content: null, position: null });
-          if (removed?.removed) { setQueuedMessages(removed.queue); sentQueuedEntry = true; }
+          if (removed?.removed) { publishQueuedMessages(removed.queue); sentQueuedEntry = true; }
           else {
             const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
-            setQueuedMessages(reviewed.queue);
+            publishQueuedMessages(reviewed.queue);
             setModelsError("The message was sent, but its queue record could not be completed. Check the conversation before explicitly retrying or removing it.");
           }
         } catch {
           try {
             const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
-            setQueuedMessages(reviewed.queue);
+            publishQueuedMessages(reviewed.queue);
           } catch { /* Keep the persisted dispatching state; it is still blocked from automatic replay. */ }
           setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the conversation before retrying.");
         }
@@ -2075,7 +2109,7 @@ export function App() {
       if (sendingQueuedId && queuedClaimed) {
         try {
           const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId: sendingQueueSessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
-          setQueuedMessages(reviewed.queue);
+          publishQueuedMessages(reviewed.queue);
         } catch { /* Keep the persisted dispatching state; restart will require explicit review. */ }
       }
       const partial = streamTextRef.current;
@@ -2141,7 +2175,7 @@ export function App() {
                 if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
                 const next = current.queue?.[0];
                 const authorised = batch.items[0];
-                setQueuedMessages(current.queue ?? []);
+                publishQueuedMessages(current.queue ?? []);
                 if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending") {
                   autoQueueRemainingRef.current = 0;
                   autoQueueBatchRef.current = null;
@@ -2178,7 +2212,7 @@ export function App() {
               if (!autoContinueQueueRef.current || sessionIdRef.current !== sendingQueueSessionId) return;
               const next = current.queue?.[0];
               if (!next || next.dispatch_state !== "pending") { autoQueueRemainingRef.current = 0; return; }
-              setQueuedMessages(current.queue);
+              publishQueuedMessages(current.queue);
               setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next, provider: policy.provider, model: policy.model, mode: policy.mode });
             } catch {
               autoQueueRemainingRef.current = 0;

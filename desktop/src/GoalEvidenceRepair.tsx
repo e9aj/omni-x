@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 type Page = { goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number;
   total_characters: number; text: string; next_offset: number | null };
 type Receipt = { goal_id: string; step_id: string; job_id: string; step_index: number; result_sha256: string;
-  excerpt: string; evidence: string; previous_result_sha256: string; review_sha256: string };
+  excerpt: string; evidence: string; previous_result_sha256: string; review_sha256: string; automatic_check_sha256?: string };
 
 export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disabled, onSaved }: {
   goalId: string; stepId: string; jobId: string; index: number; disabled: boolean; onSaved: (goal: unknown) => void;
@@ -51,6 +51,7 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
         const result = await invoke<Receipt>("backend_goal_evidence_repair", { requestBody: body });
         if (result.goal_id !== goalId || result.step_id !== stepId || result.job_id !== jobId || result.step_index !== index ||
             result.result_sha256 !== page.result_sha256 || result.excerpt !== excerpt.trim() || result.evidence !== evidence.trim() ||
+            result.automatic_check_sha256 !== undefined && !/^[a-f0-9]{64}$/.test(result.automatic_check_sha256) ||
             !/^[a-f0-9]{64}$/.test(result.review_sha256) || !/^[a-f0-9]{64}$/.test(result.previous_result_sha256)) throw new Error("Invalid evidence preview.");
         setReceipt(result);
       }
@@ -58,8 +59,8 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
     finally { setBusy(false); }
   }
   return <details className="candidate">
-    <summary>Re-review changed manual evidence · milestone {index + 1}</summary>
-    <p>Review the current saved result and its implications for later work. Earlier evidence is retained in the local history. Automatic checks cannot be replaced here. No task will resume.</p>
+    <summary>Re-review changed evidence · milestone {index + 1}</summary>
+    <p>Review the current saved result and its implications for later work. Earlier evidence is retained in the local history. An automatic check must remain unchanged and still match. No task will resume.</p>
     <fieldset disabled={disabled || busy}>
       <legend>Exact saved result</legend>
       <button type="button" onClick={() => void load()}>Load current result</button>
@@ -74,6 +75,7 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
         <button type="button" disabled={!valid} onClick={() => void review(false)}>Preview re-review</button>
         {receipt && <section aria-label="Exact evidence re-review">
           <p>Previous result <code>{receipt.previous_result_sha256}</code> → current result <code>{receipt.result_sha256}</code></p>
+          {receipt.automatic_check_sha256 && <p>The unchanged automatic content check still matches. Check SHA-256 <code>{receipt.automatic_check_sha256}</code></p>}
           <p>Excerpt: {receipt.excerpt}</p><p>Owner evidence: {receipt.evidence}</p>
           <label><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> I reviewed the changed result and its effect on later work.</label>
           <button type="button" disabled={!confirmed} onClick={() => void review(true)}>Save reviewed evidence without resuming</button>

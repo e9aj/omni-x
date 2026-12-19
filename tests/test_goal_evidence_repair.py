@@ -74,7 +74,7 @@ def test_stale_result_policy_and_automatic_binding_fail_closed(changed):
     with store.db:
         store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), body["goal_id"]))
         store.db.execute("UPDATE jobs SET policy_json=? WHERE id=?", (json.dumps({"goal_id": body["goal_id"], "goal_step_id": body["step_id"]}), body["job_id"]))
-    with pytest.raises(ValueError, match="manual evidence"):
+    with pytest.raises(ValueError, match="automatic evidence check"):
         goal_evidence_repair(service, body)
 
 

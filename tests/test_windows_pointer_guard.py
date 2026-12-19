@@ -19,3 +19,18 @@ def test_packaged_keyboard_uses_foreground_bound_input():
     assert source.count("Send-DesktopText($promptName)") == 2
     assert "::SendControlHome($WindowHandle)" in source
     assert "::SendUnicodeText($text, $WindowHandle)" in source
+
+
+def test_reviewed_import_actions_use_exact_accessible_control_without_pointer_input():
+    source = (Path(__file__).resolve().parents[1] / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    helper = source.split("function Invoke-VerifiedAccessibleButton", 1)[1].split("function Invoke-DesktopButton", 1)[0]
+    assert "Refresh-DesktopWindow" in helper
+    assert "$button.Current.Name -cne $name" in helper
+    assert "$button.Current.IsOffscreen" in helper
+    assert "Assert-DesktopForeground" in helper
+    assert "GetForegroundWindow() -ne $WindowHandle" in helper
+    assert helper.count("$action.Invoke()") == 1
+    assert "SendInput" not in helper and "ClickVerifiedWindow" not in helper
+    for name in ("Confirm local conversation import", "Confirm complete-file import"):
+        assert f"Invoke-VerifiedAccessibleButton '{name}'" in source
+        assert f"Invoke-DesktopButton '{name}' -ForcePointer" not in source

@@ -525,6 +525,31 @@ function Find-DesktopValueControl([string]$name, [int]$attempts = 100) {
   throw "Packaged desktop value control unavailable: $name"
 }
 
+function Invoke-VerifiedAccessibleButton([string]$name) {
+  # Invoke only the exact button in the owned window. WebView2 can report a
+  # stale pointer rectangle after scrolling long review forms. UI Automation
+  # addresses the control directly and never sends input to a shell window.
+  Refresh-DesktopWindow
+  $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
+  try { $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    Refresh-DesktopWindow
+    $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 1 -Optional
+    if ($button -and -not $button.Current.IsOffscreen) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $button -or -not $button.Current.IsEnabled -or $button.Current.IsOffscreen -or $button.Current.Name -cne $name) {
+    throw "Exact accessible button is unavailable: $name"
+  }
+  $action = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+  Assert-DesktopForeground "accessible button: $name"
+  if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    throw "Exact desktop window lost foreground before accessible action: $name"
+  }
+  # Never repeat an ambiguous action. Callers verify the real postcondition.
+  $action.Invoke()
+}
+
 function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   $expectedControl = switch ($name) {
     'Brain' { 'New note path' }
@@ -2338,34 +2363,16 @@ try {
   $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
   if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
-  Invoke-DesktopButton 'Review full bounded note text locally' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Review full bounded note text locally'
   $fullMigrationNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
   if ($fullMigrationNote -notmatch 'Synthetic migration question' -or $fullMigrationNote -notmatch 'Synthetic migration answer') { throw 'The exact full conversation note was not visible before import' }
-  Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Mark exact note reviewed'
   Assert-DesktopMigrationReviewMarked
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
-  $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10
-  try { $reviewControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-  catch { Invoke-DesktopButton 'Review local import' -ForcePointer }
-  # Verify the exact visible scope disclosure through the confirmation button's accessible description.
-  # WebView2 can expose the status paragraph as a described-by relation rather
-  # than a separate named text node. The confirmation control only appears
-  # after the review state is rendered.
-  try { $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 10 }
-  catch {
-    # Reviewing stages local UI state only. Retry by pointer if WebView2
-    # exposed InvokePattern without dispatching React's click.
-    Invoke-DesktopButton 'Review local import' -ForcePointer
-    try { $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 10 }
-    catch {
-      $reviewControl = Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 2
-      $reviewControl.SetFocus()
-      if (-not [OmnixUiNativeWindow]::SendEnter($WindowHandle)) { throw 'Packaged local import review keyboard activation failed' }
-      $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
-    }
-  }
+  Invoke-VerifiedAccessibleButton 'Review local import'
+  $migrationDisclosure = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $migrationDisclosureText = [string]$migrationDisclosure.Current.HelpText
   if ($migrationDisclosureText -notmatch 'Only this conversation will be copied to a new local Brain note' -or $migrationDisclosureText -notmatch 'private analysis is excluded') {
     # WebView2 can omit aria-describedby from UIA HelpText while still exposing
@@ -2382,7 +2389,7 @@ try {
   try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null }
   catch { $unconfirmedImportAbsent = $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404 }
   if (-not $unconfirmedImportAbsent) { throw 'Reviewing the packaged import unexpectedly created a Brain note before explicit confirmation' }
-  Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Confirm local conversation import'
   $migrationResultControl = Find-DesktopValueContaining 'Imported 2 messages' 60
   $migrationResultText = Get-DesktopAccessibleText $migrationResultControl
   if ($migrationResultText -notmatch 'Imported 2 messages' -or $migrationResultText -notmatch 'No provider was called') { throw 'Packaged conversation import did not expose the exact local import result' }
@@ -2454,13 +2461,13 @@ try {
   if ((Get-DesktopSelectedValue $laterSelection) -cne 'Synthetic later-page conversation · 2 messages') { throw 'The later-page synthetic conversation was not selected' }
   $laterPreview = Get-DesktopAccessibleText (Find-DesktopNamedElement 'Selected conversation preview' 30)
   if ($laterPreview -notmatch 'Synthetic page question 200' -or $laterPreview -notmatch 'Synthetic page answer 200') { throw 'The later-page conversation preview was incomplete' }
-  Invoke-DesktopButton 'Review full bounded note text locally' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Review full bounded note text locally'
   $laterFullNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
   if ($laterFullNote -notmatch 'Synthetic page question 200' -or $laterFullNote -notmatch 'Synthetic page answer 200') { throw 'The exact later-page full note was not visible before import' }
-  Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Mark exact note reviewed'
   Assert-DesktopMigrationReviewMarked
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $laterNotePath
-  Invoke-DesktopButton 'Review local import' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Review local import'
   $laterConfirm = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
   $laterDisclosure = [string]$laterConfirm.Current.HelpText
   if ($laterDisclosure -notmatch 'Only this conversation will be copied to a new local Brain note') {
@@ -2471,7 +2478,7 @@ try {
   try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($laterNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null; $laterPrematureNote = $true }
   catch { if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw } }
   if ($laterPrematureNote) { throw 'The later-page import created a Brain note before confirmation' }
-  Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
+  Invoke-VerifiedAccessibleButton 'Confirm local conversation import'
   [void](Find-DesktopValueContaining 'Imported 2 messages' 60)
   $laterReadback = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($laterNotePath))" -Headers $Headers -TimeoutSec 3
   if ($laterReadback.content -notmatch 'Synthetic page question 200' -or $laterReadback.content -notmatch 'Synthetic page answer 200' -or
@@ -2582,7 +2589,7 @@ Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 Write-FocusCheckpoint 'after-markdown-destination-edit'
 # Review the complete-file boundary separately from the bounded page preview.
 # The exact destination must still be absent before the single create action.
-Invoke-DesktopButton 'Review Markdown import' -ForcePointer
+Invoke-VerifiedAccessibleButton 'Review Markdown import'
 $markdownConfirmationGroup = Find-DesktopNamedElement 'Confirm complete Markdown import' 30
 $markdownConfirmationParts = [System.Collections.Generic.List[string]]::new()
 $markdownConfirmationNodes = $markdownConfirmationGroup.FindAll([System.Windows.Automation.TreeScope]::Descendants,
@@ -2616,7 +2623,7 @@ try {
 }
 # This is the one create action. Never retry an uncertain delivery; require the
 # exact saved note and source provenance through authenticated readback below.
-Invoke-DesktopButton 'Confirm complete-file import' -ForcePointer
+Invoke-VerifiedAccessibleButton 'Confirm complete-file import'
 Write-FocusCheckpoint 'after-markdown-write-invoke'
 try {
   $markdownStatus = Find-DesktopTextContaining "Imported and read back the exact source-bound note at $markdownDestination" 100

@@ -4,8 +4,40 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from scripts.check_packaged_lpac_protocol_boundaries import protocol_cases
+
+
+def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch):
+    from scripts import check_packaged_lpac_protocol_boundaries as protocol
+    fds = iter(range(10, 16))
+    written, options = [], []
+    class Worker:
+        parent_watch_handle = 99
+        def __init__(self, *_args, **kwargs):
+            options.append(kwargs)
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def wait(self, _timeout):
+            return 0
+    def write(_fd, data):
+        written.append(bytes(data[:2]))
+        return min(2, len(data))
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda fd: fd))
+    monkeypatch.setattr(protocol, "LpacWorker", Worker)
+    monkeypatch.setattr(protocol.os, "pipe", lambda: (next(fds), next(fds)))
+    monkeypatch.setattr(protocol.os, "set_inheritable", lambda *_: None)
+    monkeypatch.setattr(protocol.os, "close", lambda *_: None)
+    monkeypatch.setattr(protocol.os, "write", write)
+    monkeypatch.setattr(protocol.os, "read", lambda *_: b"")
+    result = protocol._run_case(Path("fixture.exe"), "--provider-broker-worker",
+                                lambda handle: str(handle).encode() + b"-request\n", parent_watch=True)
+    assert result == (0, b"", b"")
+    assert b"".join(written) == b"99-request\n"
+    assert options[0]["parent_watch"] is True
 
 
 def test_synthetic_protocol_cases_against_real_unisolated_workers():

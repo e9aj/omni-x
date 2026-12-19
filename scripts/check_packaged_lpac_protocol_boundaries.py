@@ -42,10 +42,10 @@ def protocol_cases(parent_pid: int, parent_created: int):
     ]
 
 
-def _run_case(executable: Path, argument: str, request: bytes) -> tuple[int, bytes, bytes]:
+def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = False) -> tuple[int, bytes, bytes]:
     import msvcrt
 
-    if not request or len(request) > 2048:
+    if not callable(request) and (not isinstance(request, bytes) or not request or len(request) > 2048):
         raise ValueError("synthetic protocol request is out of bounds")
     opened: set[int] = set()
 
@@ -66,9 +66,14 @@ def _run_case(executable: Path, argument: str, request: bytes) -> tuple[int, byt
         for fd in (child_in, child_out, child_err):
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_in, child_out, child_err))
-        with LpacWorker(executable, (argument,), ipc_handles=handles, stage_bundle=True) as worker:
+        with LpacWorker(executable, (argument,), ipc_handles=handles, stage_bundle=True,
+                        parent_watch=parent_watch) as worker:
             for fd in (child_in, child_out, child_err):
                 close(fd)
+            if callable(request):
+                request = request(worker.parent_watch_handle)
+            if not isinstance(request, bytes) or not request or len(request) > 2048:
+                raise ValueError("synthetic protocol request is out of bounds")
             try:
                 remaining = memoryview(request)
                 while remaining:
@@ -117,6 +122,27 @@ def check_packaged_protocol(bundle: Path) -> None:
         except Exception:
             raise RuntimeError(f"packaged LPAC protocol check failed: {label}") from None
         print(f"Packaged LPAC protocol check passed: {label}")
+    # Exercise the actual packaged opaque broker worker without invoking a
+    # provider, supplying credentials or enabling the production gate.
+    created = current_windows_creation_time()
+    request_id = "a" * 43
+    for forged in (False, True):
+        def request(handle):
+            if not handle:
+                raise ValueError("synthetic parent watch is unavailable")
+            return json.dumps({"type": "broker_start", "request_id": request_id,
+                "parent_pid": os.getpid(), "parent_created": created + int(forged),
+                "parent_watch_handle": handle}, separators=(",", ":")).encode() + b"\n"
+        expected = ({"type": "error", "error": "Provider broker handshake failed"} if forged else
+                    {"type": "provider_request", "request_id": request_id})
+        try:
+            code, output, error = _run_case(executable, "--provider-broker-worker", request, parent_watch=True)
+            if code != int(forged) or len(output) > 4096 or len(error) > 4096 or json.loads(output) != expected:
+                raise ValueError("invalid broker handshake response")
+        except Exception:
+            label = "forged-parent" if forged else "valid-parent"
+            raise RuntimeError(f"packaged LPAC broker handshake unverified: {label}") from None
+    print("Packaged LPAC opaque broker handshake checks passed")
 
 
 if __name__ == "__main__":

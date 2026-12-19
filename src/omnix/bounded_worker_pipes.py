@@ -9,7 +9,7 @@ from .windows_lpac_worker import LpacUnavailable
 
 
 def exchange_owned_pipes(worker, request: bytes, stdin: int, stdout: int, stderr: int,
-                         *, timeout: float = 30.0) -> bytes:
+                         *, timeout: float = 30.0, cancel_event=None, deadline: float | None = None) -> bytes:
     """After validation, take ownership of the three parent descriptors.
 
     The worker must implement wait(milliseconds) and close(), with close stopping
@@ -17,7 +17,9 @@ def exchange_owned_pipes(worker, request: bytes, stdin: int, stdout: int, stderr
     """
     descriptors = (stdin, stdout, stderr)
     if (not isinstance(request, bytes) or not request or len(request) > 1_100_000
-            or len(set(descriptors)) != 3 or not 0 < timeout <= 30):
+            or len(set(descriptors)) != 3 or not 0 < timeout <= 30
+            or cancel_event is not None and not callable(getattr(cancel_event, "is_set", None))
+            or deadline is not None and (type(deadline) not in (int, float) or not 0 < deadline <= 1e15)):
         raise ValueError("invalid bounded worker exchange")
     errors = threading.Event()
     output: list[bytes] = []
@@ -56,14 +58,23 @@ def exchange_owned_pipes(worker, request: bytes, stdin: int, stdout: int, stderr
             os.close(fd)
 
     jobs = ((stdin, write, ()), (stdout, read, (stdout, True)), (stderr, read, (stderr, False)))
+    exchange_deadline = deadline
     try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Task cancelled")
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Owned worker exchange exceeded its deadline")
         for fd, target, args in jobs:
             thread = threading.Thread(target=target, args=args, daemon=True)
             thread.start()
             started.add(fd)
             threads.append(thread)
         deadline = time.monotonic() + timeout
+        if exchange_deadline is not None:
+            deadline = min(deadline, exchange_deadline)
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Task cancelled")
             if errors.is_set():
                 raise LpacUnavailable("Guardian isolated IPC failed")
             if time.monotonic() >= deadline:

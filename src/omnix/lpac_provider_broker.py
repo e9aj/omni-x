@@ -10,10 +10,13 @@ from __future__ import annotations
 import hmac
 import json
 import math
+import os
 import secrets
+import sys
 import threading
 import time
 from dataclasses import asdict, fields
+from pathlib import Path
 from typing import Callable
 
 from .config import Settings
@@ -162,11 +165,90 @@ class LpacProviderBroker:
                 raise ProviderBrokerError("Provider broker response is invalid")
             emit({"type": "result", "result": result})
             return result
-        except Exception:
+        except Exception as exc:
             # Never send provider exception text, credentials or request data to
             # the child. An ambiguous call is never retried by this broker.
+            from .provider_process import ProviderCleanupError
+            if isinstance(exc, ProviderCleanupError):
+                raise
             if cancel_event.is_set():
                 raise RuntimeError("Task cancelled") from None
             if time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded") from None
             raise ProviderBrokerError("Provider broker transport failed; request was not retried") from None
+
+
+def _owned_lpac_handshake(request_id: str, cancel_event, deadline: float) -> bytes:
+    """Exchange an opaque ID only with one owned, verified LPAC process."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        raise ProviderBrokerError("Packaged Windows provider isolation is unavailable")
+    import msvcrt
+    from .bounded_worker_pipes import exchange_owned_pipes
+    from .process_identity import current_windows_creation_time
+    from .windows_lpac_worker import LpacWorker
+
+    executable = Path(sys.executable)
+    if executable.name.casefold() != "omnix-backend.exe" or not (executable.parent / "_internal").is_dir():
+        raise ProviderBrokerError("Packaged Windows provider isolation is unavailable")
+    opened: set[int] = set()
+
+    def pipe():
+        pair = os.pipe()
+        opened.update(pair)
+        return pair
+
+    def close(fd):
+        if fd in opened:
+            os.close(fd)
+            opened.remove(fd)
+
+    try:
+        child_in, parent_in = pipe()
+        parent_out, child_out = pipe()
+        parent_err, child_err = pipe()
+        for fd in (child_in, child_out, child_err):
+            os.set_inheritable(fd, True)
+        handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_in, child_out, child_err))
+        with LpacWorker(executable, ("--provider-broker-worker",), ipc_handles=handles,
+                        stage_bundle=True, parent_watch=True) as worker:
+            for fd in (child_in, child_out, child_err):
+                close(fd)
+            if not worker.parent_watch_handle:
+                raise ProviderBrokerError("Provider broker parent supervision is unavailable")
+            request = _json_bytes({"type": "broker_start", "request_id": request_id,
+                "parent_pid": os.getpid(), "parent_created": current_windows_creation_time(),
+                "parent_watch_handle": worker.parent_watch_handle}) + b"\n"
+            for fd in (parent_in, parent_out, parent_err):
+                opened.remove(fd)
+            return exchange_owned_pipes(worker, request, parent_in, parent_out, parent_err,
+                                        timeout=30, cancel_event=cancel_event, deadline=deadline)
+    finally:
+        for fd in tuple(opened):
+            close(fd)
+
+
+def execute_brokered_lpac_provider(settings: Settings, messages: list[dict], tools: list[dict] | None,
+                                   parameters: dict | None, on_delta, cancel_event, *, deadline: float,
+                                   plan_account_id: str | None, admit: Callable[[dict], bool]) -> dict:
+    """Gated future route; the trusted owned provider transport remains authoritative.
+
+    The LPAC worker receives only an opaque handshake. It never sees credentials,
+    prompts, tools or provider output. No current caller routes here.
+    """
+    lease = LpacProviderBroker(settings, messages, tools, parameters, on_delta is not None, plan_account_id, admit)
+    if (not callable(getattr(cancel_event, "is_set", None)) or type(deadline) not in (int, float)
+            or not 0 < deadline <= 1e15 or not math.isfinite(deadline)):
+        raise ProviderBrokerError("Provider broker cancellation or deadline is invalid")
+    if cancel_event.is_set():
+        raise RuntimeError("Task cancelled")
+    if time.monotonic() >= deadline:
+        raise RuntimeError("Task timeout exceeded")
+    try:
+        frame = _owned_lpac_handshake(lease.request_id(), cancel_event, deadline)
+        # The worker has exited and its owned resources are closed before any
+        # provider call. Discard wire-format frames; only the trusted transport
+        # supplies the returned result and streaming callbacks.
+        return lease.dispatch(frame, lambda _frame: None, cancel_event=cancel_event,
+                              deadline=deadline, on_delta=on_delta)
+    finally:
+        lease.revoke()

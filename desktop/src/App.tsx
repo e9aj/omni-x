@@ -146,6 +146,7 @@ const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MigrationImportPreflight = lazy(() => import("./MigrationImportPreflight"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
+const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
@@ -7937,7 +7938,11 @@ export function App() {
             </form>
             <p className="muted">Clear removes in-memory page excerpts from future Council selection. It cannot retract an already submitted Council request or erase a saved output.</p>
             {browserMessage && <p className="muted" role="status" aria-live="polite">{browserMessage}</p>}
-            {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button></section>}
+            {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button>
+              {browserSourceId && browserSourceUrl && <FeatureLoadBoundary feature="Page excerpt"><Suspense fallback={<p role="status">Loading local excerpt review…</p>}><BrowserPageExcerpt key={browserSourceId}
+                source={{ id: browserSourceId, url: browserSourceUrl, text: browserResult }} disabled={browserBusy || browserClearBusy || studioSaving} onStage={stageReviewedLocalDraft}
+              /></Suspense></FeatureLoadBoundary>}
+            </section>}
             <FeatureLoadBoundary feature="Local HTML review"><Suspense fallback={<p role="status">Loading local HTML review…</p>}>
               <LocalHtmlReview connected={status.connected} />
             </Suspense></FeatureLoadBoundary>

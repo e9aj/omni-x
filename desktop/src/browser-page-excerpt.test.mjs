@@ -1,0 +1,30 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./browser-page-excerpt.ts", import.meta.url), "utf8");
+const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", output)(module, module.exports);
+const { previewBrowserPageExcerpt: preview, browserPageExcerptMatches: matches } = module.exports;
+const page = { id: "00000000-0000-4000-8000-000000000001",
+  url: "https://example.org/private?token=synthetic#fragment", text: "First\r\nSelected 😀 text\r\nLast" };
+const display = page.text.replace(/\r\n?/g, "\n");
+const start = display.indexOf("Selected"), end = display.indexOf("\nLast");
+const draft = preview(page, start, end, true);
+assert.ok(draft.report.includes("Selected 😀 text"));
+assert.ok(draft.report.includes("https://example.org"));
+assert.ok(!draft.report.includes("private") && !draft.report.includes("synthetic") && !draft.report.includes("fragment"));
+assert.ok(!preview(page, start, end, false).report.includes("example.org"));
+assert.equal(matches(draft, page, start, end, true), true);
+assert.equal(matches(draft, { ...page, text: page.text + " changed" }, start, end, true), false);
+assert.equal(matches(draft, { ...page, id: "00000000-0000-4000-8000-000000000002" }, start, end, true), false);
+assert.equal(matches(draft, page, start, end, false), false);
+assert.equal(matches({ ...draft, report: "altered" }, page, start, end, true), false);
+assert.throws(() => preview({ ...page, url: "https://user@example.org/" }, start, end, false));
+assert.throws(() => preview({ ...page, url: "javascript:alert(1)" }, start, end, false));
+assert.throws(() => preview(page, display.indexOf("😀") + 1, end, false));
+assert.throws(() => preview({ ...page, text: "x".repeat(8001) }, 0, 8001, false));
+const tick = String.fromCharCode(96);
+assert.ok(preview({ ...page, text: tick.repeat(3) }, 0, 3, false).report.includes(tick.repeat(4) + "text"));
+console.log("Browser excerpt validation and exact-source checks passed");

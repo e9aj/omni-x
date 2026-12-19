@@ -6,6 +6,51 @@ export type UnconfirmedMigrationNote = {
   source_sha256: string;
   content_sha256: string;
 };
+export type MigrationRecoveryStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export const MIGRATION_RECOVERY_KEY = "omnix-conversation-note-recovery-v1";
+const maxRecoveryNotes = 20;
+
+export function readMigrationRecovery(store: MigrationRecoveryStore): UnconfirmedMigrationNote[] {
+  const raw = store.getItem(MIGRATION_RECOVERY_KEY);
+  if (raw === null) return [];
+  if (raw.length > 20_000) throw new Error("Conversation recovery metadata is unreadable.");
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Conversation recovery metadata is unreadable.");
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).sort().join(",") !== "notes,version" || record.version !== 1 ||
+      !Array.isArray(record.notes) || record.notes.length > maxRecoveryNotes) throw new Error("Conversation recovery metadata is unreadable.");
+  const notes: UnconfirmedMigrationNote[] = [];
+  for (const item of record.notes) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Conversation recovery metadata is unreadable.");
+    const note = item as Record<string, unknown>;
+    if (Object.keys(note).sort().join(",") !== "content_sha256,path,source_sha256" ||
+        typeof note.path !== "string" || !note.path || note.path.length > 400 || /[\u0000-\u001f\u007f]/u.test(note.path) ||
+        typeof note.source_sha256 !== "string" || !sourceDigest.test(note.source_sha256) ||
+        typeof note.content_sha256 !== "string" || !sourceDigest.test(note.content_sha256) ||
+        !migrationDestinationsAvailable([note.path], notes)) throw new Error("Conversation recovery metadata is unreadable.");
+    notes.push({ path: note.path, conversation_id: "",
+      source_sha256: note.source_sha256, content_sha256: note.content_sha256 });
+  }
+  return notes;
+}
+
+export function writeMigrationRecovery(store: MigrationRecoveryStore, notes: UnconfirmedMigrationNote[]): void {
+  if (notes.length > maxRecoveryNotes) throw new Error("Too many uncertain conversation notes.");
+  // Export conversation IDs can be user-authored text. Keep them in this
+  // window only; restart recovery needs just the destination and digests.
+  const payload = JSON.stringify({ version: 1, notes: notes.map((note) => ({
+    path: note.path, source_sha256: note.source_sha256, content_sha256: note.content_sha256,
+  })) });
+  readMigrationRecovery({ getItem: () => payload, setItem: () => undefined, removeItem: () => undefined });
+  if (notes.length) store.setItem(MIGRATION_RECOVERY_KEY, payload);
+  else store.removeItem(MIGRATION_RECOVERY_KEY);
+}
+
+export function migrationRecoveryMatches(left: UnconfirmedMigrationNote[], right: UnconfirmedMigrationNote[]): boolean {
+  return left.length === right.length && left.every((note, index) =>
+    note.path === right[index].path &&
+    note.source_sha256 === right[index].source_sha256 && note.content_sha256 === right[index].content_sha256);
+}
 
 function destinationKey(path: string): string {
   // Windows Brain paths compare without case; Unicode-equivalent spellings

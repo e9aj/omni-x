@@ -30,7 +30,7 @@ import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportable
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
-import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
+import { migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
@@ -975,7 +975,13 @@ export function App() {
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
   const [migrationBatchImportedPaths, setMigrationBatchImportedPaths] = useState<string[]>([]);
-  const [migrationUnconfirmedNotes, setMigrationUnconfirmedNotes] = useState<UnconfirmedMigrationNote[]>([]);
+  const [initialMigrationRecovery] = useState(() => {
+    try { return { notes: readMigrationRecovery(localStorage), issue: "" }; }
+    catch { return { notes: [] as UnconfirmedMigrationNote[], issue: "Conversation recovery metadata could not be read. Inspect Brain before clearing it; new imports are paused." }; }
+  });
+  const [migrationUnconfirmedNotes, setMigrationUnconfirmedNotes] = useState<UnconfirmedMigrationNote[]>(initialMigrationRecovery.notes);
+  const [migrationRecoveryIssue, setMigrationRecoveryIssue] = useState(initialMigrationRecovery.issue);
+  const migrationImportInFlightRef = useRef(false);
   const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
   const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
@@ -3515,12 +3521,40 @@ export function App() {
   function plannedBatchConversations() {
     return planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected);
   }
+  function journalMigrationNotes(notes: UnconfirmedMigrationNote[]) {
+    const durable = readMigrationRecovery(localStorage);
+    if (!migrationRecoveryMatches(durable, migrationUnconfirmedNotes) ||
+        migrationUnconfirmedNotes.length + notes.length > 20 ||
+        !migrationDestinationsAvailable(notes.map((note) => note.path), durable)) throw new Error("Conversation recovery changed or is full.");
+    writeMigrationRecovery(localStorage, [...durable, ...notes]);
+    setMigrationUnconfirmedNotes([...migrationUnconfirmedNotes, ...notes]);
+  }
+  function settleMigrationNotes(paths: string[], current: UnconfirmedMigrationNote[]) {
+    const durable = readMigrationRecovery(localStorage);
+    if (!migrationRecoveryMatches(durable, current)) throw new Error("Conversation recovery changed in another window.");
+    const remaining = current.filter((note) => !paths.includes(note.path));
+    writeMigrationRecovery(localStorage, remaining);
+    setMigrationUnconfirmedNotes(remaining);
+  }
+  function discardUnreadableMigrationRecovery() {
+    if (!migrationRecoveryIssue || migrationBusy || migrationImportInFlightRef.current ||
+        !window.confirm("Discard local conversation recovery metadata? First inspect Brain for notes created before the interruption. This does not delete Brain notes.")) return;
+    try {
+      localStorage.removeItem(MIGRATION_RECOVERY_KEY);
+      setMigrationUnconfirmedNotes([]);
+      setMigrationRecoveryIssue("");
+      setMigrationStatus("Recovery metadata was discarded. Existing Brain notes remain; inspect intended destinations before a new create.");
+    } catch { setMigrationStatus("Recovery metadata could not be removed. New imports remain paused."); }
+  }
   async function inspectUnconfirmedMigrationNote(note: UnconfirmedMigrationNote) {
-    if (!status.connected || migrationBusy) return;
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue) return;
+    migrationImportInFlightRef.current = true;
     setMigrationBusy(true);
+    let verified = false;
     try {
       const size = await verifyUnconfirmedMigrationNote(note, await invoke<unknown>("backend_brain_note", { path: note.path }));
-      setMigrationUnconfirmedNotes((items) => items.filter((item) => item.path !== note.path));
+      verified = true;
+      settleMigrationNotes([note.path], migrationUnconfirmedNotes);
       setMigrationImportedPath(note.path);
       setMigrationSingleReviewed((receipt) => receipt?.conversation_id === note.conversation_id && receipt.source_sha256 === note.source_sha256 ? null : receipt);
       setMigrationBatchSelected((items) => items.filter((item) => item.id !== note.conversation_id || item.source_sha256 !== note.source_sha256));
@@ -3531,12 +3565,20 @@ export function App() {
       void refreshBrainGraph().catch(() => undefined);
     } catch (error) {
       if (isExplicitMissingScreenNote(error)) {
-        setMigrationUnconfirmedNotes((items) => items.filter((item) => item.path !== note.path));
-        setMigrationStatus(`The authenticated Brain read found no note at ${note.path}. That destination is available for a new create-only attempt after exact-source review.`);
+        try {
+          settleMigrationNotes([note.path], migrationUnconfirmedNotes);
+          setMigrationStatus(`The authenticated Brain read found no note at ${note.path}. That destination is available for a new create-only attempt after exact-source review.`);
+        } catch {
+          setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused.");
+          setMigrationStatus(`The note at ${note.path} was absent, but its recovery lock could not be cleared.`);
+        }
+      } else if (verified) {
+        setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused.");
+        setMigrationStatus(`The exact note at ${note.path} was verified, but its recovery lock could not be cleared.`);
       } else {
         setMigrationStatus(`The note at ${note.path} could not be verified against its exact review. This destination remains locked; inspect it manually or retry the authenticated check.`);
       }
-    } finally { setMigrationBusy(false); }
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
@@ -3564,15 +3606,26 @@ export function App() {
   }
   async function importSelectedConversationBatch(confirm = false) {
     const planned = plannedBatchConversations();
-    if (!status.connected || migrationBusy || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || planned.length < 1 || planned.length > 10) return;
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || planned.length < 1 || planned.length > 10) return;
+    if (migrationUnconfirmedNotes.length + planned.length > 20) { setMigrationBatchStatus("The recovery list is full. Check exact Brain notes before importing more."); return; }
     if (!migrationDestinationsAvailable(planned.map((item) => item.destination), migrationUnconfirmedNotes)) { setMigrationBatchConfirming(false); setMigrationBatchStatus("An intended destination has an unconfirmed earlier create. Check its exact Brain note before importing this batch."); return; }
     if (reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== planned.length || planned.length !== migrationBatchSelected.length) { setMigrationBatchConfirming(false); setMigrationBatchStatus("Review and mark the exact full note text for every selected conversation before batch import. Nothing was created."); return; }
     if (!confirm) { setMigrationBatchConfirming(true); setMigrationBatchStatus(`Review the exact ${planned.length} local destination${planned.length === 1 ? "" : "s"} below. Only checked conversations will be imported; private analysis is excluded. Existing Brain notes cannot be overwritten. No provider request or agent-memory update will occur.`); return; }
     setMigrationBatchConfirming(false);
+    migrationImportInFlightRef.current = true;
     setMigrationBusy(true);
     setMigrationBatchImportedPaths([]);
     setMigrationBatchStatus("Importing the reviewed selections from the unchanged export…");
+    let writeStarted = false;
     try {
+      const pending = planned.map((item) => {
+        const receipt = migrationBatchReviewed.find((reviewed) => reviewed.conversation_id === item.conversation_id && reviewed.source_sha256 === migrationSourceHash);
+        if (!receipt) throw new Error("The reviewed note receipt is unavailable. No import was attempted.");
+        return { path: item.destination, conversation_id: receipt.conversation_id, source_sha256: receipt.source_sha256, content_sha256: receipt.content_sha256 };
+      });
+      try { journalMigrationNotes(pending); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      writeStarted = true;
       const result = await invoke<{ source_sha256: string; selected_count: number; imported: Array<{ conversation_id: string; path: string; title: string; message_count: number; source_sha256: string; size: number }>; complete: boolean; failed: { conversation_id: string; destination: string; reason: string } | null }>("backend_brain_import_conversation_batch", { path: migrationPath.trim(), sourceSha256: migrationSourceHash, selections: planned.map((item) => ({ conversation_id: item.conversation_id, destination: item.destination })) });
       if (!result || result.source_sha256 !== migrationSourceHash || result.selected_count !== planned.length || !Array.isArray(result.imported) || result.imported.length > planned.length || typeof result.complete !== "boolean" || !result.imported.every((item, index) => item.conversation_id === planned[index].conversation_id && item.path === planned[index].destination && item.title === planned[index].title && item.message_count === planned[index].message_count && item.source_sha256 === migrationSourceHash && Number.isInteger(item.size) && item.size > 0 && item.size <= 5_000_000)) throw new Error("Batch import readback was invalid; inspect Brain before retrying.");
       if (result.complete ? (result.imported.length !== planned.length || result.failed !== null) : (result.imported.length >= planned.length || result.failed?.conversation_id !== planned[result.imported.length].conversation_id || result.failed.destination !== planned[result.imported.length].destination || result.failed.reason !== "create_failed")) throw new Error("Batch completion state was invalid; inspect Brain before retrying.");
@@ -3581,32 +3634,27 @@ export function App() {
         if (!receipt) throw new Error("The reviewed note receipt is unavailable. Inspect Brain before retrying.");
         await verifyImportedMigrationNote(receipt, await invoke<{ content: string }>("backend_brain_note", { path: entry.path }), entry.size);
       }
+      try { settleMigrationNotes(result.imported.map((item) => item.path), [...migrationUnconfirmedNotes, ...pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("Confirmed notes remain locked because recovery cleanup failed."); }
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => !result.imported.some((entry) => entry.path === item.path)), ...result.imported.map((entry) => ({ path: entry.path, size: entry.size, updated: Date.now() / 1000 }))]);
       setMigrationBatchImportedPaths(result.imported.map((item) => item.path));
       setMigrationBatchSelected((items) => items.filter((selected) => !result.imported.some((entry) => entry.conversation_id === selected.id)));
       setMigrationBatchReviewed((items) => items.filter((receipt) => !result.imported.some((entry) => entry.conversation_id === receipt.conversation_id)));
-      if (result.failed) {
-        const receipt = migrationBatchReviewed.find((item) => item.conversation_id === result.failed!.conversation_id && item.source_sha256 === migrationSourceHash);
-        if (receipt) setMigrationUnconfirmedNotes((items) => [...items, { path: result.failed!.destination, conversation_id: receipt.conversation_id, source_sha256: receipt.source_sha256, content_sha256: receipt.content_sha256 }]);
-      }
       setMigrationBatchStatus(result.complete
         ? `Imported and read back ${result.imported.length} exact reviewed conversations as new local Brain notes. No provider was called.`
         : `Imported and read back ${result.imported.length} of ${result.selected_count} exact reviewed conversations, then stopped at ${result.failed!.destination}. Created notes remain; check Brain before retrying. No provider was called.`);
       void refreshBrainGraph().catch(() => setMigrationBatchStatus("Imported notes were confirmed, but the Brain graph could not be refreshed."));
     } catch (error) {
-      setMigrationSourceVerified(false);
-      setMigrationUnconfirmedNotes((items) => [...items, ...planned.flatMap((item) => {
-        const receipt = migrationBatchReviewed.find((reviewed) => reviewed.conversation_id === item.conversation_id && reviewed.source_sha256 === migrationSourceHash);
-        return receipt ? [{ path: item.destination, conversation_id: receipt.conversation_id, source_sha256: receipt.source_sha256, content_sha256: receipt.content_sha256 }] : [];
-      }).filter((note) => !items.some((item) => item.path === note.path))]);
-      setMigrationBatchStatus(`The batch outcome could not be confirmed: ${String(error)} Inspect the intended Brain note paths below, then recheck the export before retrying; existing notes are never overwritten.`);
-    } finally { setMigrationBusy(false); }
+      if (writeStarted) setMigrationSourceVerified(false);
+      setMigrationBatchStatus(writeStarted ? `The batch outcome could not be confirmed: ${String(error)} Inspect the intended Brain note paths below, then recheck the export before retrying; existing notes are never overwritten.` : String(error));
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
   async function importSelectedConversation(confirmed = false) {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     const destination = migrationDestination.trim();
-    if (!selected || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || !destination || migrationBusy) return;
+    if (!selected || !migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || !destination || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue) return;
+    if (migrationUnconfirmedNotes.length >= 20) { setMigrationStatus("The recovery list is full. Check exact Brain notes before importing more."); return; }
     if (!migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) { setMigrationConfirming(false); setMigrationStatus("This destination has an unconfirmed earlier create. Check its exact Brain note before another import."); return; }
     if (reviewedMigrationSelectionCount([{ ...selected, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) !== 1) {
       setMigrationConfirming(false); setMigrationStatus("Review and mark the exact full note text before importing this conversation. Nothing was created."); return;
@@ -3617,25 +3665,34 @@ export function App() {
       return;
     }
     setMigrationConfirming(false);
+    migrationImportInFlightRef.current = true;
     setMigrationBusy(true);
     setMigrationImportedPath("");
     setMigrationStatus("");
+    let writeStarted = false;
     try {
+      if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. No import was attempted.");
+      const pending = { path: destination, conversation_id: migrationSingleReviewed.conversation_id,
+        source_sha256: migrationSingleReviewed.source_sha256, content_sha256: migrationSingleReviewed.content_sha256 };
+      try { journalMigrationNotes([pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      writeStarted = true;
       const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination });
       if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
       if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. Inspect Brain before retrying.");
       await verifyImportedMigrationNote(migrationSingleReviewed, await invoke<{ content: string }>("backend_brain_note", { path: result.path }), result.size);
+      try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
       setMigrationImportedPath(result.path);
       setMigrationSingleReviewed(null);
       setMigrationStatus(`Imported ${result.message_count} messages from “${result.title}” and read back the exact reviewed Brain note. No provider was called.`);
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
     } catch (error) {
-      setMigrationSourceVerified(false);
-      if (migrationSingleReviewed) setMigrationUnconfirmedNotes((items) => items.some((item) => item.path === destination) ? items : [...items, { path: destination, conversation_id: migrationSingleReviewed.conversation_id, source_sha256: migrationSingleReviewed.source_sha256, content_sha256: migrationSingleReviewed.content_sha256 }]);
-      setMigrationStatus(`The import outcome could not be confirmed: ${String(error)} Check the exact Brain note below, then recheck the export before retrying.`);
+      if (writeStarted) setMigrationSourceVerified(false);
+      setMigrationStatus(writeStarted ? `The import outcome could not be confirmed: ${String(error)} Check the exact Brain note below, then recheck the export before retrying.` : String(error));
     }
-    finally { setMigrationBusy(false); }
+    finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
 
   async function inspectMarkdownMigration() {
@@ -6587,7 +6644,8 @@ export function App() {
               <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSourceVerified(false); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport(migrationSourceHash && !migrationSourceVerified ? migrationOffset : 0, migrationSourceHash && !migrationSourceVerified ? migrationSelection : undefined, true)}>{migrationBusy ? "Reading export…" : migrationSourceHash && !migrationSourceVerified ? "Recheck exact export and resume" : "Inspect export"}</button>
               {(migrationPath || migrationSourceHash || migrationItems.length > 0 || migrationBatchSelected.length > 0) && <button type="button" disabled={migrationBusy} onClick={discardInspectedConversationExport}>Discard inspected export from this window</button>}
-              {migrationUnconfirmedNotes.length > 0 && <p role="status">Unconfirmed Brain note destinations remain available below for authenticated readback, even after discarding this export review.</p>}
+              {migrationUnconfirmedNotes.length > 0 && <p role="status">Unconfirmed Brain note destinations remain locked across restart and remain available below for authenticated readback, even after discarding this export review.</p>}
+              {migrationRecoveryIssue && <div className="candidate" role="alert"><p>{migrationRecoveryIssue}</p><button type="button" disabled={migrationBusy} onClick={discardUnreadableMigrationRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
               {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">
@@ -6611,12 +6669,12 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
-                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationDestination.trim() || !migrationDestinationsAvailable([migrationDestination.trim()], migrationUnconfirmedNotes) || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationDestinationsAvailable([migrationDestination.trim()], migrationUnconfirmedNotes) || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue || migrationUnconfirmedNotes.length >= 20 || !migrationSourceVerified || !migrationSelection || !migrationDestination.trim() || !migrationDestinationsAvailable([migrationDestination.trim()], migrationUnconfirmedNotes) || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
+              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue || migrationUnconfirmedNotes.length >= 20 || !migrationSourceVerified || !migrationDestinationsAvailable([migrationDestination.trim()], migrationUnconfirmedNotes) || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}
-              {migrationUnconfirmedNotes.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each exact destination stays locked in this window, even if you change export, until an authenticated read verifies its reviewed text or confirms it is absent. No import is retried by this check.</p>{migrationUnconfirmedNotes.map((note) => <button type="button" key={note.path} disabled={!status.connected || migrationBusy} onClick={() => void inspectUnconfirmedMigrationNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
+              {migrationUnconfirmedNotes.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each exact destination stays locked across restart and export changes until an authenticated read verifies its reviewed text or confirms it is absent. No import is retried by this check.</p>{migrationUnconfirmedNotes.map((note) => <button type="button" key={note.path} disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void inspectUnconfirmedMigrationNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {(migrationItems.length > 0 || migrationBatchSelected.length > 0) && <details className="migration-batch">
                 <summary>Import several reviewed conversations (up to 10)</summary>
                 <p className="muted">Select conversations across pages, inspect each exact full bounded note, then mark it reviewed before batch import. Selections and review marks remain only while the exact export is unchanged. Generated filenames use only export position, not titles, to avoid putting private titles in paths. Import reads the unchanged source once, creates new notes only, and stops on the first write failure. Earlier created notes remain if a later create fails; inspect Brain before retrying.</p>
@@ -6628,8 +6686,8 @@ export function App() {
                 })}</div>
                 <p className="muted" role="status" aria-live="polite">{migrationBatchSelected.length} of 10 selected; {reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash)} fully reviewed{migrationSourceVerified ? "" : " but locked pending exact export recheck"}. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
                 <div className="migration-batch-list" role="group" aria-label="Review selected conversations across export pages">{migrationBatchSelected.map((item) => <div className="migration-batch-item" key={item.id}><strong>{item.title} · export position {Number(item.id.match(/@(\d+)$/)?.[1] ?? -1) + 1} · {item.message_count} messages</strong><small>{reviewedMigrationSelectionCount([item], migrationBatchReviewed, migrationSourceHash) ? migrationSourceVerified ? "Exact full note marked reviewed for this export." : "Review mark retained; exact export recheck required." : "Full note review required before batch import."}</small><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={() => { setMigrationBatchSelected((items) => items.filter((selected) => selected.id !== item.id)); setMigrationBatchReviewed((items) => items.filter((receipt) => receipt.conversation_id !== item.id)); if (migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }}>Remove {item.title} from batch</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy || !migrationSourceVerified} onClick={() => markBatchConversationReviewed(item)}>Mark exact note reviewed for batch</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</div>)}</div>
-                {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10 || !migrationDestinationsAvailable(plannedBatchConversations().map((item) => item.destination), migrationUnconfirmedNotes) || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
-                {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || plannedBatchConversations().length < 1 || !migrationDestinationsAvailable(plannedBatchConversations().map((item) => item.destination), migrationUnconfirmedNotes) || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
+                {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue || migrationUnconfirmedNotes.length + plannedBatchConversations().length > 20 || !migrationSourceVerified || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10 || !migrationDestinationsAvailable(plannedBatchConversations().map((item) => item.destination), migrationUnconfirmedNotes) || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
+                {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue || migrationUnconfirmedNotes.length + plannedBatchConversations().length > 20 || !migrationSourceVerified || plannedBatchConversations().length < 1 || !migrationDestinationsAvailable(plannedBatchConversations().map((item) => item.destination), migrationUnconfirmedNotes) || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
                 {migrationBatchStatus && !migrationBatchConfirming && <p role="status" aria-live="polite">{migrationBatchStatus}</p>}
                 {migrationBatchImportedPaths.map((path) => <button type="button" key={path} disabled={!status.connected} onClick={() => void openNote(path)}>Open imported note {path}</button>)}
               </details>}

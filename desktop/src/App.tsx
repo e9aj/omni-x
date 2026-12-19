@@ -130,6 +130,7 @@ const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
+const WorkspaceProfileUpdate = lazy(() => import("./WorkspaceProfileUpdate").then((module) => ({ default: module.WorkspaceProfileUpdate })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -8080,7 +8081,28 @@ export function App() {
                     </>}
                   </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => deleteWorkspaceProfile(item)}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}>
+                    <strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"}</span>
+                    <small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}
+                      {item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}
+                      {item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}
+                      {item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small>
+                    <div>
+                      <button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button>
+                      <button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button>
+                      <button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => deleteWorkspaceProfile(item)}>Delete</button>
+                    </div>
+                    <FeatureLoadBoundary feature="Workspace preference update"><Suspense fallback={<p role="status">Loading preference review…</p>}>
+                      <WorkspaceProfileUpdate id={item.id} current={{
+                        appearance, sidebarCollapsed,
+                        communication: profile.communication === "concise" || profile.communication === "detailed" ? profile.communication : "balanced",
+                        reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard",
+                      }} onSaved={() => {
+                        setWorkspaceProfiles(loadWorkspaceProfiles());
+                        setWorkspaceProfileNotice(`Updated preferences for “${item.name}” on this device.`);
+                      }} />
+                    </Suspense></FeatureLoadBoundary>
+                  </article>)}
                 </section>
               </div>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">

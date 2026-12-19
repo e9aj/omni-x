@@ -77,7 +77,7 @@ fn thread_comparison(threaded: bool) {
             }
             Ok(())
         })
-        .build(tauri::generate_context!("tauri.webview-control.conf.json"))
+        .build(tauri::generate_context!("webview-control/tauri.conf.json"))
         .expect("could not build WebView control")
         .run(|app, event| {
             if let tauri::RunEvent::Ready = event {
@@ -209,7 +209,7 @@ fn main() {
             std::io::stdout().flush()?;
             Ok(())
         })
-        .build(tauri::generate_context!("tauri.webview-control.conf.json"))
+        .build(tauri::generate_context!("webview-control/tauri.conf.json"))
         .expect("could not build WebView control")
         .run(|app, event| {
             if let tauri::RunEvent::Ready = event {

@@ -532,3 +532,7 @@ service or live AI memory is claimed.
 
 Run `python scripts/benchmark_context_governor.py` on a local checkout. The fixed SHA-256 fixture `f3c6f214d6daa756f7d4fd57c2e4600b5e37daed950fb795dfec19a335af3ff0` contains eight identical synthetic tool results plus one distinct result. In 100 preparation runs, the median was 0.155 ms on this host. OMNI-X's character-based estimate changed from 16,775 to 4,214 prompt tokens (12,561 or 74.88% estimated reduction); seven duplicate bodies became references while the first and distinct bodies remained exact. This is a reproducible synthetic compression benchmark, not provider-reported token use, a model-quality comparison or a billing measurement. No network, model or repository content was used.
 
+
+## UTC cron search
+
+Run `python scripts/benchmark_cron_search.py` from the repository root with OMNI-X installed. The synthetic impossible February 31 schedule searches the same five-year window in both implementations. On 19 December 2026 the three minute-reference samples were 1542.55, 1530.94 and 1515.66 ms, with a median of 1530.94 ms. Calendar-search samples were 1.39, 1.34 and 1.39 ms, with a median of 1.39 ms. This measures local search time on this machine. It does not measure task execution, provider tokens or Windows startup. Differential tests compare the first matching minute against the original search.

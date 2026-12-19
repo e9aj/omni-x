@@ -2,8 +2,34 @@
 from __future__ import annotations
 
 import datetime as dt
+from bisect import bisect_left
 import re
 import time
+
+
+def _next_cron_occurrence(candidate: dt.datetime, fields: list[str], sets: list[set[int]],
+                          max_minutes: int = 60 * 24 * 366 * 5) -> dt.datetime:
+    """Find the same first UTC minute as a bounded minute-by-minute search."""
+    last = candidate + dt.timedelta(minutes=max_minutes - 1)
+    minutes = sorted(sets[0])
+    while candidate <= last:
+        weekday = (candidate.weekday() + 1) % 7
+        day_match = candidate.day in sets[2]
+        week_match = weekday in sets[4] or (weekday == 0 and 7 in sets[4])
+        day_ok = (day_match or week_match) if fields[2] != "*" and fields[4] != "*" else (day_match and week_match)
+        if candidate.month not in sets[3] or not day_ok:
+            candidate = candidate.replace(hour=0, minute=0) + dt.timedelta(days=1)
+        elif candidate.hour not in sets[1]:
+            candidate = candidate.replace(minute=0) + dt.timedelta(hours=1)
+        else:
+            index = bisect_left(minutes, candidate.minute)
+            if index == len(minutes):
+                candidate = candidate.replace(minute=0) + dt.timedelta(hours=1)
+            elif minutes[index] == candidate.minute:
+                return candidate
+            else:
+                candidate = candidate.replace(minute=minutes[index])
+    raise ValueError("cron expression has no occurrence within five years")
 
 
 def parse_schedule(value: str) -> tuple[str, float, float | None]:
@@ -33,15 +59,7 @@ def parse_schedule(value: str) -> tuple[str, float, float | None]:
                 values.update(range(start, end + 1, step))
             sets.append(values)
         candidate = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
-        for _ in range(60 * 24 * 366 * 5):
-            weekday = (candidate.weekday() + 1) % 7
-            day_match = candidate.day in sets[2]
-            week_match = weekday in sets[4] or (weekday == 0 and 7 in sets[4])
-            day_ok = (day_match or week_match) if fields[2] != "*" and fields[4] != "*" else (day_match and week_match)
-            if candidate.minute in sets[0] and candidate.hour in sets[1] and candidate.month in sets[3] and day_ok:
-                return "cron", candidate.timestamp(), None
-            candidate += dt.timedelta(minutes=1)
-        raise ValueError("cron expression has no occurrence within five years")
+        return "cron", _next_cron_occurrence(candidate, fields, sets).timestamp(), None
     match = re.fullmatch(r"(?:every\s+)?(\d+(?:\.\d+)?)([smhd])", raw.lower())
     if match:
         amount, unit = float(match.group(1)), match.group(2)

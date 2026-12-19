@@ -1298,7 +1298,7 @@ export function App() {
       .then((result) => { if (current && Array.isArray(result?.queue)) setQueuedMessages(result.queue); })
       .catch(() => { if (current) setQueuedMessages([]); });
     return () => { current = false; };
-  }, [sessionId, status.connected, temporarySession]);
+  }, [sessionId, status.connected, sessionRefresh, temporarySession]);
   useEffect(() => { setQueuedDraftId(undefined); }, [sessionId]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running) return;
@@ -1691,7 +1691,9 @@ export function App() {
       catch (error) { setModelsError(`The temporary transcript could not be cleared: ${String(error)}`); return; }
     }
     setTemporarySession(false);
-    if (id === sessionId) { if (sessionLoadError) setSessionRefresh((value) => value + 1); return; }
+    // Reopening the selected conversation must reconcile its persisted queue
+    // as well as its transcript after recovery or another local edit.
+    if (id === sessionId) { setSessionRefresh((value) => value + 1); return; }
     setMessages([]);
     setSessionLoadError(false);
     setSessionLoading(true);

@@ -1060,6 +1060,9 @@ function Test-DesktopSettingsPersistence {
   [void](Find-DesktopTextContaining "Profile to import: $portableName")
   if (Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button) -Optional) { throw 'Portable profile was added before explicit import confirmation' }
   Invoke-DesktopButton 'Confirm import of reviewed profile' -ForcePointer
+  # Separate a failed confirmation from an imported card that UI Automation
+  # cannot expose. This exact success status is required before Apply.
+  [void](Find-DesktopTextContaining "Imported “$portableName”" -attempts 100)
   $importedProfile = Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button)
   $portableSummary = Get-DesktopProfileCardSummary $portableName
   if ($portableSummary -notmatch 'No saved runtime selection' -or $portableSummary -notmatch '(?is)reasoning\s+low') { throw "Portable workspace import did not preserve its limited preferences and omit runtime identifiers: $portableSummary" }
@@ -2103,6 +2106,11 @@ try {
   $migrationPreviewText = Get-DesktopAccessibleText $migrationPreviewControl
   if ($migrationPreviewText -notmatch 'Synthetic migration question' -or $migrationPreviewText -notmatch 'Synthetic migration answer') { throw "Packaged import preview did not expose both expected user/assistant messages (observed '$($migrationPreviewText.Substring(0, [Math]::Min(240, $migrationPreviewText.Length)))')" }
   if ($migrationSourceHash -notmatch '^[a-f0-9]{64}$') { throw 'Synthetic ChatGPT export source hash was invalid' }
+  Invoke-DesktopButton 'Review full bounded note text locally' -ForcePointer
+  $fullMigrationNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
+  if ($fullMigrationNote -notmatch 'Synthetic migration question' -or $fullMigrationNote -notmatch 'Synthetic migration answer') { throw 'The exact full conversation note was not visible before import' }
+  Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
+  [void](Find-DesktopTextContaining 'Exact full note marked reviewed for this export.' 30)
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
@@ -2199,6 +2207,11 @@ try {
   if ((Get-DesktopSelectedValue $laterSelection) -cne 'Synthetic later-page conversation · 2 messages') { throw 'The later-page synthetic conversation was not selected' }
   $laterPreview = Get-DesktopAccessibleText (Find-DesktopNamedElement 'Selected conversation preview' 30)
   if ($laterPreview -notmatch 'Synthetic page question 200' -or $laterPreview -notmatch 'Synthetic page answer 200') { throw 'The later-page conversation preview was incomplete' }
+  Invoke-DesktopButton 'Review full bounded note text locally' -ForcePointer
+  $laterFullNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
+  if ($laterFullNote -notmatch 'Synthetic page question 200' -or $laterFullNote -notmatch 'Synthetic page answer 200') { throw 'The exact later-page full note was not visible before import' }
+  Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
+  [void](Find-DesktopTextContaining 'Exact full note marked reviewed for this export.' 30)
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $laterNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
   $laterConfirm = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30

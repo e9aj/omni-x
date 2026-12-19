@@ -900,6 +900,7 @@ export function App() {
   const [migrationConfirming, setMigrationConfirming] = useState(false);
   const [migrationBatchSelected, setMigrationBatchSelected] = useState<MigrationBatchItem[]>([]);
   const [migrationBatchReviewed, setMigrationBatchReviewed] = useState<MigrationReviewReceipt[]>([]);
+  const [migrationSingleReviewed, setMigrationSingleReviewed] = useState<MigrationReviewReceipt | null>(null);
   const [migrationBatchFolder, setMigrationBatchFolder] = useState("imports/chatgpt-batch");
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
@@ -2934,6 +2935,7 @@ export function App() {
     setMigrationBusy(true);
     setMigrationStatus("");
     setMigrationFullReview(undefined);
+    setMigrationSingleReviewed(null);
     setMigrationImportedPath("");
     setMigrationBatchConfirming(false);
     setMigrationBatchStatus("");
@@ -2952,7 +2954,7 @@ export function App() {
       setMigrationSelection(result.conversations[0]?.id ?? "");
       setMigrationConfirming(false);
       setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous batch selections were cleared. Review the new export before importing." : ""}`);
-    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
+    } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationSingleReviewed(null); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
   async function inspectFullConversation(conversationId = migrationSelection) {
@@ -2971,6 +2973,17 @@ export function App() {
   }
   function plannedBatchConversations() {
     return planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected);
+  }
+  function markSingleConversationReviewed() {
+    const selected = migrationItems.find((item) => item.id === migrationSelection);
+    if (!selected || !migrationFullReview || migrationBusy || !migrationSourceHash) return;
+    try {
+      const receipt = markMigrationConversationReviewed([], { ...selected, source_sha256: migrationSourceHash }, migrationFullReview)[0];
+      setMigrationSingleReviewed(receipt);
+      setMigrationFullReview(undefined);
+      setMigrationConfirming(false);
+      setMigrationStatus(`Marked the exact bounded note for “${selected.title}” reviewed in this window. No note or task was created.`);
+    } catch (error) { setMigrationStatus(String(error)); }
   }
   function markBatchConversationReviewed(item: MigrationBatchItem) {
     if (!migrationFullReview || migrationBusy || !migrationBatchSelected.some((selected) => selected.id === item.id && selected.source_sha256 === migrationSourceHash)) return;
@@ -3010,6 +3023,9 @@ export function App() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     const destination = migrationDestination.trim();
     if (!selected || !migrationSourceHash || !destination || migrationBusy) return;
+    if (reviewedMigrationSelectionCount([{ ...selected, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) !== 1) {
+      setMigrationConfirming(false); setMigrationStatus("Review and mark the exact full note text before importing this conversation. Nothing was created."); return;
+    }
     if (!confirmed) {
       setMigrationConfirming(true);
       setMigrationStatus(`Review import: “${selected.title}” (${selected.message_count} messages) to ${destination}. Only this conversation will be copied to a new local Brain note; private analysis is excluded. No provider request or agent-memory update will occur.`);
@@ -3022,6 +3038,7 @@ export function App() {
       const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination });
       if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
       setMigrationImportedPath(result.path);
+      setMigrationSingleReviewed(null);
       setMigrationStatus(`Imported ${result.message_count} messages from “${result.title}” as a new Brain note. No provider was called.`);
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== result.path), { path: result.path, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
@@ -5465,19 +5482,20 @@ export function App() {
             <section className="candidate" aria-label="Selective ChatGPT conversation import">
               <h3>Selective ChatGPT history import</h3>
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport()}>{migrationBusy ? "Reading export…" : "Inspect export"}</button>
               {migrationSourceHash && migrationTotal > 200 && <div className="migration-pages" role="group" aria-label="Conversation export pages"><button type="button" disabled={migrationBusy || migrationOffset === 0} onClick={() => void inspectConversationExport(migrationOffset - 200)}>Previous page</button><span role="status" aria-live="polite" aria-label={`Conversations ${migrationOffset + 1}–${Math.min(migrationOffset + 200, migrationTotal)} of ${migrationTotal}`}>Conversations {migrationOffset + 1}–{Math.min(migrationOffset + 200, migrationTotal)} of {migrationTotal}</span><button type="button" disabled={migrationBusy || migrationNextOffset === null} onClick={() => void inspectConversationExport(migrationNextOffset!)}>Next page</button></div>}
               {migrationItems.length > 0 && <>
-                <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
+                <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" disabled={migrationBusy} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
+                {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
-                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
-              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim() || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
+              {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy || !migrationSingleReviewed || migrationSingleReviewed.conversation_id !== migrationSelection || migrationSingleReviewed.source_sha256 !== migrationSourceHash} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {migrationStatus && !migrationConfirming && <div className="document-preview" role="status" aria-live="polite">{migrationStatus}</div>}
               {migrationImportedPath && <button type="button" onClick={() => void openNote(migrationImportedPath)}>Open imported Brain note</button>}

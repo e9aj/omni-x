@@ -21,9 +21,12 @@ if ($workerPids.Count -eq 0) {
   exit 0
 }
 try {
-  $events = @(Get-WinEvent -Path $TracePath -MaxEvents 5000 -ErrorAction Stop)
+  # ETL records can only be read oldest first. Without -Oldest, Get-WinEvent
+  # rejects the trace before any event is decoded on the hosted runner.
+  $events = @(Get-WinEvent -Path $TracePath -Oldest -MaxEvents 5000 -ErrorAction Stop)
 } catch {
-  Write-Host 'LPAC Code Integrity ETW events could not be decoded; no policy cause is inferred.'
+  $code = [int]$_.Exception.HResult
+  Write-Host "LPAC Code Integrity ETW events could not be decoded (HRESULT=$code); no policy cause is inferred."
   exit 0
 }
 $providerEvents = @($events | Where-Object { $_.ProviderName -ceq 'Microsoft-Windows-CodeIntegrity' })

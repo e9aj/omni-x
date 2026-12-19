@@ -1046,8 +1046,12 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         # Report text is user-entered evidence. Keep it as inert Markdown text so
         # it cannot forge headings, links or additional findings on export.
         value = html.escape(EMAIL.sub("[REDACTED EMAIL]", SECRET.sub("[REDACTED SECRET]", str(value))), quote=False)
-        value = value.replace("\\", "\\\\").replace("`", "\\`").replace("[", "\\[").replace("]", "\\]")
-        return "\n".join("\\" + line if line.lstrip().startswith(("#", "- ", "* ", "> ")) else line for line in value.splitlines())
+        value = value.replace("\\", "\\\\").replace("`", "\\`").replace("[", "\\[").replace("]", "\\]").replace("|", "\\|")
+        value = re.sub(r"(?m)^([ \t]{0,3}\d{1,9})([.)])(?=\s)", r"\1\\\2", value)
+        # Evidence may contain Markdown syntax but must not create a new
+        # section, numbered list, rule, fence or table in the exported report.
+        structure = re.compile(r"^(?:[ \t]{0,3})(?:[#>]\s?|[-*+]\s|(?:-{3,}|\*{3,}|_{3,})\s*$|~{3,})")
+        return "\n".join("\\" + line if structure.match(line) else line for line in value.splitlines())
 
     def code(value: object) -> str:
         # File names and target strings are user-controlled too. Apply the same

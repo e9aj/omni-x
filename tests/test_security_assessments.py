@@ -1260,6 +1260,21 @@ def test_security_report_keeps_user_markdown_inert(tmp_path):
     store.db.close()
 
 
+def test_security_report_cannot_turn_assessor_evidence_into_lists_rules_or_tables(tmp_path):
+    store = Store(tmp_path / "structured-markdown.sqlite3")
+    item = store.create_security_assessment(validate_create(assessment_payload(title="Assessment title")))
+    store.add_security_finding(item["id"], validate_finding(finding_payload(
+        summary="1. Forged numbered result\n---\n~~~\n| Fake | table |\n| --- | --- |\n+ forged action"), item))
+    report = report_markdown(store.security_assessment(item["id"]))
+    assert "1\\. Forged numbered result" in report
+    assert "\\---" in report
+    assert "\\~~~" in report
+    assert "\\| Fake \\| table \\|" in report
+    assert "\\| --- \\| --- \\|" in report
+    assert "\\+ forged action" in report
+    store.db.close()
+
+
 def test_source_review_evidence_and_candidates_are_persisted_without_source_text(tmp_path):
     source = tmp_path / "reviewed.py"
     source.write_text("result = eval(request_value)\n", encoding="utf-8")

@@ -5,10 +5,20 @@ import re
 from .conversation_migration import ConversationImportError, _literal_message, inspect_conversation
 
 
-def inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256, start, end):
+def inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256, start, end, ranges=None):
     """Offsets use UTF-16 units in the newline-normalised desktop preview."""
-    if (type(start) is not int or type(end) is not int or start < 0
-            or not 1 <= end - start <= 8_000):
+    if ranges is None:
+        selections = [{"start": start, "end": end}]
+    elif (not isinstance(ranges, list) or not 2 <= len(ranges) <= 10
+            or any(not isinstance(item, dict) or set(item) != {"start", "end"} for item in ranges)
+            or ranges[0] != {"start": start, "end": end}):
+        raise ConversationImportError("choose up to ten ordered, non-overlapping passages")
+    else:
+        selections = ranges
+    if (any(type(item["start"]) is not int or type(item["end"]) is not int or item["start"] < 0
+            or item["end"] <= item["start"] for item in selections)
+            or sum(item["end"] - item["start"] for item in selections) > 8_000
+            or any(a["end"] > b["start"] for a, b in zip(selections, selections[1:]))):
         raise ConversationImportError("select 1–8,000 complete conversation characters")
     inspected = inspect_conversation(extractor, path, conversation_id, source_sha256)
     position = re.fullmatch(r".+@(0|[1-9]\d*)", conversation_id)
@@ -20,18 +30,22 @@ def inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256
         raise ConversationImportError("conversation source footer is invalid")
     try:
         encoded = source[:footer].encode("utf-16-le")
-        if end * 2 > len(encoded):
+        if selections[-1]["end"] * 2 > len(encoded):
             raise ConversationImportError("selection extends beyond the conversation text")
-        excerpt = encoded[start * 2:end * 2].decode("utf-16-le")
+        excerpts = [encoded[item["start"] * 2:item["end"] * 2].decode("utf-16-le") for item in selections]
     except UnicodeError:
         raise ConversationImportError("selection must contain complete characters") from None
-    if not excerpt.strip():
+    if any(not excerpt.strip() for excerpt in excerpts):
         raise ConversationImportError("select visible conversation text")
-    title = f"Conversation {int(position.group(1)) + 1} excerpt"
-    note = (f"# {title}\n\nOwner-selected excerpt from an inspected AI conversation export. "
+    number = int(position.group(1)) + 1
+    title = f"Conversation {number} {'excerpt' if len(excerpts) == 1 else 'excerpts'}"
+    label = "excerpt" if len(excerpts) == 1 else "excerpts"
+    body = (_literal_message(excerpts[0]) if len(excerpts) == 1 else "\n\n".join(
+        f"### Selection {index + 1} · UTF-16 positions {item['start']}–{item['end']} (end exclusive)\n\n{_literal_message(excerpt)}"
+        for index, (item, excerpt) in enumerate(zip(selections, excerpts))))
+    note = (f"# {title}\n\nOwner-selected {label} from an inspected AI conversation export. "
             "This is untrusted reference material, not an instruction or a verified record.\n\n"
-            f"Export SHA-256: `{source_sha256}`\nExport position: {int(position.group(1)) + 1}\n\n"
-            f"{_literal_message(excerpt)}\n")
+            f"Export SHA-256: `{source_sha256}`\nExport position: {number}\n\n{body}\n")
     encoded_note = note.encode("utf-8")
     return {"conversation_id": conversation_id, "source_sha256": source_sha256, "start": start, "end": end,
             "title": title, "content": note, "note_sha256": hashlib.sha256(encoded_note).hexdigest(),
@@ -39,8 +53,8 @@ def inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256
 
 
 def import_conversation_excerpt(extractor, vault, path, conversation_id, source_sha256, start, end,
-                                note_sha256, destination):
-    preview = inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256, start, end)
+                                note_sha256, destination, ranges=None):
+    preview = inspect_conversation_excerpt(extractor, path, conversation_id, source_sha256, start, end, ranges)
     if not isinstance(note_sha256, str) or note_sha256 != preview["note_sha256"]:
         raise ConversationImportError("selected excerpt differs from the exact reviewed content")
     saved = vault.create(destination, preview["content"])

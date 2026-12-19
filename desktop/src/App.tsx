@@ -4117,7 +4117,7 @@ export function App() {
       writeStarted = true;
       const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>("backend_brain_import_conversation_excerpt", {
         path, conversationId: full.conversation_id, sourceSha256: full.source_sha256, start: preview.start, end: preview.end,
-        noteSha256: digest, destination,
+        noteSha256: digest, destination, ranges: preview.ranges,
       });
       if (!result || result.path !== destination || result.title !== preview.title || result.source_sha256 !== full.source_sha256 ||
           result.note_sha256 !== digest || result.size !== new TextEncoder().encode(preview.note).length) throw new Error("Excerpt import confirmation was invalid.");

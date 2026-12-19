@@ -54,3 +54,29 @@ def test_excerpt_rejects_invalid_offsets_and_surrogate_splits(export):
     for start, end in [(True, 2), (-1, 3), (0, 8001), (0, 500_000), (emoji_start, emoji_start + 1), (emoji_start + 1, emoji_start + 2)]:
         with pytest.raises(ConversationImportError):
             inspect_conversation_excerpt(extractor, source.name, ident, digest, start, end)
+
+
+def test_disjoint_passages_preserve_boundaries_and_require_exact_review(export):
+    extractor, source, ident, digest, vault = export
+    from omnix.conversation_migration import inspect_conversation
+    content = inspect_conversation(extractor, source.name, ident, digest)["content"].replace("\r\n", "\n").replace("\r", "\n")
+    def offset(text):
+        return len(content[:content.index(text)].encode("utf-16-le")) // 2
+    ranges = [{"start": offset("Visible"), "end": offset("Visible") + 7},
+              {"start": offset("end~~~"), "end": offset("end~~~") + 3}]
+    start, end = ranges[0]["start"], ranges[0]["end"]
+    preview = inspect_conversation_excerpt(extractor, source.name, ident, digest, start, end, ranges)
+    assert preview["title"] == "Conversation 1 excerpts"
+    assert f"### Selection 1 · UTF-16 positions {start}–{end} (end exclusive)\n\n```text\nVisible\n```" in preview["content"]
+    assert "### Selection 2" in preview["content"] and "quoted" not in preview["content"]
+    result = import_conversation_excerpt(extractor, vault, source.name, ident, digest, start, end,
+                                         preview["note_sha256"], "combined.md", ranges)
+    assert vault.read(result["path"]) == preview["content"]
+    changed = [ranges[0], {**ranges[1], "end": ranges[1]["end"] + 1}]
+    with pytest.raises(ConversationImportError, match="exact reviewed"):
+        import_conversation_excerpt(extractor, vault, source.name, ident, digest, start, end,
+                                    preview["note_sha256"], "changed.md", changed)
+    for invalid in ([ranges[0], ranges[0]], list(reversed(ranges)), [ranges[0], {"start": True, "end": 2}],
+                    [ranges[0], {"start": 100, "end": 9000}]):
+        with pytest.raises(ConversationImportError):
+            inspect_conversation_excerpt(extractor, source.name, ident, digest, start, end, invalid)

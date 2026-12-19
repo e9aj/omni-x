@@ -1925,18 +1925,21 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_brain_import_conversation_excerpt(
         path: String, conversation_id: String, source_sha256: String, start: u32, end: u32,
-        note_sha256: String, destination: String,
+        note_sha256: String, destination: String, ranges: Option<Vec<Value>>,
     ) state {
         if path.trim().is_empty() || path.len() > 400 || conversation_id.trim().is_empty() || conversation_id.len() > 220
             || source_sha256.len() != 64 || !source_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             || note_sha256.len() != 64 || !note_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             || end <= start || end - start > 8_000 || end > 500_000 || destination.trim().is_empty() || destination.len() > 400
+            || ranges.as_ref().is_some_and(|items| items.len() < 2 || items.len() > 10 || !items.iter().all(|item|
+                item.as_object().is_some_and(|fields| fields.len() == 2 && fields.get("start").and_then(Value::as_u64).is_some_and(|v| v <= 500_000)
+                    && fields.get("end").and_then(Value::as_u64).is_some_and(|v| v <= 500_000))))
         {
             return Err("conversation excerpt import request is invalid".into());
         }
         request(&state, "POST", "/v1/brain/import/conversations/excerpt", Some(json!({
             "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
-            "start": start, "end": end, "note_sha256": note_sha256, "destination": destination
+            "start": start, "end": end, "note_sha256": note_sha256, "destination": destination, "ranges": ranges
         })))
     }
 }

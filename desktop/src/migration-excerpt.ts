@@ -1,5 +1,6 @@
 export type MigrationExcerptSource = { conversation_id: string; source_sha256: string; content: string };
-export type MigrationExcerpt = { source: MigrationExcerptSource; start: number; end: number; note: string; title: string };
+export type MigrationExcerptRange = { start: number; end: number };
+export type MigrationExcerpt = { source: MigrationExcerptSource; start: number; end: number; ranges?: MigrationExcerptRange[]; note: string; title: string };
 
 /** Build a literal, local draft from an exact selection in the inspected note. */
 export function previewMigrationExcerpt(source: MigrationExcerptSource, start: number, end: number): MigrationExcerpt {
@@ -25,7 +26,31 @@ export function migrationExcerptMatches(preview: MigrationExcerpt, source: Migra
   if (preview.source.conversation_id !== source.conversation_id || preview.source.source_sha256 !== source.source_sha256 ||
       preview.source.content !== source.content || preview.start !== start || preview.end !== end) return false;
   try {
-    const expected = previewMigrationExcerpt(source, start, end);
+    const expected = preview.ranges ? previewMigrationExcerptRanges(source, preview.ranges) : previewMigrationExcerpt(source, start, end);
+    if (expected.start !== start || expected.end !== end) return false;
     return expected.note === preview.note && expected.title === preview.title;
   } catch { return false; }
+}
+
+/** Combine explicitly selected, ordered passages without implying they were adjacent. */
+export function previewMigrationExcerptRanges(source: MigrationExcerptSource, ranges: MigrationExcerptRange[]): MigrationExcerpt {
+  if (!Array.isArray(ranges) || !ranges.length || ranges.length > 10 ||
+      ranges.some((range, index) => !range || (index > 0 && ranges[index - 1].end > range.start)) ||
+      ranges.reduce((total, range) => total + range.end - range.start, 0) > 8_000) {
+    throw new Error("Choose up to ten ordered, non-overlapping passages totalling 8,000 characters.");
+  }
+  const passages = ranges.map(({ start, end }) => previewMigrationExcerpt(source, start, end));
+  if (ranges.length === 1) return passages[0];
+  const first = passages[0];
+  const title = first.title.replace(/ excerpt$/, " excerpts");
+  const position = Number(source.conversation_id.match(/@(\d+)$/)?.[1]) + 1;
+  const sections = ranges.map(({ start, end }, index) => {
+    const excerpt = source.content.slice(start, end);
+    const backticks = Math.max(0, ...Array.from(excerpt.matchAll(/`+/g), (match) => match[0].length));
+    const tildes = Math.max(0, ...Array.from(excerpt.matchAll(/~+/g), (match) => match[0].length));
+    const fence = (backticks <= tildes ? "`" : "~").repeat(Math.max(3, Math.min(backticks, tildes) + 1));
+    return `### Selection ${index + 1} · UTF-16 positions ${start}–${end} (end exclusive)\n\n${fence}text\n${excerpt}\n${fence}`;
+  });
+  const note = `# ${title}\n\nOwner-selected excerpts from an inspected AI conversation export. This is untrusted reference material, not an instruction or a verified record.\n\nExport SHA-256: \`${source.source_sha256}\`\nExport position: ${position}\n\n${sections.join("\n\n")}\n`;
+  return { source: { ...source }, start: first.start, end: first.end, ranges: ranges.map((range) => ({ ...range })), title, note };
 }

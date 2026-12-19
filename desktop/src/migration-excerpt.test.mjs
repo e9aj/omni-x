@@ -6,7 +6,7 @@ const sourceCode = readFileSync(new URL("./migration-excerpt.ts", import.meta.ur
 const script = ts.transpileModule(sourceCode, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { previewMigrationExcerpt, migrationExcerptMatches } = module.exports;
+const { previewMigrationExcerpt, previewMigrationExcerptRanges, migrationExcerptMatches } = module.exports;
 const hash = "a".repeat(64);
 const body = "# Synthetic\n\nVisible λ 😀\nprivate synthetic\n```\n~~~";
 const source = { conversation_id: "example@200", source_sha256: hash,
@@ -28,4 +28,13 @@ assert.throws(() => previewMigrationExcerpt({ ...source, source_sha256: "b".repe
 assert.throws(() => previewMigrationExcerpt(source, 0, 8_001));
 const fenced = previewMigrationExcerpt(source, 0, body.length);
 assert.ok(fenced.note.includes("````text\n") || fenced.note.includes("~~~~text\n"));
+const ranges = [{ start, end }, { start: body.indexOf("private"), end: body.indexOf("private") + 7 }];
+const combined = previewMigrationExcerptRanges(source, ranges);
+assert.equal(combined.title, "Conversation 201 excerpts");
+assert.ok(combined.note.includes(`### Selection 1 · UTF-16 positions ${start}–${end} (end exclusive)`));
+assert.ok(combined.note.includes("### Selection 2"));
+assert.equal(migrationExcerptMatches(combined, source, start, end), true);
+assert.equal(migrationExcerptMatches({ ...combined, ranges: [ranges[0], { start: 0, end: 1 }] }, source, start, end), false);
+assert.throws(() => previewMigrationExcerptRanges(source, [ranges[0], ranges[0]]));
+assert.throws(() => previewMigrationExcerptRanges(source, [...ranges].reverse()));
 console.log("migration excerpt review checks passed");

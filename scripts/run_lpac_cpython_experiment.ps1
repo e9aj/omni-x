@@ -43,10 +43,14 @@ Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d3815439
 Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
 Invoke-CheckedCommand $python @('scripts/prepare_lpac_cpython_source.py', '--source', $source)
 $project = Join-Path $source 'PCbuild\pythoncore.vcxproj'
+# CPython's pcbuild.proj builds _freeze_module first to generate getpath.h
+# and the other frozen headers required by pythoncore. Keep that ordering.
 # KillPython and signing must remain disabled. All output stays under runner temporary storage.
-Invoke-CheckedCommand $msbuild @($project, '/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64',
+$common = @('/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64',
     '/p:KillPython=false', '/p:SupportSigning=false', '/p:IncludeExternals=true',
     "/p:Py_OutDir=$out", "/p:Py_IntDir=$obj", "/p:PythonForBuild=$python")
+Invoke-CheckedCommand $msbuild (@((Join-Path $source 'PCbuild\_freeze_module.vcxproj')) + $common)
+Invoke-CheckedCommand $msbuild (@($project) + $common)
 $core = Join-Path $out 'amd64\python313.dll'
 if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Experimental core was not built.' }
 $bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path

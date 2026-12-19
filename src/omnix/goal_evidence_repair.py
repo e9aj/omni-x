@@ -1,0 +1,90 @@
+"""Explicit re-review of a changed manual Goal result, without dispatch."""
+import hashlib
+import json
+import re
+import time
+
+from .goal_allowance_review import _quiescent_worker
+from .store import _LEARNING_SECRET_MARKERS, _valid_goal_checkpoint_shape
+
+
+def _sha(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def goal_evidence_repair(service, body):
+    if not isinstance(body, dict) or body.get("action") not in {"preview", "save"}:
+        raise ValueError("Invalid evidence review request.")
+    required = {"action", "goal_id", "step_index", "step_id", "job_id", "result_sha256", "excerpt", "evidence"}
+    if body["action"] == "save":
+        required |= {"review_sha256", "confirmed"}
+    if (set(body) != required or body["action"] == "save" and body["confirmed"] is not True
+            or any(not isinstance(body.get(key), str) or not re.fullmatch(r"[0-9a-f-]{36}", body[key])
+                   for key in ("goal_id", "step_id", "job_id"))
+            or type(body.get("step_index")) is not int or not 0 <= body["step_index"] < 10
+            or not isinstance(body.get("result_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", body["result_sha256"])
+            or not isinstance(body.get("excerpt"), str) or not body["excerpt"].strip() or not 8 <= len(body["excerpt"]) <= 500
+            or not isinstance(body.get("evidence"), str) or not 20 <= len(body["evidence"].strip()) <= 2000
+            or any("\x00" in body[key] or _LEARNING_SECRET_MARKERS.search(body[key]) for key in ("excerpt", "evidence"))):
+        raise ValueError("Invalid evidence review fields.")
+    store = service.store
+    with _quiescent_worker(service), store._lock:
+        db = store.db
+        db.execute("BEGIN IMMEDIATE" if body["action"] == "save" else "BEGIN")
+        try:
+            row = db.execute("SELECT * FROM goals WHERE id=?", (body["goal_id"],)).fetchone()
+            if not row or row["state"] not in {"paused", "completed"}:
+                raise ValueError("Pause the goal before reviewing changed evidence.")
+            steps, criteria = json.loads(row["steps_json"]), json.loads(row["acceptance_json"])
+            if not _valid_goal_checkpoint_shape(steps, criteria, row["current_step"]):
+                raise ValueError("The saved goal checkpoint is invalid.")
+            index = body["step_index"]
+            if index >= len(steps) or index > row["current_step"] or index == row["current_step"] and row["state"] != "completed":
+                raise ValueError("Only previously accepted milestones can be reviewed.")
+            step = steps[index]
+            binding = step.get("result_binding")
+            history = step.get("evidence_revisions", [])
+            if (step["id"] != body["step_id"] or step.get("job_id") != body["job_id"] or step["state"] != "accepted"
+                    or not isinstance(binding, dict) or binding.get("method") != "exact_result_excerpt"
+                    or binding.get("job_id") != body["job_id"] or "automatic_check_sha256" in binding
+                    or not isinstance(binding.get("result_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", binding["result_sha256"])
+                    or binding["result_sha256"] == body["result_sha256"]
+                    or not isinstance(history, list) or len(history) >= 3
+                    or set(step.get("accepted_criteria", [])) != set(step["criterion_ids"]) or not isinstance(step.get("evidence"), str)):
+                raise ValueError("This milestone cannot be re-reviewed as changed manual evidence.")
+            job = db.execute("SELECT state,result,policy_json,parent_job_id FROM jobs WHERE id=?", (body["job_id"],)).fetchone()
+            policy = json.loads(job["policy_json"] or "{}") if job else {}
+            if (not job or job["state"] != "completed" or job["parent_job_id"] is not None or not isinstance(policy, dict)
+                    or policy.get("goal_id") != body["goal_id"] or policy.get("goal_step_id") != body["step_id"]
+                    or not isinstance(job["result"], str) or _sha(job["result"]) != body["result_sha256"]):
+                raise ValueError("The exact goal-owned result changed or is unavailable.")
+            tree = db.execute("""WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION
+                SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id)
+                SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id""", (body["job_id"],)).fetchall()
+            if any(item["state"] in {"queued", "running"} or item["id"] in service._inflight for item in tree):
+                raise ValueError("Wait for the goal task tree to settle before reviewing evidence.")
+            position = job["result"].find(body["excerpt"])
+            if position < 0:
+                raise ValueError("The cited excerpt is absent from the exact result.")
+            receipt = {key: body[key] for key in required if key not in {"action", "review_sha256", "confirmed"}}
+            receipt["evidence"] = body["evidence"].strip()
+            receipt["previous_result_sha256"] = binding["result_sha256"]
+            receipt["review_sha256"] = _sha(json.dumps([dict(row), receipt], sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+            if body["action"] == "save":
+                if body["review_sha256"] != receipt["review_sha256"]:
+                    raise ValueError("Evidence checkpoint changed. Preview it again.")
+                now = time.time()
+                step["evidence_revisions"] = history + [{"evidence": step["evidence"], "accepted_at": step.get("accepted_at"), "result_binding": binding}]
+                step["evidence"] = receipt["evidence"]
+                step["accepted_at"] = now
+                step["result_binding"] = {"method": "exact_result_excerpt", "job_id": body["job_id"],
+                    "result_sha256": body["result_sha256"], "excerpt_sha256": _sha(body["excerpt"]),
+                    "excerpt_start": position, "excerpt_length": len(body["excerpt"])}
+                db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, body["goal_id"]))
+                db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_rereviewed',?,?)",
+                           (body["goal_id"], f"Owner re-reviewed changed result for milestone {index + 1}; prior evidence retained", now))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    return receipt if body["action"] == "preview" else {"goal": store.get_goal(body["goal_id"]), "continued": False}

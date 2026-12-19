@@ -1923,6 +1923,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_evidence_repair(request_body: Value) state {
+        let valid = request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
+                && ["goal_id", "step_id", "job_id"].iter().all(|key| body.get(*key).and_then(Value::as_str)
+                    .is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')))
+                && body.get("step_index").and_then(Value::as_u64).is_some_and(|index| index < 10)
+                && body.get("result_sha256").and_then(Value::as_str).is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+                && body.get("excerpt").and_then(Value::as_str).is_some_and(|text| (8..=500).contains(&text.chars().count()))
+                && body.get("evidence").and_then(Value::as_str).is_some_and(|text| (20..=2000).contains(&text.trim().chars().count()))
+        });
+        if !valid || request_body.to_string().len() > 16000 { return Err("goal evidence review is invalid".into()); }
+        request(&state, "POST", "/v1/goal-evidence-repair", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_proactive_assistance(request_body: Value) state {
         let valid = request_body.as_object().is_some_and(|body| {
             match body.get("action").and_then(Value::as_str) {
@@ -3459,6 +3475,7 @@ fn main() {
             backend_goals,
             backend_goals_page,
             backend_goal_evidence_bindings,
+            backend_goal_evidence_repair,
             backend_goal_replan_suggestion,
             backend_goal_result_review,
             backend_goal_result_check,

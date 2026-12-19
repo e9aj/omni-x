@@ -143,6 +143,7 @@ const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({
 const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
 const GoalAllowanceReview = lazy(() => import("./GoalAllowanceReview"));
+const GoalEvidenceRepair = lazy(() => import("./GoalEvidenceRepair"));
 const ProactiveAssistance = lazy(() => import("./ProactiveAssistance"));
 const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((module) => ({ default: module.GoalFutureMilestones })));
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
@@ -7647,6 +7648,7 @@ export function App() {
                       </div>}
                       {Boolean(item.prior_job_ids?.length) && <p role="note">Earlier task attempts retained in the local checkpoint: {item.prior_job_ids?.length}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
+                      {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalBindingReview.bindings[index]?.status === "changed_or_missing" && item.state === "accepted" && item.job_id && (goal.state === "paused" || goal.state === "completed") && <FeatureLoadBoundary feature="Goal evidence re-review"><Suspense fallback={<p role="status">Loading evidence review...</p>}><GoalEvidenceRepair key={item.id} goalId={goal.id} stepId={item.id} jobId={item.job_id} index={index} disabled={!status.connected || goalBusy} onSaved={(saved) => { setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current)); setGoalBindingReview(null); setGoalResultReview(null); }} /></Suspense></FeatureLoadBoundary>}
                       {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalLegacyResultCanBeLinked(goal, index, goalBindingReview.bindings[index]?.status ?? "") && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
                         <p role="alert">This owner acceptance has no exact saved-result link. Review and link its original completed task result before relying on the {goal.state === "completed" ? "historical completion" : "goal continuation"}.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load historical task result</button>

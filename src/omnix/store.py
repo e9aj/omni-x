@@ -27,6 +27,17 @@ _IMPROVEMENT_INSTRUCTIONS = {
     "low_user_ratings": "Before finalising, compare the draft against the requested outcome and the latest owner feedback. Address explicit corrections, preserve constraints, and ask for clarification when feedback conflicts with the task.",
 }
 
+# Fixed local guidance only. Failure messages and task results never become
+# instructions. Changing a plan changes the review digest before it can run.
+_GOAL_RECOVERY_PLANS = {
+    "cancelled": "Inspect the saved checkpoint and identify any work already completed. Resume only the remaining reversible work after checking for side effects.",
+    "duplicate_criterion": "Revise the duplicated criterion before any further attempt. A direct retry is blocked.",
+    "deadline": "Break the remaining work into small, independently verifiable checks. Report the first unresolved check if the existing deadline prevents completion.",
+    "interrupted_restart": "Reconcile the saved checkpoint with current state before acting. Treat any interrupted action as possibly completed and stop if its effects cannot be established.",
+    "not_recorded_started": "Check the task history and current state first. Start with a read-only verification of what remains; a missing start record does not prove no effects occurred.",
+    "execution_failed": "Inspect the current state and isolate the first unmet acceptance check. Try only a distinct, permitted approach to that check and report any remaining blocker.",
+}
+
 
 def _improved_specialist_prompt(source: dict, signal: str, shared_context: str) -> str | None:
     """Preserve the exact assignment and respect the existing execution limit."""
@@ -2394,7 +2405,6 @@ class Store:
                     "request_budget": {"limit": request["limit_count"], "used": request["used"]},
                     "token_budget": {"limit": token["limit_count"], "reserved": token["reserved"],
                                      "reported": token["reported"], "unreported": token["unreported"]}}
-        digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         guidance = {
             "cancelled": "Cancellation does not prove the task had no external effects. Check the saved task and any effects before deciding what remains.",
             "duplicate_criterion": "This milestone repeats accepted work. Revise its criterion or cancel; a direct retry is blocked.",
@@ -2403,6 +2413,10 @@ class Store:
             "not_recorded_started": "Execution was not recorded as started. Check the saved task before deciding whether work is still needed.",
             "execution_failed": "Execution failed for an unclassified reason. Inspect the saved task privately and check any effects before deciding what remains.",
         }[failure_category]
+        recovery_plan = _GOAL_RECOVERY_PLANS[failure_category]
+        evidence["recovery_plan_version"] = 1
+        evidence["recovery_plan"] = recovery_plan
+        digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         next_step = (
             "The shared allowance is exhausted. Review the saved task, then cancel or create a separately reviewed goal for further work."
             if not allowance_available else
@@ -2525,6 +2539,7 @@ class Store:
             step["replan_count"] = replan_count + 1
             step["recovery_instruction"] = (
                 f"Bounded recovery plan {replan_count + 1}: the previous milestone execution {outcome} before successful completion. "
+                f"{proposal['recovery_plan']} "
                 "Recheck current task state and available evidence first. Do not repeat external, irreversible or already-completed actions merely because the earlier result is incomplete; perform only work still required by this milestone. If prior side effects or completion are uncertain, stop and report the uncertainty for owner review. Keep the original acceptance criteria unchanged."
             )
             step.pop("recovery_review", None)

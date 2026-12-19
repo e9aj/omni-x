@@ -3007,7 +3007,10 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe s
 # Natural-language workflow creation stays draft-only until the owner reviews,
 # simulates and saves it. Each line is an independent agent instruction.
 Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDraft a concise status update"
-Invoke-DesktopButton 'Review workflow draft'
+# This is an inert, idempotent preview. InvokePattern may acknowledge a
+# WebView2 button without dispatching its React click; use one exact-window
+# guarded pointer action and require the review panel before proceeding.
+Invoke-DesktopButton 'Review workflow draft' -ForcePointer
 # Chromium can omit nested strong/pre text from UIA Name while exposing the
 # labelled review panel and its action. The exact authored instructions are
 # asserted below in both editor controls and the saved backend payload.

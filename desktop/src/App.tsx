@@ -32,6 +32,7 @@ import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } fro
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
+import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
@@ -2319,8 +2320,22 @@ export function App() {
   async function startQueuedMessage(item: QueuedMessage) {
     if (runningRef.current || !sessionId || temporarySession || !status.connected) return;
     if (item.dispatch_state === "dispatching") return;
-    if (item.dispatch_state === "review" && !window.confirm("The previous send may have reached the provider before OMNI-X closed or lost its response. Check this conversation first. Retrying may duplicate work or use additional provider allowance. Continue with a newly authorised send?")) return;
     try {
+      if (item.dispatch_state === "review") {
+        // Require a fresh local history read before an uncertain send can be
+        // retried. A saved exchange is evidence for the owner, not proof that
+        // the provider did or did not accept the earlier request.
+        const history = await invoke<unknown>("backend_session", { sessionId });
+        if (sessionIdRef.current !== sessionId || !history || typeof history !== "object" ||
+            (history as { session_id?: unknown }).session_id !== sessionId) return;
+        const reviewed = reviewQueuedRetryHistory(item.content, history);
+        const observation = reviewed.assistantAfterLastExactUser
+          ? "The local conversation contains the exact queued text followed by an assistant response."
+          : reviewed.exactUserMessages > 0
+            ? "The local conversation contains the exact queued text, without a later saved assistant response."
+            : "The local conversation has no exact saved user message for this queued text.";
+        if (!window.confirm(`${observation} This does not establish whether the provider accepted the earlier send. Retrying may duplicate work or use additional allowance. Review the conversation and authorise a new send?`)) return;
+      }
       const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
       if (!policy || typeof policy.provider !== "string" || typeof policy.model !== "string" || typeof policy.mode !== "string") throw new Error("Current runtime policy is unavailable; nothing was sent.");
       setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);

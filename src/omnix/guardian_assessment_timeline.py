@@ -11,25 +11,41 @@ KINDS = frozenset(EVENT_KINDS) | {
     "closure_acknowledged", "source_review_completed", "secret_review_completed",
     "dependency_review_completed", "passive_http_review_completed", "sarif_imported", "bandit_imported",
 }
+TIMELINE_CATEGORIES = {
+    "reviews": frozenset({"source_review_completed", "secret_review_completed", "dependency_review_completed",
+                          "passive_http_review_completed", "sarif_imported", "bandit_imported"}),
+    "decisions": frozenset(EVENT_KINDS),
+    "authorisation": frozenset({"created", "state_changed", "authorization_renewed",
+                                 "draft_authorised", "closure_acknowledged"}),
+}
 
 
 def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
-    if not isinstance(body, dict) or set(body) != {"before", "expected_updated"}:
+    if not isinstance(body, dict) or set(body) not in (
+            {"before", "expected_updated"}, {"before", "expected_updated", "category"}):
         raise ValueError("assessment timeline request is invalid")
     before, updated = body["before"], body["expected_updated"]
+    category = body.get("category", "all")
+    if not isinstance(category, str) or category not in {"all", *TIMELINE_CATEGORIES}:
+        raise ValueError("assessment timeline category is invalid")
     if (before is not None and (type(before) is not int or not 0 < before < 2**53)
             or type(updated) not in (int, float) or not 0 < updated <= 253402300799 or not math.isfinite(updated)):
         raise ValueError("assessment timeline revision or cursor is invalid")
     row = db.execute("SELECT updated FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
     if not row or row["updated"] != updated:
         raise ValueError("assessment changed; refresh before reviewing activity")
-    if before is not None and not db.execute(
-            "SELECT id FROM security_assessment_events WHERE assessment_id=? AND id=?", (assessment_id, before)).fetchone():
-        raise ValueError("assessment timeline cursor is invalid")
+    kinds = TIMELINE_CATEGORIES.get(category)
+    if before is not None:
+        cursor = db.execute("SELECT kind FROM security_assessment_events WHERE assessment_id=? AND id=?",
+                            (assessment_id, before)).fetchone()
+        if not cursor or kinds is not None and cursor["kind"] not in kinds:
+            raise ValueError("assessment timeline cursor is invalid")
+    # Only fixed, server-owned category names can select a bounded kind list.
+    filter_sql = "" if kinds is None else " AND kind IN (" + ",".join("?" for _ in kinds) + ")"
+    parameters = (assessment_id, before, before, *(sorted(kinds) if kinds else ()), PAGE_SIZE + 1)
     rows = db.execute(
         "SELECT id,kind,created FROM security_assessment_events WHERE assessment_id=? "
-        "AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
-        (assessment_id, before, before, PAGE_SIZE + 1)).fetchall()
+        "AND (? IS NULL OR id < ?)" + filter_sql + " ORDER BY id DESC LIMIT ?", parameters).fetchall()
     events = []
     for event in rows[:PAGE_SIZE]:
         ident, created = event["id"], event["created"]
@@ -39,4 +55,5 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
         events.append({"id": ident, "created": created, "kind": event["kind"] if event["kind"] in KINDS else "unrecognised"})
     return {"assessment_id": assessment_id, "updated": updated, "events": events,
             "next_before": events[-1]["id"] if len(rows) > PAGE_SIZE else None,
-            "provenance": "saved_activity_not_independent_verification"}
+            "provenance": "saved_activity_not_independent_verification",
+            **({"category": category} if "category" in body else {})}

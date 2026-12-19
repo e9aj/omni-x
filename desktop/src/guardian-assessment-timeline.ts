@@ -11,20 +11,34 @@ export const TIMELINE_LABELS = {
 } as const;
 
 type TimelineEvent = { id: number; created: number; kind: keyof typeof TIMELINE_LABELS };
+export const TIMELINE_CATEGORIES = {
+  all: "All activity", reviews: "Local reviews and imports",
+  decisions: "Finding decisions", authorisation: "Assessment authorisation and state",
+} as const;
+export type TimelineCategory = keyof typeof TIMELINE_CATEGORIES;
+const CATEGORY_KINDS: Record<Exclude<TimelineCategory, "all">, readonly TimelineEvent["kind"][]> = {
+  reviews: ["source_review_completed", "secret_review_completed", "dependency_review_completed",
+    "passive_http_review_completed", "sarif_imported", "bandit_imported"],
+  decisions: ["finding_recorded", "finding_state_changed", "finding_reopened",
+    "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed"],
+  authorisation: ["created", "state_changed", "authorization_renewed", "draft_authorised", "closure_acknowledged"],
+};
 export type TimelinePage = { assessment_id: string; updated: number; events: TimelineEvent[];
-  next_before: number | null; provenance: string };
+  next_before: number | null; provenance: string; category?: TimelineCategory };
 
-export function parseAssessmentTimeline(raw: unknown, id: string, updated: number, before: number | null): TimelinePage {
+export function parseAssessmentTimeline(raw: unknown, id: string, updated: number, before: number | null,
+  category?: TimelineCategory): TimelinePage {
   if (!raw || typeof raw !== "object") throw new Error("Invalid assessment activity.");
   const page = raw as TimelinePage;
-  if (page.assessment_id !== id || page.updated !== updated ||
+  if (page.assessment_id !== id || page.updated !== updated || page.category !== category ||
       page.provenance !== "saved_activity_not_independent_verification" ||
       !Array.isArray(page.events) || page.events.length > 25) throw new Error("Assessment activity changed or is invalid.");
   let previous = before ?? Number.MAX_SAFE_INTEGER;
   for (const event of page.events) {
     if (!event || Object.keys(event).some((key) => !["id", "created", "kind"].includes(key)) ||
         !Number.isSafeInteger(event.id) || event.id <= 0 || event.id >= previous ||
-        !Number.isFinite(event.created) || event.created <= 0 || !Object.hasOwn(TIMELINE_LABELS, event.kind)) {
+        !Number.isFinite(event.created) || event.created <= 0 || !Object.hasOwn(TIMELINE_LABELS, event.kind) ||
+        category && category !== "all" && !CATEGORY_KINDS[category].includes(event.kind)) {
       throw new Error("Invalid assessment activity.");
     }
     previous = event.id;

@@ -14,4 +14,9 @@ for (const change of [{ updated: 43 }, { next_before: 3 }, { events: [{ ...page.
   assert.throws(() => parseAssessmentTimeline({ ...page, ...change }, "a", 42, null));
 }
 assert.throws(() => parseAssessmentTimeline(page, "a", 42, 3));
+const filtered = { ...page, category: "reviews", events: [{ id: 3, kind: "source_review_completed", created: 1 }] };
+assert.deepEqual(parseAssessmentTimeline(filtered, "a", 42, null, "reviews"), filtered);
+assert.throws(() => parseAssessmentTimeline(filtered, "a", 42, null, "decisions"));
+assert.throws(() => parseAssessmentTimeline({ ...filtered, events: page.events }, "a", 42, null, "reviews"));
+assert.throws(() => parseAssessmentTimeline(page, "a", 42, null, "all"));
 console.log("Guardian assessment timeline checks passed");

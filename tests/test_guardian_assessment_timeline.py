@@ -53,3 +53,30 @@ def test_unknown_event_kind_does_not_leak(tmp_path):
     assert page["events"][0]["kind"] == "unrecognised"
     assert "private" not in json.dumps(page).lower()
     store.db.close()
+
+
+def test_category_filters_before_pagination_and_binds_cursor(tmp_path):
+    store = Store(tmp_path / "categories.sqlite3")
+    assessment = create_assessment(store)
+    with store.db:
+        for _ in range(30):
+            for kind in ("source_review_completed", "finding_state_changed", "state_changed"):
+                store.db.execute(
+                    "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+                    (assessment["id"], kind, "Private synthetic text", time.time()))
+    request = {"before": None, "expected_updated": assessment["updated"], "category": "reviews"}
+    changes = store.db.total_changes
+    first = store.security_assessment_timeline(assessment["id"], request)
+    assert first["category"] == "reviews" and len(first["events"]) == 25
+    assert {event["kind"] for event in first["events"]} == {"source_review_completed"}
+    second = store.security_assessment_timeline(assessment["id"], request | {"before": first["next_before"]})
+    assert len(second["events"]) == 5 and second["next_before"] is None
+    decisions = store.security_assessment_timeline(assessment["id"], request | {"category": "decisions"})
+    assert {event["kind"] for event in decisions["events"]} == {"finding_state_changed"}
+    with pytest.raises(ValueError, match="cursor"):
+        store.security_assessment_timeline(assessment["id"], request | {"before": decisions["next_before"]})
+    for category in ("unknown", None, [], True):
+        with pytest.raises(ValueError, match="category"):
+            store.security_assessment_timeline(assessment["id"], request | {"category": category})
+    assert "Private" not in json.dumps(first) and store.db.total_changes == changes
+    store.db.close()

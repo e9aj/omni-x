@@ -1578,7 +1578,41 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
   $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
 }
 
+function Set-VerifiedMatrixScore([string]$name, [string]$value) {
+  # The HTML select has a leading "Not scored" option followed by 0–5.
+  # UIA's flattened ListItem order can differ from the native option order.
+  if ($name -notmatch '^Criterion [1-5] option [1-5] score$' -or $value -notmatch '^[0-5]$') {
+    throw 'Unexpected matrix score fixture'
+  }
+  Assert-DesktopForeground "matrix score: $name"
+  $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox)
+  $element.SetFocus()
+  function Assert-MatrixScoreFocus {
+    if ([OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+      throw 'Matrix score foreground changed'
+    }
+    Refresh-DesktopWindow
+    $target = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if (-not $focused -or -not $target.Equals($focused) -or -not $target.Current.IsEnabled) {
+      throw "Exact matrix score control does not own focus: $name"
+    }
+  }
+  Assert-MatrixScoreFocus
+  if (-not [OmnixUiNativeWindow]::SendKey(0x24, $WindowHandle)) { throw 'Matrix score HOME failed' }
+  Start-Sleep -Milliseconds 125
+  for ($index = 0; $index -lt ([int]$value + 1); $index++) {
+    Assert-MatrixScoreFocus
+    if (-not [OmnixUiNativeWindow]::SendKey(0x28, $WindowHandle)) { throw 'Matrix score DOWN failed' }
+    Start-Sleep -Milliseconds 125
+  }
+  Refresh-DesktopWindow
+  $selected = Get-DesktopSelectedValue (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::ComboBox) 10)
+  if ($selected -cne $value) { throw "Packaged desktop selection did not read back: $name = $value (observed '$selected')" }
+}
+
 function Set-DesktopComboSelection([string]$name, [string]$value) {
+  if ($name -match '^Criterion [1-5] option [1-5] score$') { Set-VerifiedMatrixScore $name $value; return }
   $optionName = switch ($name) {
     'Assessment type' { switch ($value) { 'internal' { 'Internal defensive review' } 'authorised_test' { 'Authorised test' } default { $value } } }
     'Inference provider' {

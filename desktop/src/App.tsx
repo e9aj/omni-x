@@ -13,7 +13,7 @@ import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent 
 import { redactScreenImagePixels } from "./screen-image-redaction";
 import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
-import { requireScreenOcrResult } from "./screen-ocr";
+import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
@@ -1588,9 +1588,11 @@ export function App() {
       for (let index = 0; index < bytes.length; index += 16_384) binary += String.fromCharCode(...bytes.subarray(index, index + 16_384));
       const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
-      setScreenOcrText(result.text);
-      setScreenNoteSavedPath("");
-      setClipboardImageStatus(result.text ? `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.` : "Local OCR found no text in the reviewed screenshot.");
+      const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
+      if (review.outcome === "replaced") { setScreenOcrText(review.text); setScreenNoteSavedPath(review.savedPath); }
+      setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Existing reviewed text and saved-note link were kept." :
+        review.outcome === "unchanged" ? "Local OCR matched the existing reviewed text. Its saved-note link was kept." :
+        `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.`);
     } catch (error) {
       if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}. Existing reviewed text was retained.`);
     } finally { if (revision === screenOcrRevisionRef.current) setScreenOcrBusy(false); }

@@ -6,7 +6,20 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/screen-ocr.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { requireScreenOcrResult } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { requireScreenOcrResult, applyScreenOcrReview } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+
+test('empty or unchanged OCR retains edited review and its saved-note link', () => {
+  const current = 'Owner corrected OCR';
+  const savedPath = 'screens/review.md';
+  assert.deepEqual(applyScreenOcrReview(current, savedPath, { text: '', characters: 0, truncated: false }),
+    { text: current, savedPath, outcome: 'empty' });
+  assert.deepEqual(applyScreenOcrReview(current, savedPath, { text: ' \n ', characters: 3, truncated: false }),
+    { text: current, savedPath, outcome: 'empty' });
+  assert.deepEqual(applyScreenOcrReview(current, savedPath, { text: current, characters: current.length, truncated: false }),
+    { text: current, savedPath, outcome: 'unchanged' });
+  assert.deepEqual(applyScreenOcrReview(current, savedPath, { text: 'New visible text', characters: 16, truncated: false }),
+    { text: 'New visible text', savedPath: '', outcome: 'replaced' });
+});
 
 test('accepts bounded OCR text, including an empty successful result', () => {
   assert.deepEqual(requireScreenOcrResult({ text: 'Visible label', characters: 13, truncated: false }),

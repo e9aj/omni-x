@@ -1,5 +1,14 @@
 export type ScreenOcrResult = { text: string; characters: number; truncated: boolean };
 
+/** A no-text OCR result must never erase an owner-edited review or its saved-note link. */
+export function applyScreenOcrReview(currentText: string, savedPath: string, result: ScreenOcrResult): {
+  text: string; savedPath: string; outcome: "empty" | "unchanged" | "replaced";
+} {
+  if (!result.text.trim()) return { text: currentText, savedPath, outcome: "empty" };
+  if (result.text === currentText) return { text: currentText, savedPath, outcome: "unchanged" };
+  return { text: result.text, savedPath: "", outcome: "replaced" };
+}
+
 export function requireScreenOcrResult(value: unknown): ScreenOcrResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Local OCR returned an invalid response.");
   const result = value as Record<string, unknown>;

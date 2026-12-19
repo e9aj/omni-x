@@ -150,6 +150,21 @@ fn run() -> i32 {
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
+        "runtime-load-diagnostic-copy" => {
+            // Only the two disposable, CI-created comparison images are accepted.
+            // Neither image's exported Python functions are ever called.
+            if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll") {
+                return 92;
+            }
+            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let image = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let wide: Vec<u16> = image.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
+                if !module.is_null() { FreeLibrary(module); return 0; }
+                match GetLastError() { 5 => 80, 126 => 81, 1114 => 82, _ => 83 }
+            }
+        }
         "write" => fs::write(&args[2], b"fixture-ran").map(|_| 0).unwrap_or(21),
         "read" => fs::read(&args[2]).map(|bytes| if bytes.is_empty() { 91 } else { 0 }).unwrap_or(20),
         "read-bundle" => {

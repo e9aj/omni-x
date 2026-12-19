@@ -16,8 +16,10 @@ import subprocess
 from omnix.windows_lpac_worker import LpacWorker
 if __package__:
     from .lpac_import_symbols import import_symbols
+    from .lpac_loader_images import without_entry_point
 else:
     from lpac_import_symbols import import_symbols
+    from lpac_loader_images import without_entry_point
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -156,6 +158,39 @@ def check_import_symbols(bundle: Path, probe: Path, host_env: dict[str, str]) ->
             manifest.unlink()
 
 
+def check_entry_point(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
+    """Compare disposable copies only. Never modify or execute the product image."""
+    internal = bundle / "_internal"
+    original = internal / "python313.dll"
+    if original.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("Python image exceeds diagnostic limit")
+    data = original.read_bytes()
+    modified = without_entry_point(data)
+    created: list[Path] = []
+    results = []
+    try:
+        for name, content in (("omnix-python-control.dll", data), ("omnix-python-no-entry.dll", modified)):
+            path = internal / name
+            with path.open("xb") as output:
+                created.append(path)
+                output.write(content)
+        for path in created:
+            arguments = ("runtime-load-diagnostic-copy", path.name)
+            host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+            if host.returncode != 0:
+                return "entry-point comparison host positive control inconclusive"
+            with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+                results.append(worker.wait(20_000))
+        labels = {0: "loaded", 80: "access denied", 81: "module missing",
+                  82: "initialisation failed", 83: "other failure"}
+        if any(code not in labels for code in results):
+            return "entry-point comparison returned an unclassified result"
+        return f"renamed control {labels[results[0]]}, entry-point-removed copy {labels[results[1]]} inside LPAC"
+    finally:
+        for path in reversed(created):
+            path.unlink()
+
+
 def check_runtime_execute(bundle: Path) -> str:
     bundle = bundle.resolve(strict=True)
     runtime = bundle / "_internal" / "python313.dll"
@@ -280,9 +315,12 @@ def check_runtime_execute(bundle: Path) -> str:
                 detail += f"; all direct imports loaded, but primary DLL still reported {category}"
                 if import_code == 300:
                     try:
-                        detail += "; " + check_import_symbols(bundle, probe, host_env)
+                        symbols = check_import_symbols(bundle, probe, host_env)
+                        detail += "; " + symbols
+                        if symbols.startswith("all ") and symbols.endswith(" imported symbols resolved inside LPAC"):
+                            detail += "; " + check_entry_point(bundle, probe, host_env)
                     except (OSError, ValueError, subprocess.SubprocessError):
-                        detail += "; import symbol comparison unavailable"
+                        detail += "; additional image comparison unavailable"
                     # Compare per-call search strategies before inferring an
                     # LPAC resource denial. The 0x900 mode excludes the app
                     # directory and user paths; 0x8 alters only this load.

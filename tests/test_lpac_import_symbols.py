@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.lpac_import_symbols import import_symbols
+from scripts.lpac_loader_images import without_entry_point
 from scripts import check_packaged_lpac_runtime_execute as diagnostic
 
 
@@ -84,3 +85,31 @@ def test_symbol_comparison_requires_successful_host_control(tmp_path, monkeypatc
     assert diagnostic.check_import_symbols(tmp_path, tmp_path / "probe.exe", {}) == (
         "import symbol host positive control inconclusive")
     assert not (internal / "omnix-lpac-import-symbols.txt").exists()
+
+
+def test_entry_point_copy_changes_only_the_entry_field():
+    data = image()
+    struct.pack_into("<I", data, 0x98 + 16, 0x1234)
+    modified = without_entry_point(bytes(data))
+    assert modified[:0x98 + 16] == data[:0x98 + 16]
+    assert modified[0x98 + 16:0x98 + 20] == bytes(4)
+    assert modified[0x98 + 20:] == data[0x98 + 20:]
+    with pytest.raises(ValueError, match="no entry point"):
+        without_entry_point(modified)
+    with pytest.raises(ValueError, match="invalid"):
+        without_entry_point(b"not a PE image")
+
+
+def test_entry_point_comparison_preserves_existing_files(tmp_path, monkeypatch):
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    data = image()
+    struct.pack_into("<I", data, 0x98 + 16, 0x1234)
+    (internal / "python313.dll").write_bytes(data)
+    existing = internal / "omnix-python-no-entry.dll"
+    existing.write_bytes(b"existing content")
+    with pytest.raises(FileExistsError):
+        diagnostic.check_entry_point(tmp_path, tmp_path / "probe.exe", {})
+    assert existing.read_bytes() == b"existing content"
+    assert not (internal / "omnix-python-control.dll").exists()
+    assert (internal / "python313.dll").read_bytes() == data

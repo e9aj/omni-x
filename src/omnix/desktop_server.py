@@ -881,13 +881,12 @@ class Handler(BaseHTTPRequestHandler):
                             settings.model = available[0]["id"]
                         settings.provider = provider
                         settings.base_url = ""
-                    elif settings.provider == "chatgpt" and provider != "chatgpt":
-                        settings.provider = provider
-                        settings.base_url = ""
                     else:
                         settings.provider = provider
-                        if provider != "omniroute":
-                            settings.base_url = ""
+                        settings.base_url = ""
+                        if provider == "omniroute":
+                            settings.model = "auto/best-free"
+                            settings.free_models = []
                 if model is not None:
                     if settings.provider == "chatgpt":
                         from .chatgpt_plan import ChatGPTPlanError, list_models
@@ -899,6 +898,9 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("model is not available for the selected ChatGPT account")
                     elif settings.provider in {"nvidia", "nemotron-local"} and model != "nvidia/nemotron-3-ultra-550b-a55b":
                         raise ValueError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
+                    elif settings.provider == "omniroute":
+                        from .discovery import selected_free_models
+                        settings.free_models = selected_free_models(settings, model.strip())
                     elif settings.mode == "FREE" and model not in settings.free_models and ":free" not in model.lower() and not model.lower().endswith("-free") and not model.lower().startswith("auto/"):
                         raise ValueError("FREE mode only permits a discovered free model")
                     settings.model = model.strip()

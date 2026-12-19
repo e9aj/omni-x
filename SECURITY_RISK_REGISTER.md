@@ -479,3 +479,7 @@ Goal prerequisite review retains worker ownership and retry checks. Local model 
 Exact de99091 Windows Desktop failed. Both actual packaged workers failed at the Python bootstrap importing _socket with access denied. The fixed socket probe loaded on the host and reported module missing in LPAC. Preloading the core also reported core module missing in LPAC. The native access check passed. File I/O tracing showed both Python images mapped and unloaded, with only a worker-profile path-not-found status. It did not identify a failing DLL dependency. The separate loader diagnostic remained inconclusive.
 
 The hosted dependency discriminator and WebView control page markers are diagnostic only. Actual worker boundaries remain unproved and restricted execution stays disabled. High risk remains until the actual workers pass filesystem, network, process and credential checks. Historical model probe evidence may predate a gateway change and is not proof of eligibility.
+
+### 19 December 2026 - gateway pricing admission
+
+Gateway metadata remains a claim made by the configured gateway. A free catalogue entry does not independently establish account billing or upstream identity. Strict Free now requires saved catalogue membership and rejects ambiguous pricing during refresh. Existing saved lists may predate this check, so owners should explicitly refresh selection. No new provider access or spending was performed.

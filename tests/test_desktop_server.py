@@ -1788,6 +1788,12 @@ def test_desktop_models_discovery_and_free_selection(monkeypatch, tmp_path):
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/models", headers=headers)
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read())["models"][0]["free"] is True
+        selection = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/settings",
+                                           data=json.dumps({"model": "free-a"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(selection, timeout=2) as response:
+            assert json.loads(response.read())["model"] == "free-a"
+        from omnix.config import load_settings
+        assert load_settings().free_models == ["free-a"]
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/settings", data=json.dumps({"model": "paid-model"}).encode(), headers=headers, method="POST")
         try:
             urllib.request.urlopen(request, timeout=2)

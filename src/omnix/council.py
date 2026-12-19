@@ -79,7 +79,7 @@ class CouncilService:
         if not provider:
             return False
         if ref.provider == "omniroute":
-            return ref.model in self.settings.free_models or ":free" in ref.model.lower() or ref.model.lower().endswith("-free")
+            return ref.model in self.settings.free_models
         if ref.provider == "openrouter":
             return ref.model == "openrouter/free" or ref.model.lower().endswith(":free")
         return provider.free_eligible

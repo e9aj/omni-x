@@ -116,7 +116,7 @@ class Router:
                 and (route.model == "openrouter/free" or route.model.lower().endswith(":free"))
             )
             if self.reserve_attempt is not None or self.reserve_budget is not None:
-                verified_free = (route.provider == 'omniroute' and (route.model in self.settings.free_models or ':free' in route.model.lower() or route.model.lower().endswith('-free'))) or openrouter_free_model
+                verified_free = (route.provider == 'omniroute' and route.model in self.settings.free_models) or openrouter_free_model
                 if not verified_free:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
                     continue
@@ -138,10 +138,13 @@ class Router:
                 errors.append(f"{route.provider}: Strict Free mode blocks this provider because zero-cost eligibility is not verified")
                 continue
             if self.settings.mode == "FREE" and route.provider == "omniroute":
-                known_free = route.model in self.settings.free_models or ":free" in route.model.lower() or route.model.lower().endswith("-free")
+                known_free = route.model in self.settings.free_models
                 if not known_free:
                     errors.append(f"{route.provider}: model is not verified free by discovery")
                     continue
+            if route.provider == "omniroute" and route.model not in self.settings.free_models and not self.settings.allow_paid:
+                errors.append("omniroute: unverified model requires explicit paid-use authorisation")
+                continue
             if route.provider == "nvidia":
                 # A trial-labelled endpoint and a configured max_cost_usd do
                 # not provide an enforceable per-request account spend cap.

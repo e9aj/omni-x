@@ -1,9 +1,11 @@
 import math
+import pytest
 
 from omnix.config import Settings
 from omnix.council import CouncilService
 from omnix.model_ranking import evidence_rank
 from omnix.routing import Router
+from omnix.providers import ProviderError
 
 
 def test_reliability_not_lifetime_success_count_controls_fallback_and_council():
@@ -30,3 +32,19 @@ def test_latency_breaks_equal_reliability_without_mutating_order():
     slow = {"tested": 1, "available": 1, "successes": 1, "p95_latency_ms": 300}
     fast = {**slow, "p95_latency_ms": 100}
     assert evidence_rank(fast) > evidence_rank(slow)
+
+
+def test_free_omniroute_requires_catalogue_membership_not_a_model_name(monkeypatch):
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("unverified model dispatched"))
+    router = Router(Settings(provider="omniroute", model="vendor/paid:free", mode="FREE", free_models=[]))
+    with pytest.raises(ProviderError, match="not verified free"):
+        router.complete([{"role": "user", "content": "synthetic"}])
+    assert not CouncilService(router.settings)._free_route(type("Route", (), {"provider": "omniroute", "model": "vendor/paid:free"})())
+
+
+def test_smart_mode_does_not_assume_gateway_models_are_free(monkeypatch):
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("unverified model dispatched"))
+    router = Router(Settings(provider="omniroute", model="vendor/paid:free", mode="SMART", allow_paid=False))
+    router.routes = router.routes[:1]
+    with pytest.raises(ProviderError, match="paid-use authorisation"):
+        router.complete([{"role": "user", "content": "synthetic"}])

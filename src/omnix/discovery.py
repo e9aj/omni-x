@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal, InvalidOperation
 import time
 import urllib.error
 import urllib.request
@@ -24,13 +25,27 @@ class Discovery:
 
 
 def _is_explicitly_free(model: dict[str, Any]) -> bool:
+    if model.get("free") is False or model.get("isFree") is False:
+        return False
+    pricing = model.get("pricing")
+    if pricing is not None and not isinstance(pricing, dict):
+        return False
+    if pricing:
+        # Conflicting or incomplete pricing must never become free through an
+        # empty all() check or a free-looking identifier.
+        try:
+            prices = [Decimal(str(value)) for value in pricing.values() if not isinstance(value, bool)]
+        except (InvalidOperation, ValueError):
+            return False
+        if len(prices) != len(pricing) or any(not price.is_finite() or price != 0 for price in prices):
+            return False
+        if {"prompt", "completion"} <= pricing.keys() or {"input", "output"} <= pricing.keys():
+            return True
+        return False
     if model.get("free") is True or model.get("isFree") is True:
         return True
-    pricing = model.get("pricing") or {}
-    if isinstance(pricing, dict) and pricing and all(str(pricing.get(k, "1")) in {"0", "0.0", "0.00"} for k in ("prompt", "completion", "input", "output") if k in pricing):
-        return True
-    model_id = str(model.get("id", "")).lower()
-    return ":free" in model_id or model_id.endswith("-free") or "/free" in model_id
+    # A model name alone cannot establish the configured gateway's pricing.
+    return False
 
 
 def discover_omniroute(settings: Settings) -> Discovery:
@@ -55,6 +70,21 @@ def discover_omniroute(settings: Settings) -> Discovery:
         return Discovery(base, False, exc.code in {401, 403}, [], [], (time.perf_counter() - started) * 1000, f"HTTP {exc.code}")
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         return Discovery(base, False, False, [], [], (time.perf_counter() - started) * 1000, str(exc))
+
+
+def selected_free_models(settings: Settings, selected: str) -> list[str]:
+    """Refresh the gateway's advertised free catalogue for an explicit selection."""
+    if settings.provider != "omniroute":
+        raise ValueError("free model selection requires the configured OmniRoute gateway")
+    discovery = discover_omniroute(settings)
+    if not discovery.reachable:
+        raise ValueError("The gateway's free model catalogue could not be verified")
+    models = list(dict.fromkeys(item["id"] for item in discovery.free_models
+                                if isinstance(item, dict) and isinstance(item.get("id"), str)
+                                and 0 < len(item["id"]) <= 200 and item["id"] == item["id"].strip()))
+    if selected not in models:
+        raise ValueError("The selected model is not advertised as free by this gateway")
+    return models
 
 
 def choose_free_model(discovery: Discovery, task: str = "general") -> dict[str, Any] | None:

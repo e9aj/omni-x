@@ -3,7 +3,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from omnix.config import Settings
-from omnix.discovery import choose_free_model, discover_omniroute
+import pytest
+
+from omnix.discovery import _is_explicitly_free, choose_free_model, discover_omniroute, selected_free_models
 
 
 class DiscoveryHandler(BaseHTTPRequestHandler):
@@ -31,3 +33,29 @@ def test_discovery_only_selects_explicitly_free_models():
         assert choose_free_model(result, "agent tool calling")["id"] == "free-coder"
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("model", [
+    {"id": "paid:free-extra"},
+    {"id": "unverified:free"},
+    {"id": "paid", "free": False, "pricing": {"prompt": "0", "completion": "0"}},
+    {"id": "paid-free", "pricing": {"prompt": "1", "completion": "0"}},
+    {"id": "paid", "free": True, "pricing": {"prompt": "0", "completion": "0", "request": "0.01"}},
+    {"id": "unknown", "pricing": {"unrelated": "0"}},
+    {"id": "unknown", "pricing": {"prompt": "0"}},
+    {"id": "unknown", "pricing": {"prompt": "NaN", "completion": "0"}},
+    {"id": "unknown", "pricing": {"prompt": False, "completion": "0"}},
+])
+def test_free_discovery_rejects_ambiguous_or_conflicting_prices(model):
+    assert not _is_explicitly_free(model)
+
+
+def test_free_selection_refreshes_exact_gateway_catalogue(monkeypatch):
+    from omnix.discovery import Discovery
+
+    free = [{"id": "flagged"}, {"id": "other-free"}, {"id": "flagged"}]
+    monkeypatch.setattr("omnix.discovery.discover_omniroute", lambda _: Discovery("local", True, False, free, free))
+    settings = Settings(provider="omniroute", mode="FREE")
+    assert selected_free_models(settings, "flagged") == ["flagged", "other-free"]
+    with pytest.raises(ValueError, match="not advertised"):
+        selected_free_models(settings, "forged-free")

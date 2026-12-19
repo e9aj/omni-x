@@ -1530,7 +1530,7 @@ class TaskService:
                 if latest is None or (latest.mode, latest.allow_paid, latest.max_cost_usd) != (effective.mode, effective.allow_paid, effective.max_cost_usd):
                     return False
                 if latest.mode == "FREE" and route.provider == "omniroute":
-                    return route.model in latest.free_models or ":free" in route.model.lower() or route.model.lower().endswith("-free")
+                    return route.model in latest.free_models
                 return True
             if hasattr(runtime, "tools"):
                 runtime.tools.policy_guard = tool_permitted

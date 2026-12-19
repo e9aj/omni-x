@@ -272,7 +272,7 @@ def test_custom_endpoint_is_not_reused_for_fallback_provider(monkeypatch):
 
     monkeypatch.setattr("omnix.routing.get_secret", lambda _: True)
     monkeypatch.setattr("omnix.routing.ModelClient", FakeClient)
-    router = Router(Settings(provider="omniroute", base_url="http://127.0.0.1:20128/v1", mode="SMART"))
+    router = Router(Settings(provider="omniroute", base_url="http://127.0.0.1:20128/v1", mode="SMART", free_models=["local"]))
     router.routes = [Route("omniroute", "local"), Route("groq", "fallback")]
     router.complete([])
     assert endpoints == [("omniroute", "http://127.0.0.1:20128/v1"), ("groq", "")]

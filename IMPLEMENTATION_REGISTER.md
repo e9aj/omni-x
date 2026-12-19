@@ -905,3 +905,7 @@ The isolated Python suite at 3d113a3 passed 1,585 tests with 47 skipped. The lat
 Exact 3c23462 passed the isolated Python suite with 1,594 passed and 47 skipped. Frontend typecheck, production build and 82 test files passed. Bandit scanned 24,767 source lines without medium or high findings. Rust tests passed 29 with one ignored, and Clippy passed with the compile-only bundle configuration.
 
 Models now displays a restricted view of saved OmniRoute probe evidence. The list does not run inference. The Guardian retest and meeting action recovery batches retain fresh review requirements. No new dependencies or database migrations were introduced.
+
+### 19 December 2026 - Strict Free catalogue selection
+
+Explicit desktop selection refreshes and saves the configured gateway's advertised free-model list. Routing and Council require membership in that list for Strict Free. Smart mode blocks unverified OmniRoute models unless paid use is explicitly enabled. Discovery rejects incomplete, conflicting and non-finite pricing and does not infer zero cost from a model name. Focused validation passed 113 tests with one skipped.

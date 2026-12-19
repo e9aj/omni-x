@@ -386,7 +386,7 @@ button:disabled { cursor: not-allowed; }
 .sidebar-collapsed .profile-entry { justify-content: center; padding-inline: 0; }
 .sidebar-collapsed .nav-item svg { flex-basis: 20px; }
 .sidebar-collapsed .sidebar-footer { align-items: center; }
-.workspace { min-width: 0; height: 100vh; padding: 0 24px 18px; overflow-y: auto; background: var(--ink-1); container-name: workspace; container-type: inline-size; }
+.workspace { min-width: 0; height: 100vh; padding: 0 24px 18px; overflow-y: auto; scroll-padding-top: 96px; background: var(--ink-1); container-name: workspace; container-type: inline-size; }
 .workspace header.workspace-header { position: sticky; top: 0; min-height: 58px; margin: 0 -24px; padding: 10px 24px; background: var(--ink-1); border-bottom: 1px solid var(--hairline); }
 .workspace .workspace-profile-import > button:first-child { scroll-margin-top: 96px; }
 .temporary-chat-duration { display: inline-flex; align-items: center; gap: 7px; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }

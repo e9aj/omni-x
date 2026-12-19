@@ -596,6 +596,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "skill content unavailable for review"})
         elif self.path == "/v1/integrations":
             self._json(200, {"integrations": [self.server.integration_payload(item) for item in self.server.integrations.list()]})
+        elif urlsplit(self.path).path.startswith("/v1/integrations/") and urlsplit(self.path).path.endswith("/history"):
+            from .integration_history import integration_history
+            parts = urlsplit(self.path).path.split("/")
+            if len(parts) != 5:
+                self._json(404, {"error": "integration not found"})
+            else:
+                try:
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+                    if set(query) - {"before"} or len(query.get("before", [])) > 1:
+                        raise ValueError("integration history cursor is invalid")
+                    self._json(200, integration_history(self.server.integrations, parts[3], query.get("before", [None])[0]))
+                except KeyError:
+                    self._json(404, {"error": "integration not found"})
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
         elif self.path == "/v1/voice/capabilities":
             self._json(200, {"capabilities": VoiceService().capabilities()})
         elif self.path == "/v1/screen/ocr/prerequisites":

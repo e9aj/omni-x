@@ -128,6 +128,7 @@ const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then(
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
+const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -7992,6 +7993,7 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  <FeatureLoadBoundary feature="Integration history"><Suspense fallback={<p role="status">Loading history controls…</p>}><IntegrationHistory name={item.name} connected={status.connected} /></Suspense></FeatureLoadBoundary>
                 </article>
               ))}</div>
             )}

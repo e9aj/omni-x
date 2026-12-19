@@ -2458,6 +2458,23 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_integration_history(name: String, before: Option<String>) state {
+        if name.is_empty() || name.len() > 120 || !name.as_bytes()[0].is_ascii_lowercase()
+            || !name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err("integration name is invalid".into());
+        }
+        if before.as_ref().is_some_and(|value| value.starts_with('0') || value.len() > 19
+            || !value.bytes().all(|byte| byte.is_ascii_digit()) || value.parse::<i64>().is_err())
+        {
+            return Err("integration history cursor is invalid".into());
+        }
+        let query = before.map(|value| format!("?before={value}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/integrations/{name}/history{query}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_connections() state request(&state, "GET", "/v1/connections", None)
 }
 
@@ -3268,6 +3285,7 @@ fn main() {
             backend_skill_action,
             backend_skill_inspect,
             backend_integrations,
+            backend_integration_history,
             backend_connections,
             backend_connection_readiness,
             backend_chatgpt_accounts,

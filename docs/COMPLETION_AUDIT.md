@@ -1,0 +1,50 @@
+# OMNI-X completion audit
+
+Checkpoint `520171d`, 19 December 2026. This is a source and test evidence review. The classifications apply to the whole requirement, including its stated acceptance conditions. Local fixture tests do not establish packaged acceptance, live provider eligibility, legal compliance or production isolation. The historical audit in RELEASE_READINESS.md remains useful for its original date.
+
+| Requirement | Classification | Evidence and remaining work |
+|---|---|---|
+| P0-01 | Partially implemented | [Lifecycle tests](../desktop/src-tauri/src/main.rs) cover owned children and recovery. Current strict packaged smoke still fails. |
+| P0-02 | Implemented but unverified | [TaskService](../src/omnix/task_service.py) owns execution and recovery. [Goal tests](../tests/test_goals.py) cover local state. Current packaged restart acceptance remains open. |
+| P0-03 | Blocked | [Streaming fixture](../tests/test_fixture_stream_provider.py) passes locally. Live provider eligibility and authorisation are required. |
+| P0-04 | Partially implemented | [Windows journey](../scripts/windows_ui_brain_journey.ps1) exercises installed controls. Exact 2879c57 Windows Desktop failed smoke and actual LPAC workers. Later corrections need hosted proof. |
+| P0-05 | Blocked | [Worker launcher](../src/omnix/windows_lpac_worker.py) and [tests](../tests/test_windows_lpac_worker.py) verify policy checks locally. Actual packaged workers fail Python loading; all four boundaries need independent proof. |
+| P0-06 | Blocked | [Startup measurements](../scripts/measure_windows_process_cold_startup.ps1) distinguish fresh profiles from reused profiles. Exact 2879c57 recorded 658/783/656 ms and 608/610/613 ms respectively. OS-cold three-second target remains unproved. |
+| P1-01 | Implemented but unverified | [Desktop UI](../desktop/src/App.tsx) preserves monochrome navigation and canonical logo. Historical visual checks exist; current complete accessibility and packaged review remain open. |
+| P1-02 | Partially implemented | [Brain search tests](../tests/test_current_brain_search.py) and [graph tests](../tests/test_brain_graph_api.py) cover local notes and search. Full packaged persistence and recovery remain open. |
+| P1-03 | Partially implemented | [Workflow tests](../tests/test_workflow.py) cover persistent execution. Full current packaged create, simulate, run and recover journey remains open. |
+| P1-04 | Partially implemented | [Skill draft tests](../tests/test_skill_draft.py) cover reviewed disabled drafts. External activation and isolated execution remain constrained. |
+| P1-05 | Partially implemented | [Voice tests](../tests/test_voice.py) cover local capabilities. Microphone and speech recognition require supported hardware and explicit approvals. |
+| P1-06 | Partially implemented | [Governor tests](../tests/test_governor.py) cover deterministic request-local deduplication. Live provider token comparisons remain unauthorised and unverified. |
+| P1-07 | Partially implemented | [Goal tests](../tests/test_goals.py) and [schedule tests](../tests/test_cron_search.py) cover bounded scheduling and recovery. Complete packaged autonomous restart acceptance remains open. |
+| P1-08 | Implemented but unverified | [Workflow preview tests](../tests/test_workflow_preview.py) verify read-only simulation. Current packaged acceptance is outstanding. |
+| P1-09 | Partially implemented | [Matched outcome tests](../tests/test_workforce_matched_comparison.py) and [monitor tests](../tests/test_workforce_applied_monitor.py) cover governed comparison. Observational outcomes cannot prove causation; packaged review remains open. |
+| P1-10 | Partially implemented | [Guardian tests](../tests/test_security_assessments.py) and [timeline tests](../tests/test_guardian_assessment_timeline.py) cover bounded local review and reporting. Isolated scanner execution remains disabled. |
+| P2-08 | Partially implemented | [Schedule search benchmark](../scripts/benchmark_cron_search.py) measures calendar search. Full idle process-tree CPU and memory measurements remain outstanding. |
+| PRODUCT-01 Screen Awareness | Partially implemented | [Screen comparison](../desktop/src/screen-text-comparison.ts) supports reviewed local text; [redaction tests](../desktop/src/screen-selective-redaction.test.mjs) cover selection. Packaged capture and privacy acceptance remain open. |
+| PRODUCT-02 Browser and computer control | Blocked | [Local browser tests](../tests/test_native_browser.py) cover read-only inspection. Interactive execution stays disabled pending isolation proof. |
+| PRODUCT-03 AI Migration | Partially implemented | [Migration tests](../tests/test_conversation_migration.py) and [duplicate tests](../tests/test_migration_duplicates.py) cover selective local import. Other formats and packaged acceptance remain open. |
+| PRODUCT-04 Brain | Partially implemented | [Graph tests](../tests/test_brain_graph_api.py) cover local knowledge. Current packaged persistence and complete recovery require validation. |
+| PRODUCT-05 Universal search | Implemented but unverified | [Search tests](../tests/test_universal_search.py) cover bounded local search. Current packaged navigation remains unverified. |
+| PRODUCT-06 Interactive artefacts | Partially implemented | [Studio](../desktop/src/StudioView.tsx) supports editable local drafts. General executable artefacts and full packaged export are outstanding. |
+| PRODUCT-07 Extension Hub | Partially implemented | [Skill draft tests](../tests/test_skill_draft.py) cover reviewed local instructions. Full package lifecycle and isolated extension execution remain open. |
+| PRODUCT-08 Studio | Partially implemented | [Studio view](../desktop/src/StudioView.tsx) supports local text and decision drafts. Advanced media creation and packaged acceptance remain incomplete. |
+| PRODUCT-09 Voice and meetings | Partially implemented | [Voice tests](../tests/test_voice.py) and [meeting review](../desktop/src/MeetingMinutesReview.tsx) cover local workflows. Capture and device-dependent recognition remain unverified. |
+| PRODUCT-10 Simulation | Implemented but unverified | [Preview tests](../tests/test_workflow_preview.py) cover non-executing workflow simulation. Current packaged journey remains open. |
+| PRODUCT-11 Natural-language workflows | Partially implemented | [Workflow text tests](../tests/test_workflow_text.py) cover bounded draft creation. Full autonomous synthesis and current packaged acceptance remain open. |
+| PRODUCT-12 Proactive assistance | Partially implemented | [TaskService](../src/omnix/task_service.py) supports explicit schedules. Consented event-triggered suggestions need further work. |
+| PRODUCT-13 External federation | Partially implemented | [Federation tests](../tests/test_federation_probe.py) cover bounded discovery. Live interoperability and external runtime enforcement remain unverified. |
+| PRODUCT-14 Provider connectivity | Partially implemented | [Provider tests](../tests/test_provider.py) cover local policy. Live eligibility, pricing and model capabilities remain unverified. |
+| PRODUCT-15 Workspace configurations | Partially implemented | [Profile import](../desktop/src/workspace-profile-import.ts) supports reviewed portable preferences. Full current packaged acceptance remains open. |
+| PRODUCT-16 Offline functionality | Partially implemented | [Brain tests](../tests/test_brain_graph_api.py) cover local data. Complete offline reconciliation remains unverified. |
+| PRODUCT-17 Portable encrypted backups | Partially implemented | [Backup tests](../tests/test_portable_backup.py) cover encrypted staging. Full live cutover and packaged recovery remain open. |
+| PRODUCT-18 Secure updates | Partially implemented | [Update review](../desktop/src/SecureUpdateReview.tsx) supports local review. Signed release and installation/rollback acceptance remain unverified. |
+| PRODUCT-19 Hierarchical instructions | Not implemented | The [runtime](../src/omnix/runtime.py) has bounded style and skill context. A versioned scope hierarchy and acceptance are outstanding at this checkpoint. |
+| PRODUCT-20 Diagnostics and onboarding | Partially implemented | [Diagnostics tests](../tests/test_diagnostics.py) cover bounded local exports. Complete first-run acceptance remains open. |
+| INTEL-01 Self-improvement | Partially implemented | [Applied monitoring tests](../tests/test_workforce_applied_monitor.py) cover reviewed revisions and observational comparisons. Packaged approval and rollback remain unverified. |
+| INTEL-02 Autonomous Goal Mode | Partially implemented | [Goal tests](../tests/test_goals.py) and [dependency tests](../tests/test_goal_dependencies.py) cover bounded continuation. Current packaged restart and recovery remain open. |
+| INTEL-03 Persistent message queue | Partially implemented | [Queue tests](../tests/test_session_queue.py) and [round-trip tests](../tests/test_queued_chat_roundtrip.py) cover recovery and fresh checks. General attachments remain incomplete. |
+| INTEL-04 Nemotron 3 Ultra | Partially implemented | [Provider tests](../tests/test_provider.py) cover routing policy. Hosted pricing and actual inference are unverified; unknown-cost routes remain blocked. |
+| INTEL-05 Token and resource optimisation | Partially implemented | [Governor tests](../tests/test_governor.py) and [cron benchmark](../scripts/benchmark_cron_search.py) cover deterministic local improvements. Live token savings and OS-cold startup remain unmeasured. |
+
+No release is approved. Require exact-head CI, Security and strict packaged Windows results, actual worker boundary proof, and owner review of remaining high risks.

@@ -681,3 +681,7 @@ Exact 8b66d3a CI and Security passed, and Windows Desktop failed. Actual package
 ### 19 December 2026 - current release gate
 
 Release remains blocked. Exact d9bc3c4 Security passed, with CI and Windows Desktop in progress at review. Exact 2879c57 Windows Desktop failed actual packaged LPAC workers and strict smoke. The specific SxS denial remains unknown. The fresh-profile startup samples do not establish the OS-cold three-second target. Require actual-worker boundary proof and complete strict packaged acceptance. No release or deployment is authorised.
+
+### Completion audit index
+
+The [current requirement-by-requirement audit](docs/COMPLETION_AUDIT.md) supersedes the historical classifications below for the 520171d checkpoint. Its local evidence links and roadmap coverage are checked by tests/test_completion_audit.py. Release remains blocked.

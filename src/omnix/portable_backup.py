@@ -394,6 +394,58 @@ def preview_staged_recovery(source: Path, staged_directory: Path, passphrase: st
         memory.close()
 
 
+# Only these fixed, user-visible record fields participate in the comparison.
+# IDs and contents are used in memory and never returned to the UI.
+CORE_COMPARISON_FIELDS = {
+    "sessions": ("title",),
+    "messages": ("session_id", "role", "content"),
+    "jobs": ("state",),
+}
+MAX_COMPARISON_ROWS = 100_000
+
+
+def _core_record_fingerprints(connection: sqlite3.Connection, table: str, count: int) -> dict | None:
+    fields = CORE_COMPARISON_FIELDS[table]
+    if count > MAX_COMPARISON_ROWS:
+        return None
+    records = {}
+    # Table and column names are exclusively drawn from the fixed mapping above.
+    for row in connection.execute(f"SELECT id, {', '.join(fields)} FROM {table}"):
+        ident = (type(row[0]).__name__, row[0])
+        if row[0] is None or ident in records:
+            return None
+        # SQLite values are primitive types. repr preserves their type and
+        # boundaries, including embedded NULs and blobs, within this process.
+        records[ident] = hashlib.sha256(repr(row[1:]).encode("utf-8")).digest()
+    return records
+
+
+def _core_record_comparison(snapshots: tuple[bytes, bytes], counts: list[dict]) -> dict:
+    fingerprints = []
+    for snapshot, row_counts in zip(snapshots, counts):
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(snapshot)
+            connection.execute("PRAGMA query_only=ON")
+            fingerprints.append({name: _core_record_fingerprints(connection, name, row_counts[name])
+                                 for name in CORE_COMPARISON_FIELDS})
+        finally:
+            connection.close()
+    result = {}
+    for name, fields in CORE_COMPARISON_FIELDS.items():
+        current, recovered = (item[name] for item in fingerprints)
+        if current is None or recovered is None:
+            result[name] = {"available": False, "reason": "row_limit_or_invalid_identity", "fields": list(fields)}
+            continue
+        common = current.keys() & recovered.keys()
+        same = sum(current[key] == recovered[key] for key in common)
+        result[name] = {"available": True, "fields": list(fields),
+                        "current_only": len(current.keys() - recovered.keys()),
+                        "recovered_only": len(recovered.keys() - current.keys()),
+                        "same": same, "different": len(common) - same}
+    return result
+
+
 def compare_staged_recovery(source: Path, staged_directory: Path, passphrase: str,
                             database: Path, vault: Path) -> dict[str, object]:
     """Compare an authenticated offline stage with current data without modifying either."""
@@ -417,6 +469,7 @@ def compare_staged_recovery(source: Path, staged_directory: Path, passphrase: st
     incoming = {path: hashlib.sha256(content).hexdigest() for path, content in recovered_notes}
     common = existing.keys() & incoming.keys()
     return {"stage_verified": bool(preview["core_schema_recognised"]),
+            "database_records": _core_record_comparison((current, recovered), counts),
             "database_counts": {name: {"current": counts[0][name], "recovered": counts[1][name]}
                                 for name in counts[0]},
             "notes": {"current_only": len(existing.keys() - incoming.keys()),

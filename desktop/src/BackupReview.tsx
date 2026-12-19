@@ -4,7 +4,11 @@ import { BackupStage } from "./BackupStage";
 import { BackupExport } from "./BackupExport";
 
 type Review = {
-  comparison: { database_counts: Record<string, { current: number; recovered: number }>; notes: Record<string, number> };
+  comparison: {
+    database_counts: Record<string, { current: number; recovered: number }>;
+    database_records: Record<string, { available: boolean; fields: string[]; current_only?: number; recovered_only?: number; same?: number; different?: number }>;
+    notes: Record<string, number>;
+  };
   excluded: string[];
   rollback_prerequisites: string[];
   rollback_receipt?: { stage_verified: boolean; rollback_matches_current_snapshot?: boolean };
@@ -56,6 +60,14 @@ export function BackupReview({ connected }: { connected: boolean }) {
     <p role="status">{status}</p>
     {result && <div><h4>Verified recovery comparison</h4>
       {Object.entries(result.comparison.database_counts).map(([name, counts]) => <p key={name}>{name} · current {counts.current}, recovered {counts.recovered}</p>)}
+      <h5>Record differences</h5>
+      <p>Records are matched by local ID using only the listed fields. Record contents and IDs are not displayed.</p>
+      {Object.entries(result.comparison.database_records).map(([name, record]) => <p key={name}>
+        {name} · {record.available
+          ? `current only ${record.current_only}, recovered only ${record.recovered_only}, same ${record.same}, different ${record.different}`
+          : "comparison unavailable due to row limit or invalid identity"}
+        { ` · Compared fields: ${record.fields.join(", ")}` }
+      </p>)}
       <p>Brain notes · {Object.entries(result.comparison.notes).map(([name, count]) => `${name}: ${count}`).join(" · ")}</p>
       <p>Excluded: {result.excluded.join(", ")}</p>
       <p>{result.rollback_receipt?.stage_verified

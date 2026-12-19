@@ -693,6 +693,34 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
         assert partial["comparison"]["deterioration_reasons"] == ["duration"]
         assert partial["deterioration_signal"] is True
 
+        # Cancelled usage must not impersonate the missing settled sample.
+        cancelled = store.create_job("private cancelled work", parent_job_id=store.create_job("synthetic parent"),
+            policy={"agent_id": agent_id, "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": revised["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(cancelled, "cancelled")
+        store.record_usage(cancelled, "synthetic-provider", "synthetic-model", 500, 500)
+        with_cancelled = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                              if item["id"] == proposal["id"])
+        assert with_cancelled["follow_up"]["settled_tasks"] == 3
+        assert with_cancelled["comparison"]["follow_up_token_tasks"] == 2
+        assert with_cancelled["comparison"]["average_tokens_per_task_delta"] is None
+
+        store.record_usage(follow_up_ids[0], "synthetic-provider", "synthetic-model", 150, 150)
+        restored_usage = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                              if item["id"] == proposal["id"])
+        assert restored_usage["comparison"]["average_tokens_per_task_delta"] == 200
+        extra = store.create_job("private unreported settled work", parent_job_id=store.create_job("synthetic parent"),
+            policy={"agent_id": agent_id, "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": revised["revision"]},
+            delegation_role="Reviewer")
+        assert store.finish_job(extra, "completed", result="private result")
+        incomplete = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                          if item["id"] == proposal["id"])
+        assert incomplete["follow_up"]["settled_tasks"] == 4
+        assert incomplete["comparison"]["follow_up_token_tasks"] == 3
+        assert incomplete["comparison"]["average_tokens_per_task_delta"] is None
+
         restored = service.restore_workforce(team_id, team["revision"], revised["revision"])
         assert restored["revision"] != revised["revision"]
         assert store.workforce_improvement_proposal(proposal["id"])["state"] == "rolled_back"
@@ -700,6 +728,43 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
                               if item["id"] == proposal["id"])
         assert after_rollback["comparison"]["deterioration_reasons"] == []
         assert after_rollback["deterioration_signal"] is False
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_adaptive_token_comparison_requires_complete_baseline_usage(tmp_path: Path):
+    store = Store(tmp_path / "baseline-usage.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Synthetic reviewers", [{"role": "Reviewer", "prompt": "Original"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        agent_id = team["tasks"][0]["agent_id"]
+
+        def record(revision: str, states: tuple[str, ...], reported: int) -> None:
+            parent = store.create_job("synthetic parent")
+            for index, state in enumerate(states):
+                child = store.create_job("private synthetic task", parent_job_id=parent,
+                    policy={"agent_id": agent_id, "workforce_id": team_id,
+                            "workforce_revision": revision}, delegation_role="Reviewer")
+                assert store.finish_job(child, state, error="synthetic" if state == "failed" else None)
+                if index < reported:
+                    store.record_usage(child, "synthetic-provider", "synthetic-model", 50, 50)
+
+        record(team["revision"], ("failed", "failed", "completed"), 2)
+        proposal_id = store.generate_workforce_improvement_proposals()[0]
+        proposal = approve_current_improvement(store, proposal_id)
+        tasks = [dict(team["tasks"][0], prompt=proposal["proposed_instruction"])]
+        service.update_workforce(team_id, team["name"], tasks, team["shared_context"],
+                                 team["revision"], proposal_id)
+        applied = next(item for item in store.workforce() if item["id"] == team_id)
+        record(applied["revision"], ("completed", "completed", "completed"), 3)
+        monitored = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                         if item["id"] == proposal_id)
+        assert monitored["comparison"]["baseline_token_tasks"] == 2
+        assert monitored["comparison"]["follow_up_token_tasks"] == 3
+        assert monitored["comparison"]["average_tokens_per_task_delta"] is None
+        assert "provider_reported_tokens" not in monitored["comparison"]["deterioration_reasons"]
     finally:
         service.close()
         store.db.close()

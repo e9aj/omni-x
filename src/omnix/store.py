@@ -2858,7 +2858,9 @@ class Store:
             timed = [max(0.0, float(row["finished"]) - float(row["started"])) for row in sample
                      if row["state"] in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None]
             rated = [ratings[row["id"]] for row in sample if row["id"] in ratings]
-            usage_rows = [usage[row["id"]] for row in sample if row["id"] in usage and usage[row["id"]][1]]
+            usage_rows = [usage[row["id"]] for row in sample
+                          if row["state"] in {"completed", "failed"}
+                          and row["id"] in usage and usage[row["id"]][1]]
             settled = completed + failed
             attempts = sum(max(0, int(row["attempts"] or 0)) for row in sample)
             settled_attempts = sum(max(0, int(row["attempts"] or 0)) for row in sample
@@ -3156,8 +3158,13 @@ class Store:
                     baseline.get("rating_count", 0), after["rating_count"] if after else 0),
                 "average_duration_seconds_delta": comparable_delta(baseline.get("average_duration_seconds"), after.get("average_duration_seconds") if after else None,
                     baseline.get("duration_samples", 0), after["duration_samples"] if after else 0),
+                # A partial or cancelled-task token sample is not an actual
+                # per-settled-task comparison. Never turn missing provider
+                # usage into an efficiency claim.
                 "average_tokens_per_task_delta": comparable_delta(baseline.get("average_provider_reported_tokens"), after.get("average_provider_reported_tokens") if after else None,
-                    baseline.get("provider_reported_token_samples", 0), after["provider_reported_token_samples"] if after else 0),
+                    baseline.get("provider_reported_token_samples", 0), after["provider_reported_token_samples"] if after else 0)
+                    if (after and baseline.get("provider_reported_token_samples", 0) == baseline.get("settled_tasks", 0)
+                        and after["provider_reported_token_samples"] == after["settled_tasks"]) else None,
                 "baseline_token_tasks": baseline.get("provider_reported_token_samples", 0),
                 "follow_up_token_tasks": after["provider_reported_token_samples"] if after else 0,
                 "follow_up_sample_limit": 100,

@@ -12,7 +12,7 @@ internal static class Program
     {
         private static readonly Regex DllName = new("^[A-Za-z0-9_.-]{1,76}\\.(dll|pyd|exe)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin, string Operation)> pending = new();
+        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin, string Operation, int Pid)> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
         public int TotalCreates { get; private set; }
@@ -26,6 +26,19 @@ internal static class Program
         public int WorkerImageUnloads { get; private set; }
         private readonly Dictionary<int, List<string>> imageTransitions = new();
         private readonly HashSet<int> cappedImageTransitions = new();
+        private readonly Dictionary<int, List<string>> pythonLoadContext = new();
+        private readonly HashSet<int> activePythonMappings = new();
+
+        private void LoaderContext(int pid, string item)
+        {
+            // Record only fixed labels during the Python mapping interval.
+            // Event order is observational and does not establish causation.
+            if (!activePythonMappings.Contains(pid) || !pythonLoadContext.TryGetValue(pid, out var events) || events.Count >= 32) return;
+            events.Add(item);
+        }
+
+        public IReadOnlyList<string> PythonContext(int pid) =>
+            pythonLoadContext.TryGetValue(pid, out var events) ? events : Array.Empty<string>();
         public int WorkerCreates { get; private set; }
         public int CandidateCreates { get; private set; }
         public int MatchedCompletions { get; private set; }
@@ -43,7 +56,7 @@ internal static class Program
             if (irp == 0) return;
             if (string.IsNullOrWhiteSpace(path))
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false, "unavailable", "create");
+                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false, "unavailable", "create", pid);
                 return;
             }
             string? basename;
@@ -55,7 +68,7 @@ internal static class Program
             }
             catch (ArgumentException)
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false, "unavailable", "create");
+                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false, "unavailable", "create", pid);
                 return;
             }
             var isDllCandidate = !string.IsNullOrEmpty(basename) && DllName.IsMatch(basename);
@@ -77,7 +90,7 @@ internal static class Program
                 : path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase) ? "windows"
                 : path.Contains(@"\AppData\Local\Temp\", StringComparison.OrdinalIgnoreCase) ? "host_temp"
                 : "other";
-            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate, origin, "create");
+            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate, origin, "create", pid);
         }
 
         public void OtherFileOperation(int pid, ulong irp, string? path, string operation)
@@ -110,7 +123,7 @@ internal static class Program
                 : path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase) ? "windows"
                 : "other";
             if (pending.Count < 20_000)
-                pending[irp] = ($"extension_class={extension}", false, origin, operation);
+                pending[irp] = ($"extension_class={extension}", false, origin, operation, pid);
         }
 
         public void End(ulong irp, int ntStatus)
@@ -126,6 +139,9 @@ internal static class Program
             var status = unchecked((uint)ntStatus);
             MatchedStatuses++;
             if ((status & 0xC0000000U) != 0xC0000000U) return;
+            // Never include a filename from the trace in this timeline.
+            var fileClass = request.IsDllCandidate ? "image" : "other";
+            LoaderContext(request.Pid, $"file:{request.Operation}:{fileClass}:{request.Origin}:0x{status:x8}");
             var key = request.Operation == "create"
                 ? $"{request.Label} status=0x{status:x8} origin={request.Origin}"
                 : $"operation={request.Operation} {request.Label} status=0x{status:x8} origin={request.Origin}";
@@ -153,6 +169,7 @@ internal static class Program
             };
             var label = $"operation={operation} category={category} status=0x{unchecked((uint)status):x8}";
             registryStatuses[label] = registryStatuses.GetValueOrDefault(label) + 1;
+            LoaderContext(pid, $"registry:{category}:0x{unchecked((uint)status):x8}");
         }
 
         public void Image(int pid, string? path, bool unloading = false)
@@ -164,7 +181,18 @@ internal static class Program
             try { basename = path is null ? null : Path.GetFileName(path).ToLowerInvariant(); }
             catch (ArgumentException) { return; }
             if (!unloading && basename is ("python313.dll" or "python311.dll"))
+            {
                 PythonImageLoaded = true;
+                pythonLoadContext[pid] = new List<string> { "python_image_mapped" };
+                activePythonMappings.Add(pid);
+            }
+            if (unloading && basename is ("python313.dll" or "python311.dll"))
+            {
+                LoaderContext(pid, "python_image_unmapped");
+                activePythonMappings.Remove(pid);
+            }
+            else if (!unloading && basename is ("python3.dll" or "vcruntime140.dll" or "vcruntime140_1.dll" or "ucrtbase.dll"))
+                LoaderContext(pid, "runtime_image_mapped");
             // Fixed runtime names only. The trace may contain arbitrary owner
             // paths and plugin DLLs; neither those names nor timestamps leave CI.
             if (basename is not ("python313.dll" or "python311.dll" or "python3.dll"
@@ -181,6 +209,8 @@ internal static class Program
             Console.WriteLine($"LPAC TraceEvent other file operations: worker={WorkerOtherFileOperations} matched={MatchedOtherFileOperations} (query_info, dir_enum and read; fixed categories only)");
             foreach (var failure in failures.OrderByDescending(item => item.Value).Take(30))
                 Console.WriteLine($"LPAC TraceEvent file status: {failure.Key} count={failure.Value}");
+            foreach (var context in pythonLoadContext.OrderBy(item => item.Key))
+                Console.WriteLine($"LPAC TraceEvent Python mapping interval: worker_index={Array.IndexOf(workerPids.Order().ToArray(), context.Key)} events={string.Join(",", context.Value)}");
             Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} worker_image_unloads={WorkerImageUnloads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
             foreach (var (pid, events) in imageTransitions.OrderBy(item => item.Key).Take(4))
                 Console.WriteLine($"LPAC TraceEvent runtime image sequence: worker_index={Array.IndexOf(workerPids.Order().ToArray(), pid)} events={string.Join(',', events)} capped={cappedImageTransitions.Contains(pid).ToString().ToLowerInvariant()}");
@@ -211,10 +241,14 @@ internal static class Program
             fixture.End(16, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");
-            fixture.Image(4242, @"C:\private\python313.dll", unloading: true);
+            fixture.OtherFileOperation(4242, 17, @"C:\private\owner-secret.dll", "read");
+            fixture.End(17, unchecked((int)0xC0000022U));
             fixture.Image(4242, @"C:\private\owner-secret.dll");
+            fixture.Image(4242, @"C:\private\python313.dll", unloading: true);
             if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3
-                || fixture.WorkerOtherFileOperations != 2 || fixture.MatchedOtherFileOperations != 2)
+                || fixture.WorkerOtherFileOperations != 3 || fixture.MatchedOtherFileOperations != 3
+                || !fixture.PythonContext(4242).SequenceEqual(new[] {
+                    "python_image_mapped", "file:read:other:other:0xc0000022", "python_image_unmapped" }))
                 return 2;
             fixture.Print(1);
             return 0;

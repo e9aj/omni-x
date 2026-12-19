@@ -236,6 +236,51 @@ def test_completed_goal_preview_discloses_evidence_issue_without_restarting(tmp_
         store.db.close()
 
 
+def test_completed_goal_owner_can_link_legacy_final_result_without_reopening(tmp_path):
+    store = Store(tmp_path / "completed-goal-final-link.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    try:
+        goal = store.create_goal("Review saved local results", ["Check first result", "Check final result"])
+        store.set_goal_state(goal["id"], "active")
+        for index in range(2):
+            job_id = store.queue_goal_step(goal["id"], index, {"request_budget_id": goal["id"]})
+            assert store.finish_job(job_id, "completed", result=f"Saved synthetic milestone {index + 1} result")
+            store.advance_goal_after_completed_job(job_id)
+            accept_saved(store, goal["id"], index, f"Owner reviewed milestone {index + 1}",
+                         goal["steps"][index]["criterion_ids"])
+        completed = store.get_goal(goal["id"])
+        assert completed["state"] == "completed" and completed["current_step"] == 1
+        original = completed["steps"][1]
+        saved_steps = completed["steps"]
+        saved_steps[1].pop("result_binding")
+        with store.db:
+            store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(saved_steps), goal["id"]))
+        assert service.goal_execution_preview(goal["id"])["prior_evidence_issue"] == {
+            "step_index": 1, "status": "legacy_owner_evidence"}
+        before = store.get_goal(goal["id"])
+        allowance = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+        binding = accepted_result_binding(store, goal["id"], 1)
+        with pytest.raises(ValueError, match="result changed"):
+            service.goal_action(goal["id"], "rebind_legacy", step_index=1,
+                **{**binding, "result_sha256": "0" * 64})
+        assert store.goal_evidence_bindings(goal["id"])[1]["status"] == "legacy_owner_evidence"
+        response = service.goal_action(goal["id"], "rebind_legacy", step_index=1, **binding)
+        linked = response["goal"]
+        assert response["task_id"] is None and response["continued"] is False
+        assert linked["state"] == "completed" and linked["current_step"] == 1
+        assert linked["steps"][1]["evidence"] == original["evidence"]
+        assert linked["steps"][1]["accepted_criteria"] == original["accepted_criteria"]
+        assert store.goal_evidence_bindings(goal["id"])[1]["status"] == "current"
+        assert service.goal_execution_preview(goal["id"])["next_action"] == "finished"
+        assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == allowance
+        assert len(store.jobs(10)) == 2 and before["steps"][1]["job_id"] == binding["expected_job_id"]
+        with pytest.raises(ValueError, match="already has a result link"):
+            service.goal_action(goal["id"], "rebind_legacy", step_index=1, **binding)
+    finally:
+        service.close()
+        store.db.close()
+
+
 @pytest.mark.parametrize("previous_state", ["draft", "paused"])
 def test_failed_goal_activation_restores_owner_state_and_does_not_replay(tmp_path, previous_state):
     store = Store(tmp_path / "goal-unqueued-activation.sqlite")

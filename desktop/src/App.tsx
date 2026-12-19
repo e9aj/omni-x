@@ -40,7 +40,7 @@ import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type Mar
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { parseImprovementInboxPage, type ImprovementInboxPage } from "./workforce-improvement-inbox";
-import { goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
+import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
 import { goalPrerequisiteReceiptMatches, goalPrerequisiteTargets } from "./goal-prerequisite-review";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
@@ -7161,8 +7161,8 @@ export function App() {
                       </div>}
                       {Boolean(item.prior_job_ids?.length) && <p role="note">Earlier task attempts retained in the local checkpoint: {item.prior_job_ids?.length}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
-                      {item.state === "accepted" && index < goal.current_step && goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalBindingReview.bindings[index]?.status === "legacy_owner_evidence" && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
-                        <p role="alert">This earlier owner acceptance has no exact saved-result link. The goal cannot complete until you review and link its original completed task result.</p>
+                      {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalLegacyResultCanBeLinked(goal, index, goalBindingReview.bindings[index]?.status ?? "") && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
+                        <p role="alert">This owner acceptance has no exact saved-result link. Review and link its original completed task result before relying on the {goal.state === "completed" ? "historical completion" : "goal continuation"}.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load historical task result</button>
                         {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div><textarea aria-label={`Historical task result for milestone ${index + 1}`} readOnly rows={10} value={goalResultReview.result} /><label>Literal historical result excerpt<input aria-label={`Historical result excerpt for milestone ${index + 1}`} minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label><button type="button" disabled={goalBusy || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void linkHistoricalGoalResult(goal, item, index)}>Link saved evidence to reviewed result</button></div>}
                       </div>}

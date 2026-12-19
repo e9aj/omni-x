@@ -1744,11 +1744,16 @@ class Store:
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
-            if not row or row["state"] not in {"active", "paused"}:
+            if not row or row["state"] not in {"active", "paused", "completed"}:
                 raise ValueError("goal is not open for historical evidence review")
             steps = json.loads(row["steps_json"])
-            if not step_index < row["current_step"] or step_index >= len(steps):
-                raise ValueError("only an earlier accepted milestone can be linked")
+            # Completed goals retain their cursor on the final accepted step.
+            # Permit that final legacy link for owner review without reopening
+            # the goal or granting another task, while open goals remain limited
+            # to earlier accepted milestones.
+            latest_reviewable = row["current_step"] + (row["state"] == "completed")
+            if not step_index < latest_reviewable or step_index >= len(steps):
+                raise ValueError("only a previously accepted milestone can be linked")
             step = steps[step_index]
             if (step.get("id") != expected_step_id or step.get("job_id") != expected_job_id
                     or step.get("state") != "accepted" or step.get("result_binding") is not None

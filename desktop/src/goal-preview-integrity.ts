@@ -10,3 +10,11 @@ export function goalPreviewEvidenceIssueMatches(issue: EvidenceIssue, goal: Save
     ["legacy_owner_evidence", "changed_or_missing"].includes(issue.status) &&
     nextAction === "review_checkpoint";
 }
+
+/** Show owner rebind only where the backend can link an accepted legacy step. */
+export function goalLegacyResultCanBeLinked(goal: SavedGoal, stepIndex: number, status: string): boolean {
+  if (!Number.isSafeInteger(stepIndex) || stepIndex < 0 || !Number.isSafeInteger(goal.current_step)) return false;
+  if (!(["active", "paused", "completed"].includes(goal.state)) || status !== "legacy_owner_evidence") return false;
+  if (goal.steps[stepIndex]?.state !== "accepted") return false;
+  return stepIndex < goal.current_step || (goal.state === "completed" && stepIndex === goal.current_step);
+}

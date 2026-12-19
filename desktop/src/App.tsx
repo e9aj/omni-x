@@ -1975,7 +1975,7 @@ export function App() {
     const form = document.querySelector<HTMLFormElement>("form.composer");
     if (!form) {
       queueStartLockRef.current = false;
-      setModelsError("The queued draft could not reach the Chat composer. Nothing was sent; review the queue and try again.");
+      setQueueDraftError("The queued draft could not reach the Chat composer. Nothing was sent; review the queue and try again.");
       return;
     }
     form.requestSubmit();
@@ -1997,7 +1997,7 @@ export function App() {
       if (!head || head.id !== item.id || head.content !== item.content || head.dispatch_state !== item.dispatch_state) {
         autoQueueRemainingRef.current = 0;
         autoQueueBatchRef.current = null;
-        setModelsError("The queue changed before dispatch. Nothing was sent; review the current FIFO head and start it again.");
+        setQueueDraftError("The queue changed before dispatch. Nothing was sent; review the current FIFO head and start it again.");
         return;
       }
       const useStrictFreeBatch = autoContinueQueueRef.current && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
@@ -2014,12 +2014,12 @@ export function App() {
         autoQueueBatchRef.current = null;
         autoQueueRemainingRef.current = autoContinueQueueRef.current ? Math.min(current.queue.length, 5) : 1;
       }
-      setModelsError(undefined);
+      setQueueDraftError("");
       stageQueuedMessage(head);
-    } catch (error) {
+    } catch {
       autoQueueRemainingRef.current = 0;
       autoQueueBatchRef.current = null;
-      setModelsError(String(error));
+      setQueueDraftError("The saved queue could not be started. Nothing was sent; refresh and review it before retrying.");
     }
   }
 
@@ -2033,7 +2033,7 @@ export function App() {
       providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
       if (policy.provider !== pending.provider || policy.model !== pending.model || policy.mode !== pending.mode) {
         setPendingQueueContinuation({ ...pending, provider: policy.provider, model: policy.model, mode: policy.mode });
-        setModelsError("The provider or routing policy changed. Review the updated disclosure and confirm again.");
+        setQueueDraftError("The provider or routing policy changed. Review the updated disclosure and confirm again.");
         return;
       }
       const current = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", {
@@ -2045,23 +2045,23 @@ export function App() {
         autoQueueRemainingRef.current = 0;
         setPendingQueueContinuation(undefined);
         publishQueuedMessages(current.queue ?? []);
-        setModelsError("The next queued item changed before confirmation. Nothing was sent; review the current queue before continuing.");
+        setQueueDraftError("The next queued item changed before confirmation. Nothing was sent; review the current queue before continuing.");
         return;
       }
       if (next.content !== pending.item.content) {
         publishQueuedMessages(current.queue);
         setPendingQueueContinuation({ ...pending, item: next });
-        setModelsError("The queued text changed after it was shown. Review the updated text and authorise it separately before sending.");
+        setQueueDraftError("The queued text changed after it was shown. Review the updated text and authorise it separately before sending.");
         return;
       }
       publishQueuedMessages(current.queue);
       setPendingQueueContinuation(undefined);
-      setModelsError(undefined);
+      setQueueDraftError("");
       stageQueuedMessage(next);
     } catch {
       autoQueueRemainingRef.current = 0;
       setPendingQueueContinuation(undefined);
-      setModelsError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+      setQueueDraftError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
     }
   }
 
@@ -2203,14 +2203,14 @@ export function App() {
           else {
             const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
             publishQueuedMessages(reviewed.queue);
-            setModelsError("The message was sent, but its queue record could not be completed. Check the conversation before explicitly retrying or removing it.");
+            setQueueDraftError("The message was sent, but its queue record could not be completed. Check the conversation before explicitly retrying or removing it.");
           }
         } catch {
           try {
             const reviewed = await invoke<{ queue: QueuedMessage[] }>("backend_session_queue", { sessionId, action: "review", itemId: sendingQueuedId, content: null, position: null });
             publishQueuedMessages(reviewed.queue);
           } catch { /* Keep the persisted dispatching state; it is still blocked from automatic replay. */ }
-          setModelsError("The message was sent, but OMNI-X could not update its saved queue. Check the conversation before retrying.");
+          setQueueDraftError("The message was sent, but OMNI-X could not update its saved queue. Check the conversation before retrying.");
         }
         setQueuedDraftId(undefined);
       }
@@ -2345,7 +2345,7 @@ export function App() {
               setPendingQueueContinuation({ sessionId: sendingQueueSessionId, item: next, provider: policy.provider, model: policy.model, mode: policy.mode });
             } catch {
               autoQueueRemainingRef.current = 0;
-              setModelsError("Queue continuation stopped; the next item remains saved. Check the connection before trying again.");
+              setQueueDraftError("Queue continuation stopped; the next item remains saved. Check the connection before trying again.");
             }
           })();
         }, 0);

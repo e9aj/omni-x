@@ -40,12 +40,15 @@ jobs:
           python -m pip install --upgrade pip pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
           python -m pip install .
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
-          pyinstaller --clean --noconfirm --onedir --name omnix-backend --paths src src/omnix_backend_entry.py
+          pyinstaller --clean --noconfirm --noupx --onedir --name omnix-backend --paths src src/omnix_backend_entry.py
           if ($LASTEXITCODE -ne 0) { throw 'Directory-mode backend build failed' }
           Copy-Item dist/omnix-backend/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend.exe -Force
           Copy-Item dist/omnix-backend/omnix-backend.exe desktop/src-tauri/binaries/omnix-backend-x86_64-pc-windows-msvc.exe -Force
           Copy-Item dist/omnix-backend/_internal desktop/src-tauri/binaries/_internal -Recurse -Force
           if (-not (Test-Path desktop/src-tauri/binaries/_internal/python313.dll)) { throw 'Frozen Python runtime was not staged beside the backend executable' }
+          $pythonRuntime = python -c "import pathlib,sys; print(pathlib.Path(sys.base_prefix) / ('python%d%d.dll' % sys.version_info[:2]))"
+          if ($LASTEXITCODE -ne 0) { throw 'Python runtime source could not be identified' }
+          ./scripts/verify_packaged_python_runtime.ps1 -SourceRuntime $pythonRuntime -PackagedRuntime 'desktop/src-tauri/binaries/_internal/python313.dll'
       - name: Compare backend packaging startup
         shell: pwsh
         run: |

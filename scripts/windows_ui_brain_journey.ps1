@@ -3746,7 +3746,9 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   function Invoke-QueuedStartAtStage([string]$stage) {
     try { Invoke-DesktopButton 'Send next queued message' -ForcePointer }
     catch {
-      if ([string]$_.Exception.Message -notlike '*Packaged desktop control unavailable: Send next queued message*') { throw }
+      $missingControl = [string]$_.Exception.Message -like '*Packaged desktop control unavailable: Send next queued message*'
+      Write-Host "Queued start failure stage=$stage missing_control=$missingControl exception_type=$($_.Exception.GetType().Name)"
+      if (-not $missingControl) { throw }
       # A missing control is a failed product acceptance check. This reads only
       # current UI/API state and never sends through another path.
       Refresh-DesktopWindow
@@ -3874,23 +3876,9 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     [void](Find-DesktopTextContaining 'Strict Free mode only' 10)
     $batchBefore = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
     if ($batchBefore.queue.Count -ne 3 -or $batchBefore.queue[0].content -cne $queueAutoFirst -or $batchBefore.queue[1].content -cne $queueAutoSecond -or $batchBefore.queue[2].content -cne $queueAutoThird) { throw 'Strict Free batch did not start from the displayed FIFO order' }
+    if ($batchBefore.queue[0].dispatch_state -cne 'pending') { throw "Strict Free FIFO head was not pending before the explicit start: state=$($batchBefore.queue[0].dispatch_state)" }
     $secondQueueId = $batchBefore.queue[1].id
-    try { Invoke-DesktopButton 'Send next queued message' -ForcePointer }
-    catch {
-      if ([string]$_.Exception.Message -notlike '*Packaged desktop control unavailable: Send next queued message*') { throw }
-      # A missing or disabled start control is a product-state failure, not an
-      # invitation to click again. Read only the exact current UI/API state.
-      Refresh-DesktopWindow
-      $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Send next queued message')
-      $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-      $startControl = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.AndCondition]::new($byName, $byType))
-      $startEnabled = $false
-      if ($startControl) { try { $startEnabled = [bool]$startControl.Current.IsEnabled } catch { } }
-      $queueAtFailure = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
-      $headState = if ($queueAtFailure.queue.Count -gt 0) { $queueAtFailure.queue[0].dispatch_state } else { 'missing' }
-      $tasksAtFailure = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks)
-      throw "Queued start control unavailable: control_present=$([bool]$startControl); control_enabled=$startEnabled; queue_count=$($queueAtFailure.queue.Count); head_state=$headState; first_task_seen=$(@($tasksAtFailure | Where-Object { $_.prompt -ceq $queueAutoFirst }).Count -gt 0)"
-    }
+    Invoke-QueuedStartAtStage 'initial-authorised-fifo-head'
     # Wait for the actual first provider stream to pause, so a slow UI click
     # cannot finish the five-second fixture response before this edit arrives.
     $queueStreamWaiting = $false

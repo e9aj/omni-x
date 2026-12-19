@@ -31,7 +31,7 @@ $limit = 300000
 $lastEventId = 0
 # WPR can emit Microsoft-Windows-Kernel-File manifest events (12/24) rather
 # than the older NT Kernel Logger MOF events (64/76 or 100060/100073).
-$xpath = "*[System[((Provider[@Name='Microsoft-Windows-Kernel-File']) and (EventID=12 or EventID=24)) or ((Provider[@Name='Windows Kernel Trace']) and (EventID=64 or EventID=76 or EventID=100060 or EventID=100073)) or (EventID=100060 or EventID=100073)]]"
+$xpath = '*[System[(EventID=12 or EventID=24 or EventID=64 or EventID=76 or EventID=100060 or EventID=100073 or Opcode=64 or Opcode=76)]]'
 try {
   # Ask the ETL reader for only create/close events before applying the
   # bounded cap. The unfiltered hosted trace previously hit 200,000 unrelated
@@ -41,10 +41,20 @@ try {
     $lastEventId = [int]$_.Id
     # The manifest provider uses event IDs 12/24. The older MOF kernel trace
     # uses 100060/100073 (or the corresponding 64/76 event type values).
-    $modern = $_.ProviderName -eq 'Microsoft-Windows-Kernel-File'
-    $legacy = $_.ProviderName -eq 'Windows Kernel Trace' -or $_.Id -in @(100060, 100073)
-    $kind = if (($modern -and ($_.Id -eq 12)) -or ($legacy -and ($_.Id -in @(64, 100060)))) { 64 }
-            elseif (($modern -and ($_.Id -eq 24)) -or ($legacy -and ($_.Id -in @(76, 100073)))) { 76 }
+    $provider = [string]$_.ProviderName
+    $modern = $provider -eq 'Microsoft-Windows-Kernel-File'
+    $legacy = $provider -in @('Windows Kernel Trace', 'NT Kernel Logger')
+    # WPR's hosted trace exposed the older file events by opcode, with IDs
+    # that did not match the manifest IDs. Record a safe provider/event shape
+    # for worker PIDs before rejecting unrelated opcode collisions.
+    if ($workerPids.Contains([int]$_.ProcessId)) {
+      $providerLabel = if ($provider -match '^[A-Za-z0-9_. -]{1,80}$') { $provider } else { 'unclassified' }
+      $shape = "provider=$providerLabel/id=$($_.Id)/opcode=$($_.Opcode)/properties=$($_.Properties.Count)"
+      $workerShapes[$shape] = 1 + [int]$workerShapes[$shape]
+    }
+    if (-not ($modern -or $legacy)) { return }
+    $kind = if (($_.Id -in @(12, 64, 100060)) -or $_.Opcode -eq 64) { 64 }
+            elseif (($_.Id -in @(24, 76, 100073)) -or $_.Opcode -eq 76) { 76 }
             else { 0 }
     if (-not $kind) { return }
     if ($kind -eq 64) {
@@ -69,9 +79,10 @@ try {
         }
         if (-not $irp -and $data.Count -ge 7) { $irp = $data[0].InnerText; $openPath = $data[6].InnerText }
       }
-      $family = if ($modern) { 'manifest' } else { 'legacy' }
-      $shape = "$family/id=$($_.Id)/properties=$($_.Properties.Count)/xml_data=$xmlDataCount"
-      $workerShapes[$shape] = 1 + [int]$workerShapes[$shape]
+      if ($xmlDataCount -gt 0) {
+        $shape = "provider=$provider/id=$($_.Id)/opcode=$($_.Opcode)/xml_data=$xmlDataCount"
+        $workerShapes[$shape] = 1 + [int]$workerShapes[$shape]
+      }
       if (-not $irp) { return }
       $workerCreatesWithIrp++
       if ($openPath) { $workerCreatesWithPath++ }
@@ -126,7 +137,7 @@ try {
   exit 0
 }
 
-Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath positional_creates=$positionalCreates positional_completions=$positionalCompletions matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_candidate_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath positional_creates=$positionalCreates positional_completions=$positionalCompletions matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
 $workerShapes.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8 | ForEach-Object {
   Write-Host ('LPAC worker File I/O shape: {0} count={1}' -f $_.Key, $_.Value)
 }

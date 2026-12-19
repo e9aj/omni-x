@@ -7,6 +7,7 @@ only after the caller's microphone/filesystem permission callback approves it.
 from __future__ import annotations
 
 import importlib.util
+import math
 import wave
 import threading
 import time
@@ -53,12 +54,19 @@ class VoiceService:
                stop_event: threading.Event | None = None, device: int | None = None) -> str:
         """Record a bounded local WAV after explicit microphone approval."""
         self._allow("microphone.record")
-        if duration_seconds <= 0 or duration_seconds > 300:
+        if (isinstance(duration_seconds, bool) or not isinstance(duration_seconds, (int, float))
+                or not math.isfinite(duration_seconds) or not 0 < duration_seconds <= 300):
             raise ValueError("recording duration must be between 0 and 300 seconds")
+        if device is not None and (type(device) is not int or device < 0):
+            raise ValueError("recording device must be a non-negative index")
+        output_path = output_path.expanduser().resolve()
+        if output_path.suffix.lower() != ".wav":
+            raise ValueError("recording output must be a WAV file")
+        if output_path.exists():
+            raise ValueError("recording already exists; choose a new WAV path")
         if importlib.util.find_spec("sounddevice") is None:
             raise VoiceUnavailable("sounddevice is not installed; no microphone was accessed")
         import sounddevice  # type: ignore[import-not-found]
-        output_path = output_path.expanduser().resolve()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         sample_rate, channels = 16_000, 1
         chunks: list[bytes] = []
@@ -74,9 +82,13 @@ class VoiceService:
                     time.sleep(0.05)
         except Exception as exc:
             raise VoiceUnavailable("local microphone recording failed") from exc
-        with wave.open(str(output_path), "wb") as handle:
-            handle.setnchannels(channels); handle.setsampwidth(2); handle.setframerate(sample_rate)
-            handle.writeframes(b"".join(chunks))
+        # Exclusive creation also protects against a file appearing while recording.
+        try:
+            with output_path.open("xb") as output, wave.open(output, "wb") as handle:
+                handle.setnchannels(channels); handle.setsampwidth(2); handle.setframerate(sample_rate)
+                handle.writeframes(b"".join(chunks))
+        except FileExistsError:
+            raise ValueError("recording already exists; choose a new WAV path") from None
         self._record("recorded", "local")
         return str(output_path)
 

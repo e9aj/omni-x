@@ -65,3 +65,71 @@ def test_record_reports_missing_audio_engine_without_access(tmp_path: Path, monk
     monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda name: None)
     with pytest.raises(VoiceUnavailable, match="sounddevice"):
         VoiceService(permission=lambda _action: True).record(tmp_path / "voice-note.wav", duration_seconds=1)
+
+
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), True, -1, 301])
+def test_record_rejects_invalid_duration_before_microphone(tmp_path, duration, monkeypatch):
+    monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: pytest.fail("audio accessed"))
+    with pytest.raises(ValueError, match="duration"):
+        VoiceService(permission=lambda _action: True).record(tmp_path / "note.wav", duration_seconds=duration)
+
+
+def test_record_preserves_existing_files_before_microphone(tmp_path, monkeypatch):
+    destination = tmp_path / "note.wav"
+    destination.write_bytes(b"existing user data")
+    monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: pytest.fail("audio accessed"))
+    with pytest.raises(ValueError, match="already exists"):
+        VoiceService(permission=lambda _action: True).record(destination)
+    assert destination.read_bytes() == b"existing user data"
+
+
+def test_record_does_not_overwrite_a_file_created_during_capture(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    destination = tmp_path / "note.wav"
+
+    class Stream:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            destination.write_bytes(b"other writer")
+
+        def __exit__(self, *_args):
+            return False
+
+    import threading
+    stopped = threading.Event()
+    stopped.set()
+    monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
+    with pytest.raises(ValueError, match="already exists"):
+        VoiceService(permission=lambda _action: True).record(destination, stop_event=stopped)
+    assert destination.read_bytes() == b"other writer"
+
+
+def test_record_writes_a_local_wav_with_exclusive_creation(tmp_path, monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    class Stream:
+        def __init__(self, **kwargs):
+            self.callback = kwargs["callback"]
+
+        def __enter__(self):
+            self.callback(b"\x01\x00" * 16, 16, None, None)
+
+        def __exit__(self, *_args):
+            return False
+
+    stopped = threading.Event()
+    stopped.set()
+    monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
+    destination = tmp_path / "new.wav"
+    assert VoiceService(permission=lambda _action: True).record(destination, stop_event=stopped) == str(destination)
+    with wave.open(str(destination), "rb") as audio:
+        assert audio.getframerate() == 16_000
+        assert audio.readframes(16) == b"\x01\x00" * 16

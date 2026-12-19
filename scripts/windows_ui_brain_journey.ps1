@@ -87,6 +87,16 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
+  // Read-only preflight. ClickVerifiedWindow independently repeats its checks
+  // immediately before input, so a subsequent race still fails closed.
+  public static string PointerPreflight(IntPtr expected, int x, int y) {
+    if (expected == IntPtr.Zero) return "target-unavailable";
+    if (GetForegroundWindow() != expected) return "foreground-mismatch";
+    IntPtr hit = WindowFromPoint(new Point { x = x, y = y });
+    if (hit == IntPtr.Zero) return "hit-unavailable";
+    if (GetAncestor(hit, 2) != expected) return "root-mismatch";
+    return "verified";
+  }
   public static bool ClickVerifiedWindow(IntPtr expected) {
     Point point;
     if (expected == IntPtr.Zero || !GetCursorPos(out point)) return false;
@@ -1674,14 +1684,33 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
   }
 }
 
+function Get-VerifiedDesktopValuePattern([string]$name) {
+  # Resolve only inside the exact packaged HWND. Ambiguous, hidden, disabled,
+  # password and read-only controls cannot use the semantic edit path.
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
+  if (-not $root) { throw 'Semantic edit root unavailable' }
+  $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  $byType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+  $condition = [System.Windows.Automation.AndCondition]::new($byName, $byType)
+  $matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+  if ($matches.Count -ne 1) { throw 'Semantic edit is not unique' }
+  $edit = $matches[0]
+  $current = $edit.Current
+  if ($current.Name -cne $name -or -not $current.IsEnabled -or $current.IsOffscreen -or $current.IsPassword) {
+    throw 'Semantic edit is unavailable'
+  }
+  $pattern = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+  if ($pattern.Current.IsReadOnly) { throw 'Semantic edit is read-only' }
+  return $pattern
+}
+
 function Set-DesktopSemanticValue([string]$name, [string]$value) {
   try {
-    $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
-    $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    $pattern = Get-VerifiedDesktopValuePattern $name
+    $pattern.SetValue($value)
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
-      Refresh-DesktopWindow
-      $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2
-      if ($element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $value) { return $true }
+      $pattern = Get-VerifiedDesktopValuePattern $name
+      if ($pattern.Current.Value -ceq $value) { return $true }
       Start-Sleep -Milliseconds 100
     }
   } catch { }
@@ -1695,17 +1724,21 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   Refresh-DesktopWindow
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   if ($element.Current.IsOffscreen) { throw "Packaged desktop edit remained offscreen after scrolling: $name" }
+  $point = Assert-DesktopPointerBounds $element "edit: $name"
   try { Assert-DesktopForeground "edit: $name" }
   catch {
-    # SearchHost can already own foreground before the pointer is positioned.
-    # Use only the exact identified UIA edit and require exact readback; the
-    # import's downstream UI and authenticated API checks remain mandatory.
     if ($_.Exception.Message -notlike 'Could not foreground the packaged desktop*') { throw }
-    $foregroundError = $_.Exception.Message
-    if (Set-DesktopSemanticValue $name $value) { return }
-    throw "Packaged desktop foreground was unavailable and semantic edit did not read back exactly: $name ($foregroundError)"
+    # Native preflight must independently identify the mismatch.
   }
-  $point = Assert-DesktopPointerBounds $element "edit: $name"
+  $preflight = [OmnixUiNativeWindow]::PointerPreflight($WindowHandle, $point.X, $point.Y)
+  if ($preflight -in @('foreground-mismatch', 'root-mismatch')) {
+    # No synthetic input has been submitted. Require the exact UIA edit
+    # under the packaged HWND and retain the downstream assertions.
+    Write-Host "Packaged edit native preflight: $preflight; trying exact UIA value"
+    if (Set-DesktopSemanticValue $name $value) { return }
+    throw "Packaged edit semantic value did not read back exactly ($preflight)"
+  }
+  if ($preflight -ne 'verified') { throw "Packaged edit native preflight failed ($preflight)" }
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) {
     throw "Could not position pointer over packaged desktop edit: $name"
   }
@@ -1715,17 +1748,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
-  try { Assert-DesktopForeground "typing: $name" }
-  catch {
-    # A native Windows surface can take foreground after the exact WebView
-    # edit receives focus. Never send keyboard input to that surface. Set the
-    # identified UIA edit directly, then require its exact value; downstream
-    # enabled-state and authenticated API checks still prove React consumed it.
-    if ($_.Exception.Message -notlike 'Could not foreground the packaged desktop*') { throw }
-    $foregroundError = $_.Exception.Message
-    if (Set-DesktopSemanticValue $name $value) { return }
-    throw "Packaged desktop foreground was lost and semantic edit did not read back exactly: $name ($foregroundError)"
-  }
+  Assert-DesktopForeground "typing: $name"
   if (-not [OmnixUiNativeWindow]::SendSelectAll($WindowHandle)) { throw "Could not select packaged desktop edit text: $name" }
   if (-not [OmnixUiNativeWindow]::SendUnicodeText($value, $WindowHandle)) { throw "Could not type into packaged desktop edit while its window remained foreground: $name" }
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -1738,16 +1761,8 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   }
   $observed = ''
   try { $observed = (Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit) 2).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
-  if ($observed -cne $value) {
-    # WebView2 occasionally drops a synthetic key sequence even though the
-    # visible edit retained focus. Try its semantic value pattern as a second
-    # path, accepting it only after exact readback; downstream enabled-state
-    # and API assertions still prove the React control consumed the value.
-    if (Set-DesktopSemanticValue $name $value) { return }
-  }
   $observedLength = $observed.Length
-  if ($observed.Length -gt 120) { $observed = $observed.Substring(0, 120) }
-  throw "Packaged desktop keyboard edit did not read back exactly: $name (expected_chars=$($value.Length), observed_chars=$observedLength, observed='$observed')"
+  throw "Packaged desktop keyboard edit did not read back exactly (expected_chars=$($value.Length), observed_chars=$observedLength)"
 }
 
 function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {

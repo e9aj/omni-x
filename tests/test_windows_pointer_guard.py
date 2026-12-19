@@ -34,3 +34,28 @@ def test_reviewed_import_actions_use_exact_accessible_control_without_pointer_in
     for name in ("Confirm local conversation import", "Confirm complete-file import"):
         assert f"Invoke-VerifiedAccessibleButton '{name}'" in source
         assert f"Invoke-DesktopButton '{name}' -ForcePointer" not in source
+
+
+def test_edit_fallback_requires_native_mismatch_before_any_synthetic_input():
+    source = (Path(__file__).resolve().parents[1] / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    preflight = source.split("public static string PointerPreflight", 1)[1].split("public static bool ClickVerifiedWindow", 1)[0]
+    assert "GetForegroundWindow() != expected" in preflight
+    assert "GetAncestor(hit, 2) != expected" in preflight
+    assert "SendInput" not in preflight
+    edit = source.split("function Set-DesktopValueWithKeyboard", 1)[1].split("function Set-DesktopPasswordInput", 1)[0]
+    fallback = edit.index("Set-DesktopSemanticValue")
+    assert edit.count("Set-DesktopSemanticValue") == 1
+    assert edit.index("PointerPreflight") < fallback < edit.index("SetCursorPos")
+    assert "if ($preflight -in @('foreground-mismatch', 'root-mismatch'))" in edit
+    assert edit.index("ClickVerifiedWindow") < edit.index("SendSelectAll") < edit.index("SendUnicodeText")
+    assert "observed='" not in edit
+
+
+def test_semantic_edit_is_unique_non_password_and_exactly_read_back():
+    source = (Path(__file__).resolve().parents[1] / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    helper = source.split("function Get-VerifiedDesktopValuePattern", 1)[1].split("function Set-DesktopValueWithKeyboard", 1)[0]
+    for requirement in ("FromHandle($WindowHandle)", "$root.FindAll", "$matches.Count -ne 1",
+                        "$current.Name -cne $name", "$current.IsEnabled", "$current.IsOffscreen",
+                        "$current.IsPassword", "$pattern.Current.IsReadOnly", "$pattern.Current.Value -ceq $value"):
+        assert requirement in helper
+    assert "SendInput" not in helper and "ClickVerifiedWindow" not in helper

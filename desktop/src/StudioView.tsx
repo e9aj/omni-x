@@ -3,6 +3,7 @@ import SafeMarkdown from "./SafeMarkdown";
 import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrixCriterion } from "./studio-matrix";
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable } from "./studio-matrix-recovery";
+import { StudioMatrixScenario } from "./StudioMatrixScenario";
 
 export type StudioViewProps = {
   studioSaving: boolean;
@@ -103,6 +104,8 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
                   return <div className="candidate matrix-totals" aria-label="Calculated matrix totals"><h4>Weighted totals</h4><p className="muted">Each score is multiplied by its criterion weight. Equal totals remain tied; review the input before drawing a conclusion.</p><ul>{scoreStudioMatrix(checked).map((score) => <li key={score.option}>{score.option}: <strong>{score.weighted}/{score.maximum}</strong></li>)}</ul></div>;
                 } catch (error) { return <p className="muted" role="status">{String(error)}</p>; }
               })()}
+              <StudioMatrixScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
+                onApply={(criterion, weight) => editMatrixCriterion(criterion, { weight })} />
               <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !!matrixRecoveryIssue || !matrixDestinationAvailable(matrixPath.trim(), matrixUnconfirmed, matrixSavedPath)} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
               {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
             </section>

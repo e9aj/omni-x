@@ -351,7 +351,7 @@ def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_s
     source = tmp_path / "fixture.py"
     source.write_text('result = eval(user_input)\npassword = "example-secret-value-12345"\n', encoding="utf-8")
     review = review_python_source(tmp_path, "fixture.py")
-    assert review["rule_set"] == "omnix-python-patterns-v2"
+    assert review["rule_set"] == "omnix-python-patterns-v3"
     assert review["bytes"] < 2_000_000 and len(review["findings"]) == 2
     assert {item["rule_id"] for item in review["findings"]} == {"python.dynamic-evaluation", "python.hardcoded-secret"}
     assert all("example-secret-value" not in item["summary"] for item in review["findings"])
@@ -413,6 +413,52 @@ def test_local_python_review_flags_os_command_shell_without_running_it(tmp_path)
     assert "python.os-shell" in report and "other_command" not in report
     assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     store.db.close()
+
+
+def test_local_python_review_tracks_literal_import_aliases_without_retaining_source(tmp_path):
+    source = tmp_path / "alias-review.py"
+    source.write_text(
+        "import os as operating\n"
+        "from os import popen as open_pipe\n"
+        "import subprocess as process\n"
+        "from subprocess import run as launch\n"
+        "import pickle as decoder\n"
+        "from yaml import load as parse_yaml\n"
+        "import hashlib as digest\n"
+        "operating.system(sensitive_instruction)\n"
+        "open_pipe(sensitive_instruction)\n"
+        "process.run(sensitive_instruction, shell=True)\n"
+        "launch(sensitive_instruction, shell=True)\n"
+        "decoder.loads(sensitive_instruction)\n"
+        "parse_yaml(sensitive_instruction)\n"
+        "digest.sha1(sensitive_instruction)\n",
+        encoding="utf-8",
+    )
+    review = review_python_source(tmp_path, source.name)
+    assert [(item["rule_id"], item["line"]) for item in review["findings"]] == [
+        ("python.os-shell", 8), ("python.os-shell", 9),
+        ("python.shell-true", 10), ("python.shell-true", 11),
+        ("python.pickle-deserialization", 12), ("python.unsafe-yaml-load", 13),
+        ("python.weak-digest", 14),
+    ]
+    assert "sensitive_instruction" not in json.dumps(review["findings"])
+
+    store = Store(tmp_path / "alias-review.sqlite3")
+    try:
+        assessment = store.create_security_assessment(validate_create(assessment_payload(
+            engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+        saved = store.record_security_source_review(assessment["id"], review)
+        assert len(saved["findings"]) == 7
+        assert "sensitive_instruction" not in report_markdown(store.security_report_assessment(assessment["id"]))
+        assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    finally:
+        store.db.close()
+
+
+def test_local_python_review_does_not_assume_a_rebound_import_alias(tmp_path):
+    source = tmp_path / "rebound.py"
+    source.write_text("from os import system as helper\nhelper = safe_callable\nhelper(data)\n", encoding="utf-8")
+    assert review_python_source(tmp_path, source.name)["findings"] == []
 
 
 def test_local_python_review_detects_multiline_risky_calls_without_retaining_values(tmp_path):
@@ -609,7 +655,7 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
     assert report_assessment["report_events_truncated"] == []
     assert len(report_assessment["report_events"]) == 2
     report = report_markdown(report_assessment)
-    assert "omnix-python-patterns-v2" in report and "fixture.py" in report
+    assert "omnix-python-patterns-v3" in report and "fixture.py" in report
     assert "Owner-attested renewals: 1" in report
     assert "result = eval" not in report
     with store.db:

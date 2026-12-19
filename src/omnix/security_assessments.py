@@ -398,6 +398,36 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             tree = None
         if tree is not None:
+            # Resolve only literal imports. If a name is rebound or imported
+            # twice, leave it unclassified instead of guessing its runtime
+            # target. This is a heuristic review, never source execution.
+            known_modules = {"os", "subprocess", "pickle", "yaml", "hashlib"}
+            imported: dict[str, tuple[str, str | None, int]] = {}
+            ambiguous: set[str] = set()
+
+            def record_import(name: str, module: str, member: str | None, line: int) -> None:
+                if name in imported:
+                    ambiguous.add(name)
+                else:
+                    imported[name] = (module, member, line)
+
+            for import_node in ast.walk(tree):
+                if isinstance(import_node, ast.Import):
+                    for alias in import_node.names:
+                        if alias.name in known_modules:
+                            record_import(alias.asname or alias.name, alias.name, None, import_node.lineno)
+                elif isinstance(import_node, ast.ImportFrom) and import_node.level == 0 and import_node.module in known_modules:
+                    for alias in import_node.names:
+                        if alias.name != "*":
+                            record_import(alias.asname or alias.name, import_node.module, alias.name, import_node.lineno)
+                elif isinstance(import_node, ast.Name) and isinstance(import_node.ctx, ast.Store):
+                    ambiguous.add(import_node.id)
+                elif isinstance(import_node, ast.arg):
+                    ambiguous.add(import_node.arg)
+                elif isinstance(import_node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    ambiguous.add(import_node.name)
+            for name in ambiguous:
+                imported.pop(name, None)
             seen = {(finding["rule_id"], finding["line"]) for finding in matches}
             for node in ast.walk(tree):
                 rule_ids: set[str] = set()
@@ -405,21 +435,28 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                     function = node.func
                     if isinstance(function, ast.Name) and function.id in {"eval", "exec"}:
                         rule_ids.add("python.dynamic-evaluation")
+                    module = member = None
+                    if isinstance(function, ast.Name):
+                        resolved = imported.get(function.id)
+                        if resolved is not None and resolved[2] <= node.lineno:
+                            module, member, _ = resolved
                     if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
-                        module = function.value.id
-                        if module == "subprocess" and function.attr in {"run", "Popen", "call", "check_call", "check_output"} and any(
-                            keyword.arg == "shell" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
-                            for keyword in node.keywords
-                        ):
-                            rule_ids.add("python.shell-true")
-                        if module == "os" and function.attr in {"system", "popen"}:
-                            rule_ids.add("python.os-shell")
-                        if module == "pickle" and function.attr in {"load", "loads"}:
-                            rule_ids.add("python.pickle-deserialization")
-                        if module == "yaml" and function.attr == "load":
-                            rule_ids.add("python.unsafe-yaml-load")
-                        if module == "hashlib" and function.attr in {"md5", "sha1"}:
-                            rule_ids.add("python.weak-digest")
+                        resolved = imported.get(function.value.id)
+                        module = resolved[0] if resolved is not None and resolved[1] is None and resolved[2] <= node.lineno else function.value.id
+                        member = function.attr
+                    if module == "subprocess" and member in {"run", "Popen", "call", "check_call", "check_output"} and any(
+                        keyword.arg == "shell" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+                        for keyword in node.keywords
+                    ):
+                        rule_ids.add("python.shell-true")
+                    if module == "os" and member in {"system", "popen"}:
+                        rule_ids.add("python.os-shell")
+                    if module == "pickle" and member in {"load", "loads"}:
+                        rule_ids.add("python.pickle-deserialization")
+                    if module == "yaml" and member == "load":
+                        rule_ids.add("python.unsafe-yaml-load")
+                    if module == "hashlib" and member in {"md5", "sha1"}:
+                        rule_ids.add("python.weak-digest")
                     if any(keyword.arg == "verify" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False
                            for keyword in node.keywords):
                         rule_ids.add("python.disabled-tls-verification")
@@ -448,7 +485,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
     matches.sort(key=lambda finding: (finding["line"], finding["rule_id"]))
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
-            "line_count": len(lines), "rule_set": "omnix-python-patterns-v2", "findings": matches}
+            "line_count": len(lines), "rule_set": "omnix-python-patterns-v3", "findings": matches}
 
 
 _REQUIREMENT_RULES = {
@@ -856,7 +893,7 @@ def review_python_directory(root, relative_directory: object, *, secret_candidat
     if not scanned:
         raise ValueError("source review found no readable Python files within the bounded workspace subtree")
     return {"path": portable + "/**/*.py", "sha256": tree_digest.hexdigest(), "bytes": total_bytes,
-            "line_count": total_lines, "rule_set": "omnix-python-secret-candidates-v1" if secret_candidates else "omnix-python-patterns-v2", "findings": findings,
+            "line_count": total_lines, "rule_set": "omnix-python-secret-candidates-v1" if secret_candidates else "omnix-python-patterns-v3", "findings": findings,
             "files_scanned": scanned, "skipped_files": skipped + omitted,
             "traversal_truncated": traversal_truncated or bool(walk_errors)}
 
@@ -1182,7 +1219,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             review = json.loads(event.get("detail", "{}"))
         except (TypeError, ValueError):
             continue
-        allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2"}
+        allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3"}
         if (isinstance(review, dict) and review.get("rule_set") in allowed_rules
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
                 and ("path_sha256" not in review or isinstance(review["path_sha256"], str)

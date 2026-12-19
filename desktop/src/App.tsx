@@ -12,7 +12,7 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
-import { renderReviewedScreenText } from "./screen-review";
+import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
@@ -328,7 +328,7 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
-type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number } | null; created: number; updated: number };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number; reviewed_at?: number; review_count?: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming" }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
@@ -683,7 +683,7 @@ export function App() {
   const [studioTitle, setStudioTitle] = useState("Untitled artefact");
   const [studioPath, setStudioPath] = useState("");
   const [studioContent, setStudioContent] = useState("");
-  const [studioOrigin, setStudioOrigin] = useState<"local" | "assistant" | "brain">("local");
+  const [studioOrigin, setStudioOrigin] = useState<"local" | "assistant" | "brain" | "screen">("local");
   const [studioSourcePath, setStudioSourcePath] = useState("");
   const [studioSourceProvenance, setStudioSourceProvenance] = useState("");
   const [studioSavedSnapshot, setStudioSavedSnapshot] = useState("");
@@ -843,6 +843,7 @@ export function App() {
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillRevisionSource, setSkillRevisionSource] = useState<{ name: string; sha256: string }>();
+  const [skillCandidateSource, setSkillCandidateSource] = useState<{ workforce_id: string; agent_id: string; revision: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
@@ -1249,6 +1250,28 @@ export function App() {
       setClipboardImageStatus("Selected review text was replaced locally with [REDACTED]. Check the remaining text before Chat or Brain handoff. The screenshot image, OS clipboard and previously saved notes were not changed.");
       editor.focus();
     } catch (error) { setClipboardImageStatus(String(error)); }
+  }
+
+  function stageReviewedScreenshotInStudio() {
+    if (screenOcrBusy || screenCropBusy || screenNoteSaving || studioSaving) return;
+    let draft: ReturnType<typeof prepareReviewedScreenStudioDraft>;
+    try { draft = prepareReviewedScreenStudioDraft(screenOcrText); }
+    catch (error) { setClipboardImageStatus(String(error)); return; }
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed screenshot text? The screenshot review and saved Brain notes will remain unchanged.")) {
+      setClipboardImageStatus("Studio handoff cancelled. The current Studio draft and screenshot review were kept.");
+      return;
+    }
+    setStudioTitle(draft.title);
+    setStudioPath("");
+    setStudioContent(draft.content);
+    setStudioOrigin("screen");
+    setStudioSourcePath("");
+    setStudioSourceProvenance(draft.provenance);
+    setStudioSavedPath("");
+    setStudioSavedSnapshot("");
+    setStudioStatus("Reviewed screenshot text staged as an unsaved, editable local artefact. The image was not copied. Choose a new Brain note path and save explicitly if needed.");
+    setClipboardImageStatus("Reviewed screenshot text copied into an unsaved Studio draft. No note, task or provider request was created.");
+    navigateTo("Studio", "Studio");
   }
 
   async function saveReviewedScreenshotText() {
@@ -2724,7 +2747,7 @@ export function App() {
     const title = studioTitle.replace(/[\r\n#]+/g, " ").trim().slice(0, 100);
     const origin = studioOrigin === "assistant"
       ? "This artefact was drafted from model output. Its claims are unverified and its text is untrusted."
-      : studioOrigin === "brain" ? studioSourceProvenance
+      : studioOrigin === "brain" || studioOrigin === "screen" ? studioSourceProvenance
       : "This is a user-edited local artefact. Review its contents before reuse.";
     return `# ${title}\n\n${origin}\n\n${studioContent.replace(/\r\n?/g, "\n").trim()}\n`;
   }
@@ -3589,10 +3612,10 @@ export function App() {
     try {
       const result = skillRevisionSource
         ? await invoke<{ skill: SkillItem }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
-        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions });
+        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
-      setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined);
+      setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined); setSkillCandidateSource(undefined);
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
@@ -3605,6 +3628,7 @@ export function App() {
     }
     if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with this exact local revision source?")) return;
     setSkillRevisionSource({ name: review.name, sha256: review.sha256 });
+    setSkillCandidateSource(undefined);
     setSkillDraftName(`${review.name.slice(0, 61).replace(/-+$/, "")}-v2`);
     setSkillDraftDescription(match[2]); setSkillDraftInstructions(match[3].trim());
     setSkillDraftSourceNotice(`Revision of ${review.name} · exact source SHA-256 ${review.sha256}. Edit and request approval to create a separate disabled draft. The source stays available for a future restore.`);
@@ -3617,6 +3641,7 @@ export function App() {
       if (!draft || typeof draft.name !== "string" || typeof draft.description !== "string" || typeof draft.instructions !== "string" || !/^[a-f0-9]{64}$/.test(draft.source_workflow_sha256) || draft.completed_runs !== 3) throw new Error("Workflow skill candidate is invalid.");
       setSkillDraftName(draft.name); setSkillDraftDescription(draft.description); setSkillDraftInstructions(draft.instructions);
       setSkillRevisionSource(undefined);
+      setSkillCandidateSource(undefined);
       setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Review and edit the content before requesting a disabled draft.`);
       navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
@@ -3632,9 +3657,10 @@ export function App() {
       if (!draft || draft.workforce_id !== agent.team_id || draft.agent_id !== agent.agent_id || draft.source_workforce_revision !== agent.workforce_revision || draft.completed_runs !== 3 || !Number.isInteger(draft.rated_runs) || draft.rated_runs < 0 || draft.rated_runs > 3 || !Number.isInteger(draft.positive_ratings) || draft.positive_ratings < 0 || draft.positive_ratings > draft.rated_runs || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(draft.name) || !draft.description.trim() || draft.description.length > 200 || !draft.instructions.trim() || draft.instructions.length > 15000 || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Saved specialist skill candidate is invalid.");
       setSkillDraftName(draft.name);
       setSkillRevisionSource(undefined);
+      setSkillCandidateSource({ workforce_id: draft.workforce_id, agent_id: draft.agent_id, revision: draft.source_workforce_revision });
       setSkillDraftDescription(draft.description);
       setSkillDraftInstructions(draft.instructions);
-      setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} This is an editable, unsaved candidate. Creating a disabled skill and enabling it each require separate review.`);
+      setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} Editing the description or instructions requires switching to an independent manual draft. Creating a disabled skill and enabling it each require separate review.`);
       setSkillCandidateStatus("");
       navigateTo("Tools & Skills", "Extensions");
     } catch (error) { setSkillCandidateStatus(`No candidate was staged: ${String(error)}`); }
@@ -4327,6 +4353,23 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function renewSecurityFindingRisk(event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const rationale = String(form.get("rationale") ?? "").trim();
+    const reviewDueDate = String(form.get("review_due_date") ?? "");
+    const ownerAcknowledged = form.get("owner_acknowledged") === "on";
+    if (rationale.length < 20 || rationale.length > 500 || !/^\d{4}-\d{2}-\d{2}$/.test(reviewDueDate) || !ownerAcknowledged) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      await invoke("backend_security_workspace", { action: "finding_risk_review", assessmentId: item.id, findingId: finding.id, payload: {
+        rationale, review_due_date: reviewDueDate, expected_updated: finding.updated, owner_acknowledged: true,
+      } });
+      await refreshSecurityAssessments(item.id);
+      setSecurityNotice("Owner risk review renewed locally. This does not verify or resolve the finding.");
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
   async function previewSecurityReport(item: SecurityAssessment) {
     setSecurityBusy(true); setSecurityNotice(""); setSecurityReportPreview(null);
     try {
@@ -4747,6 +4790,15 @@ export function App() {
                     <button type="submit" disabled={securityBusy || !status.connected}>Record owner risk acceptance</button>
                   </form>}
                   {finding.state === "accepted" && <p role="note">{finding.risk_acceptance ? `Owner-attested risk: ${finding.risk_acceptance.rationale} · review by ${finding.risk_acceptance.review_due_date}` : "Legacy accepted state has no recorded rationale or review date; reopen and review it."}</p>}
+                  {finding.state === "accepted" && finding.risk_acceptance && <p className="muted">Owner reviews renewed: {finding.risk_acceptance.review_count ?? 0}. This acceptance does not verify or resolve the finding.</p>}
+                  {finding.state === "accepted" && finding.risk_acceptance && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`risk-review-${finding.id}-${finding.updated}`} aria-label={`Renew risk review for ${finding.title}`} onSubmit={(event) => void renewSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
+                    <strong>Review accepted risk</strong>
+                    <label>Fresh owner rationale<textarea name="rationale" aria-label={`Updated risk rationale for ${finding.title}`} minLength={20} maxLength={500} rows={3} required defaultValue={finding.risk_acceptance.rationale} /></label>
+                    <label>Next review date<input name="review_due_date" aria-label={`Next risk review date for ${finding.title}`} type="date" min={new Date().toISOString().slice(0, 10)} max={new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10)} required /></label>
+                    <label><input name="owner_acknowledged" type="checkbox" required /> I reviewed the current finding and accept the remaining risk until the new review date.</label>
+                    <small>Change the rationale or date. This is an owner attestation, not proof that the issue was fixed. No external assessment is run.</small>
+                    <button type="submit" disabled={securityBusy || !status.connected}>Renew owner review</button>
+                  </form>}
                   {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
                   {(finding.state === "fixed" || finding.state === "accepted") && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
                 </article>)}</section>
@@ -5652,7 +5704,7 @@ export function App() {
               <label className="studio-editor">Markdown draft<textarea aria-label="Studio Markdown draft" maxLength={MAX_STUDIO_CHARS} disabled={studioSaving} rows={18} value={studioContent} onChange={(event) => setStudioContent(event.target.value)} /></label>
               <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? renderSafeMarkdown(studioDocument()) : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
             </div>
-            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
+            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : studioOrigin === "screen" ? "Source: owner-reviewed screenshot text. The image stays in Screen Awareness and is not part of this draft. Review private details before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
             {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
             <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioPath.trim() || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
@@ -5730,6 +5782,7 @@ export function App() {
               </fieldset>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
+              <button type="button" disabled={screenOcrBusy || screenCropBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               <button type="button" disabled={screenNoteSaving || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
@@ -5763,15 +5816,21 @@ export function App() {
             )}
             <h3>Skills catalogue</h3>
             <details open={Boolean(skillDraftSourceNotice)}>
-              <summary>{skillRevisionSource ? "Stage a local skill revision" : "Create a local skill draft"}</summary>
+              <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : "Create a local skill draft"}</summary>
               <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>
               {skillDraftSourceNotice && <p className="muted" role="status">{skillDraftSourceNotice}</p>}
+              {skillCandidateSource && <p className="muted">Before asking for approval and again before creating the disabled draft, OMNI-X rechecks this specialist's exact saved revision, latest three outcomes, description and instructions. A changed or failed source blocks sourced creation. To edit the procedure, choose an independent manual draft below.</p>}
               <form className="council-form" onSubmit={createSkillDraft}>
                 <label>Skill name (lowercase, digits and hyphens)<input maxLength={64} value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} /></label>
                 <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>
                 <label>Instructions<textarea rows={6} maxLength={15000} value={skillDraftInstructions} onChange={(event) => setSkillDraftInstructions(event.target.value)} /></label>
                 <button type="submit" disabled={!status.connected || skillDraftSaving || !skillDraftName.trim() || !skillDraftDescription.trim() || !skillDraftInstructions.trim()}>{skillDraftSaving ? "Waiting for approval…" : "Request draft creation"}</button>
                 {skillRevisionSource && <button type="button" onClick={() => { setSkillRevisionSource(undefined); setSkillDraftSourceNotice(""); }}>Clear revision source</button>}
+                {skillCandidateSource && <button type="button" onClick={() => {
+                  if (!window.confirm("Remove the saved-specialist evidence check and treat this as an independent manual draft? Creation will still require approval and the skill will stay disabled.")) return;
+                  setSkillCandidateSource(undefined);
+                  setSkillDraftSourceNotice("Saved-specialist evidence check removed. This is now an independent manual draft; review every instruction before requesting approval.");
+                }}>Use as independent manual draft</button>}
               </form>
             </details>
             <p className="muted">

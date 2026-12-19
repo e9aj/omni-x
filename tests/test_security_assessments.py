@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -645,6 +645,54 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     store.db.close()
 
 
+def test_accepted_risk_review_requires_fresh_owner_decision_and_current_authorisation(tmp_path):
+    path = tmp_path / "risk-renewal.sqlite3"
+    store = Store(path)
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    first_due = (date.today() + timedelta(days=7)).isoformat()
+    accepted = store.accept_security_risk(assessment["id"], finding["id"], {
+        "rationale": "Owner accepts the synthetic fixture risk until review.",
+        "review_due_date": first_due, "expected_updated": finding["updated"],
+    })
+    next_due = (date.today() + timedelta(days=30)).isoformat()
+    review = {"rationale": "Owner reviewed the local fixture and accepts remaining risk.",
+              "review_due_date": next_due, "expected_updated": accepted["updated"],
+              "owner_acknowledged": True}
+    events_before = store.security_assessment(assessment["id"])["events"]
+    for invalid in (review | {"owner_acknowledged": False}, review | {"rationale": "short"},
+                    review | {"rationale": "Contact person@example.org about the finding."},
+                    review | {"review_due_date": "2020-01-01"}):
+        with pytest.raises(ValueError):
+            validate_risk_review(invalid)
+    with pytest.raises(ValueError, match="changed rationale or review date"):
+        store.review_accepted_security_risk(assessment["id"], finding["id"],
+            review | {"rationale": accepted["risk_acceptance"]["rationale"], "review_due_date": first_due})
+    with pytest.raises(ValueError, match="changed or was removed"):
+        store.review_accepted_security_risk(assessment["id"], finding["id"], review | {"expected_updated": finding["updated"]})
+    assert store.security_assessment(assessment["id"])["events"] == events_before
+    renewed = store.review_accepted_security_risk(assessment["id"], finding["id"], review)
+    assert renewed["state"] == "accepted" and renewed["updated"] > accepted["updated"]
+    assert renewed["risk_acceptance"]["review_due_date"] == next_due
+    assert renewed["risk_acceptance"]["accepted_at"] == accepted["risk_acceptance"]["accepted_at"]
+    assert renewed["risk_acceptance"]["review_count"] == 1
+    assert renewed["risk_acceptance"]["reviewed_at"] > renewed["risk_acceptance"]["accepted_at"]
+    saved = store.security_assessment(assessment["id"])
+    assert [event["kind"] for event in saved["events"] if event["kind"].startswith("finding_risk_")] == ["finding_risk_accepted", "finding_risk_reviewed"]
+    assert remediation_worklist(saved, as_of=date.fromisoformat(first_due))["accepted_reviews_due_count"] == 0
+    report = report_markdown(saved)
+    assert "Owner risk reviews renewed: 1" in report and "not independent verification" in report
+    store.db.close()
+    store = Store(path)
+    assert store.security_assessment(assessment["id"])["findings"][0]["risk_acceptance"]["review_count"] == 1
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
+    with pytest.raises(ValueError, match="current authorised assessment"):
+        store.review_accepted_security_risk(assessment["id"], finding["id"], review | {"expected_updated": renewed["updated"]})
+    store.db.close()
+
+
 def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
     def finding(ident, severity, state, due):
         return {"id": ident, "severity": severity, "state": state,
@@ -913,6 +961,22 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
             "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
             "expected_updated": remediation["updated"]}).read())["finding"]
         assert accepted["state"] == "accepted" and accepted["risk_acceptance"]["rationale"].startswith("Owner accepts")
+        review_path = f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/risk-review"
+        review_body = {"rationale": "Owner reviewed the local fixture and renewed the risk decision.",
+                       "review_due_date": (date.today() + timedelta(days=45)).isoformat(),
+                       "expected_updated": accepted["updated"], "owner_acknowledged": True}
+        with pytest.raises(urllib.error.HTTPError) as denied_review:
+            call("POST", review_path, review_body, authorised=False)
+        assert denied_review.value.code == 401
+        denied_review.value.close()
+        with pytest.raises(urllib.error.HTTPError) as missing_ack:
+            call("POST", review_path, review_body | {"owner_acknowledged": False})
+        assert missing_ack.value.code == 400
+        renewed = json.loads(call("POST", review_path, review_body).read())["finding"]
+        assert renewed["state"] == "accepted" and renewed["risk_acceptance"]["review_count"] == 1
+        with pytest.raises(urllib.error.HTTPError) as stale_review:
+            call("POST", review_path, review_body)
+        assert stale_review.value.code == 400
         accepted_worklist = json.loads(call("GET", worklist_path).read())
         assert accepted_worklist["unresolved_count"] == 0 and accepted_worklist["accepted_review_count"] == 1
         assert accepted_worklist["accepted_reviews"][0]["finding_id"] == finding["id"]

@@ -269,7 +269,7 @@ class SkillsManager:
         self._save_state()
         return next(item for item in self.browse() if item.name == marker.parent.name)
 
-    def create_draft(self, name: str, description: str, instructions: str, approve) -> SkillRecord:
+    def create_draft(self, name: str, description: str, instructions: str, approve, *, source_check=None) -> SkillRecord:
         """Create user-authored instructions as a disabled local skill draft.
 
         No task history is copied, code is executed or permission granted.
@@ -283,10 +283,16 @@ class SkillsManager:
             raise ValueError("skill instructions must contain 1 to 15000 characters")
         if any(item.name == name for item in self.browse()) or name in self.state:
             raise FileExistsError("skill name is already in use")
+        if source_check is not None:
+            source_check()
         content = f"---\nname: {name}\ndescription: {description.strip()}\n---\n\n{instructions.strip()}\n"
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         if not approve(f"Create disabled skill draft {name} in workspace .omnix/skills/{name}/SKILL.md, SHA-256 {digest}"):
             raise PermissionError("skill draft creation requires approval")
+        # Approval can take time while a source revision or its outcome history
+        # changes. Recheck after the owner decides and before any file exists.
+        if source_check is not None:
+            source_check()
         self.state = self._load_state()
         if name in self.state or any(item.name == name for item in self.browse()):
             raise FileExistsError("skill name is already in use")
@@ -301,6 +307,8 @@ class SkillsManager:
             parent.mkdir(exist_ok=True)
             if parent.resolve().parent != parent.parent.resolve():
                 raise PermissionError("skill directory is outside the workspace")
+        if source_check is not None:
+            source_check()
         destination = parent / name
         destination.mkdir(exist_ok=False)
         with (destination / "SKILL.md").open("x", encoding="utf-8", newline="\n") as file:

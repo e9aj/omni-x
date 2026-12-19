@@ -51,6 +51,15 @@ def validate_risk_acceptance(body: object) -> dict:
     return {"rationale": rationale.strip(), "review_due_date": due, "expected_updated": float(revision)}
 
 
+def validate_risk_review(body: object) -> dict:
+    """Require a fresh owner attestation before renewing an accepted risk."""
+    if not isinstance(body, dict) or set(body) != {"rationale", "review_due_date", "expected_updated", "owner_acknowledged"}:
+        raise ValueError("risk review fields are invalid")
+    if body["owner_acknowledged"] is not True:
+        raise ValueError("risk review requires explicit owner acknowledgement")
+    return validate_risk_acceptance({key: body[key] for key in ("rationale", "review_due_date", "expected_updated")})
+
+
 def validate_remediation(body: object) -> dict:
     if not isinstance(body, dict) or set(body) != {"owner", "due_date", "plan", "verification_note", "expected_updated"}:
         raise ValueError("remediation fields are invalid")
@@ -839,7 +848,9 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             acceptance = finding.get("risk_acceptance")
             if isinstance(acceptance, dict):
                 lines.extend([f"Owner-attested risk rationale: {redact(acceptance.get('rationale', ''))}",
-                              f"Risk review due: {code(acceptance.get('review_due_date', 'not recorded'))}", ""])
+                              f"Risk review due: {code(acceptance.get('review_due_date', 'not recorded'))}",
+                              f"Owner risk reviews renewed: {int(acceptance.get('review_count', 0))}",
+                              "Risk renewal is an owner decision, not independent verification or remediation.", ""])
             else:
                 lines.extend(["Legacy accepted risk has no recorded rationale or review date; reassess it before relying on this decision.", ""])
     lines.extend(["## Limitations", "", "This is a local record, not a scan result, penetration-test attestation or proof of remediation. The supplied authorisation reference is not retained or included in the export; target ownership and authorisation remain the assessor's responsibility to verify independently.", ""])

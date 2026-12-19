@@ -452,8 +452,15 @@ class Store:
             latest_remediation[finding_id] = dict(detail, updated=event["created"],
                                                   verification_current=event["id"] > latest_triage.get(finding_id, 0))
         latest_acceptance = {}
-        for event in self.db.execute("SELECT finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_risk_accepted' ORDER BY id DESC", (ident,)):
-            latest_acceptance.setdefault(event["finding_id"], dict(json.loads(event["detail"]), accepted_at=event["created"]))
+        for event in self.db.execute("SELECT finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind IN ('finding_risk_accepted','finding_risk_reviewed') ORDER BY id", (ident,)):
+            detail = json.loads(event["detail"])
+            if event["kind"] == "finding_risk_accepted":
+                latest_acceptance[event["finding_id"]] = dict(detail, accepted_at=event["created"],
+                                                               reviewed_at=event["created"], review_count=0)
+            elif event["finding_id"] in latest_acceptance:
+                previous = latest_acceptance[event["finding_id"]]
+                latest_acceptance[event["finding_id"]] = dict(detail, accepted_at=previous["accepted_at"],
+                                                               reviewed_at=event["created"], review_count=previous["review_count"] + 1)
         for finding in item["findings"]:
             finding["remediation"] = latest_remediation.get(finding["id"])
             finding["remediation_history"] = remediation_history.get(finding["id"], [])
@@ -787,6 +794,40 @@ class Store:
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             detail = json.dumps({key: clean[key] for key in ("rationale", "review_due_date")}, separators=(",", ":"))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_risk_accepted',?,?)",
+                            (assessment_id, finding_id, detail, now))
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
+
+    @_locked
+    def review_accepted_security_risk(self, assessment_id: str, finding_id: str, body: dict) -> dict:
+        from .security_assessments import validate_risk_review
+
+        clean = validate_risk_review(body)
+        now = time.time()
+        with self.db:
+            assessment = self.db.execute("SELECT state,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if (not assessment or assessment["state"] not in {"authorised", "active", "paused"}
+                    or assessment["authorization_expires"] is None or assessment["authorization_expires"] <= now):
+                raise ValueError("risk review requires a current authorised assessment")
+            finding = self.db.execute("SELECT state,updated FROM security_assessment_findings WHERE id=? AND assessment_id=?", (finding_id, assessment_id)).fetchone()
+            if not finding or finding["state"] != "accepted" or finding["updated"] != clean["expected_updated"]:
+                raise ValueError("accepted finding changed or was removed; reload before reviewing risk")
+            prior = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind IN ('finding_risk_accepted','finding_risk_reviewed') ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+            if not prior:
+                raise ValueError("accepted risk has no prior owner decision; reopen and reassess it")
+            previous = json.loads(prior["detail"])
+            if (clean["rationale"], clean["review_due_date"]) == (previous.get("rationale"), previous.get("review_due_date")):
+                raise ValueError("risk review must record a changed rationale or review date")
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_risk_reviewed'", (assessment_id, finding_id)).fetchone()["count"]
+            if count >= 20:
+                raise ValueError("finding reached its 20 risk review limit")
+            now = max(now, math.nextafter(finding["updated"], math.inf))
+            cursor = self.db.execute("UPDATE security_assessment_findings SET updated=? WHERE id=? AND assessment_id=? AND state='accepted' AND updated=?",
+                                     (now, finding_id, assessment_id, clean["expected_updated"]))
+            if cursor.rowcount != 1:
+                raise ValueError("accepted finding changed before risk review")
+            self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
+            detail = json.dumps({key: clean[key] for key in ("rationale", "review_due_date")}, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_risk_reviewed',?,?)",
                             (assessment_id, finding_id, detail, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 

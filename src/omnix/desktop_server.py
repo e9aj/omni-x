@@ -1084,6 +1084,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"finding": self._store().record_security_remediation(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-acceptance":
                     self._json(200, {"finding": self._store().accept_security_risk(assessment_id, parts[6], self._body())})
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-review":
+                    self._json(200, {"finding": self._store().review_accepted_security_risk(assessment_id, parts[6], self._body())})
                 elif len(parts) == 6 and parts[5] == "review-compare":
                     body = self._body()
                     if set(body) != {"path", "kind"}:
@@ -1339,9 +1341,27 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(404, {"error": "schedule not found"})
             elif self.path == "/v1/skills/draft":
                 body = self._body()
-                if set(body) != {"name", "description", "instructions"}:
+                fields = {"name", "description", "instructions"}
+                if set(body) not in (fields, fields | {"source_workforce"}):
                     raise ValueError("skill draft fields are invalid")
-                record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"], self.server.approvals.request)
+                source = body.get("source_workforce")
+                source_check = None
+                approve = self.server.approvals.request
+                if "source_workforce" in body:
+                    if (not isinstance(source, dict) or set(source) != {"workforce_id", "agent_id", "revision"}
+                            or not all(isinstance(value, str) for value in source.values())):
+                        raise ValueError("skill candidate source is invalid")
+                    def source_check():
+                        candidate = self.server.tasks.skill_draft_from_workforce(
+                            source["workforce_id"], source["agent_id"], source["revision"])
+                        if (body["description"] != candidate["description"]
+                                or body["instructions"] != candidate["instructions"]):
+                            raise ValueError("edited skill content cannot claim Workforce candidate evidence; create an independent manual draft")
+                    def approve(action):
+                        return self.server.approvals.request(
+                            f"{action}; reviewed Workforce source {source['workforce_id']} agent {source['agent_id']} revision {source['revision']}")
+                record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"],
+                                                         approve, source_check=source_check)
                 self._json(200, {"skill": self.server.skill_payload(record)})
             elif self.path == "/v1/skills/draft-revision":
                 body = self._body()

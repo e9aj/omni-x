@@ -339,6 +339,94 @@ def test_saved_workforce_outcomes_stage_only_reviewable_disabled_skill(tmp_path,
         service.close(); store.db.close()
 
 
+def test_sourced_skill_creation_rechecks_workforce_after_approval_before_write(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-sourced-draft-token")
+    monkeypatch.setenv("OMNIX_SKILLS_DIR", str(tmp_path / "empty"))
+    store = Store(tmp_path / "sourced-draft.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = service.save_workforce("Local reviewer", [{"role": "Reviewer", "prompt": "Summarise local evidence only.",
+        "model": None, "allowed_tools": []}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    agent_id = team["tasks"][0]["agent_id"]
+
+    def outcome(state="completed"):
+        parent = store.create_job("synthetic parent")
+        child = store.create_job("private synthetic task", parent_job_id=parent,
+            policy={"workforce_id": team_id, "workforce_revision": team["revision"], "agent_id": agent_id},
+            delegation_role="Reviewer")
+        assert store.finish_job(child, state, result="private result" if state == "completed" else None,
+                                error="synthetic failure" if state == "failed" else None)
+        return child
+
+    for _ in range(3):
+        outcome()
+    candidate = service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = SkillsManager(workspace)
+    approved_actions: list[str] = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = service
+    server.skills = manager
+    server.approvals = SimpleNamespace(request=lambda action: approved_actions.append(action) or True)
+    server.skill_payload = DesktopServer.skill_payload
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/skills/draft"
+    headers = {"Authorization": "Bearer synthetic-sourced-draft-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    source = {"workforce_id": team_id, "agent_id": agent_id, "revision": team["revision"]}
+
+    def submit(name: str, candidate_source=source, *, description=None, instructions=None):
+        body = {"name": name, "description": candidate["description"] if description is None else description,
+                "instructions": candidate["instructions"] if instructions is None else instructions,
+                "source_workforce": candidate_source}
+        return urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers,
+                                                              method="POST"), timeout=5)
+
+    try:
+        for field, changed in (("description", "Unrelated procedure"), ("instructions", "Use different instructions.")):
+            with pytest.raises(urllib.error.HTTPError) as unrelated:
+                submit(f"reviewer-unrelated-{field}", **{field: changed})
+            assert unrelated.value.code == 400
+            assert not (workspace / ".omnix" / "skills" / f"reviewer-unrelated-{field}").exists()
+        assert approved_actions == []
+        with submit("reviewer-sourced-one") as response:
+            created = json.load(response)["skill"]
+        assert created["name"] == "reviewer-sourced-one" and created["enabled"] is False
+        assert len(approved_actions) == 1
+        assert all(value in approved_actions[0] for value in (team_id, agent_id, team["revision"], "SHA-256"))
+        assert "private synthetic task" not in approved_actions[0]
+        assert "private result" not in approved_actions[0]
+
+        outcome("failed")
+        with pytest.raises(urllib.error.HTTPError) as stale_before_approval:
+            submit("reviewer-sourced-stale")
+        assert stale_before_approval.value.code == 400
+        assert len(approved_actions) == 1
+        assert not (workspace / ".omnix" / "skills" / "reviewer-sourced-stale").exists()
+
+        for _ in range(3):
+            outcome()
+        def change_during_approval(action: str) -> bool:
+            approved_actions.append(action)
+            outcome("failed")
+            return True
+        server.approvals = SimpleNamespace(request=change_during_approval)
+        with pytest.raises(urllib.error.HTTPError) as stale_after_approval:
+            submit("reviewer-sourced-raced")
+        assert stale_after_approval.value.code == 400
+        assert len(approved_actions) == 2
+        assert not (workspace / ".omnix" / "skills" / "reviewer-sourced-raced").exists()
+        with pytest.raises(urllib.error.HTTPError) as malformed:
+            submit("reviewer-sourced-malformed", {**source, "enable": True})
+        assert malformed.value.code == 400
+        assert not (workspace / ".omnix" / "skills" / "reviewer-sourced-malformed").exists()
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=5)
+        service.close(); store.db.close()
+
+
 def test_workforce_skill_candidate_rejects_tool_scope_and_sensitive_instruction(tmp_path):
     store = Store(tmp_path / "workforce-skill-boundary.sqlite3")
     service = TaskService(Settings(), store=store)

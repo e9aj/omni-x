@@ -1757,6 +1757,7 @@ blocking_backend_command! {
             "finding_transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/state", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             "finding_remediation" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/findings/{}/remediation", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             "finding_risk_acceptance" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 3 && fields.get("rationale").and_then(Value::as_str).is_some_and(|value| (20..=500).contains(&value.chars().count())) && fields.get("review_due_date").and_then(Value::as_str).is_some_and(|value| value.len() == 10) && fields.get("expected_updated").and_then(Value::as_f64).is_some())) => ("POST", format!("/v1/security/assessments/{}/findings/{}/risk-acceptance", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
+            "finding_risk_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.as_deref().is_some_and(valid_id) && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 4 && fields.get("rationale").and_then(Value::as_str).is_some_and(|value| (20..=500).contains(&value.chars().count())) && fields.get("review_due_date").and_then(Value::as_str).is_some_and(|value| value.len() == 10) && fields.get("expected_updated").and_then(Value::as_f64).is_some() && fields.get("owner_acknowledged").and_then(Value::as_bool) == Some(true))) => ("POST", format!("/v1/security/assessments/{}/findings/{}/risk-review", assessment_id.as_deref().unwrap_or_default(), finding_id.as_deref().unwrap_or_default()), payload),
             _ => return Err("security workspace request is invalid".into()),
         };
         request(&state, method, &path, body)
@@ -1964,8 +1965,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_skill_draft(name: String, description: String, instructions: String) state {
-        request(&state, "POST", "/v1/skills/draft", Some(json!({"name": name, "description": description, "instructions": instructions})))
+    backend_skill_draft(name: String, description: String, instructions: String, source_workforce: Option<Value>) state {
+        let mut body = json!({"name": name, "description": description, "instructions": instructions});
+        if let Some(source) = source_workforce {
+            if !source.is_object() { return Err("skill candidate source is invalid".into()); }
+            body["source_workforce"] = source;
+        }
+        request(&state, "POST", "/v1/skills/draft", Some(body))
     }
 }
 

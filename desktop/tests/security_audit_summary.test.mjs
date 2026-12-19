@@ -11,6 +11,7 @@ const { securityAuditSummary } = await import(`data:text/javascript;base64,${Buf
 test('audit history shows only fixed event labels and never entered evidence', () => {
   assert.equal(securityAuditSummary('finding_remediation_updated'), 'Remediation plan updated');
   assert.equal(securityAuditSummary('closure_acknowledged'), 'Closure counts acknowledged');
+  assert.equal(securityAuditSummary('finding_risk_reviewed'), 'Owner risk review renewed');
   assert.equal(securityAuditSummary('private note: password=secret'), 'Assessment activity recorded');
   assert.equal(securityAuditSummary({ detail: 'private' }), 'Assessment activity recorded');
   assert.equal(securityAuditSummary('__proto__'), 'Assessment activity recorded');

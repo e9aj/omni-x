@@ -2683,18 +2683,18 @@ fn main() {
                     .as_millis()
             ));
             let handle = app.handle().clone();
-            // Create the native window before starting frozen Python. Hosted
-            // measurements will determine whether removing their overlapping
-            // cold-start work reduces WebView2 construction time.
+            // The frozen backend can become ready while WebView2 creates its
+            // processes. Keep both off each other's event loop; the window can
+            // still show its disconnected state if backend readiness is slow.
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(2));
                 let state = handle.state::<BackendState>();
                 if state.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                // Absence is not a crash while the first launch is deliberately
-                // waiting for cold WebView construction or still attempting to
-                // start. Never let recovery defeat that scheduling boundary.
+                // Absence is not a crash while the first launch is still
+                // attempting to start alongside WebView construction. Never
+                // let recovery launch a competing initial backend.
                 if !state.initial_start_complete.load(Ordering::SeqCst) {
                     continue;
                 }
@@ -2760,8 +2760,37 @@ fn main() {
                     }
                 }
             });
-            // Start the backend while WebView2 initialises, using the same
-            // configured window and capabilities as automatic creation.
+            let startup_handle = app.handle().clone();
+            supervisor_log(&format!(
+                "backend startup scheduled elapsed_ms={}",
+                app.state::<BackendState>().launched_at.elapsed().as_millis()
+            ));
+            thread::spawn(move || {
+                for attempt in 1..=3 {
+                    let state = startup_handle.state::<BackendState>();
+                    match start_backend(&startup_handle, &state) {
+                        Ok(()) => {
+                            state.initial_start_complete.store(true, Ordering::SeqCst);
+                            eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
+                            return;
+                        }
+                        Err(error) => {
+                            eprintln!("OMNI-X backend startup attempt {attempt} failed: {error}");
+                            supervisor_log(&format!("startup attempt={attempt} failed: {error}"));
+                            thread::sleep(Duration::from_millis(500));
+                        }
+                    }
+                }
+                supervisor_log(
+                    "backend startup exhausted bounded attempts; desktop remains available",
+                );
+                startup_handle
+                    .state::<BackendState>()
+                    .initial_start_complete
+                    .store(true, Ordering::SeqCst);
+            });
+            // Use the same configured window and capabilities as automatic
+            // creation while backend startup proceeds independently.
             supervisor_log(&format!(
                 "window build started elapsed_ms={}",
                 app.state::<BackendState>()
@@ -2842,34 +2871,6 @@ fn main() {
                     .elapsed()
                     .as_millis()
             ));
-            // Backend readiness remains supervised off the UI thread. Launch
-            // only after the hidden WebView has been constructed, so the shell
-            // can show its existing disconnected state while it starts.
-            let startup_handle = app.handle().clone();
-            thread::spawn(move || {
-                for attempt in 1..=3 {
-                    let state = startup_handle.state::<BackendState>();
-                    match start_backend(&startup_handle, &state) {
-                        Ok(()) => {
-                            state.initial_start_complete.store(true, Ordering::SeqCst);
-                            eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
-                            return;
-                        }
-                        Err(error) => {
-                            eprintln!("OMNI-X backend startup attempt {attempt} failed: {error}");
-                            supervisor_log(&format!("startup attempt={attempt} failed: {error}"));
-                            thread::sleep(Duration::from_millis(500));
-                        }
-                    }
-                }
-                supervisor_log(
-                    "backend startup exhausted bounded attempts; desktop remains available",
-                );
-                startup_handle
-                    .state::<BackendState>()
-                    .initial_start_complete
-                    .store(true, Ordering::SeqCst);
-            });
             Ok(())
         })
         .on_window_event(|window, event| {

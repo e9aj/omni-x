@@ -325,17 +325,21 @@ jobs:
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           if (Test-Path $supervisorLog) {
-            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|window builder (returned elapsed_ms=|CPU (ui_thread_ms=|sample unavailable))|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|backend startup scheduled elapsed_ms=|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|window builder (returned elapsed_ms=|CPU (ui_thread_ms=|sample unavailable))|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
             if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
             if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
             $exactStartup = @($startupMarkers | Where-Object { $_.Line -match "^pid=$($desktop.Id) " })
+            $scheduled = @($exactStartup | Where-Object { $_.Line -match 'backend startup scheduled elapsed_ms=(\d+)' } | Select-Object -First 1)
+            $started = @($exactStartup | Where-Object { $_.Line -match 'window build started elapsed_ms=(\d+)' } | Select-Object -First 1)
             $built = @($exactStartup | Where-Object { $_.Line -match 'window build completed hidden elapsed_ms=(\d+)' } | Select-Object -Last 1)
             $spawned = @($exactStartup | Where-Object { $_.Line -match 'spawned backend pid=\d+ elapsed_ms=(\d+)' } | Select-Object -First 1)
-            if ($built.Count -ne 1 -or $spawned.Count -ne 1) { throw 'Cold startup phase ordering could not be verified for the exact desktop process' }
+            if ($scheduled.Count -ne 1 -or $started.Count -ne 1 -or $built.Count -ne 1 -or $spawned.Count -ne 1) { throw 'Cold startup phase ordering could not be verified for the exact desktop process' }
+            $scheduledMs = [int][regex]::Match($scheduled[0].Line, 'backend startup scheduled elapsed_ms=(\d+)').Groups[1].Value
+            $startedMs = [int][regex]::Match($started[0].Line, 'window build started elapsed_ms=(\d+)').Groups[1].Value
             $builtMs = [int][regex]::Match($built[0].Line, 'window build completed hidden elapsed_ms=(\d+)').Groups[1].Value
             $spawnedMs = [int][regex]::Match($spawned[0].Line, 'spawned backend pid=\d+ elapsed_ms=(\d+)').Groups[1].Value
-            if ($spawnedMs -lt $builtMs) { throw 'Backend recovery started before cold WebView construction completed' }
-            Write-Host "Exact cold startup phase order passed: hidden_webview_ms=$builtMs backend_spawn_ms=$spawnedMs"
+            if ($scheduledMs -gt $startedMs -or $startedMs -gt $builtMs -or $spawnedMs -lt $scheduledMs) { throw 'Backend and WebView construction were not scheduled in the intended order' }
+            Write-Host "Exact cold startup phase order passed: backend_scheduled_ms=$scheduledMs hidden_webview_ms=$builtMs backend_spawn_ms=$spawnedMs overlap_observed=$($spawnedMs -lt $builtMs)"
           } else { Write-Host 'Startup supervisor log unavailable' }
           $desktop.Refresh()
           $cpuStart = $desktop.TotalProcessorTime.TotalSeconds

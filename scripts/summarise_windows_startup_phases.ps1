@@ -8,7 +8,7 @@ param(
 
 # Run only after the normal cold and warm accessible-input probes. Inputs are
 # fixed numeric offsets; never accept or print a process command line or path.
-if ($ColdInputMs -lt 0 -or $HiddenWebviewMs -lt 0 -or $BackendSpawnMs -lt $HiddenWebviewMs -or
+if ($ColdInputMs -lt 0 -or $HiddenWebviewMs -lt 0 -or $BackendSpawnMs -lt 0 -or $BackendSpawnMs -gt 90000 -or
     $ColdInputMs -lt $HiddenWebviewMs -or $ColdInputMs -gt 90000 -or
     $WarmInputMs -lt -1 -or $WarmInputMs -gt 45000 -or $RoleOffsets.Count -gt 20) {
   throw 'Startup phase offsets are invalid'

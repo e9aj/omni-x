@@ -63,6 +63,37 @@ def test_disabling_and_changed_goal_invalidate_review(store):
     assert store.get_goal(goal_id)["state"] == "paused"
 
 
+def test_dismissed_suggestion_can_be_restored_without_resuming_work(store):
+    proactive_request(store, {"action": "consent", "enabled": True})
+    goal_id = exhaust(store)
+    suggestion, = proactive_request(store, {"action": "list"})["suggestions"]
+    event = suggestion["event_id"]
+    before = store.get_goal(goal_id)
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "restore", "event_id": event})
+    proactive_request(store, {"action": "dismiss", "event_id": event})
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == [suggestion]
+    assert proactive_request(store, {"action": "restore", "event_id": event})["suggestions"] == [suggestion]
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == []
+    proactive_request(store, {"action": "dismiss", "event_id": event})
+    proactive_request(store, {"action": "consent", "enabled": False})
+    proactive_request(store, {"action": "consent", "enabled": True})
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "restore", "event_id": event})
+    assert store.get_goal(goal_id) == before and not store.jobs(10)
+
+
+def test_stale_dismissed_suggestion_cannot_be_restored(store):
+    proactive_request(store, {"action": "consent", "enabled": True})
+    goal_id = exhaust(store)
+    event = proactive_request(store, {"action": "list"})["suggestions"][0]["event_id"]
+    proactive_request(store, {"action": "dismiss", "event_id": event})
+    store.stop_goal(goal_id, "cancelled")
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == []
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "restore", "event_id": event})
+
+
 @pytest.mark.parametrize("body", [None, {}, {"action": "consent", "enabled": 1},
     {"action": "review", "event_id": True}, {"action": "dismiss", "event_id": -1},
     {"action": "list", "extra": True}])

@@ -22,14 +22,17 @@ def _consent(db):
     raise ValueError("Local assistance consent is unreadable. Review the local event ledger.")
 
 
-def _suggestions(db, after_event, event_id=None):
+def _suggestions(db, after_event, event_id=None, *, dismissed=False):
     sql = """SELECT e.id,e.task_id,g.current_step FROM events e
         JOIN goals g ON g.id=e.task_id
         JOIN request_budgets r ON r.id=g.id JOIN token_budgets t ON t.id=g.id
         WHERE e.kind='goal_allowance_exhausted' AND e.id>? AND g.state='paused'
           AND g.updated<=e.created AND (r.used>=r.limit_count OR t.reserved>=t.limit_count)
-          AND NOT EXISTS (SELECT 1 FROM events d WHERE d.task_id=? AND d.kind='proactive_dismissed' AND d.detail=CAST(e.id AS TEXT))"""
+          AND COALESCE((SELECT d.kind FROM events d WHERE d.task_id=?
+            AND d.kind IN ('proactive_dismissed','proactive_restored')
+            AND d.detail=CAST(e.id AS TEXT) ORDER BY d.id DESC LIMIT 1),'') """
     args = [after_event, _LEDGER]
+    sql += "= 'proactive_dismissed'" if dismissed else "!= 'proactive_dismissed'"
     if event_id is not None:
         sql += " AND e.id=?"
         args.append(event_id)
@@ -43,17 +46,17 @@ def _suggestions(db, after_event, event_id=None):
 
 
 def proactive_request(store, body):
-    if not isinstance(body, dict) or body.get("action") not in {"list", "consent", "review", "dismiss"}:
+    if not isinstance(body, dict) or body.get("action") not in {"list", "dismissed", "consent", "review", "dismiss", "restore"}:
         raise ValueError("Invalid local assistance request.")
     action = body["action"]
-    expected = {"action"} | ({"enabled"} if action == "consent" else {"event_id"} if action in {"review", "dismiss"} else set())
+    expected = {"action"} | ({"enabled"} if action == "consent" else {"event_id"} if action in {"review", "dismiss", "restore"} else set())
     if set(body) != expected or (action == "consent" and type(body["enabled"]) is not bool):
         raise ValueError("Invalid local assistance request.")
-    if action in {"review", "dismiss"} and (type(body["event_id"]) is not int or not 1 <= body["event_id"] <= 9007199254740991):
+    if action in {"review", "dismiss", "restore"} and (type(body["event_id"]) is not int or not 1 <= body["event_id"] <= 9007199254740991):
         raise ValueError("Invalid local assistance event.")
     with store._lock:
         db = store.db
-        db.execute("BEGIN IMMEDIATE" if action in {"consent", "dismiss"} else "BEGIN")
+        db.execute("BEGIN IMMEDIATE" if action in {"consent", "dismiss", "restore"} else "BEGIN")
         try:
             enabled, watermark = _consent(db)
             if action == "consent" and body["enabled"] != enabled:
@@ -62,17 +65,18 @@ def proactive_request(store, body):
                 watermark = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
                 db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'proactive_consent',?,?)",
                            (_LEDGER, json.dumps({"enabled": enabled, "after_event": watermark}), time.time()))
-            if action in {"review", "dismiss"}:
-                matches = _suggestions(db, watermark, body["event_id"]) if enabled else []
+            if action in {"review", "dismiss", "restore"}:
+                matches = _suggestions(db, watermark, body["event_id"], dismissed=action == "restore") if enabled else []
                 if not matches:
                     raise ValueError("This local suggestion is no longer available. Refresh the list.")
                 if action == "review":
                     result = {"suggestion": matches[0]}
                 else:
-                    db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'proactive_dismissed',?,?)",
-                               (_LEDGER, str(body["event_id"]), time.time()))
+                    kind = "proactive_restored" if action == "restore" else "proactive_dismissed"
+                    db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                               (_LEDGER, kind, str(body["event_id"]), time.time()))
             if action != "review":
-                result = {"enabled": enabled, "suggestions": _suggestions(db, watermark) if enabled else []}
+                result = {"enabled": enabled, "suggestions": _suggestions(db, watermark, dismissed=action == "dismissed") if enabled else []}
             db.commit()
             return result
         except Exception:

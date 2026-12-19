@@ -15,6 +15,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
   compact?: boolean; onOpen: () => void; onStage: (draft: string) => boolean;
 }) {
   const [state, setState] = useState<LocalState | null>(null);
+  const [dismissed, setDismissed] = useState<LocalState | null>(null);
   const [selected, setSelected] = useState<Suggestion | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -27,7 +28,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     try {
       const result = await invoke<LocalState>("backend_proactive_assistance", { requestBody: { action: "list" } });
       if (!validState(result)) throw new Error("Invalid local suggestion response.");
-      if (ticket === generation.current) { setState(result); setNotice(""); }
+      if (ticket === generation.current) { setState(result); setDismissed(null); setNotice(""); }
     } catch (error) {
       if (ticket === generation.current) { setState(null); setNotice(String(error)); }
     }
@@ -50,7 +51,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     try {
       const result = await call(requestBody);
       if (!validState(result)) throw new Error("Invalid local suggestion response.");
-      setState(result); setSelected(null); setDraft(""); setConfirmed(false);
+      setState(result); setDismissed(null); setSelected(null); setDraft(""); setConfirmed(false);
       window.dispatchEvent(new Event("omnix-proactive-changed"));
       setNotice("Local assistance settings or suggestion updated.");
     } catch (error) { setNotice(String(error)); }
@@ -71,6 +72,18 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     finally { setBusy(false); }
   }
 
+  async function showDismissed() {
+    if (busy) return;
+    const ticket = ++generation.current;
+    setBusy(true); setNotice("");
+    try {
+      const result = await call({ action: "dismissed" });
+      if (!validState(result)) throw new Error("Invalid local suggestion response.");
+      if (ticket === generation.current) setDismissed(result);
+    } catch (error) { setNotice(String(error)); }
+    finally { setBusy(false); }
+  }
+
   if (compact) return <section aria-label="Local suggestions">
     <button type="button" onClick={onOpen}>Local suggestions{state?.enabled ? ` · ${state.suggestions.length}${state.suggestions.length === 20 ? "+" : ""}` : state ? " · set up" : " · status unavailable"}</button>
   </section>;
@@ -80,6 +93,14 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     {state ? <>
       <label><input type="checkbox" checked={state.enabled} disabled={busy} onChange={(event) => void change({ action: "consent", enabled: event.target.checked })} /> Suggest reviews for future allowance events</label>
       {state.enabled && !state.suggestions.length && <p className="muted">No current suggestions.</p>}
+      {state.enabled && <button type="button" disabled={busy} onClick={() => void showDismissed()}>Review dismissed suggestions</button>}
+      {state.enabled && dismissed && <section aria-label="Dismissed local suggestions">
+        {!dismissed.suggestions.length && <p className="muted">No current dismissed suggestions.</p>}
+        {dismissed.suggestions.map((item) => <article className="candidate" key={item.event_id}>
+          <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone}.</p>
+          <button type="button" disabled={busy} onClick={() => void change({ action: "restore", event_id: item.event_id })}>Restore suggestion for review</button>
+        </article>)}
+      </section>}
       {state.suggestions.map((item) => <article className="candidate" key={item.event_id}>
         <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone} after exhausting its allowance.</p>
         <button type="button" disabled={busy} onClick={() => { setSelected(item); setDraft(item.draft); setConfirmed(false); setNotice(""); }}>Review suggested draft</button>

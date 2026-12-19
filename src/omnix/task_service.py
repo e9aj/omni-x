@@ -63,6 +63,7 @@ class TaskService:
         self.workspace, self.approver = Path(workspace or Path.cwd()).resolve(), approver
         self.cancellable_approver = cancellable_approver
         self._executor = executor
+        self._max_workers = max_workers
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="omnix-worker")
         self._stop = threading.Event(); self._wake = threading.Event(); self._thread: threading.Thread | None = None
         self._cancel: dict[str, threading.Event] = {}
@@ -1026,10 +1027,15 @@ class TaskService:
                 except Exception as exc:
                     self.store.event("schedule:" + row["id"], "schedule_error", str(exc))
                     self.store.advance_schedule(row["id"], None, now)
-            for row in self.store.queued_jobs(1000):
+            # Keep priority decisions in SQLite until a worker slot is free.
+            # Submitting the entire durable queue to ThreadPoolExecutor would
+            # hide later high-priority goals behind its unbounded FIFO backlog.
+            for row in self.store.queued_jobs(min(1000, self._max_workers * 2)):
                 if self._stop.is_set():
                     break
                 with self._inflight_lock:
+                    if len(self._inflight) >= self._max_workers:
+                        break
                     if row["id"] in self._inflight:
                         continue
                     self._inflight.add(row["id"])

@@ -716,6 +716,40 @@ def test_one_worker_can_run_a_waiting_parents_child(tmp_path: Path):
         store.db.close()
 
 
+def test_durable_priority_is_checked_when_a_worker_slot_opens(tmp_path: Path):
+    store = Store(tmp_path / "priority-at-dispatch.sqlite3")
+    first_started, release = threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def execute(prompt: str, _session: str | None) -> str:
+        order.append(prompt)
+        if prompt == "first":
+            first_started.set()
+            assert release.wait(8)
+        return prompt
+
+    service = TaskService(Settings(), store, tmp_path, executor=execute, max_workers=1)
+    try:
+        store.create_job("first")
+        for index in range(6):
+            store.create_job(f"low-{index}")
+        service.start()
+        assert first_started.wait(5)
+        with service._inflight_lock:
+            assert len(service._inflight) == 1
+        high = store.create_job("high")
+        with store._lock, store.db:
+            store.db.execute("UPDATE jobs SET priority=2 WHERE id=?", (high,))
+        service._wake.set()
+        release.set()
+        assert wait_for(service, high, "completed", timeout=8)["result"] == "high"
+        assert order[:2] == ["first", "high"]
+    finally:
+        release.set()
+        service.close()
+        store.db.close()
+
+
 def test_shutdown_keeps_queue_lock_until_delegated_helper_exits(tmp_path: Path):
     path = tmp_path / "shutdown-helper.sqlite3"
     started, release, second_started = threading.Event(), threading.Event(), threading.Event()

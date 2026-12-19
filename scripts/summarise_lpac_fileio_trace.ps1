@@ -24,6 +24,8 @@ $workerCreatesWithIrp = 0
 $workerCreatesWithPath = 0
 $matchedCompletions = 0
 $matchedStatuses = 0
+$positionalCreates = 0
+$positionalCompletions = 0
 $limit = 200000
 $xpath = '*[System[(EventID=64 or EventID=76 or EventID=100060 or EventID=100073 or Opcode=64 or Opcode=76)]]'
 try {
@@ -38,20 +40,28 @@ try {
             elseif ($_.Id -in @(76, 100073) -or $_.Opcode -eq 76) { 76 }
             else { 0 }
     if (-not $kind) { return }
-    $record = [xml]$_.ToXml()
-    $fields = @{}
-    foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
-      $name = $field.GetAttribute('Name')
-      if ($name -and $field.InnerText) { $fields[$name] = $field.InnerText }
-    }
-    $irp = $fields['IrpPtr']
     if ($kind -eq 64) {
       if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
       $workerEvents++
+      $irp = $null; $openPath = $null
+      # WPR's kernel MOF events on hosted Windows can expose Data without
+      # names. The documented FileIo_Create order is IrpPtr at 0 and OpenPath
+      # at 6; use only those two fields and never emit the full path.
+      if ($_.Properties.Count -ge 7) {
+        $irp = [string]$_.Properties[0].Value
+        $openPath = [string]$_.Properties[6].Value
+        $positionalCreates++
+      } else {
+        $record = [xml]$_.ToXml()
+        foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
+          if ($field.GetAttribute('Name') -eq 'IrpPtr') { $irp = $field.InnerText }
+          if ($field.GetAttribute('Name') -eq 'OpenPath') { $openPath = $field.InnerText }
+        }
+      }
       if (-not $irp) { return }
       $workerCreatesWithIrp++
-      if ($fields['OpenPath']) { $workerCreatesWithPath++ }
-      $candidate = [System.IO.Path]::GetFileName($fields['OpenPath'])
+      if ($openPath) { $workerCreatesWithPath++ }
+      $candidate = [System.IO.Path]::GetFileName($openPath)
       if ($candidate -and $candidate.Length -le 80 -and $candidate -match '^[A-Za-z0-9_.-]+\.(dll|pyd|exe)$') {
         if ($pending.Count -lt 20000) { $pending[$irp] = $candidate.ToLowerInvariant() }
       }
@@ -59,15 +69,28 @@ try {
     }
     # FileIo_OpEnd is linked to FileIo_Create by IrpPtr. Its event-header PID
     # need not identify the initiating worker, so never filter it by PID here.
+    $irp = $null; $raw = $null
+    # FileIo_OpEnd order is IrpPtr at 0 and NtStatus at 2. This also avoids
+    # XML conversion for tens of thousands of unrelated completion events.
+    if ($_.Properties.Count -ge 3) {
+      $irp = [string]$_.Properties[0].Value
+      $raw = [string]$_.Properties[2].Value
+      $positionalCompletions++
+    } else {
+      $record = [xml]$_.ToXml()
+      foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
+        if ($field.GetAttribute('Name') -eq 'IrpPtr') { $irp = $field.InnerText }
+        if ($field.GetAttribute('Name') -eq 'NtStatus') { $raw = $field.InnerText }
+      }
+    }
     if (-not $irp) { return }
     $candidate = $pending[$irp]
     [void]$pending.Remove($irp)
     if (-not $candidate) { return }
     $matchedCompletions++
-    if (-not $fields['NtStatus']) { return }
+    if (-not $raw) { return }
     $matchedStatuses++
     try {
-      $raw = $fields['NtStatus']
       $status = if ($raw.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
         [Convert]::ToUInt32($raw.Substring(2), 16)
       } else { [uint32]([int64]::Parse($raw) -band [int64]0xffffffff) }
@@ -81,7 +104,7 @@ try {
   exit 0
 }
 
-Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath positional_creates=$positionalCreates positional_completions=$positionalCompletions matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC loader candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

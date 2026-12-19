@@ -1295,6 +1295,7 @@ jobs:
           $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-fileio.etl'
           & wpr.exe -stop $trace *> $null
           if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC File I/O trace could not be stopped; no loader cause is inferred'; exit 0 }
+          ./scripts/test_lpac_fileio_summary.ps1
           ./scripts/summarise_lpac_fileio_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
           ./scripts/summarise_lpac_registry_trace.ps1 -TracePath $trace -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Summarise scoped LPAC Code Integrity events

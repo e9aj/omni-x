@@ -8,6 +8,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
 if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
 Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
+. (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
 . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
 if (-not ('OmnixControlWindow' -as [type])) {
   Add-Type -TypeDefinition @'
@@ -60,8 +61,6 @@ try {
       $output = Join-Path $root "round-$round-$label.txt"
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $process = Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru
-      $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, 'WebView control input')
       $inputMs = $null
       $sawWindow = $false
       $sawAutomation = $false
@@ -77,19 +76,8 @@ try {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
             if (-not $window) { continue }
             $sawAutomation = $true
-            # WebView2 can expose a multiline textarea as Document. Require
-            # the exact named, keyboard-focusable input role in either form.
-            $named = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            $inputs = @(
-              foreach ($candidate in $named) {
-                $current = $candidate.Current
-                if ($current.IsKeyboardFocusable -and ($current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -or
-                    $current.ControlType -eq [System.Windows.Automation.ControlType]::Document)) { $candidate }
-              }
-            )
-            if ($inputs.Count -gt 0) { $sawEdit = $true }
-            if ($inputs.Count -eq 1 -and $inputs[0].Current.Name -ceq 'WebView control input' -and
-                $inputs[0].Current.IsEnabled -and -not $inputs[0].Current.IsOffscreen) { $readyWindows += $hwnd }
+            $input = Get-OmnixAccessibleInput -Window $window -Name 'WebView control input'
+            if ($input) { $sawEdit = $true; $readyWindows += $hwnd }
           } catch [System.Windows.Automation.ElementNotAvailableException] { }
         }
         # Native captions are not an accessibility readiness signal. Require

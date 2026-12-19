@@ -845,3 +845,7 @@ The full local Python suite at 857c0e6 passed with 1,444 passed and 56 skipped. 
 ### Protected runtime working directory experiment
 
 Exact 857c0e6 Windows Desktop failed. Its trace mapped and unloaded Python, and the native probe found resource 2 activation denied inside LPAC. Removing the manifest from a disposable copy allowed loading, while removing Common Controls alone did not. The exact underlying OS permission remains unknown. The hosted-only protected staging experiment now starts from the verified read/execute runtime directory, keeping the normal path and isolation policy unchanged. Twenty-four focused Python checks passed locally. Actual packaged workers require the next hosted run.
+
+### Shared Windows accessible-input measurement
+
+The hosted product and minimal WebView control probes now use the same unique, exact-name, enabled, onscreen, keyboard-focusable Edit or Document check. PowerShell 7 required an explicit UIAutomationTypes load for ControlType in local reproduction. Eleven focused Python checks and synthetic observer checks passed. Hosted timing and the three-second target remain unverified.

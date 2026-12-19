@@ -47,6 +47,7 @@ public static class OmnixInputWindow {
 }
 Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
+. (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
 $root = Join-Path $env:RUNNER_TEMP ('omnix-startup-fixture-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $root) { throw 'Synthetic startup fixture already exists' }
 [void][IO.Directory]::CreateDirectory($root)
@@ -75,8 +76,6 @@ try {
       }
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $desktop = Start-Process -FilePath $AppPath -PassThru
-      $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
       $inputMs = $null
       while ($timer.ElapsedMilliseconds -lt 90000) {
         if ($desktop.HasExited) { throw 'Startup fixture exited before accessible input' }
@@ -84,8 +83,8 @@ try {
         if ($hwnd -ne [IntPtr]::Zero) {
           $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
           if ($window) {
-            $input = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($input -and $input.Current.IsEnabled) { $inputMs = $timer.ElapsedMilliseconds; break }
+            $input = Get-OmnixAccessibleInput -Window $window -Name 'Message OMNI-X'
+            if ($input) { $inputMs = $timer.ElapsedMilliseconds; break }
           }
         }
         Start-Sleep -Milliseconds 100

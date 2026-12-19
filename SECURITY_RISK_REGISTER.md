@@ -433,3 +433,5 @@ RISK-079 evidence follow-up — High, open. Exact 75b2287 passed the protected s
 RISK-079 validation follow-up — High, open. Exact 40773494 passed Security but failed CI and Windows Desktop. The Windows run failed actual provider and Guardian loading before protocol; a synthetic LPAC boundary passed. A mapped then unloaded Python image and an access-denied loader category do not establish the missing permission or dependency. Protected staging remains experimental and restricted execution remains disabled.
 
 RISK-079 follow-up — High, open. Exact 857c0e6 native protected access passed but provider, Guardian and protocol checks failed. A protected working-directory comparison is pending. Restricted execution remains disabled. No ACL, network, process or credential restrictions were relaxed.
+
+RISK-079 measurement follow-up — High, open. The shared accessibility observer strengthens both startup probes. It does not change application isolation or establish actual worker readiness. The protected working-directory experiment remains pending hosted validation.

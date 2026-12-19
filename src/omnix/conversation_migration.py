@@ -36,6 +36,7 @@ class ImportedConversation:
     content: str
     preview_truncated: bool
     import_truncated: bool
+    visible_match: bool = False
 
 
 def _message_text(message: dict) -> tuple[str, bool]:
@@ -74,7 +75,7 @@ def _literal_message(text: str) -> str:
     return f"{fence}text\n{text}\n{fence}"
 
 
-def _parse_conversation(item: object, index: int) -> ImportedConversation | None:
+def _parse_conversation(item: object, index: int, *, contains_visible: str | None = None) -> ImportedConversation | None:
     if not isinstance(item, dict):
         return None
     source_name = "ChatGPT"
@@ -162,11 +163,14 @@ def _parse_conversation(item: object, index: int) -> ImportedConversation | None
     truncated = (len(candidates) > len(messages) or total > MAX_IMPORTED_CHARACTERS
                  or any(entry[4] for entry in messages))
     remaining = MAX_IMPORTED_CHARACTERS
+    visible_match = False
     for _, _, role, text, _ in messages:
         if remaining <= 0:
             truncated = True
             break
         excerpt = text[:remaining]
+        if contains_visible is not None and contains_visible in excerpt.casefold():
+            visible_match = True
         content_parts.extend(["", f"## {role.title()}", "", _literal_message(excerpt)])
         remaining -= len(excerpt)
         if len(excerpt) < len(text):
@@ -181,7 +185,7 @@ def _parse_conversation(item: object, index: int) -> ImportedConversation | None
         return None
     preview_source = re.sub(r"\s+", " ", " ".join(entry[3] for entry in messages)).strip()
     return ImportedConversation(ident, title, preview_source[:400], len(messages), content,
-                                len(preview_source) > 400, truncated)
+                                len(preview_source) > 400, truncated, visible_match)
 
 
 def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> dict:

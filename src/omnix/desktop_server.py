@@ -947,6 +947,14 @@ class Handler(BaseHTTPRequestHandler):
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, find_exact_conversation_notes(DocumentExtractor(workspace_dir()), vault,
                     body["path"], body["conversation_id"], body["source_sha256"], body["folder"]))
+            elif self.path == "/v1/brain/import/conversations/search-visible":
+                from .migration_visible_search import search_visible_conversations
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if set(body) != {"path", "source_sha256", "query", "offset"}:
+                    raise ValueError("conversation search request is invalid")
+                self._json(200, search_visible_conversations(DocumentExtractor(workspace_dir()),
+                    body["path"], body["source_sha256"], body["query"], body["offset"]))
             elif self.path == "/v1/brain/import/conversations/coverage":
                 from .migration_coverage import inspect_export_coverage
                 from .document_intelligence import DocumentExtractor

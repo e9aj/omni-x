@@ -1793,6 +1793,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_search_visible_conversations(path: String, source_sha256: String, query: String, offset: usize) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
+            query.chars().count() > 80 || !(3..=80).contains(&query.trim().chars().count()) || query.chars().any(char::is_control) || offset > 10_000 || !offset.is_multiple_of(50) {
+            return Err("conversation search request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/search-visible", Some(json!({
+            "path": path, "source_sha256": source_sha256, "query": query, "offset": offset
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_conversation_coverage(path: String, source_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
@@ -3463,6 +3476,7 @@ fn main() {
             backend_brain_document,
             backend_brain_import_conversations,
             backend_brain_conversation_coverage,
+            backend_brain_search_visible_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
             backend_brain_find_conversation_duplicates,

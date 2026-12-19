@@ -131,6 +131,7 @@ const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
+const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
@@ -7472,6 +7473,7 @@ export function App() {
               {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
               {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}
               {migrationSourceHash && <Suspense fallback={<p role="status">Loading export coverage…</p>}><MigrationCoverage key={`${migrationPath.trim()}:${migrationSourceHash}`} path={migrationPath.trim()} source={migrationSourceHash} disabled={!status.connected || migrationBusy || !migrationSourceVerified} onOpenPage={(offset) => void inspectConversationExport(offset)} /></Suspense>}
+              {migrationSourceHash && <Suspense fallback={<p role="status">Loading local text search…</p>}><MigrationVisibleSearch key={`${migrationPath.trim()}:${migrationSourceHash}`} path={migrationPath.trim()} source={migrationSourceHash} disabled={!status.connected || migrationBusy || !migrationSourceVerified} onOpen={(offset, id) => void inspectConversationExport(offset, id)} /></Suspense>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">
                 <h4>Find by conversation title</h4>
                 <p className="muted">Search only titles in this exact inspected local export. Results contain no message text. Opening a result selects its page for the normal full-note review and create-only import; search itself saves nothing and calls no provider.</p>

@@ -1002,6 +1002,14 @@ class Handler(BaseHTTPRequestHandler):
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, find_exact_conversation_notes(DocumentExtractor(workspace_dir()), vault,
                     body["path"], body["conversation_id"], body["source_sha256"], body["folder"]))
+            elif self.path == "/v1/brain/import/conversations/locate-reviewed":
+                from .migration_recovery_locator import locate_reviewed_conversation
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"path", "source_sha256", "content_sha256"}:
+                    raise ValueError("conversation recovery lookup request is invalid")
+                self._json(200, locate_reviewed_conversation(DocumentExtractor(workspace_dir()),
+                    body["path"], body["source_sha256"], body["content_sha256"]))
             elif self.path == "/v1/brain/import/conversations/search-visible":
                 from .migration_visible_search import search_visible_conversations
                 from .document_intelligence import DocumentExtractor

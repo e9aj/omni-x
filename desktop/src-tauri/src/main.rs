@@ -1854,6 +1854,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_locate_reviewed_conversation(path: String, source_sha256: String, content_sha256: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            [&source_sha256, &content_sha256].iter().any(|hash| hash.len() != 64 ||
+                !hash.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())) {
+            return Err("conversation recovery lookup request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/locate-reviewed", Some(json!({
+            "path": path, "source_sha256": source_sha256, "content_sha256": content_sha256
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_conversation(path: String, conversation_id: String, source_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
@@ -3655,6 +3668,7 @@ fn main() {
             backend_brain_search_visible_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
+            backend_brain_locate_reviewed_conversation,
             backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,

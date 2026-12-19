@@ -38,6 +38,7 @@ import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type Mar
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
+import { goalPrerequisiteReceiptMatches, goalPrerequisiteTargets } from "./goal-prerequisite-review";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
 import { compareLocalDiagnostics, LocalDiagnostics } from "./diagnostics-comparison";
@@ -217,6 +218,7 @@ function goalPreviewWorkforceMatches(preview: GoalExecutionPreview, goal: GoalIt
     (preview.next_action === "review_workforce_binding" && preview.workforce === null && !!goal.workforce_id);
 }
 type GoalOrderReview = { goalId: string; currentStep: number; expectedStepIds: string[]; orderedFutureStepIds: string[] };
+type GoalPrerequisiteReview = { goalId: string; currentStep: number; expectedStepIds: string[]; beforeStepId: string; criterion: string };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -831,6 +833,8 @@ export function App() {
   const [goalRecoveryNotice, setGoalRecoveryNotice] = useState("");
   const [goalOrderReview, setGoalOrderReview] = useState<GoalOrderReview | null>(null);
   const [goalOrderNotice, setGoalOrderNotice] = useState("");
+  const [goalPrerequisiteReview, setGoalPrerequisiteReview] = useState<GoalPrerequisiteReview | null>(null);
+  const [goalPrerequisiteNotice, setGoalPrerequisiteNotice] = useState<{ goalId: string; text: string } | null>(null);
   const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
   const [goalExecutionPreview, setGoalExecutionPreview] = useState<GoalExecutionPreview | null>(null);
   const [goalPreviewBusy, setGoalPreviewBusy] = useState<string | null>(null);
@@ -4465,6 +4469,41 @@ export function App() {
     } catch { setGoalOrderNotice("Future order was not saved. Reload the goal and review its current milestones before trying again."); }
     finally { setGoalBusy(false); }
   }
+  function startGoalPrerequisiteReview(goal: GoalItem) {
+    const targets = goalPrerequisiteTargets(goal);
+    if (!targets.length) return;
+    setGoalPrerequisiteNotice(null);
+    setGoalPrerequisiteReview({ goalId: goal.id, currentStep: goal.current_step,
+      expectedStepIds: goal.steps.map((step) => step.id), beforeStepId: targets[0], criterion: "" });
+  }
+  async function saveGoalPrerequisite(goal: GoalItem) {
+    const review = goalPrerequisiteReview;
+    const criterion = review?.criterion.trim() ?? "";
+    if (goalBusy || !review || review.goalId !== goal.id || goal.state !== "paused" ||
+        review.currentStep !== goal.current_step || review.expectedStepIds.join(":") !== goal.steps.map((step) => step.id).join(":") ||
+        !goalPrerequisiteTargets(goal).includes(review.beforeStepId) || !criterion || criterion.length > 500) return;
+    setGoalBusy(true); setGoalPrerequisiteNotice(null);
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_insert_prerequisite", {
+        id: goal.id, expectedCurrentStep: review.currentStep, expectedStepIds: review.expectedStepIds,
+        beforeStepId: review.beforeStepId, revisedCriterion: criterion,
+      });
+      if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
+          !goalPrerequisiteReceiptMatches(goal, result.goal, review.beforeStepId, criterion) ||
+          result.goal.request_budget?.limit_count !== goal.request_budget?.limit_count ||
+          result.goal.request_budget?.used !== goal.request_budget?.used ||
+          result.goal.token_budget?.limit_count !== goal.token_budget?.limit_count ||
+          result.goal.token_budget?.reserved !== goal.token_budget?.reserved) {
+        throw new Error("Goal prerequisite acknowledgement was invalid.");
+      }
+      setGoals((items) => items.map((item) => item.id === goal.id ? result.goal : item));
+      setGoalExecutionPreview(null);
+      setGoalPrerequisiteReview(null);
+      setGoalPrerequisiteNotice({ goalId: goal.id, text: "Prerequisite saved before the selected milestone. No task was queued. Review the unchanged allowance, then Resume explicitly." });
+    } catch {
+      setGoalPrerequisiteNotice({ goalId: goal.id, text: "Prerequisite was not confirmed. Reload the saved goal and review its exact milestones before trying again." });
+    } finally { setGoalBusy(false); }
+  }
   async function loadGoalResult(goal: GoalItem, step: GoalStep) {
     if (!step.job_id || goalBusy) return;
     setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt("");
@@ -6954,6 +6993,8 @@ export function App() {
                 const tokenAllowanceExhausted = Boolean(goal.token_budget && Number.isFinite(goal.token_budget.reserved) && Number.isFinite(goal.token_budget.limit_count) && goal.token_budget.reserved >= goal.token_budget.limit_count);
                 const pendingMilestoneBlockedByAllowance = step?.state === "pending" && !step.job_id && (requestAllowanceExhausted || tokenAllowanceExhausted);
                 const futureSteps = goal.steps.slice(goal.current_step + 1);
+                const prerequisiteTargets = goalPrerequisiteTargets(goal);
+                const exactPrerequisiteReview = goalPrerequisiteReview?.goalId === goal.id && goalPrerequisiteReview.currentStep === goal.current_step && goalPrerequisiteReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") && prerequisiteTargets.includes(goalPrerequisiteReview.beforeStepId) ? goalPrerequisiteReview : null;
                 const futureOrderAvailable = (goal.state === "active" || goal.state === "paused") && futureSteps.length >= 2 && futureSteps.every((item) => item.state === "pending" && !item.job_id && !item.attempts && !item.prior_job_ids?.length && !item.recovery_review);
                 const exactOrderReview = goalOrderReview?.goalId === goal.id && goalOrderReview.currentStep === goal.current_step && goalOrderReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") ? goalOrderReview : null;
                 const completedMilestones = goal.steps.filter((item) => item.task_state === "completed").length;
@@ -6987,6 +7028,16 @@ export function App() {
                     <button type="button" disabled={!status.connected || goalBusy || !futureOrderAvailable || exactOrderReview.orderedFutureStepIds.join(":") === futureSteps.map((item) => item.id).join(":")} onClick={() => void saveGoalFutureOrder(goal)}>Save reviewed future order</button>
                     <button type="button" onClick={() => setGoalOrderReview(null)}>Cancel order review</button>
                   </section>}
+                  {prerequisiteTargets.length > 0 && <button type="button" disabled={!status.connected || goalBusy} onClick={() => startGoalPrerequisiteReview(goal)}>Add a reviewed prerequisite</button>}
+                  {exactPrerequisiteReview && <section className="candidate" aria-label="Review Goal prerequisite">
+                    <h4>Add a prerequisite to this paused plan</h4>
+                    <p className="muted">Add one new acceptance criterion before an untouched milestone. Existing accepted evidence, task history, permissions and request/token limits stay in place. This saves the plan only; Resume is a separate action and the remaining allowance may be insufficient.</p>
+                    <label>Before milestone<select value={exactPrerequisiteReview.beforeStepId} onChange={(event) => setGoalPrerequisiteReview({ ...exactPrerequisiteReview, beforeStepId: event.target.value })}>{prerequisiteTargets.map((id) => { const index = goal.steps.findIndex((item) => item.id === id); return <option key={id} value={id}>{index + 1}. {goal.steps[index].title}</option>; })}</select></label>
+                    <label>New prerequisite criterion<textarea rows={2} maxLength={500} value={exactPrerequisiteReview.criterion} onChange={(event) => setGoalPrerequisiteReview({ ...exactPrerequisiteReview, criterion: event.target.value })} placeholder="State the specific evidence needed before this milestone" /></label>
+                    <button type="button" disabled={!status.connected || goalBusy || !exactPrerequisiteReview.criterion.trim()} onClick={() => void saveGoalPrerequisite(goal)}>Save reviewed prerequisite without starting work</button>
+                    <button type="button" onClick={() => setGoalPrerequisiteReview(null)}>Discard prerequisite draft</button>
+                  </section>}
+                  {goalPrerequisiteNotice?.goalId === goal.id && <p role="status">{goalPrerequisiteNotice.text}</p>}
                   {goal.steps.map((item, index) => {
                     const reviewKey = `${goal.id}:${index}`;
                     const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;

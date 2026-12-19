@@ -476,7 +476,8 @@ class TaskService:
                     result_sha256: str | None = None, result_excerpt: str | None = None,
                     proposal_sha256: str | None = None, owner_note: str | None = None,
                     expected_current_step: int | None = None, expected_step_ids: list[str] | None = None,
-                    ordered_future_step_ids: list[str] | None = None) -> dict:
+                    ordered_future_step_ids: list[str] | None = None,
+                    before_step_id: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -587,6 +588,10 @@ class TaskService:
             goal = self.store.reorder_goal_future(goal_id, expected_current_step,
                                                   expected_step_ids, ordered_future_step_ids)
             return {"goal": goal, "task_id": None, "continued": False}
+        if action == "insert_prerequisite":
+            goal = self.store.insert_goal_prerequisite(goal_id, expected_current_step,
+                expected_step_ids, before_step_id, revised_criterion)
+            return {"goal": goal, "task_id": None, "continued": False}
         if action == "review_recovery":
             goal = self.store.review_goal_recovery(goal_id, step_index, expected_step_id,
                                                    expected_job_id, proposal_sha256, owner_note)
@@ -595,7 +600,7 @@ class TaskService:
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept_verified, rebind_legacy, reject, replan, reorder_future or review_recovery")
+        raise ValueError("goal action must be start, resume, pause, cancel, accept_verified, rebind_legacy, reject, replan, reorder_future, insert_prerequisite or review_recovery")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

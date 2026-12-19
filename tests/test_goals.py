@@ -2485,6 +2485,151 @@ def test_owner_reorders_only_untouched_future_milestones_and_restart_keeps_order
         reopened.db.close()
 
 
+def test_owner_adds_paused_prerequisite_before_next_milestone_and_resumes_in_order(tmp_path):
+    path = tmp_path / "goal-prerequisite.sqlite"
+    store = Store(path)
+    service = TaskService(Settings(mode="FREE"), store=store,
+                          executor=lambda *_args: "Synthetic prerequisite result")
+    try:
+        goal = store.create_goal("Review a local plan", ["Check initial source", "Publish summary", "Verify summary"],
+                                 request_limit=5, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        first_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(first_job, "completed", result="Saved initial synthetic source")
+        store.advance_goal_after_completed_job(first_job)
+        accept_saved(store, goal["id"], 0, "Owner checked the saved initial source.",
+                     goal["steps"][0]["criterion_ids"])
+        paused = store.set_goal_state(goal["id"], "paused")
+        saved_ids = [step["id"] for step in paused["steps"]]
+        saved_budget = (paused["request_budget"], paused["token_budget"])
+
+        with pytest.raises(ValueError, match="duplicate work"):
+            service.goal_action(goal["id"], "insert_prerequisite", expected_current_step=1,
+                expected_step_ids=saved_ids, before_step_id=saved_ids[1],
+                revised_criterion="  CHECK initial  SOURCE ")
+        inserted = service.goal_action(goal["id"], "insert_prerequisite", expected_current_step=1,
+            expected_step_ids=saved_ids, before_step_id=saved_ids[1],
+            revised_criterion="Check source attribution before publishing")
+        revised = inserted["goal"]
+        assert inserted["task_id"] is None and inserted["continued"] is False
+        assert revised["state"] == "paused" and revised["current_step"] == 1
+        assert [step["id"] for step in revised["steps"]] == [
+            saved_ids[0], revised["steps"][1]["id"], saved_ids[1], saved_ids[2]]
+        assert revised["steps"][0]["result_binding"] == paused["steps"][0]["result_binding"]
+        assert (revised["request_budget"], revised["token_budget"]) == saved_budget
+        assert len(store.jobs(10)) == 1
+        assert any(item["kind"] == "goal_prerequisite_added" for item in revised["history"])
+        assert all("attribution" not in item["detail"] for item in revised["history"])
+        with pytest.raises(ValueError, match="checkpoint changed"):
+            service.goal_action(goal["id"], "insert_prerequisite", expected_current_step=1,
+                expected_step_ids=saved_ids, before_step_id=saved_ids[1],
+                revised_criterion="Stale duplicate insertion")
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    resumed = TaskService(Settings(mode="FREE"), store=reopened,
+                          executor=lambda *_args: "Synthetic prerequisite result")
+    try:
+        resumed._recover_goal_execution()
+        assert reopened.get_goal(goal["id"])["state"] == "paused"
+        assert len(reopened.jobs(10)) == 1
+        started = resumed.goal_action(goal["id"], "resume")
+        assert "Check source attribution before publishing" in reopened.job(started["task_id"])["prompt"]
+        assert wait_for(reopened, started["task_id"])["state"] == "completed"
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and reopened.get_goal(goal["id"])["steps"][1]["state"] != "completed":
+            time.sleep(0.01)
+        assert reopened.get_goal(goal["id"])["steps"][1]["state"] == "completed"
+        continued = accept_current(resumed, goal["id"], "Owner checked the source attribution.",
+                                   reopened.get_goal(goal["id"])["steps"][1]["criterion_ids"], step_index=1)
+        assert continued["task_id"]
+        assert "Publish summary" in reopened.job(continued["task_id"])["prompt"]
+    finally:
+        resumed.close()
+        reopened.db.close()
+
+
+def test_prerequisite_requires_paused_untouched_target_and_keeps_allowance(tmp_path):
+    store = Store(tmp_path / "goal-prerequisite-boundaries.sqlite")
+    try:
+        goal = store.create_goal("Review local dependencies", ["First", "Second", "Third"])
+        ids = [step["id"] for step in goal["steps"]]
+        with pytest.raises(ValueError, match="pause"):
+            store.insert_goal_prerequisite(goal["id"], 0, ids, ids[0], "Prepare a source")
+        store.set_goal_state(goal["id"], "active")
+        queued = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        store.set_goal_state(goal["id"], "paused")
+        with pytest.raises(ValueError, match="untouched"):
+            store.insert_goal_prerequisite(goal["id"], 0, ids, ids[0], "Prepare a source")
+        with pytest.raises(ValueError, match="credential"):
+            store.insert_goal_prerequisite(goal["id"], 0, ids, ids[1], "api_key=synthetic-secret")
+        with pytest.raises(ValueError, match="checkpoint changed"):
+            store.insert_goal_prerequisite(goal["id"], 1, ids, ids[1], "Prepare a source")
+        before = store.get_goal(goal["id"])
+        inserted = store.insert_goal_prerequisite(goal["id"], 0, ids, ids[1], "Prepare a source")
+        assert inserted["steps"][0] == before["steps"][0]
+        assert store.job(queued) is not None
+        assert inserted["current_step"] == 0 and inserted["state"] == "paused"
+        assert inserted["request_budget"] == before["request_budget"]
+        assert inserted["token_budget"] == before["token_budget"]
+        assert len(store.jobs(10)) == 1
+        full = store.create_goal("Bounded plan", [f"Criterion {index}" for index in range(10)])
+        store.set_goal_state(full["id"], "active")
+        store.set_goal_state(full["id"], "paused")
+        full_ids = [step["id"] for step in full["steps"]]
+        with pytest.raises(ValueError, match="checkpoint is invalid"):
+            store.insert_goal_prerequisite(full["id"], 0, full_ids, full_ids[0], "Eleventh step")
+        assert len(store.get_goal(full["id"])["steps"]) == 10
+    finally:
+        store.db.close()
+
+
+def test_goal_prerequisite_api_requires_auth_exact_checkpoint_and_no_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-prerequisite-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        goal = server.tasks.store.create_goal("Review a local plan", ["Check source", "Publish summary"])
+        server.tasks.store.set_goal_state(goal["id"], "active")
+        server.tasks.store.set_goal_state(goal["id"], "paused")
+        ids = [step["id"] for step in goal["steps"]]
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        payload = {"action": "insert_prerequisite", "expected_current_step": 0,
+                   "expected_step_ids": ids, "before_step_id": ids[0],
+                   "revised_criterion": "Check source attribution"}
+        headers = {"Authorization": "Bearer goal-prerequisite-fixture-token", "Origin": "tauri://localhost",
+                   "Content-Type": "application/json"}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                          method="POST"), timeout=2)
+        assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps({**payload, "unexpected": True}).encode(),
+                                                          headers=headers, method="POST"), timeout=2)
+        assert invalid.value.code == 400
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                           headers=headers, method="POST"), timeout=2) as response:
+            saved = json.loads(response.read())
+        assert saved["task_id"] is None and saved["continued"] is False
+        assert saved["goal"]["state"] == "paused" and saved["goal"]["current_step"] == 0
+        assert saved["goal"]["steps"][0]["title"] == "Check source attribution"
+        assert [step["id"] for step in saved["goal"]["steps"]][1:] == ids
+        assert server.tasks.store.jobs(10) == []
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                          headers=headers, method="POST"), timeout=2)
+        assert stale.value.code == 400
+        assert server.tasks.store.get_goal(goal["id"])["state"] == "paused"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_goal_future_reorder_refuses_any_previously_executed_future_step(tmp_path):
     store = Store(tmp_path / "goal-future-executed.sqlite")
     try:

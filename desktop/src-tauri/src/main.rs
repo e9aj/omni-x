@@ -2068,6 +2068,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_insert_prerequisite(id: String, expected_current_step: u32, expected_step_ids: Vec<String>, before_step_id: String, revised_criterion: String) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !valid_id(&id) || !valid_id(&before_step_id) || expected_step_ids.is_empty()
+            || expected_step_ids.len() >= 10 || expected_step_ids.iter().any(|value| !valid_id(value))
+            || revised_criterion.trim().is_empty() || revised_criterion.chars().count() > 500 {
+            return Err("goal prerequisite review is invalid".into());
+        }
+        request(&state, "POST", &format!("/v1/goals/{id}"), Some(json!({
+            "action": "insert_prerequisite", "expected_current_step": expected_current_step,
+            "expected_step_ids": expected_step_ids, "before_step_id": before_step_id,
+            "revised_criterion": revised_criterion,
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_history(id: String) state {
         if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
         request(&state, "GET", &format!("/v1/workforce/{id}/history"), None)
@@ -2976,6 +2992,7 @@ fn main() {
             backend_goal_action,
             backend_goal_recovery_proposal,
             backend_goal_reorder_future,
+            backend_goal_insert_prerequisite,
             backend_workforce_history,
             backend_workforce_preview,
             backend_workforce_save,

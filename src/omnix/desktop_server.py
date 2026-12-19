@@ -1430,6 +1430,14 @@ class Handler(BaseHTTPRequestHandler):
                         expected_current_step=body["expected_current_step"],
                         expected_step_ids=body["expected_step_ids"],
                         ordered_future_step_ids=body["ordered_future_step_ids"])
+                elif action == "insert_prerequisite":
+                    if set(body) != {"action", "expected_current_step", "expected_step_ids", "before_step_id", "revised_criterion"}:
+                        raise ValueError("goal prerequisite fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action,
+                        expected_current_step=body["expected_current_step"],
+                        expected_step_ids=body["expected_step_ids"],
+                        before_step_id=body["before_step_id"],
+                        revised_criterion=body["revised_criterion"])
                 elif action == "review_recovery":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "proposal_sha256", "owner_note"}:
                         raise ValueError("goal recovery review fields are invalid")

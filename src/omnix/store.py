@@ -475,6 +475,73 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def insert_goal_prerequisite(self, ident: str, expected_current_step: int,
+                                 expected_step_ids: list[str], before_step_id: str,
+                                 criterion: str) -> dict:
+        """Insert one owner-reviewed dependency into a paused, exact goal plan.
+
+        The target must never have been queued or reviewed. Existing milestone
+        identities, accepted evidence, allowance and task history stay intact;
+        Resume is a separate owner action with fresh execution checks.
+        """
+        if (isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int)
+                or expected_current_step < 0 or not isinstance(expected_step_ids, list)
+                or not 1 <= len(expected_step_ids) < 10
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f-]{36}", value)
+                       for value in expected_step_ids)
+                or not isinstance(before_step_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", before_step_id)):
+            raise ValueError("goal prerequisite checkpoint is invalid")
+        if (not isinstance(criterion, str) or not criterion.strip() or len(criterion) > 500
+                or "\x00" in criterion or _LEARNING_SECRET_MARKERS.search(criterion)):
+            raise ValueError("goal prerequisite criterion is invalid or appears to contain a credential")
+        criterion = criterion.strip()
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT state,current_step,steps_json,acceptance_json,objective FROM goals WHERE id=?", (ident,)
+            ).fetchone()
+            if not row or row["state"] != "paused":
+                raise ValueError("pause the unfinished goal before adding a prerequisite")
+            steps = json.loads(row["steps_json"])
+            criteria = json.loads(row["acceptance_json"])
+            cursor = row["current_step"]
+            if (not _valid_goal_checkpoint_shape(steps, criteria, cursor)
+                    or cursor != expected_current_step
+                    or [step["id"] for step in steps] != expected_step_ids):
+                raise ValueError("goal prerequisite checkpoint changed; reload before editing")
+            try:
+                position = expected_step_ids.index(before_step_id)
+            except ValueError as exc:
+                raise ValueError("goal prerequisite target changed; reload before editing") from exc
+            if position < cursor:
+                raise ValueError("accepted milestones cannot gain a prerequisite")
+            target = steps[position]
+            if (target.get("state") != "pending" or target.get("job_id") is not None
+                    or target.get("attempts") != 0 or target.get("accepted_at") is not None
+                    or target.get("evidence") is not None or target.get("prior_job_ids")
+                    or target.get("recovery_review") or target.get("replan_count")
+                    or target.get("_start_intent") or target.get("_retry_restore")):
+                raise ValueError("a prerequisite requires an untouched milestone without a task")
+            self._require_prior_goal_bindings_locked(ident, cursor)
+            if any(_goal_criterion_key(item["text"]) == _goal_criterion_key(criterion) for item in criteria):
+                raise ValueError("goal acceptance criteria must be distinct to avoid duplicate work")
+            criterion_id = str(uuid.uuid4())
+            prerequisite = {"id": str(uuid.uuid4()), "title": criterion[:100],
+                            "prompt": (f"Objective: {row['objective']}\n\nWork only on this milestone: {criterion}\n\n"
+                                       "Use the existing OMNI-X permissions, provider and budget controls. Do not claim completion without describing verifiable evidence. "
+                                       "Do not perform actions outside this milestone or weaken security policy."),
+                            "criterion_ids": [criterion_id], "state": "pending", "job_id": None,
+                            "evidence": None, "accepted_at": None, "attempts": 0}
+            steps.insert(position, prerequisite)
+            criteria.insert(position, {"id": criterion_id, "text": criterion})
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,acceptance_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), json.dumps(criteria, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_prerequisite_added',?,?)",
+                            (ident, f"Owner added a prerequisite before milestone {position + 1}; explicit resume required", now))
+        return self.get_goal(ident)
+
+    @_locked
     def reject_goal_step(self, ident: str, step_index: int, expected_step_id: str,
                          expected_job_id: str, reason: str) -> dict:
         """Pause a completed milestone after an exact, owner-reviewed rejection.

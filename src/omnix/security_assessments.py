@@ -809,33 +809,18 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         for imported in sarif_imports:
             lines.append(f"- `{code(imported['target'])}` · report SHA-256 `{imported['sha256']}` · {imported['findings_imported']} findings imported · provenance unverified")
     findings = assessment.get("findings", [])
+    worklist = remediation_worklist(assessment, as_of=report_date)
     unresolved = [item for item in findings if item.get("state") in {"open", "triaged", "remediation_approved"}]
-    overdue = 0
-    for item in unresolved:
-        remediation = item.get("remediation")
-        due = remediation.get("due_date") if isinstance(remediation, dict) else None
-        if isinstance(due, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
-            try:
-                overdue += date.fromisoformat(due) < report_date
-            except ValueError:
-                pass
-    accepted_due = 0
-    for item in findings:
-        if item.get("state") != "accepted" or not isinstance(item.get("risk_acceptance"), dict):
-            continue
-        review_due = item["risk_acceptance"].get("review_due_date")
-        if isinstance(review_due, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", review_due):
-            try:
-                accepted_due += date.fromisoformat(review_due) <= report_date
-            except ValueError:
-                pass
+    accepted_due = worklist["accepted_reviews_due_count"]
+    missing_reviews = sum(item["timing"] == "missing" for item in worklist["accepted_reviews"])
     lines.extend(["", "## Finding and remediation status", "",
                   "Counts reflect saved assessor states and plans, not independently verified security outcomes.", "",
                   f"- Open or under remediation: {len(unresolved)} (critical: {sum(item.get('severity') == 'critical' for item in unresolved)}, high: {sum(item.get('severity') == 'high' for item in unresolved)})",
                   f"- Owner-marked fixed: {sum(item.get('state') == 'fixed' for item in findings)}",
                   f"- Accepted risk: {sum(item.get('state') == 'accepted' for item in findings)}",
                   f"- Accepted-risk reviews due as of {report_date.isoformat()} UTC: {accepted_due}",
-                  f"- Overdue unresolved plans as of {report_date.isoformat()} UTC: {overdue}",
+                  f"- Accepted risks missing a review date: {missing_reviews}",
+                  f"- Overdue unresolved plans as of {report_date.isoformat()} UTC: {worklist['overdue_count']}",
                   ""])
     if closure_decision is not None and assessment.get("state") == "closed":
         lines.extend(["## Closure decision", "",

@@ -822,6 +822,23 @@ def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
         remediation_worklist({"id": "fixture", "findings": assessment["findings"] * 167})
 
 
+def test_report_counts_legacy_accepted_risk_without_review_date_as_due(tmp_path):
+    store = Store(tmp_path / "legacy-accepted-risk.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Synthetic legacy risk"), assessment))
+    with store.db:
+        store.db.execute("UPDATE security_assessment_findings SET state='accepted' WHERE id=?", (finding["id"],))
+    saved = store.security_report_assessment(assessment["id"])
+    assert saved["findings"][0]["risk_acceptance"] is None
+    assert remediation_worklist(saved, as_of=date(2026, 12, 19))["accepted_reviews_due_count"] == 1
+    report = report_markdown(saved, as_of=date(2026, 12, 19))
+    assert "Accepted-risk reviews due as of 2026-12-19 UTC: 1" in report
+    assert "Accepted risks missing a review date: 1" in report
+    assert "Legacy accepted risk has no recorded rationale or review date" in report
+    store.db.close()
+
+
 def test_closure_requires_current_review_of_unresolved_and_due_risks(tmp_path):
     store = Store(tmp_path / "guardian-closure.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))

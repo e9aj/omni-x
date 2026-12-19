@@ -39,6 +39,11 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
             raise ValueError("packaged Python PE structure is truncated")
         return struct.unpack_from("<I", data, offset)[0]
 
+    def u64(offset: int) -> int:
+        if offset < 0 or offset + 8 > len(data):
+            raise ValueError("packaged Python PE structure is truncated")
+        return struct.unpack_from("<Q", data, offset)[0]
+
     pe = u32(0x3C)
     if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\0\0":
         raise ValueError("packaged Python PE signature is invalid")
@@ -48,9 +53,15 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
         raise ValueError("packaged Python PE headers are invalid")
     magic = u16(optional)
     if magic == 0x20B:
+        if optional_size < 112:
+            raise ValueError("packaged Python PE optional header is truncated")
         directory_count, directory_start = u32(optional + 108), optional + 112
+        image_base, pointer_size, tls_size, callback_field = u64(optional + 24), 8, 40, 24
     elif magic == 0x10B:
+        if optional_size < 96:
+            raise ValueError("packaged Python PE optional header is truncated")
         directory_count, directory_start = u32(optional + 92), optional + 96
+        image_base, pointer_size, tls_size, callback_field = u32(optional + 28), 4, 24, 12
     else:
         raise ValueError("packaged Python PE format is unsupported")
     if directory_count > 32 or directory_start > optional + optional_size or directory_start + min(directory_count, 16) * 8 > optional + optional_size:
@@ -80,6 +91,30 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
         if start + 8 > optional + optional_size:
             raise ValueError("packaged Python PE directory table is truncated")
         return u32(start), u32(start + 4)
+
+    entry_point_present = bool(u32(optional + 16))
+    tls_rva, tls_directory_size = directory(9)
+    tls_callback_count = 0
+    if tls_rva or tls_directory_size:
+        if not tls_rva or tls_directory_size < tls_size or tls_directory_size > 4096:
+            raise ValueError("packaged Python PE TLS directory is invalid")
+        tls_start = offset_for(tls_rva, tls_size)
+        callback_va = u64(tls_start + callback_field) if pointer_size == 8 else u32(tls_start + callback_field)
+        if callback_va:
+            if not image_base <= callback_va <= image_base + 0xffffffff:
+                raise ValueError("packaged Python PE TLS callback table is invalid")
+            callback_rva = callback_va - image_base
+            for index in range(33):
+                pointer = offset_for(callback_rva + index * pointer_size, pointer_size)
+                address = u64(pointer) if pointer_size == 8 else u32(pointer)
+                if not address:
+                    break
+                if not image_base <= address <= image_base + 0xffffffff:
+                    raise ValueError("packaged Python PE TLS callback address is invalid")
+                offset_for(address - image_base, 1)
+                tls_callback_count += 1
+            else:
+                raise ValueError("packaged Python PE TLS callback count exceeds its limit")
 
     delay_rva, delay_size = directory(13)
     delay_names: list[str] = []
@@ -159,6 +194,7 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
             raise ValueError("packaged Python PE manifest sidecar is invalid")
         external = True
     return {"delay_import_count": len(delay_names), "delay_imports": sorted(delay_names, key=str.casefold),
+            "entry_point_present": entry_point_present, "tls_callback_count": tls_callback_count,
             "embedded_manifest_present": embedded, "external_manifest_present": external,
             "manifest_category": "both" if embedded and external else "embedded" if embedded else "external" if external else "none"}
 

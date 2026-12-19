@@ -9,7 +9,8 @@ import pytest
 from scripts.check_lpac_python_pe import inspect_packaged_runtime, inspect_python_pe
 
 
-def synthetic_pe(*, delay_name: bytes = b"private-runtime.dll", manifest: bool = True) -> bytearray:
+def synthetic_pe(*, delay_name: bytes = b"private-runtime.dll", manifest: bool = True,
+                 tls_callback: bool = False) -> bytearray:
     data = bytearray(0x800)
 
     def u16(offset: int, value: int) -> None:
@@ -18,6 +19,9 @@ def synthetic_pe(*, delay_name: bytes = b"private-runtime.dll", manifest: bool =
     def u32(offset: int, value: int) -> None:
         struct.pack_into("<I", data, offset, value)
 
+    def u64(offset: int, value: int) -> None:
+        struct.pack_into("<Q", data, offset, value)
+
     data[:2] = b"MZ"
     u32(0x3C, 0x80)
     data[0x80:0x84] = b"PE\0\0"
@@ -25,6 +29,8 @@ def synthetic_pe(*, delay_name: bytes = b"private-runtime.dll", manifest: bool =
     u16(0x94, 0xF0)
     optional = 0x98
     u16(optional, 0x20B)
+    u32(optional + 16, 0x1100)
+    u64(optional + 24, 0x180000000)
     u32(optional + 108, 16)
     u32(optional + 112 + 13 * 8, 0x1100)
     u32(optional + 112 + 13 * 8 + 4, 64)
@@ -38,6 +44,11 @@ def synthetic_pe(*, delay_name: bytes = b"private-runtime.dll", manifest: bool =
     u32(0x300, 1)
     u32(0x304, 0x1180)
     data[0x380:0x380 + len(delay_name) + 1] = delay_name + b"\0"
+    if tls_callback:
+        u32(optional + 112 + 9 * 8, 0x1300)
+        u32(optional + 112 + 9 * 8 + 4, 40)
+        u64(0x500 + 24, 0x180001500)
+        u64(0x700, 0x180001100)
     if manifest:
         # Resource type RT_MANIFEST -> name -> language -> bounded data entry.
         u16(0x400 + 14, 1)
@@ -60,6 +71,7 @@ def test_pe_metadata_reports_only_validated_names_and_manifest_category(tmp_path
     runtime.write_bytes(synthetic_pe())
     result = inspect_python_pe(runtime)
     assert result == {"delay_import_count": 1, "delay_imports": ["private-runtime.dll"],
+                      "entry_point_present": True, "tls_callback_count": 0,
                       "embedded_manifest_present": True, "external_manifest_present": False,
                       "manifest_category": "embedded"}
     (tmp_path / "python313.dll.manifest").write_text("private fixture content", encoding="utf-8")
@@ -68,6 +80,29 @@ def test_pe_metadata_reports_only_validated_names_and_manifest_category(tmp_path
     assert "private fixture content" not in str(both)
     runtime.write_bytes(synthetic_pe(manifest=False))
     assert inspect_python_pe(runtime)["manifest_category"] == "external"
+
+
+def test_pe_metadata_bounds_tls_callbacks_without_exposing_addresses(tmp_path: Path):
+    runtime = tmp_path / "python313.dll"
+    runtime.write_bytes(synthetic_pe(tls_callback=True))
+    result = inspect_python_pe(runtime)
+    assert result["entry_point_present"] is True and result["tls_callback_count"] == 1
+    assert "180001100" not in str(result) and "180001500" not in str(result)
+    malformed = synthetic_pe(tls_callback=True)
+    struct.pack_into("<Q", malformed, 0x500 + 24, 0x17fffffff)
+    runtime.write_bytes(malformed)
+    with pytest.raises(ValueError, match="TLS callback table"):
+        inspect_python_pe(runtime)
+    malformed = synthetic_pe(tls_callback=True)
+    struct.pack_into("<I", malformed, 0x98 + 112 + 9 * 8 + 4, 8)
+    runtime.write_bytes(malformed)
+    with pytest.raises(ValueError, match="TLS directory"):
+        inspect_python_pe(runtime)
+    malformed = synthetic_pe()
+    struct.pack_into("<H", malformed, 0x94, 104)
+    runtime.write_bytes(malformed)
+    with pytest.raises(ValueError, match="optional header"):
+        inspect_python_pe(runtime)
 
 
 def test_pe_metadata_rejects_unsafe_names_malformed_tables_and_redirects(tmp_path: Path):

@@ -1,8 +1,10 @@
 import struct
+from types import SimpleNamespace
 
 import pytest
 
 from scripts.lpac_import_symbols import import_symbols
+from scripts import check_packaged_lpac_runtime_execute as diagnostic
 
 
 def image():
@@ -42,3 +44,43 @@ def test_invalid_names_and_truncated_thunks_fail_closed(tmp_path):
     path.write_bytes(data)
     with pytest.raises(ValueError, match="outside"):
         import_symbols(path)
+
+
+def test_symbol_comparison_reports_exact_index_and_removes_only_its_manifest(tmp_path, monkeypatch):
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    (internal / "python313.dll").write_bytes(image())
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0))
+
+    class Worker:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self, timeout):
+            return 0x10000000 + 4 + 1
+
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    assert diagnostic.check_import_symbols(tmp_path, tmp_path / "probe.exe", {}) == (
+        "import kernel32.dll export #42: access denied inside LPAC")
+    manifest = internal / "omnix-lpac-import-symbols.txt"
+    assert not manifest.exists()
+    manifest.write_text("existing owner content", encoding="ascii")
+    with pytest.raises(FileExistsError):
+        diagnostic.check_import_symbols(tmp_path, tmp_path / "probe.exe", {})
+    assert manifest.read_text(encoding="ascii") == "existing owner content"
+
+
+def test_symbol_comparison_requires_successful_host_control(tmp_path, monkeypatch):
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    (internal / "python313.dll").write_bytes(image())
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    assert diagnostic.check_import_symbols(tmp_path, tmp_path / "probe.exe", {}) == (
+        "import symbol host positive control inconclusive")
+    assert not (internal / "omnix-lpac-import-symbols.txt").exists()

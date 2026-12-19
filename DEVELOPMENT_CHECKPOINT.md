@@ -1585,3 +1585,8 @@ Local follow-up adds bounded, strictly validated selection of an exported profil
 ### 19 December 2026 — governed product and hosted isolation checkpoint
 
 Remote `codex/critical-overhaul` was verified at `d8533657efc0943a57d95c9c53f4cf2fad7d7b06`. The full Python suite passed at `e0ba992` with 1,108 passed and 54 skipped, and Rust tests and Clippy passed. The exact `8775860` Security run passed. Windows Desktop failed both actual LPAC workers and the packaged smoke gate; the synthetic debugger control passed without actual loader strings. Cold accessible input was 28,642 ms. The next hosted diagnostic and all newer local product journeys need exact-head validation. Owner edits and directories remain preserved. Restricted execution, public release and deployment remain disabled.
+
+
+### 19 December 2026 — governed journeys and diagnostics
+
+Remote `codex/critical-overhaul` verified at `28e1b58`. Full Python passed at `ef411e7` (1,134 passed, 55 skipped); Rust tests and Clippy passed at `39f71e7` (26 passed, one ignored benchmark). Exact `43bdc71` Security passed; CI and Windows Desktop were in progress at review. Actual LPAC loading and three-second cold input remain unproven. Newer packaged journeys require exact-head validation. Owner edits and directories remain uncommitted.

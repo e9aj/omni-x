@@ -364,3 +364,12 @@ High — exact `0f18b9a` Windows Desktop failed both real LPAC workers with acce
 High — exact `8775860` failed both packaged LPAC workers. Image mapping, file execute access, direct imports and a same-bundle control succeeded, but full Python loading still returned `0xc0000022`. The synthetic debugger control passed; actual workers emitted no recognised loader strings. A hosted-only diagnostic now uses the documented GFlags string representation, restoring the previous value. No capability or ACL was broadened. The cause and product isolation remain unproven.
 
 High — the same hosted run measured 28,642 ms to cold accessible input and 1,194 ms warm. Subsequent hidden builder samples had a 462 ms median. The three-second cold target remains unmet. Strict packaged acceptance remains a release gate. No host security settings were changed locally.
+
+
+### 19 December 2026 — remaining gates
+
+High — the `d853365` packaged run failed both actual Python LPAC workers with access denied. The native control, file execute and direct DLL loads succeeded. Python mapped then unloaded; full loading returned `0xc0000022`. The synthetic debugger control passed without worker loader strings. `43bdc71` adds bounded export-resolution diagnostics; its Security workflow passed and its Windows result was still running at review. No ACL, capability or restricted route was broadened. Production isolation remains unproven.
+
+High — cold input at `d853365` took 8,779 ms, including 7,572 ms in hidden WebView creation. Warm input was 2,629 ms. Ten later builder samples had a 693.5 ms median and do not represent cold starts. Three-second cold input and complete packaged acceptance remain open.
+
+Medium — a development test initially opened the default store before being corrected to use an isolated fixture. The attempted rating correction returned 400 and was not applied. Store initialisation can perform schema checks, backfills or backups, so effects of initialisation were not established. No owner database was inspected afterwards. Owner may review existing backups if concerned.

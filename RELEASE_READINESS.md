@@ -654,3 +654,8 @@ The local full Python suite, focused Council/Goal/Guardian/Workforce/Migration t
 ### Development gate — `d853365`, 19 December 2026
 
 Release remains blocked. Exact `8775860` Security passed and Linux CI jobs passed at review, with Windows CI still running. Windows Desktop failed actual provider and Guardian LPAC loading and the packaged smoke gate. The synthetic debugger control passed without actual loader strings. `d853365` updates the hosted-only image flag representation; its result is pending. The cold input observation was 28,642 ms, versus 1,194 ms warm. Subsequent builder samples are not cold launches. Production isolation, the three-second cold target, and complete packaged acceptance remain unverified. Later local screenshot export and meeting review changes require exact-head packaged validation. No release or deployment was performed.
+
+
+### Development gate — 28e1b58, 19 December 2026
+
+Release remains blocked. The latest pushed batch adds governed product journeys and measured asset/log overhead reductions. Full local Python passed at `ef411e7`; Rust tests and Clippy passed at `39f71e7`, and frontend builds passed. Exact `43bdc71` Security passed while CI and Windows Desktop were still running at review. Actual Python LPAC workers failed at `d853365`; the new export-resolution diagnostic has not yet established a correction. Cold accessible input remains above three seconds. Require exact-head packaged acceptance and adversarial isolation proof before enabling restricted execution. No deployment or release occurred.

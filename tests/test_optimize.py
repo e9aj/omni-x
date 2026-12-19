@@ -3,6 +3,23 @@ import pytest
 from omnix.optimize import PromptCache, compress_terminal_output, estimate_tokens, select_relevant_context, truncate_to_budget
 
 
+def test_bounded_output_retains_exact_final_diagnostic():
+    source = "\n".join([f"line {n}: " + "x" * 20 for n in range(100)] + ["ERROR: synthetic failure"])
+    result = compress_terminal_output(source, max_lines=10, max_chars=200, retain_diagnostic_tail=True)
+    assert result.startswith("line 0:")
+    assert result.endswith("ERROR: synthetic failure")
+    assert "[intervening " in result and " characters omitted]" in result
+    assert len(result) <= 200 and len(result.splitlines()) <= 10
+    assert "ERROR: synthetic failure" not in compress_terminal_output(source, max_lines=10, max_chars=200)
+    assert compress_terminal_output("first\nERROR: synthetic") == "first\nERROR: synthetic"
+
+
+def test_oversized_diagnostic_does_not_exceed_limits():
+    source = "start\n" + "x\n" * 100 + "ERROR: " + "x" * 500
+    result = compress_terminal_output(source, max_lines=8, max_chars=120, retain_diagnostic_tail=True)
+    assert len(result) <= 120
+
+
 @pytest.mark.parametrize("budget", [1, 4, 5, 10, 50])
 def test_truncation_including_marker_stays_within_budget(budget):
     assert estimate_tokens(truncate_to_budget("x" * 1000, budget)) <= budget

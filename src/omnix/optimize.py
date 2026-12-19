@@ -6,7 +6,8 @@ import time
 from collections import OrderedDict
 
 
-def compress_terminal_output(text: str, max_lines: int = 200, max_chars: int = 20_000) -> str:
+def compress_terminal_output(text: str, max_lines: int = 200, max_chars: int = 20_000, *,
+                             retain_diagnostic_tail: bool = False) -> str:
     """Collapse exact repeated progress lines; bound the returned output.
 
     Arbitrary repeated source, diagnostics and failures carry meaning. The
@@ -36,6 +37,25 @@ def compress_terminal_output(text: str, max_lines: int = 200, max_chars: int = 2
                 previous, count = line, 1
         append_run(previous, count)
     result = "\n".join(kept)
+    # A bounded head-only view can hide the final failure that explains a
+    # command's outcome. Retain a short exact diagnostic tail when it fits.
+    # The omission marker counts characters in the progress-normalised output.
+    if retain_diagnostic_tail and (len(kept) > max_lines or len(result) > max_chars) and max_lines >= 4 and max_chars >= 100:
+        tail_count = min(20, max(1, max_lines // 4), max(0, len(kept) - 1))
+        failure = re.compile(r"\b(?:error|failed|failure|warning|exception|traceback|denied)\b", re.I)
+        while tail_count and len("\n".join(kept[-tail_count:])) > max_chars // 2:
+            tail_count -= 1
+        tail_lines = kept[-tail_count:] if tail_count else []
+        if any(failure.search(line) for line in tail_lines):
+            tail = "\n".join(tail_lines)
+            head = "\n".join(kept[:max_lines - tail_count - 1])
+            marker_bound = len(f"\n[intervening {len(result)} characters omitted]\n")
+            length = min(len(head), len(result) - len(tail) - 1, max_chars - len(tail) - marker_bound)
+            while length > 0:
+                marker = f"\n[intervening {len(result) - length - len(tail)} characters omitted]\n"
+                if length + len(marker) + len(tail) <= max_chars:
+                    return head[:length] + marker + tail
+                length -= 1
     if len(kept) > max_lines:
         result = "\n".join(kept[:max_lines]) + f"\n[remaining {len(kept) - max_lines} lines omitted]"
     if len(result) > max_chars:

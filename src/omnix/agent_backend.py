@@ -194,7 +194,8 @@ class AgentExecutionBackend:
                     unresolved_tool_errors.discard(fingerprint)
                 if self.record_tool_result:
                     self.record_tool_result(route, not raw_result.startswith("Tool error:"))
-                result = raw_result if route.provider == "omniroute" else compress_terminal_output(raw_result)
+                result = (raw_result if route.provider == "omniroute" else
+                          compress_terminal_output(raw_result, retain_diagnostic_tail=name == "run_command"))
                 if native_tool_calls:
                     messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "name": name, "content": result})
                 else:

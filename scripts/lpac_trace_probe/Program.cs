@@ -12,7 +12,7 @@ internal static class Program
     {
         private static readonly Regex DllName = new("^[A-Za-z0-9_.-]{1,76}\\.(dll|pyd|exe)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate)> pending = new();
+        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin)> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
         public int TotalCreates { get; private set; }
@@ -38,7 +38,7 @@ internal static class Program
             if (irp == 0) return;
             if (string.IsNullOrWhiteSpace(path))
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false);
+                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false, "unavailable");
                 return;
             }
             string? basename;
@@ -50,7 +50,7 @@ internal static class Program
             }
             catch (ArgumentException)
             {
-                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false);
+                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false, "unavailable");
                 return;
             }
             var isDllCandidate = !string.IsNullOrEmpty(basename) && DllName.IsMatch(basename);
@@ -64,7 +64,14 @@ internal static class Program
                 _ => "other",
             };
             var label = isDllCandidate ? basename!.ToLowerInvariant() : $"extension={safeExtension}";
-            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate);
+            // Fixed origin classes help distinguish a missing packaged runtime
+            // resource from unrelated OS probes. Never emit a path component.
+            var origin = path.Contains(@"\_internal\", StringComparison.OrdinalIgnoreCase) ? "bundle_internal"
+                : path.Contains(@"\Packages\OMNIX-Worker-", StringComparison.OrdinalIgnoreCase) ? "worker_profile"
+                : path.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase) ? "windows"
+                : path.Contains(@"\AppData\Local\Temp\", StringComparison.OrdinalIgnoreCase) ? "host_temp"
+                : "other";
+            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate, origin);
         }
 
         public void End(ulong irp, int ntStatus)
@@ -76,7 +83,7 @@ internal static class Program
             var status = unchecked((uint)ntStatus);
             MatchedStatuses++;
             if ((status & 0xC0000000U) != 0xC0000000U) return;
-            var key = $"{request.Label} status=0x{status:x8}";
+            var key = $"{request.Label} status=0x{status:x8} origin={request.Origin}";
             failures[key] = failures.GetValueOrDefault(key) + 1;
         }
 
@@ -132,7 +139,7 @@ internal static class Program
             fixture.End(10, unchecked((int)0xC0000022U));
             fixture.Create(4, 11, @"C:\private\should-not-appear.dll");
             fixture.End(11, unchecked((int)0xC0000022U));
-            fixture.Create(4242, 12, @"C:\private\owner-secret.manifest");
+            fixture.Create(4242, 12, @"C:\Users\private\AppData\Local\Packages\OMNIX-Worker-test\AC\owner-secret.manifest");
             fixture.End(12, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");

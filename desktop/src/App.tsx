@@ -43,6 +43,8 @@ import { requireMissingMigrationDestinations } from "./migration-destination-pre
 import { migrationPreflightTargets } from "./migration-import-preflight";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
+import { confirmWorkspacePreferenceUndo, prepareWorkspaceNote, prepareWorkspacePreferenceUndo, type WorkspacePreferenceUndo } from "./workspace-activation";
+import type { WorkspacePreferences } from "./workspace-profile-update";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import type { MigrationTitleSearch } from "./migration-search";
 import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
@@ -543,6 +545,9 @@ export function App() {
   const newlyImportedProfileIdRef = useRef<string | null>(null);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
+  const workspaceActivationRef = useRef(false);
+  const [workspaceActivationBusy, setWorkspaceActivationBusy] = useState(false);
+  const [workspacePreferenceUndo, setWorkspacePreferenceUndo] = useState<WorkspacePreferenceUndo | null>(null);
   const [workspaceProfileImport, setWorkspaceProfileImport] = useState("");
   const [workspaceProfileImportReview, setWorkspaceProfileImportReview] = useState<WorkspaceProfileImportReview>();
   const workspaceProfileImportRevisionRef = useRef(0);
@@ -557,6 +562,10 @@ export function App() {
   const [writingStyleError, setWritingStyleError] = useState("");
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
+  const workspacePreferencesRef = useRef<WorkspacePreferences>({ appearance, sidebarCollapsed, communication: "balanced", reasoning: "standard" });
+  workspacePreferencesRef.current = { appearance, sidebarCollapsed,
+    communication: profile.communication === "concise" || profile.communication === "detailed" ? profile.communication : "balanced",
+    reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard" };
   const workspaceRef = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<BackendStatus>({
     connected: false,
@@ -3366,6 +3375,13 @@ export function App() {
     }
   }
   async function applyWorkspaceProfile(item: WorkspaceProfile) {
+    if (workspaceActivationRef.current) return;
+    workspaceActivationRef.current = true;
+    setWorkspaceActivationBusy(true);
+    try { await activateWorkspaceProfile(item); }
+    finally { workspaceActivationRef.current = false; setWorkspaceActivationBusy(false); }
+  }
+  async function activateWorkspaceProfile(item: WorkspaceProfile) {
     if (runningRef.current) { setWorkspaceProfileNotice("Wait for the active task to finish before applying a workspace profile."); return; }
     let teams = workforce;
     if (item.workforceId && !teams.some((candidate) => candidate.id === item.workforceId)) {
@@ -3400,6 +3416,13 @@ export function App() {
       : "";
     if (!window.confirm(`Apply workspace profile “${item.name}”?${routeDisclosure}${workspaceDisclosure}`)) return;
     try {
+      const noteRevision = noteRequestRevision.current;
+      const preparedNote = await prepareWorkspaceNote(item.brainNotePath ?? "", (path) => invoke("backend_brain_note", { path }));
+      if (noteRevision !== noteRequestRevision.current || runningRef.current) {
+        setWorkspaceProfileNotice("The note or active task changed during review. No workspace changes were made. Try again.");
+        return;
+      }
+      const beforePreferences = workspacePreferencesRef.current;
       if (hasRuntime) {
         const result = await invoke<{ provider: string; model: string; mode: string; content_preference: string }>("backend_set_workspace_runtime", {
           provider: item.provider, model: item.model, mode: item.mode, preference: item.contentPreference ?? "creative",
@@ -3417,21 +3440,42 @@ export function App() {
         setWorkforceEditing(team);
       }
       if (workflow) loadWorkflowDefinition(workflow);
-      if (item.brainNotePath && !(await openNote(item.brainNotePath, true))) {
-        setWorkspaceProfileNotice(`Applied “${item.name}”, but its saved Brain note could not be opened.`);
-        setAppearance({ ...item.appearance });
-        setSidebarCollapsed(item.sidebarCollapsed);
-        return;
+      const noteChanged = !!preparedNote && noteRevision !== noteRequestRevision.current;
+      if (preparedNote && !noteChanged) {
+        ++noteRequestRevision.current;
+        displayLoadedNote(preparedNote.path, preparedNote.content);
       }
       if (hasRuntime) updateProfile("assistantBehaviour", item.contentPreference ?? "creative");
       updateProfile("communication", item.communication ?? "balanced");
       updateProfile("defaultReasoning", item.reasoning ?? "standard");
       setAppearance({ ...item.appearance });
       setSidebarCollapsed(item.sidebarCollapsed);
-      setWorkspaceProfileNotice(`Applied “${item.name}”. No agent or workflow was executed.`);
+      setWorkspacePreferenceUndo(prepareWorkspacePreferenceUndo(beforePreferences, {
+        appearance: item.appearance, sidebarCollapsed: item.sidebarCollapsed,
+        communication: item.communication ?? "balanced", reasoning: item.reasoning ?? "standard",
+      }));
+      setWorkspaceProfileNotice(noteChanged
+        ? `Applied “${item.name}”, but kept the Brain editor because it changed during activation. No agent or workflow was executed.`
+        : `Applied “${item.name}”. No agent or workflow was executed.`);
       setModelsError(undefined);
     } catch (error) {
       setWorkspaceProfileNotice(`The workspace profile could not be fully applied: ${String(error)}`);
+    }
+  }
+  function restoreWorkspacePreferences() {
+    if (!workspacePreferenceUndo) return;
+    try {
+      const previous = confirmWorkspacePreferenceUndo(workspacePreferenceUndo, workspacePreferencesRef.current);
+      if (!window.confirm("Restore previous appearance, sidebar, communication and reasoning preferences? Routing and editors will remain unchanged.")) return;
+      setAppearance(previous.appearance);
+      setSidebarCollapsed(previous.sidebarCollapsed);
+      updateProfile("communication", previous.communication);
+      updateProfile("defaultReasoning", previous.reasoning);
+      setWorkspacePreferenceUndo(null);
+      setWorkspaceProfileNotice("Previous display and response preferences restored. Routing and editors were unchanged.");
+    } catch (error) {
+      setWorkspaceProfileNotice(error instanceof Error ? error.message : "Preferences could not be restored.");
+      setWorkspacePreferenceUndo(null);
     }
   }
   function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
@@ -3506,6 +3550,15 @@ export function App() {
     setCouncilPrompt(existing.includes("Evidence requirements:") ? existing : `${existing}\n\n${rules}`);
     setCouncilMode("research");
   }
+  function displayLoadedNote(path: string, content: string) {
+    setSelectedNote(path);
+    setNoteContent(content);
+    setSavedNoteContent(content);
+    setNoteSaveNotice("");
+    setNotePreview(false);
+    setNoteHistory([]);
+    setHistoryPreview(undefined);
+  }
   async function openNote(path: string, discardConfirmed = false): Promise<boolean> {
     if (selectedNote && (noteEditorRef.current?.value ?? noteContent) !== savedNoteContent && !discardConfirmed && !window.confirm("Discard unsaved changes to the current note?")) return false;
     const revision = ++noteRequestRevision.current;
@@ -3514,13 +3567,7 @@ export function App() {
         path,
       });
       if (revision !== noteRequestRevision.current) return false;
-      setSelectedNote(path);
-      setNoteContent(result.content);
-      setSavedNoteContent(result.content);
-      setNoteSaveNotice("");
-      setNotePreview(false);
-      setNoteHistory([]);
-      setHistoryPreview(undefined);
+      displayLoadedNote(path, result.content);
       return true;
     } catch (error) {
       setModelsError(String(error));
@@ -8429,6 +8476,11 @@ export function App() {
                     </>}
                   </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
+                  {workspacePreferenceUndo && <div className="candidate">
+                    <p>Restore the previous display and response preferences. Routing and editor selections remain unchanged.</p>
+                    <button type="button" onClick={restoreWorkspacePreferences}>Restore previous preferences</button>
+                    <button type="button" onClick={() => setWorkspacePreferenceUndo(null)}>Dismiss restore</button>
+                  </div>}
                   {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}>
                     <strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"}</span>
                     <small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}
@@ -8436,7 +8488,7 @@ export function App() {
                       {item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}
                       {item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small>
                     <div>
-                      <button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button>
+                      <button type="button" disabled={workspaceActivationBusy} aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button>
                       <button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button>
                       <button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => deleteWorkspaceProfile(item)}>Delete</button>
                     </div>

@@ -115,6 +115,14 @@ fn run() -> i32 {
             if fs::OpenOptions::new().access_mode(0x20).open(&runtime).is_err() { return 25; }
             let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
+                // Map the image without its imports or entry point first. If
+                // this fails, the blocker is the primary image mapping rather
+                // than a transitive DLL or Python initialisation side effect.
+                // DONT_RESOLVE_DLL_REFERENCES is diagnostic only: it must never
+                // be used to run the product worker.
+                let mapped = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x0001);
+                if mapped.is_null() { return if GetLastError() == 5 { 27 } else { 28 }; }
+                FreeLibrary(mapped);
                 let ordinary = LoadLibraryW(wide.as_ptr());
                 if !ordinary.is_null() { FreeLibrary(ordinary); return 0; }
                 let ordinary_error = GetLastError();

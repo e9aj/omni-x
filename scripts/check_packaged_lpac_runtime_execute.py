@@ -74,6 +74,8 @@ def check_runtime_execute(bundle: Path) -> str:
             0: "ordinary LoadLibrary succeeded inside LPAC; packaged boot failure needs bootloader-specific diagnosis",
             20: "staged Python DLL read failed during loader comparison",
             25: "staged Python DLL FILE_EXECUTE failed during loader comparison",
+            27: "primary Python image mapping denied before dependency resolution inside LPAC",
+            28: "primary Python image mapping failed for another redacted reason before dependency resolution inside LPAC",
             31: "ordinary LoadLibrary denied but scoped DLL dependency search succeeded inside LPAC",
             32: "ordinary LoadLibrary failed for another reason but scoped DLL dependency search succeeded inside LPAC",
             33: "ordinary and scoped DLL dependency loads both returned access denied inside LPAC",

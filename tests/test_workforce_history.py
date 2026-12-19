@@ -350,6 +350,39 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     store.db.close()
 
 
+def test_saved_improvement_review_keeps_settled_evidence_after_queued_tail(tmp_path: Path):
+    store = Store(tmp_path / "queued-tail.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Historical reviewers", [{"role": "Reviewer", "prompt": "Review local evidence"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        policy = {"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                  "workforce_revision": team["revision"]}
+        for state in ("failed", "failed", "completed"):
+            child = store.create_job("private settled work", parent_job_id=parent,
+                                     policy=policy, delegation_role="Reviewer")
+            assert store.finish_job(child, state, error="synthetic" if state == "failed" else None)
+        proposal_id = store.generate_workforce_improvement_proposals()[0]
+        baseline = store.workforce_improvement_proposal(proposal_id)
+
+        # These jobs have no outcome and cannot erase the reviewed historical
+        # signal merely by occupying the bounded newest-job window.
+        for _ in range(501):
+            store.create_job("private queued work", parent_job_id=parent,
+                             policy=policy, delegation_role="Reviewer")
+        reviewed = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                        if item["id"] == proposal_id)
+        assert reviewed["evidence_current"] is True
+        assert reviewed["evidence_sha256"] == baseline["evidence_sha256"]
+        approved = store.decide_workforce_improvement_proposal(
+            proposal_id, "approved", baseline["evidence_sha256"])
+        assert approved["state"] == "approved"
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_generated_improvement_apply_requires_fresh_exact_outcome_evidence(tmp_path: Path):
     path = tmp_path / "fresh-improvement.sqlite3"
     store = Store(path)

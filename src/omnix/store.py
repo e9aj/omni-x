@@ -2835,6 +2835,7 @@ class Store:
             """SELECT j.id,j.state,j.attempts,j.started,j.finished
                FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
                WHERE j.parent_job_id IS NOT NULL
+                 AND j.state IN ('completed','failed')
                  AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END=?
                  AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.agent_id') END=?
                  AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_revision') END=?
@@ -2854,7 +2855,9 @@ class Store:
                   FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id""",
             (json.dumps(ids),)).fetchall()
         reported = [max(0, int(row["tokens"] or 0)) for row in usage if row["reported"]]
-        settled = [row for row in rows if row["state"] in {"completed", "failed"}]
+        # Bound the settled cohort itself. Queued/running children must not
+        # evict historical outcomes before an owner reviews a saved proposal.
+        settled = rows
         failed = sum(row["state"] == "failed" for row in settled)
         attempts = sum(max(0, int(row["attempts"] or 0)) for row in settled)
         durations = [max(0.0, float(row["finished"]) - float(row["started"])) for row in settled

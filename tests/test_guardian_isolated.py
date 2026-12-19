@@ -5,6 +5,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -44,6 +46,26 @@ def test_guardian_product_gate_blocks_without_reading(tmp_path):
         review_python_secret_candidates_isolated(tmp_path, "missing.py")
 
 
+def test_guardian_forwards_caller_lifetime_to_owned_exchange(monkeypatch, tmp_path):
+    import omnix.guardian_isolated as isolated
+
+    (tmp_path / "fixture.py").write_text('value = "ordinary fixture"\n', encoding="utf-8")
+    event = threading.Event()
+    deadline = time.monotonic() + 5
+    monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", True)
+
+    def exchange(request, *, cancel_event, deadline):
+        assert cancel_event is event
+        assert deadline == expected_deadline
+        return json.dumps(review_request(request)).encode() + b"\n"
+
+    expected_deadline = deadline
+    monkeypatch.setattr(isolated, "_exchange_lpac", exchange)
+    result = isolated.review_python_secret_candidates_isolated(
+        tmp_path, "fixture.py", cancel_event=event, deadline=deadline)
+    assert result["findings"] == []
+
+
 def test_guardian_host_validates_lpac_response_before_recording(monkeypatch, tmp_path):
     import omnix.guardian_isolated as isolated
 
@@ -53,7 +75,7 @@ def test_guardian_host_validates_lpac_response_before_recording(monkeypatch, tmp
     monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", True)
     seen = []
 
-    def exchange(request: bytes) -> bytes:
+    def exchange(request: bytes, **_policy) -> bytes:
         value = json.loads(request)
         seen.append(value)
         return json.dumps(review_request(request), separators=(",", ":")).encode() + b"\n"
@@ -64,13 +86,13 @@ def test_guardian_host_validates_lpac_response_before_recording(monkeypatch, tmp
     assert set(result) == {"path", "sha256", "bytes", "line_count", "rule_set", "findings"}
     assert result["findings"][0]["line"] == 1 and marker not in json.dumps(result)
 
-    def forged(request: bytes) -> bytes:
+    def forged(request: bytes, **_policy) -> bytes:
         valid = review_request(request)
         return json.dumps(valid | {"lines": [2]}).encode() + b"\n"
 
     monkeypatch.setattr(isolated, "_exchange_lpac", forged)
     with pytest.raises(LpacUnavailable, match="host verification"):
         isolated.review_python_secret_candidates_isolated(tmp_path, "fixture.py")
-    monkeypatch.setattr(isolated, "_exchange_lpac", lambda _request: b'{"version":1,"version":1}\n')
+    monkeypatch.setattr(isolated, "_exchange_lpac", lambda _request, **_policy: b'{"version":1,"version":1}\n')
     with pytest.raises(LpacUnavailable, match="response is invalid"):
         isolated.review_python_secret_candidates_isolated(tmp_path, "fixture.py")

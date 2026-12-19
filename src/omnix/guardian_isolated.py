@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import sys
 from pathlib import Path
 
 from .guardian_isolated_worker import MAX_REQUEST_BYTES, MAX_SOURCE_BYTES, MAX_FINDINGS, PROTOCOL_VERSION
-from .bounded_worker_pipes import exchange_owned_pipes
-from .windows_lpac_worker import LpacUnavailable, LpacWorker
+from .owned_guardian_exchange import exchange_guardian_lpac
+from .windows_lpac_worker import LpacUnavailable
 
 
 PRODUCT_LPAC_GUARDIAN_VERIFIED = False
@@ -25,51 +23,12 @@ def isolated_guardian_ready() -> bool:
     return PRODUCT_LPAC_GUARDIAN_VERIFIED
 
 
-def _exchange_lpac(request: bytes) -> bytes:
-    """Send one bounded request through three exact inherited LPAC pipe handles."""
-    if os.name != "nt" or not getattr(sys, "frozen", False):
-        raise LpacUnavailable("packaged Windows Guardian isolation is unavailable")
-    import msvcrt
-
-    executable = Path(sys.executable)
-    if executable.name.casefold() != "omnix-backend.exe" or not (executable.parent / "_internal").is_dir():
-        raise LpacUnavailable("packaged Windows Guardian worker image is unavailable")
-    if not isinstance(request, bytes) or len(request) > MAX_REQUEST_BYTES or not request.endswith(b"\n"):
-        raise LpacUnavailable("Guardian isolated request exceeds its bounded protocol")
-    opened: set[int] = set()
-
-    def pipe() -> tuple[int, int]:
-        pair = os.pipe()
-        opened.update(pair)
-        return pair
-
-    def close_fd(fd: int) -> None:
-        if fd in opened:
-            os.close(fd)
-            opened.remove(fd)
-
-    try:
-        child_stdin, parent_stdin = pipe()
-        parent_stdout, child_stdout = pipe()
-        parent_stderr, child_stderr = pipe()
-        for fd in (child_stdin, child_stdout, child_stderr):
-            os.set_inheritable(fd, True)
-        handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_stdin, child_stdout, child_stderr))
-        with LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True) as worker:
-            for fd in (child_stdin, child_stdout, child_stderr):
-                close_fd(fd)
-            # Transfer ownership so each pipe can progress concurrently, even
-            # if the worker stalls before reading its request.
-            for fd in (parent_stdin, parent_stdout, parent_stderr):
-                opened.remove(fd)
-            output = exchange_owned_pipes(worker, request, parent_stdin, parent_stdout, parent_stderr)
-        return output
-    finally:
-        for fd in tuple(opened):
-            close_fd(fd)
+def _exchange_lpac(request: bytes, *, cancel_event=None, deadline: float | None = None) -> bytes:
+    return exchange_guardian_lpac(request, cancel_event=cancel_event, deadline=deadline)
 
 
-def review_python_secret_candidates_isolated(root: Path, relative_path: object) -> dict:
+def review_python_secret_candidates_isolated(root: Path, relative_path: object, *, cancel_event=None,
+                                             deadline: float | None = None) -> dict:
     """Review a host-approved file; validate every worker datum before persistence."""
     if not isolated_guardian_ready():
         raise LpacUnavailable("Guardian LPAC product path is not yet verified")
@@ -90,7 +49,7 @@ def review_python_secret_candidates_isolated(root: Path, relative_path: object) 
                          ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
     if len(request) > MAX_REQUEST_BYTES:
         raise LpacUnavailable("Guardian isolated request exceeds its bounded protocol")
-    output = _exchange_lpac(request)
+    output = _exchange_lpac(request, cancel_event=cancel_event, deadline=deadline)
     try:
         def unique_object(pairs):
             item = {}

@@ -3594,9 +3594,9 @@ $providerSelector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePat
 Start-Sleep -Milliseconds 100
 Refresh-DesktopWindow
 $providerOptions = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
-$nvidiaOption = @($providerOptions | Where-Object { $_.Current.Name -like 'NVIDIA NIM · Nemotron 3 Ultra*' }) | Select-Object -First 1
+$nvidiaOption = @($providerOptions | Where-Object { $_.Current.Name -ceq 'NVIDIA NIM · catalogue only' }) | Select-Object -First 1
 try { $providerSelector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch { }
-if (-not $nvidiaOption) { throw 'Packaged Provider Hub does not expose the disclosed NVIDIA NIM BYOM preset' }
+if (-not $nvidiaOption) { throw 'Packaged Provider Hub does not disclose NVIDIA NIM as catalogue only' }
 [void](Find-DesktopTextContaining 'Strict Free selects only verified free models')
 Write-Host 'Packaged Provider Hub UI controls passed accessibility inspection; no provider selection, catalogue request or inference was made'
 

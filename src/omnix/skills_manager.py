@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import stat
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -213,6 +215,7 @@ class SkillsManager:
         self.workspace = (workspace or Path.cwd()).resolve()
         self.install_root = self.workspace / ".omnix" / "skills"
         self.state_path = data_dir() / "skills.json"
+        self._state_lock = threading.RLock()
         self.state = self._load_state()
         self.audit = audit
 
@@ -227,9 +230,16 @@ class SkillsManager:
 
     def _save_state(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(self.state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        if os.name != "nt":
-            self.state_path.chmod(0o600)
+        fd, temporary = tempfile.mkstemp(prefix="skills-", suffix=".tmp", dir=self.state_path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+                file.write(json.dumps(self.state, indent=2, sort_keys=True) + "\n")
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.state_path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     def browse(self) -> list[SkillRecord]:
         records: dict[str, SkillRecord] = {}
@@ -265,8 +275,9 @@ class SkillsManager:
         if destination.exists():
             raise FileExistsError(f"skill already installed: {marker.parent.name}")
         shutil.copytree(marker.parent, destination)
-        self.state[marker.parent.name] = {"installed": True, "enabled": False, "source": str(source)}
-        self._save_state()
+        with self._state_lock:
+            self.state[marker.parent.name] = {"installed": True, "enabled": False, "source": str(source)}
+            self._save_state()
         return next(item for item in self.browse() if item.name == marker.parent.name)
 
     def create_draft(self, name: str, description: str, instructions: str, approve, *, source_check=None) -> SkillRecord:
@@ -375,6 +386,10 @@ class SkillsManager:
         return reviewed
 
     def set_enabled(self, name: str, enabled: bool, expected_hash: str | None = None) -> SkillRecord:
+        with self._state_lock:
+            return self._set_enabled_locked(name, enabled, expected_hash)
+
+    def _set_enabled_locked(self, name: str, enabled: bool, expected_hash: str | None = None) -> SkillRecord:
         record = next((item for item in self.browse() if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")

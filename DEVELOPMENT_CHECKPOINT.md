@@ -1631,3 +1631,11 @@ Remote bc02a79 contains local Workforce rollback monitoring, skill revision hist
 ### Deferred feature validation
 
 The same-checkout production build comparison reduced initial JS/CSS by 15,803 bytes and gzip by 3,925 bytes. The feature validators remain checked on demand. Hosted WebView timing and actual LPAC isolation are still open.
+
+### 19 December 2026 - governed journeys and Windows boundaries
+
+Checkpoint 0d0b76b includes protected product worker staging with release gates off, strict shared startup observation, deferred workflow and diagnostics review, Goal dependency review, Guardian timeline filtering, migration recovery comparison and matched Workforce evidence. Focused local tests passed. At eff418e, the full Python suite passed 1,478 checks with 56 skipped, frontend typecheck/build and Node tests passed, and Rust tests passed 26 with one ignored and Clippy passed using a compile-only resource override. The 0d0b76b full local validation and hosted results remain to be recorded.
+
+### 19 December 2026 - skill rollback and validation
+
+The full local Python suite at 0d0b76b passed 1,483 tests with 56 skipped. Bandit scanned 23,862 lines without medium- or high-severity findings. The local skill rollback review switches an exact enabled instruction-only revision to its previously reviewed direct parent after explicit approval. It preserves both files, rechecks lineage and manifests after approval, and atomically replaces the skill state file. Focused tests cover denial, changed files, ambiguous lineage and failed state writes. Hosted and packaged validation of this follow-up remains pending.

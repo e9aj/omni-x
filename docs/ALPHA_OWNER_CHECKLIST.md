@@ -76,3 +76,11 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Save a migration selection plan, reopen the exact export and confirm all review marks require renewal.
 - [ ] Undo and redo screenshot text changes, clear history and verify the image and saved copies remain unchanged.
 - [ ] Run strict packaged acceptance and actual-worker isolation checks on the exact head. Keep restricted execution disabled until all boundaries pass.
+
+### Current owner checks
+
+- [ ] Review matched Workforce observations and excluded samples before any approval or rollback.
+- [ ] Add a Goal prerequisite while paused. Confirm the exact checkpoint and verify no task starts during review.
+- [ ] Compare a recovered migration note with its original export and inspect paged differences without overwriting either copy.
+- [ ] Review a Guardian risk decision and its exact finding, rationale and expiry before confirming.
+- [ ] Require exact-head packaged Windows acceptance, actual worker filesystem/network/process/credential tests, and comparable fresh/reused-profile timing. Keep restricted execution off until all boundaries pass.

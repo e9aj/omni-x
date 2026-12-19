@@ -693,3 +693,9 @@ Local checkpoint ae22fcc includes reviewed Studio file and matrix transfer, scop
 ### 19 December 2026 - readiness remains blocked
 
 Exact fc58ddd passed CI and Security and failed Windows Desktop. Both actual LPAC workers failed, and strict packaged smoke failed a matrix score readback. The bounded diagnostics and focus correction await exact-head hosted results. Fresh-profile measurements do not establish OS-cold startup. No production release, spending or restricted execution is approved.
+
+### 19 December 2026 - readiness remains blocked
+
+Exact 0309de5 passed CI and Security and failed Windows Desktop. Its actual provider and Guardian workers failed Python loading with access denied. Exact 857c0e6 showed the Python image mapped then unloaded, and resource 2 activation-context creation was denied inside LPAC. A disposable manifest-removed image loaded, but that did not prove a working packaged worker. The protected runtime and working-directory experiments remain unverified for production. Both product gates remain off.
+
+The shared accessibility observer now requires a unique, visible, enabled, keyboard-focusable input. The local asset comparison reduced initial JS/CSS by 3,194 bytes and gzip by 868 bytes. These are asset measurements. Strict packaged acceptance and OS-cold three-second input remain open. The exact 0d0b76b hosted results are pending at this checkpoint. No release, spending or production deployment is approved.

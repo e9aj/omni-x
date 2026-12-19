@@ -582,6 +582,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"sessions": self._store().recent_sessions()})
         elif self.path == "/v1/skills":
             self._json(200, {"skills": [self.server.skill_payload(item) for item in self.server.skills.browse()]})
+        elif self.path.startswith("/v1/skills/") and self.path.endswith("/revision-rollback"):
+            import sqlite3
+            from urllib.parse import unquote
+            from .skill_revision_rollback import skill_rollback_review
+            name = unquote(self.path[len("/v1/skills/"):-len("/revision-rollback")])
+            try:
+                self._json(200, skill_rollback_review(self.server.skills, self._store(), name))
+            except (ValueError, OSError, KeyError, sqlite3.Error):
+                self._json(409, {"error": "skill rollback could not be verified"})
         elif self.path.startswith("/v1/skills/") and self.path.endswith("/revision-history"):
             import sqlite3
             from urllib.parse import unquote
@@ -1898,6 +1907,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"skill": self.server.skill_payload(record),
                                  "source_name": body["source_name"], "source_sha256": body["source_sha256"],
                                  "lineage_recorded": lineage_recorded})
+            elif self.path.startswith("/v1/skills/") and self.path.endswith("/revision-rollback"):
+                from urllib.parse import unquote
+                from .skill_revision_rollback import rollback_skill_revision
+                name = unquote(self.path[len("/v1/skills/"):-len("/revision-rollback")])
+                body = self._body()
+                if set(body) != {"review_sha256", "confirmed"}:
+                    raise ValueError("skill rollback fields are invalid")
+                self._json(200, rollback_skill_revision(self.server.skills, self._store(), name,
+                    body["review_sha256"], body["confirmed"], self.server.approvals.request))
             elif self.path.startswith("/v1/skills/"):
                 from urllib.parse import unquote
                 name = unquote(self.path.rsplit("/", 1)[-1])

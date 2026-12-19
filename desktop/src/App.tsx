@@ -8278,7 +8278,13 @@ export function App() {
                     {skill.enabled ? "Disable" : "Review"}
                   </button>
                   {skill.source === "omnix-custom" && skill.installed && <button type="button" disabled={!status.connected} onClick={() => void invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name: skill.name }).then(stageSkillRevision).catch((error) => setModelsError(String(error)))}>Stage revision</button>}
-                  {skill.source === "omnix-custom" && skill.installed && <FeatureLoadBoundary feature="Skill revision history"><Suspense fallback={<p role="status">Loading revision history…</p>}><SkillRevisionHistory name={skill.name} connected={status.connected} onStage={stageRetainedSkillVersion} /></Suspense></FeatureLoadBoundary>}
+                  {skill.source === "omnix-custom" && skill.installed && <FeatureLoadBoundary feature="Skill revision history"><Suspense fallback={<p role="status">Loading revision history…</p>}><SkillRevisionHistory name={skill.name} connected={status.connected} onStage={stageRetainedSkillVersion} onChanged={() => {
+                    void invoke<{ skills: SkillItem[] }>("backend_skills").then((result) => {
+                      const items = requireList<SkillItem>(result?.skills, "skills");
+                      if (!items.every((item) => item && typeof item.name === "string" && Array.isArray(item.permissions))) throw new Error("Could not refresh skills.");
+                      setSkills(items); setModelsError(undefined);
+                    }).catch(() => { setSkills([]); setModelsError("Skill states could not be refreshed. Reopen Tools & Skills to retry."); });
+                  }} /></Suspense></FeatureLoadBoundary>}
                 </article>
               ))
             )}

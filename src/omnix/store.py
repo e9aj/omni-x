@@ -2834,6 +2834,7 @@ class Store:
                         break
         selected_ids = {row["id"] for items in buckets.values() for row in items[:100]}
         usage: dict[str, list[int]] = {}
+        usage_routes: dict[str, set[tuple[str, str]]] = {}
         ratings: dict[str, int] = {}
         if selected_ids:
             # Keep monitoring proportional to its bounded exact-revision
@@ -2841,13 +2842,14 @@ class Store:
             # unrelated task/usage history is large.
             selected_json = json.dumps(sorted(selected_ids))
             for row in self.db.execute(
-                "SELECT task_id,input_tokens,output_tokens FROM usage "
+                "SELECT task_id,provider,model,input_tokens,output_tokens FROM usage "
                 "WHERE task_id IN (SELECT value FROM json_each(?))", (selected_json,)
             ):
                 total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
                 item = usage.setdefault(row["task_id"], [0, 0])
                 item[0] += total
                 item[1] = max(item[1], int(total > 0))
+                usage_routes.setdefault(row["task_id"], set()).add((row["provider"], row["model"]))
             for row in self.db.execute(
                 "SELECT task_id,rating FROM task_learning "
                 "WHERE rating IS NOT NULL AND task_id IN (SELECT value FROM json_each(?))", (selected_json,)
@@ -2872,6 +2874,10 @@ class Store:
             settled_attempts = sum(max(0, int(row["attempts"] or 0)) for row in sample
                                    if row["state"] in {"completed", "failed"})
             token_total = sum(item[0] for item in usage_rows)
+            routes = {route for row in sample if row["state"] in {"completed", "failed"}
+                      for route in usage_routes.get(row["id"], ())}
+            route_fingerprint = (hashlib.sha256(json.dumps(sorted(routes), separators=(",", ":")).encode()).hexdigest()
+                                 if len(routes) == 1 else None)
             followups[key] = {
                 "team_id": key[0], "team_name": str(sample[0]["workforce_name"] or "Saved team")[:100],
                 "agent_id": key[1], "workforce_revision": key[2], "role": roles[key],
@@ -2883,6 +2889,7 @@ class Store:
                 "duration_samples": len(timed), "average_duration_seconds": round(sum(timed) / len(timed), 2) if timed else None,
                 "provider_reported_tokens": token_total, "provider_reported_token_samples": len(usage_rows),
                 "average_provider_reported_tokens": round(token_total / len(usage_rows)) if usage_rows else None,
+                "provider_model_fingerprint": route_fingerprint,
                 "sample_truncated": len(items) > 100,
             }
         return followups
@@ -2901,6 +2908,7 @@ class Store:
                 "low_rating_signal": signal["signal"] == "low_user_ratings",
                 "average_provider_reported_tokens": metric["average_provider_reported_tokens"],
                 "provider_reported_token_samples": metric["provider_reported_token_samples"],
+                "provider_model_fingerprint": metric["provider_model_fingerprint"],
                 "comparison_note": "Observational baseline; task mix and provider conditions are uncontrolled."}
 
     @staticmethod
@@ -2941,6 +2949,12 @@ class Store:
                   FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id""",
             (json.dumps(ids),)).fetchall()
         reported = [max(0, int(row["tokens"] or 0)) for row in usage if row["reported"]]
+        routes = self.db.execute(
+            "SELECT DISTINCT provider,model FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) LIMIT 2",
+            (json.dumps(ids),)).fetchall()
+        route_fingerprint = (hashlib.sha256(json.dumps(sorted((row["provider"], row["model"]) for row in routes),
+                                                separators=(",", ":")).encode()).hexdigest()
+                             if len(routes) == 1 else None)
         # Bound the settled cohort itself. Queued/running children must not
         # evict historical outcomes before an owner reviews a saved proposal.
         settled = rows
@@ -2961,7 +2975,8 @@ class Store:
                   "average_user_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
                   "rating_count": len(ratings),
                   "average_provider_reported_tokens": round(sum(reported) / len(reported)) if reported else None,
-                  "provider_reported_token_samples": len(reported)}
+                  "provider_reported_token_samples": len(reported),
+                  "provider_model_fingerprint": route_fingerprint}
         return self._improvement_evidence({"signal": signal, "workforce_revision": proposal["source_revision"],
                                            "settled_tasks": count, "failed_tasks": failed}, metric)
 
@@ -3170,7 +3185,11 @@ class Store:
                 "average_tokens_per_task_delta": comparable_delta(baseline.get("average_provider_reported_tokens"), after.get("average_provider_reported_tokens") if after else None,
                     baseline.get("provider_reported_token_samples", 0), after["provider_reported_token_samples"] if after else 0)
                     if (after and baseline.get("provider_reported_token_samples", 0) == baseline.get("settled_tasks", 0)
-                        and after["provider_reported_token_samples"] == after["settled_tasks"]) else None,
+                        and after["provider_reported_token_samples"] == after["settled_tasks"]
+                        and baseline.get("provider_model_fingerprint") is not None
+                        and baseline["provider_model_fingerprint"] == after["provider_model_fingerprint"]) else None,
+                "token_route_comparable": bool(after and baseline.get("provider_model_fingerprint") is not None
+                                               and baseline["provider_model_fingerprint"] == after["provider_model_fingerprint"]),
                 "baseline_token_tasks": baseline.get("provider_reported_token_samples", 0),
                 "follow_up_token_tasks": after["provider_reported_token_samples"] if after else 0,
                 "follow_up_sample_limit": 100,
@@ -3211,7 +3230,8 @@ class Store:
                 "improvement_proposals": proposals,
                 "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
                                 "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
-                                "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",
+                "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",
+                "A token delta requires complete provider-reported usage and one identical provider/model route across both exact revision samples; even then task mix remains uncontrolled.",
                                 "Applied proposal follow-up samples up to 100 latest-created settled tasks for its exact saved revision, independently of the 500-task role dashboard; older follow-up tasks can be omitted when that limit is reached."]}
 
     @_locked
@@ -3370,7 +3390,11 @@ class Store:
                           "average_settled_attempts", "average_duration_seconds", "duration_samples",
                           "average_user_rating", "rating_count", "low_rating_signal",
                           "average_provider_reported_tokens", "provider_reported_token_samples", "comparison_note"}
-                if (not isinstance(evidence, dict) or set(evidence) != fields
+                if (not isinstance(evidence, dict) or set(evidence) not in (fields, fields | {"provider_model_fingerprint"})
+                        or ("provider_model_fingerprint" in evidence
+                            and evidence["provider_model_fingerprint"] is not None
+                            and (not isinstance(evidence["provider_model_fingerprint"], str)
+                                 or not re.fullmatch(r"[0-9a-f]{64}", evidence["provider_model_fingerprint"])))
                         or evidence["signal"] not in {"repeated_failures", "retry_pressure", "low_user_ratings"}
                         or not isinstance(evidence["source_revision"], str)
                         or not re.fullmatch(r"[0-9a-f]{64}", evidence["source_revision"])

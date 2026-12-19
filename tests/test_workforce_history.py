@@ -664,6 +664,18 @@ def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_r
         assert "private task" not in json.dumps(monitored)
         assert "private result" not in json.dumps(monitored)
 
+        # A different model for even one fully reported task makes the token
+        # movement incomparable; the independent duration signal still stands.
+        with store.db:
+            store.db.execute("UPDATE usage SET model=? WHERE task_id=?", ("other-synthetic-model", follow_up_ids[0]))
+        mixed_route = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                           if item["id"] == proposal["id"])
+        assert mixed_route["comparison"]["token_route_comparable"] is False
+        assert mixed_route["comparison"]["average_tokens_per_task_delta"] is None
+        assert mixed_route["comparison"]["deterioration_reasons"] == ["duration"]
+        with store.db:
+            store.db.execute("UPDATE usage SET model=? WHERE task_id=?", ("synthetic-model", follow_up_ids[0]))
+
         # Unrelated later delegated work must not erase this exact revision's
         # observed regression from the proposal monitor's bounded follow-up.
         unrelated_parent = store.create_job("unrelated synthetic parent")

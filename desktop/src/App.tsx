@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
-import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
+import { parseStudioMatrixMarkdown, renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
@@ -22,10 +22,12 @@ import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, 
 import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
 import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
+import { reviewedSecurityWorklistCsv } from "./security-worklist-export";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
+import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
@@ -195,6 +197,8 @@ type TaskItem = {
 };
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalHistoryEvent = GoalItem["history"][number];
+type OlderGoalHistory = { events: GoalHistoryEvent[]; cursor: number | null; notice: string };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
 type GoalOrderReview = { goalId: string; currentStep: number; expectedStepIds: string[]; orderedFutureStepIds: string[] };
 type LearningReview = {
@@ -691,6 +695,8 @@ export function App() {
   const [matrixOptions, setMatrixOptions] = useState(["", ""]);
   const [matrixCriteria, setMatrixCriteria] = useState<StudioMatrixCriterion[]>([{ label: "", weight: 1, scores: [null, null], note: "" }]);
   const [matrixSaving, setMatrixSaving] = useState(false);
+  const [matrixLoading, setMatrixLoading] = useState(false);
+  const matrixLoadLockRef = useRef(false);
   const [matrixStatus, setMatrixStatus] = useState("");
   const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
@@ -804,6 +810,8 @@ export function App() {
   const [goalSelectedCriteria, setGoalSelectedCriteria] = useState<Record<string, string[]>>({});
   const [goalEditingId, setGoalEditingId] = useState<string>();
   const [goalBusy, setGoalBusy] = useState(false);
+  const [olderGoalHistory, setOlderGoalHistory] = useState<Record<string, OlderGoalHistory>>({});
+  const [goalHistoryBusy, setGoalHistoryBusy] = useState<string>();
   const taskRevision = useRef(0);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -850,6 +858,9 @@ export function App() {
   const [skillWorkflowSource, setSkillWorkflowSource] = useState<{ workflow_id: string; sha256: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
+  const [skillFileReview, setSkillFileReview] = useState<LocalSkillFileReview>();
+  const [skillFileStatus, setSkillFileStatus] = useState("");
+  const skillFileRevisionRef = useRef(0);
   const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
   const [skillCandidateStatus, setSkillCandidateStatus] = useState("");
   const [browserUrl, setBrowserUrl] = useState("");
@@ -858,9 +869,11 @@ export function App() {
   const [browserSourceUrl, setBrowserSourceUrl] = useState("");
   const [browserMessage, setBrowserMessage] = useState("");
   const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserClearBusy, setBrowserClearBusy] = useState(false);
   const [browserRequestId, setBrowserRequestId] = useState("");
   const [browserCancelBusy, setBrowserCancelBusy] = useState(false);
   const browserRequestRef = useRef<string | null>(null);
+  const browserClearRef = useRef(false);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [connections, setConnections] = useState<CustomConnection[]>([]);
   const [chatGPTAccounts, setChatGPTAccounts] = useState<ChatGPTAccount[]>([]);
@@ -3168,6 +3181,36 @@ export function App() {
     } catch (error) { setNoteSaveNotice(`Could not stage the saved note in Studio: ${String(error)}. Existing drafts were kept.`); }
     finally { studioCopyLockRef.current = false; setStudioCopyLoading(false); }
   }
+  async function resumeSavedStudioMatrix() {
+    const path = selectedNote;
+    if (!status.connected || !path || noteSaving || matrixSaving || matrixLoadLockRef.current) return;
+    matrixLoadLockRef.current = true;
+    setMatrixLoading(true);
+    const noteRevision = noteRequestRevision.current;
+    setNoteSaveNotice("Checking the exact saved note for a Studio decision matrix…");
+    try {
+      const result = await invoke<{ content: string }>("backend_brain_note", { path });
+      if (noteRevision !== noteRequestRevision.current) {
+        setNoteSaveNotice("The selected note changed while loading. The current matrix was kept.");
+        return;
+      }
+      const matrix = parseStudioMatrixMarkdown(result?.content);
+      if (!window.confirm("Resume this exact saved decision matrix in Studio? This replaces the current unsaved matrix controls. The saved Brain note and any unsaved Brain editor changes remain unchanged.")) {
+        setNoteSaveNotice("Matrix load cancelled. Existing drafts were kept.");
+        return;
+      }
+      setMatrixTitle(matrix.title);
+      setMatrixOptions(matrix.options);
+      setMatrixCriteria(matrix.criteria);
+      setMatrixPath("");
+      setMatrixSavedPath(path);
+      setMatrixStatus(`Loaded saved matrix ${path} into local controls. Change scores and choose a different new Brain note path to save a revision; the source remains unchanged.`);
+      setNoteSaveNotice("Saved matrix reopened in Studio without changing the Brain note.");
+      navigateTo("Studio", "Studio");
+    } catch (error) {
+      setNoteSaveNotice(`Could not reopen this note as an unchanged Studio matrix: ${String(error)}. Existing drafts were kept.`);
+    } finally { matrixLoadLockRef.current = false; setMatrixLoading(false); }
+  }
   function matrixDocument() {
     return renderStudioMatrixMarkdown({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
   }
@@ -3183,7 +3226,7 @@ export function App() {
   }
   async function saveMatrixArtefact() {
     const path = matrixPath.trim();
-    if (!status.connected || matrixSaving || !path || path === matrixSavedPath) return;
+    if (!status.connected || matrixSaving || matrixLoading || !path || path === matrixSavedPath) return;
     let content: string;
     try { content = matrixDocument(); }
     catch (error) { setMatrixStatus(String(error)); return; }
@@ -3286,6 +3329,35 @@ export function App() {
       setMigrationStatus(`${result.conversations.length ? `${result.conversations.length} supported conversations on this page. Select one to import.` : "No supported user/assistant text conversations on this page."}${selectionsCleared ? " The export changed, so previous selections and review receipts were cleared. Review this source again before importing." : revalidate && recovery.retainReviews ? " The exact export was rechecked; prior review receipts are available again." : ""}`);
     } catch (error) { setMigrationSourceVerified(false); setMigrationStatus(`Export page could not be verified: ${String(error)} Previous previews and receipts remain visible but cannot be used. Recheck the exact export before searching, reviewing or importing.`); }
     finally { setMigrationBusy(false); }
+  }
+  function discardInspectedConversationExport() {
+    if (migrationBusy) return;
+    setMigrationPath("");
+    setMigrationDestination("imports/chatgpt-conversation.md");
+    setMigrationItems([]);
+    setMigrationSourceHash("");
+    setMigrationSourceVerified(false);
+    setMigrationTitleQuery("");
+    setMigrationTitleSearch(undefined);
+    setMigrationTitleSearchNotice("");
+    setMigrationOffset(0);
+    setMigrationTotal(0);
+    setMigrationNextOffset(null);
+    setMigrationSelection("");
+    setMigrationFullReview(undefined);
+    setMigrationReviewError("");
+    setMigrationSingleReviewed(null);
+    setMigrationImportedPath("");
+    setMigrationConfirming(false);
+    setMigrationBatchSelected([]);
+    setMigrationBatchReviewed([]);
+    setMigrationBatchFolder("imports/chatgpt-batch");
+    setMigrationBatchConfirming(false);
+    setMigrationBatchStatus("");
+    setMigrationBatchImportedPaths([]);
+    setMigrationStatus("Inspected export, previews and review marks were discarded from this window. Saved Brain notes and the source file were not changed.");
+    // Unconfirmed create-only destinations remain locked and inspectable.
+    // Forgetting an export must never make an uncertain earlier write retryable.
   }
   async function inspectFullConversation(conversationId = migrationSelection) {
     const selected = migrationItems.find((item) => item.id === conversationId) ?? migrationBatchSelected.find((item) => item.id === conversationId && item.source_sha256 === migrationSourceHash);
@@ -3800,6 +3872,31 @@ export function App() {
     } catch (error) { setGoalDraftNotice(`Could not prepare a milestone draft: ${String(error)}`); }
     finally { setGoalDraftBusy(false); }
   }
+  async function loadEarlierGoalHistory(goal: GoalItem) {
+    const loaded = olderGoalHistory[goal.id];
+    const before = loaded ? loaded.cursor : goal.history[0]?.id;
+    if (!status.connected || goalHistoryBusy || !Number.isSafeInteger(before) || !before || before < 1) return;
+    setGoalHistoryBusy(goal.id);
+    try {
+      const page = await invoke<{ goal_id: string; events: GoalHistoryEvent[]; older_cursor: number | null }>("backend_goal_history_page", { id: goal.id, before });
+      if (page?.goal_id !== goal.id || !Array.isArray(page.events) || page.events.length > 100 ||
+          !page.events.every((event, index) => event && Number.isSafeInteger(event.id) && event.id > 0 && event.id < before &&
+            (index === 0 || page.events[index - 1].id < event.id) && /^goal_/.test(event.kind) &&
+            typeof event.detail === "string" && Number.isFinite(event.created)) ||
+          (page.older_cursor !== null && (page.events.length === 0 || page.older_cursor !== page.events[0].id))) {
+        throw new Error("Saved history page did not match the requested goal and cursor.");
+      }
+      setOlderGoalHistory((items) => {
+        const current = items[goal.id];
+        if (current && current.cursor !== before) return items;
+        const existing = current?.events ?? [];
+        const ids = new Set(existing.map((event) => event.id));
+        if (page.events.some((event) => ids.has(event.id))) return { ...items, [goal.id]: { ...current!, notice: "Saved history changed. Refresh Goal Mode before loading more." } };
+        return { ...items, [goal.id]: { events: [...page.events, ...existing], cursor: page.older_cursor, notice: page.older_cursor === null ? "Earliest saved goal event reached." : "Earlier saved events loaded." } };
+      });
+    } catch { setOlderGoalHistory((items) => ({ ...items, [goal.id]: { events: items[goal.id]?.events ?? [], cursor: items[goal.id]?.cursor ?? before, notice: "Earlier history could not be verified. Retry without changing the goal." } })); }
+    finally { setGoalHistoryBusy(undefined); }
+  }
   async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel") {
     if (goalBusy) return;
     if (action === "cancel" && !window.confirm(`Cancel goal “${goal.objective.slice(0, 100)}”? Its history and completed milestones will remain.`)) return;
@@ -4211,6 +4308,39 @@ export function App() {
       setModelsError(String(error));
     }
   }
+  async function reviewSkillFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const revision = ++skillFileRevisionRef.current;
+    setSkillFileReview(undefined);
+    setSkillFileStatus("");
+    if (!file) return;
+    try {
+      if (file.name !== "SKILL.md") throw new Error("Choose a file named SKILL.md.");
+      if (file.size > 20_000) throw new Error("SKILL.md must be 20 KB or smaller.");
+      const raw = await file.text();
+      const reviewed = reviewLocalSkillFile(raw);
+      if (revision === skillFileRevisionRef.current) setSkillFileReview(reviewed);
+    } catch (error) {
+      if (revision === skillFileRevisionRef.current) setSkillFileStatus(error instanceof Error ? error.message : "SKILL.md could not be read.");
+    }
+  }
+  function useReviewedSkillFile() {
+    if (!skillFileReview) return;
+    try {
+      const checked = confirmLocalSkillFile(skillFileReview, skillFileReview.exactSource);
+      if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with the reviewed local file? No skill will be created or enabled by this step.")) return;
+      setSkillDraftName(checked.name);
+      setSkillDraftDescription(checked.description);
+      setSkillDraftInstructions(checked.instructions);
+      setSkillRevisionSource(undefined);
+      setSkillCandidateSource(undefined);
+      setSkillWorkflowSource(undefined);
+      setSkillDraftSourceNotice("Local SKILL.md copied into the editable draft form. Review the instructions there before requesting creation. The backend asks for exact-content approval and creates a disabled skill.");
+      setSkillFileReview(undefined);
+      setSkillFileStatus("Reviewed local instructions copied into the draft form. Nothing has been installed or enabled.");
+    } catch (error) { setSkillFileStatus(error instanceof Error ? error.message : "Review the file again."); }
+  }
   async function createSkillDraft(event: FormEvent) {
     event.preventDefault();
     if (skillDraftSaving) return;
@@ -4278,7 +4408,7 @@ export function App() {
   }
   async function fetchPublicPage(event: FormEvent) {
     event.preventDefault();
-    if (!status.connected || browserBusy || !browserUrl.trim()) return;
+    if (!status.connected || browserBusy || browserClearRef.current || !browserUrl.trim()) return;
     const requestId = crypto.randomUUID();
     browserRequestRef.current = requestId;
     setBrowserRequestId(requestId); setBrowserBusy(true); setBrowserResult(""); setBrowserSourceId(""); setBrowserSourceUrl(""); setBrowserMessage("Request submitted. Review it in Hands → Pending approvals; it expires after one minute.");
@@ -4305,6 +4435,22 @@ export function App() {
       }
     } catch (error) { setBrowserMessage(String(error)); }
     finally { setBrowserCancelBusy(false); }
+  }
+  async function clearBrowserSources() {
+    if (!status.connected || browserRequestRef.current || browserClearRef.current) return;
+    browserClearRef.current = true;
+    setBrowserClearBusy(true);
+    try {
+      const result = await invoke<{ cleared: boolean }>("backend_browser_sources_clear");
+      if (result?.cleared !== true) throw new Error("The cached pages could not be cleared.");
+      setBrowserResult("");
+      setBrowserSourceId("");
+      setBrowserSourceUrl("");
+      setCouncilSources([]);
+      setCouncilResult(undefined);
+      setBrowserMessage("Cached page excerpts were cleared from this OMNI-X session and removed from Council selection. Already submitted Council requests and saved outputs are unaffected.");
+    } catch (error) { setBrowserMessage(String(error)); }
+    finally { browserClearRef.current = false; setBrowserClearBusy(false); }
   }
   function addBrowserSourceToCouncil() {
     if (!browserSourceId || !browserResult || !browserSourceUrl) return;
@@ -5125,6 +5271,24 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function saveSecurityRemediationWorklist(item: SecurityAssessment) {
+    const preview = securityWorklist;
+    if (!preview || preview.data.assessment_id !== item.id || preview.updated !== item.updated) {
+      setSecurityNotice("Review the current remediation worklist before saving it."); return;
+    }
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const current = await invoke<SecurityRemediationWorklist>("backend_security_workspace", { action: "remediation_worklist", assessmentId: item.id, findingId: null, payload: null });
+      const csv = reviewedSecurityWorklistCsv(preview.data, current);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `omnix-remediation-${item.id.slice(0, 8)}.csv`; anchor.click(); URL.revokeObjectURL(url);
+      setSecurityNotice("Saved the exact reviewed worklist. Dates and states are saved assessor records, not independent verification.");
+    } catch (error) {
+      setSecurityWorklist(null);
+      setSecurityNotice(`The worklist was not saved: ${String(error)} Review the current saved records again.`);
+    } finally { setSecurityBusy(false); }
+  }
   async function downloadSecurityReport(item: SecurityAssessment) {
     const preview = securityReportPreview;
     if (!preview || preview.assessmentId !== item.id || preview.updated !== item.updated) {
@@ -5497,6 +5661,7 @@ export function App() {
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void reviewSecurityRemediation(selectedSecurityAssessment)}>Review remediation worklist</button>
                   {securityWorklist?.data.assessment_id === selectedSecurityAssessment.id && securityWorklist.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Remediation worklist">
                     <h4>Remediation worklist</h4>
+                    <button type="button" disabled={!status.connected || securityBusy} onClick={() => void saveSecurityRemediationWorklist(selectedSecurityAssessment)}>Save reviewed metadata worklist CSV</button>
                     <p>{securityWorklist.data.unresolved_count} unresolved · {securityWorklist.data.overdue_count} overdue · {securityWorklist.data.critical_or_high_count} critical or high</p>
                     <p className="muted">As of {securityWorklist.data.as_of_utc} UTC. Derived from saved assessor records; findings and remediation are not independently verified.</p>
                     {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
@@ -6128,6 +6293,8 @@ export function App() {
               <p className="muted">Choose a user-exported conversations.json file or ChatGPT export ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversations-000.json, conversations-001.json and later shards; the list follows shard order. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
               <label>Export file path<input aria-label="ChatGPT export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSourceVerified(false); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport(migrationSourceHash && !migrationSourceVerified ? migrationOffset : 0, migrationSourceHash && !migrationSourceVerified ? migrationSelection : undefined, true)}>{migrationBusy ? "Reading export…" : migrationSourceHash && !migrationSourceVerified ? "Recheck exact export and resume" : "Inspect export"}</button>
+              {(migrationPath || migrationSourceHash || migrationItems.length > 0 || migrationBatchSelected.length > 0) && <button type="button" disabled={migrationBusy} onClick={discardInspectedConversationExport}>Discard inspected export from this window</button>}
+              {migrationUnconfirmedNotes.length > 0 && <p role="status">Unconfirmed Brain note destinations remain available below for authenticated readback, even after discarding this export review.</p>}
               {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
               {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">
@@ -6203,7 +6370,8 @@ export function App() {
                 />}
                 <button disabled={!status.connected || noteSaving} onClick={() => void saveNote()}>{noteSaving ? "Saving note…" : "Save note"}</button>
                 <button type="button" disabled={!status.connected || noteSaving || studioSaving || studioCopyLoading} onClick={() => void stageSavedBrainNoteInStudio()}>{studioCopyLoading ? "Reading saved note…" : "Edit saved copy in Studio"}</button>
-                <small>Copies the saved note only; unsaved Brain editor changes stay here. Studio requires a new note path and never overwrites this source.</small>
+                <button type="button" disabled={!status.connected || noteSaving || matrixSaving || matrixLoading} onClick={() => void resumeSavedStudioMatrix()}>{matrixLoading ? "Checking saved matrix…" : "Resume decision matrix in Studio"}</button>
+                <small>Copies the saved note only; unsaved Brain editor changes stay here. A decision matrix reopens only from an unchanged Studio snapshot. Either Studio path requires a new note and never overwrites this source.</small>
                 {noteSaveNotice && <p role="status" aria-live="polite">{noteSaveNotice}</p>}
                 <button type="button" disabled={!status.connected} onClick={() => {
                   const path = selectedNote;
@@ -6258,13 +6426,16 @@ export function App() {
                 const exactOrderReview = goalOrderReview?.goalId === goal.id && goalOrderReview.currentStep === goal.current_step && goalOrderReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") ? goalOrderReview : null;
                 const completedMilestones = goal.steps.filter((item) => item.task_state === "completed").length;
                 const awaitingEvidence = goal.steps.filter((item) => item.state === "completed" && item.task_state === "completed").length;
+                const earlierHistory = olderGoalHistory[goal.id];
+                const displayedHistory = [...(earlierHistory?.events ?? []), ...(goal.history ?? [])].filter((event, index, all) => all.findIndex((item) => item.id === event.id) === index).sort((a, b) => a.id - b.id);
+                const mayHaveEarlierHistory = earlierHistory ? earlierHistory.cursor !== null : (goal.history?.length ?? 0) === 100;
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · {completedMilestones} of {goal.steps.length} milestones executed · {awaitingEvidence} awaiting owner evidence</span>
                   {goal.workforce_id && <span aria-label={`Workforce: ${goal.workforce_name ?? "saved team"} · pinned revision ${goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance`}>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
                   {goal.state === "paused" && pendingMilestoneBlockedByAllowance && <p role="alert">Goal paused: {requestAllowanceExhausted && tokenAllowanceExhausted ? "provider attempts and estimated token allowance are exhausted" : requestAllowanceExhausted ? "provider attempts are exhausted" : "estimated token allowance is fully reserved"}. No next milestone was queued. Accepted evidence remains saved. Create a separately reviewed goal if further work is needed.</p>}
-                  <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
+                  <details aria-label="Goal execution history"><summary>Execution history · {displayedHistory.length} loaded events{mayHaveEarlierHistory ? " · older events may exist" : ""}</summary>{displayedHistory.length ? <ol>{displayedHistory.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}{mayHaveEarlierHistory && <button type="button" disabled={!status.connected || Boolean(goalHistoryBusy)} onClick={() => void loadEarlierGoalHistory(goal)}>{goalHistoryBusy === goal.id ? "Loading earlier history…" : "Load earlier saved events"}</button>}{earlierHistory?.notice && <p role="status">{earlierHistory.notice}</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text. Earlier pages are read only and do not resume a goal.</small></details>
                   {goal.steps.some((item) => item.state === "accepted") && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void reviewGoalBindings(goal)}>Check saved evidence links</button>}
                   {goalBindingReview?.goalId === goal.id && <section className="candidate" aria-label="Saved Goal evidence links"><h4>Saved result links</h4><p className="muted">Status at the last check. This compares the saved result with a cited excerpt; it does not judge quality or verify the owner’s claim.</p><ol>{goalBindingReview.bindings.filter((item) => goal.steps[item.step_index]?.id === item.step_id && goal.steps[item.step_index]?.state === "accepted").map((item) => <li key={item.step_id}>Milestone {item.step_index + 1}: {item.status === "current" ? "Saved result and cited excerpt match" : item.status === "changed_or_missing" ? "Saved result changed or is missing" : "Owner evidence has no exact result link"}</li>)}</ol></section>}
                   {futureOrderAvailable && <button type="button" disabled={!status.connected || goalBusy} onClick={() => startGoalOrderReview(goal)}>Review future milestone order</button>}
@@ -6592,7 +6763,7 @@ export function App() {
                   return <div className="candidate matrix-totals" aria-label="Calculated matrix totals"><h4>Weighted totals</h4><p className="muted">Each score is multiplied by its criterion weight. Equal totals remain tied; review the input before drawing a conclusion.</p><ul>{scoreStudioMatrix(checked).map((score) => <li key={score.option}>{score.option}: <strong>{score.weighted}/{score.maximum}</strong></li>)}</ul></div>;
                 } catch (error) { return <p className="muted" role="status">{String(error)}</p>; }
               })()}
-              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || !matrixPath.trim() || matrixPath.trim() === matrixSavedPath} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
+              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !matrixPath.trim() || matrixPath.trim() === matrixSavedPath} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
               {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
             </section>
           </section>
@@ -6603,9 +6774,11 @@ export function App() {
             <p className="muted">Fetch one public HTTPS page for review. OMNI-X pins DNS, rejects private addresses and redirects, sends no cookies, and does not load scripts or page resources. The destination receives your request only after you approve it in Hands.</p>
             <form className="council-form" onSubmit={fetchPublicPage}>
               <label>Public HTTPS page URL<input type="url" inputMode="url" maxLength={2048} value={browserUrl} onChange={(event) => setBrowserUrl(event.target.value)} placeholder="https://example.org/page" /></label>
-              <button type="submit" disabled={!status.connected || browserBusy || !browserUrl.trim()}>{browserBusy ? "Waiting for approval or page response…" : "Request page fetch"}</button>
+              <button type="submit" disabled={!status.connected || browserBusy || browserClearBusy || !browserUrl.trim()}>{browserBusy ? "Waiting for approval or page response…" : "Request page fetch"}</button>
               {browserRequestId && <button type="button" disabled={browserCancelBusy} onClick={() => void cancelPublicPage()}>{browserCancelBusy ? "Cancelling…" : "Cancel page request"}</button>}
+              <button type="button" disabled={!status.connected || browserBusy || browserClearBusy} onClick={() => void clearBrowserSources()}>{browserClearBusy ? "Clearing cached pages…" : "Clear cached page excerpts"}</button>
             </form>
+            <p className="muted">Clear removes in-memory page excerpts from future Council selection. It cannot retract an already submitted Council request or erase a saved output.</p>
             {browserMessage && <p className="muted" role="status" aria-live="polite">{browserMessage}</p>}
             {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button></section>}
           </section>
@@ -6686,6 +6859,13 @@ export function App() {
               ))
             )}
             <h3>Skills catalogue</h3>
+            <details>
+              <summary>Prepare a local SKILL.md draft</summary>
+              <p className="muted">Choose one instruction-only SKILL.md from this device. OMNI-X reads it in this window for review, copies its text into the editable draft form only when you choose Use, and creates nothing until separate backend approval. Package scripts and other files are not imported or executed. A created draft stays disabled.</p>
+              <label>Choose local SKILL.md<input type="file" accept=".md,text/markdown,text/plain" aria-label="Choose local SKILL.md" onChange={(event) => void reviewSkillFile(event)} /></label>
+              {skillFileStatus && <p role="status">{skillFileStatus}</p>}
+              {skillFileReview && <section className="candidate" aria-label="Review local skill file"><strong>{skillFileReview.name}</strong><p>{skillFileReview.description}</p><p className="muted">Untrusted instructions from the selected file. Review the full text before copying it to the draft form. This review grants no permissions.</p><pre className="skill-file-preview">{skillFileReview.instructions}</pre><button type="button" onClick={useReviewedSkillFile}>Use reviewed instructions in draft form</button><button type="button" onClick={() => { ++skillFileRevisionRef.current; setSkillFileReview(undefined); setSkillFileStatus("Local file review discarded."); }}>Discard file review</button></section>}
+            </details>
             <details open={Boolean(skillDraftSourceNotice)}>
               <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : skillWorkflowSource ? "Create a reviewed workflow skill draft" : "Create a local skill draft"}</summary>
               <p className="muted">Write and review the instructions yourself. The draft is stored in this workspace, disabled by default, and requires approval. Do not include credentials or private data.</p>

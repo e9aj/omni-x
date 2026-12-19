@@ -974,6 +974,46 @@ def test_browser_cancel_interrupts_approved_in_flight_transport(monkeypatch, tmp
         thread.join(5)
 
 
+def test_browser_cached_sources_can_be_cleared_without_network_or_active_request(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost", "Content-Type": "application/json"}
+    source_id = server.public_sources.add("https://example.org/fixture", "local fixture excerpt")
+    active_id = "12345678-1234-4234-9234-123456789abc"
+
+    def clear(body, request_headers=headers):
+        request = urllib.request.Request(base + "/v1/browser/sources/clear", data=json.dumps(body).encode(), headers=request_headers, method="POST")
+        return urllib.request.urlopen(request, timeout=5)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unauthorised:
+            clear({}, {"Origin": "tauri://localhost", "Content-Type": "application/json"})
+        assert unauthorised.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as malformed:
+            clear({"unrecognised": True})
+        assert malformed.value.code == 400
+        with server.browser_lock:
+            server.browser_requests[active_id] = threading.Event()
+        with pytest.raises(urllib.error.HTTPError) as active:
+            clear({})
+        assert active.value.code == 400
+        assert server.public_sources.get([source_id])[0]["excerpt"] == "local fixture excerpt"
+        with server.browser_lock:
+            server.browser_requests.pop(active_id)
+        with clear({}) as response:
+            assert json.loads(response.read()) == {"cleared": True}
+        with pytest.raises(ValueError, match="expired or is no longer available"):
+            server.public_sources.get([source_id])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_desktop_integration_registry_reuses_task_store(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     server = DesktopServer(("127.0.0.1", 0), Handler)

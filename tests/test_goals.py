@@ -55,6 +55,62 @@ def review_failed_goal_recovery(store, goal_id):
     return proposal
 
 
+def test_goal_history_pages_exact_saved_events_without_replaying_work(tmp_path):
+    store = Store(tmp_path / "goal-history-pages.sqlite")
+    try:
+        goal = store.create_goal("Review local progress", ["Check a saved milestone"])
+        with store.db:
+            for index in range(230):
+                store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                                 (goal["id"], "goal_checkpoint", f"Checkpoint {index}", float(index)))
+            store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                             (str(uuid.uuid4()), "goal_checkpoint", "Other goal", 999.0))
+        recent = store.get_goal(goal["id"])["history"]
+        assert len(recent) == 100
+        first = store.goal_history_page(goal["id"], recent[0]["id"])
+        second = store.goal_history_page(goal["id"], first["older_cursor"])
+        assert len(first["events"]) == 100 and len(second["events"]) == 31
+        assert second["older_cursor"] is None
+        combined = second["events"] + first["events"] + recent
+        assert len({event["id"] for event in combined}) == 231
+        assert [event["id"] for event in combined] == sorted(event["id"] for event in combined)
+        assert all(event["detail"] != "Other goal" for event in combined)
+        assert not store.jobs(10)
+        with pytest.raises(ValueError):
+            store.goal_history_page(goal["id"], True)
+        with pytest.raises(KeyError):
+            store.goal_history_page(str(uuid.uuid4()), recent[0]["id"])
+    finally:
+        store.db.close()
+
+
+def test_goal_history_page_api_requires_auth_and_bounded_cursor(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-history-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        goal = server.tasks.store.create_goal("Inspect local history", ["Check progress"])
+        cursor = server.tasks.store.get_goal(goal["id"])["history"][0]["id"]
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}/history?before={cursor}"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=2)
+        assert denied.value.code == 401
+        headers = {"Authorization": "Bearer goal-history-fixture-token", "Origin": "tauri://localhost"}
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=2) as response:
+            page = json.loads(response.read())
+        assert page == {"goal_id": goal["id"], "events": [], "older_cursor": None}
+        for bad in ("0", "-1", "1%20OR%201=1", "99999999999999999999"):
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(urllib.request.Request(url.split("?")[0] + f"?before={bad}", headers=headers), timeout=2)
+            assert invalid.value.code == 409
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 @pytest.mark.parametrize("previous_state", ["draft", "paused"])
 def test_failed_goal_activation_restores_owner_state_and_does_not_replay(tmp_path, previous_state):
     store = Store(tmp_path / "goal-unqueued-activation.sqlite")

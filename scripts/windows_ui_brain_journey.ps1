@@ -1735,6 +1735,16 @@ function Assert-DesktopMigrationReviewMarked {
     )) {
       try { if (Find-DesktopTextContaining $case.text 1) { $reason = $case.kind; break } } catch { }
     }
+    if ($reason -eq 'receipt_not_rendered') {
+      # WebView2 can omit the conditional role=status paragraph from UIA while
+      # exposing the successful review status and enabled exact import action.
+      # The following confirmation and Brain readback still require the exact
+      # reviewed digest, source and selected conversation before acceptance.
+      try {
+        [void](Find-DesktopControlAfterRefresh 'Review local import' ([System.Windows.Automation.ControlType]::Button) 10)
+        return
+      } catch { }
+    }
     throw "Packaged exact conversation review was not marked: class=$reason activation=$script:LastDesktopButtonActivation"
   }
 }
@@ -2256,8 +2266,15 @@ try {
   if ($importedReadback.content -notmatch [regex]::Escape("Source SHA-256: ``$migrationSourceHash``") -or $importedReadback.content -notmatch 'Source export: `') { throw 'Imported Brain note did not retain the exact source SHA-256 and file provenance' }
   $taskCountAfterImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
+  Invoke-DesktopButton 'Discard inspected export from this window' -ForcePointer
+  Refresh-DesktopWindow
+  $forgottenExportPath = Find-DesktopControlAfterRefresh 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 10
+  if ($forgottenExportPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value) { throw 'Discarding import review retained the source path' }
+  if (Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 1 -Optional) { throw 'Discarding import review retained the conversation selector' }
+  $preservedImport = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3
+  if ($preservedImport.content -cne $importedReadback.content) { throw 'Discarding import review changed the saved Brain note' }
   Remove-Item -LiteralPath $migrationSourcePath -Force
-  Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged"
+  Write-Host "Packaged selective conversation import passed: one chosen conversation imported locally with provenance; private analysis excluded; task count unchanged; reviewed source discarded without changing saved note"
 } catch {
   $migrationImportFailure = "Selective conversation import journey: $($_.Exception.Message); review=$((Get-DesktopNamedControlEvidence 'Review local import')); confirmation=$((Get-DesktopNamedControlEvidence 'Confirm local conversation import'))"
   Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue

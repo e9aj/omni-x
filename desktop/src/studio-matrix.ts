@@ -80,3 +80,59 @@ export function renderStudioMatrixMarkdown(matrix: StudioMatrix): string {
   lines.push("", "## Weighted totals", ...scores.map((score) => `- ${markdownText(score.option)}: ${score.weighted}/${score.maximum}`), "");
   return lines.join("\n");
 }
+
+// A saved matrix is data, not executable Markdown. Accept only this module's
+// exact snapshot format so an edited or forged note cannot silently restore
+// different scores from the ones the owner can read in Brain.
+export function parseStudioMatrixMarkdown(content: string): StudioMatrix {
+  if (typeof content !== "string" || content.length > 50_000) {
+    throw new Error("This note is too large to reopen as a decision matrix.");
+  }
+  const lines = content.split("\n");
+  let position = 0;
+  const take = () => lines[position++];
+  const expect = (value: string) => {
+    if (take() !== value) throw new Error("This note is not an unchanged Studio decision matrix snapshot.");
+  };
+  const decode = (value: string) => value.replace(/\\([\\`*_{}\[\]()#+\-.!|])/g, "$1")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const titleLine = take();
+  if (!titleLine?.startsWith("# ")) throw new Error("This note is not a Studio decision matrix snapshot.");
+  const title = decode(titleLine.slice(2));
+  expect("");
+  expect("This local decision matrix contains user-entered scores and notes. Totals are deterministic arithmetic, not verified evidence or AI confidence. Review each input before relying on it. No provider was contacted to create this artefact.");
+  expect("");
+  expect("## Options");
+  const options: string[] = [];
+  while (lines[position] !== "" && options.length < 5) {
+    const line = take();
+    const prefix = `${options.length + 1}. `;
+    if (!line?.startsWith(prefix)) throw new Error("This note is not an unchanged Studio decision matrix snapshot.");
+    options.push(decode(line.slice(prefix.length)));
+  }
+  expect("");
+  expect("## Criteria and scores");
+  const criteria: StudioMatrixCriterion[] = [];
+  while (lines[position] === "" && lines[position + 1]?.startsWith("### ") && criteria.length < 12) {
+    expect("");
+    const label = decode(take()!.slice(4));
+    const weightLine = take();
+    const weightMatch = /^Weight: ([1-5]) \(user-entered\)$/.exec(weightLine ?? "");
+    if (!weightMatch) throw new Error("This note is not an unchanged Studio decision matrix snapshot.");
+    const scores = options.map((option) => {
+      const line = take();
+      const prefix = `- ${markdownText(option)}: `;
+      const match = line?.startsWith(prefix) ? /^([0-5])\/5$/.exec(line.slice(prefix.length)) : null;
+      if (!match) throw new Error("This note is not an unchanged Studio decision matrix snapshot.");
+      return Number(match[1]);
+    });
+    const note = lines[position]?.startsWith("Note: ") ? decode(take()!.slice(6)) : "";
+    criteria.push({ label, weight: Number(weightMatch[1]), scores, note });
+  }
+  const matrix = validateStudioMatrix({ title, options, criteria });
+  // This also verifies the displayed totals and rejects appended content.
+  if (renderStudioMatrixMarkdown(matrix) !== content) {
+    throw new Error("This note is not an unchanged Studio decision matrix snapshot.");
+  }
+  return matrix;
+}

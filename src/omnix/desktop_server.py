@@ -441,12 +441,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"goals": self.server.tasks.store.goals()})
         elif self.path.startswith("/v1/goals/"):
             parts = urlsplit(self.path).path.split("/")
-            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal"}
+            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "history"}
                     or not re.fullmatch(r"[0-9a-f-]{36}", parts[3])):
                 self._json(404, {"error": "goal evidence binding not found"})
             else:
                 try:
-                    if parts[4] == "recovery-proposal":
+                    if parts[4] == "history":
+                        cursor_values = parse_qs(urlsplit(self.path).query).get("before", [])
+                        if len(cursor_values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,18}", cursor_values[0]):
+                            raise ValueError("invalid goal history cursor")
+                        self._json(200, self.server.tasks.store.goal_history_page(parts[3], int(cursor_values[0])))
+                    elif parts[4] == "recovery-proposal":
                         self._json(200, {"proposal": self.server.tasks.goal_recovery_proposal(parts[3])})
                     else:
                         self._json(200, {"goal_id": parts[3], "bindings":
@@ -853,10 +858,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.browser_requests[request_id] = cancel
                 try:
                     text = fetch_public_html(url, lambda action: self.server.approvals.request(action, cancel_event=cancel), cancel_event=cancel)
+                    with self.server.browser_lock:
+                        if cancel.is_set():
+                            raise PermissionError("public page request was cancelled")
+                        source_id = self.server.public_sources.add(url, text)
+                        self.server.browser_requests.pop(request_id, None)
                 finally:
                     with self.server.browser_lock:
                         self.server.browser_requests.pop(request_id, None)
-                source_id = self.server.public_sources.add(url, text)
                 self._json(200, {"text": text, "source_id": source_id, "url": url})
             elif self.path == "/v1/browser/cancel":
                 body = self._body()
@@ -868,6 +877,14 @@ class Handler(BaseHTTPRequestHandler):
                     if cancel is not None:
                         cancel.set()
                 self._json(200, {"request_id": request_id, "cancelled": cancel is not None})
+            elif self.path == "/v1/browser/sources/clear":
+                if self._body():
+                    raise ValueError("browser source clear fields are invalid")
+                with self.server.browser_lock:
+                    if self.server.browser_requests:
+                        raise RuntimeError("browser request is active")
+                    self.server.public_sources.clear()
+                self._json(200, {"cleared": True})
             elif self.path == "/v1/brain/canvas":
                 body = self._body()
                 nodes, edges, viewport = body.get("nodes", []), body.get("edges", []), body.get("viewport", {})

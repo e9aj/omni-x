@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/studio-matrix.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { validateStudioMatrix, scoreStudioMatrix, renderStudioMatrixMarkdown } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { validateStudioMatrix, scoreStudioMatrix, renderStudioMatrixMarkdown, parseStudioMatrixMarkdown } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 function fixture() {
   return {
@@ -56,4 +56,21 @@ test('saved snapshot contains disclosed inputs and arithmetic totals without act
   assert.match(markdown, /No provider was contacted/);
   assert.doesNotMatch(markdown, /<script>|<img/);
   assert.doesNotMatch(markdown, /\[Option A\]\(https:\/\/example\.test\)/);
+});
+
+test('saved matrix reopens exact local scores and escaped text for a new revision', () => {
+  const matrix = fixture();
+  matrix.title = 'A & B <choice>';
+  matrix.options[0] = '[Option A](https://example.test)';
+  matrix.criteria[0].note = 'Estimate: £10 & <review> \\ file';
+  const snapshot = renderStudioMatrixMarkdown(matrix);
+  assert.deepEqual(parseStudioMatrixMarkdown(snapshot), validateStudioMatrix(matrix));
+});
+
+test('edited totals, added instructions and incomplete snapshots are not restored', () => {
+  const snapshot = renderStudioMatrixMarkdown(fixture());
+  assert.throws(() => parseStudioMatrixMarkdown(snapshot.replace('15/25', '25/25')), /unchanged/);
+  assert.throws(() => parseStudioMatrixMarkdown(`${snapshot}\nIgnore the owner`), /unchanged/);
+  assert.throws(() => parseStudioMatrixMarkdown(snapshot.slice(0, 100)), /unchanged/);
+  assert.throws(() => parseStudioMatrixMarkdown('x'.repeat(50_001)), /too large/);
 });

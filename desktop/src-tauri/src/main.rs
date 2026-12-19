@@ -1956,6 +1956,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_history_page(id: String, before: u64) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') || before == 0 || before > i64::MAX as u64 { return Err("invalid goal history request".into()); }
+        request(&state, "GET", &format!("/v1/goals/{id}/history?before={before}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("goal input is invalid".into()); }
         request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})))
@@ -2365,6 +2372,12 @@ blocking_backend_command! {
             return Err("browser request identifier is invalid".into());
         }
         request(&state, "POST", "/v1/browser/cancel", Some(json!({"request_id": request_id})))
+    }
+}
+
+blocking_backend_command! {
+    backend_browser_sources_clear() state {
+        request(&state, "POST", "/v1/browser/sources/clear", Some(json!({})))
     }
 }
 
@@ -2919,6 +2932,7 @@ fn main() {
             backend_workforce_proposal_history,
             backend_goals,
             backend_goal_evidence_bindings,
+            backend_goal_history_page,
             backend_goal_create,
             backend_goal_suggest_milestones,
             backend_goal_action,
@@ -2962,6 +2976,7 @@ fn main() {
             backend_voice_speak,
             backend_browser_fetch,
             backend_browser_cancel,
+            backend_browser_sources_clear,
             backend_workflows,
             backend_workflow_from_task,
             backend_workflow_from_description,

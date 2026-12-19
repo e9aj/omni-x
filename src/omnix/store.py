@@ -1935,6 +1935,23 @@ class Store:
         return [dict(row) for row in reversed(rows)]
 
     @_locked
+    def goal_history_page(self, ident: str, before: int, limit: int = 100) -> dict:
+        """Read older lifecycle events using an exact, descending event-ID cursor."""
+        if not isinstance(before, int) or isinstance(before, bool) or before < 1 or before > 9223372036854775807:
+            raise ValueError("invalid goal history cursor")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise ValueError("invalid goal history limit")
+        if not self.db.execute("SELECT 1 FROM goals WHERE id=?", (ident,)).fetchone():
+            raise KeyError(ident)
+        rows = self.db.execute(
+            "SELECT id,kind,detail,created FROM events WHERE task_id=? AND kind LIKE 'goal_%' AND id<? ORDER BY id DESC LIMIT ?",
+            (ident, before, limit + 1),
+        ).fetchall()
+        has_more = len(rows) > limit
+        events = [dict(row) for row in reversed(rows[:limit])]
+        return {"goal_id": ident, "events": events, "older_cursor": events[0]["id"] if has_more else None}
+
+    @_locked
     def save_connection(self, name: str, metadata: dict) -> str:
         ident = str(uuid.uuid4())
         with self.db:

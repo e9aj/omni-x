@@ -265,6 +265,7 @@ button:disabled { cursor: not-allowed; }
 .panel-integrations .account-facts strong { color: #ededed; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .skill-manifest-digest { max-width: 100%; margin: 0; color: #b4b4b4; overflow-wrap: anywhere; }
 .skill-manifest-digest code { color: #ededed; font-variant-numeric: tabular-nums; }
+.skill-file-preview { max-width: 100%; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel-settings { max-width: 900px; }
 .settings-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr); gap: 28px; align-items: start; }
 .settings-workbench > section { min-width: 0; }

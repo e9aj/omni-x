@@ -4,14 +4,15 @@ using Microsoft.Diagnostics.Tracing;
 
 // CI-only analysis of the short, disposable WPR trace. The ETL and original
 // paths remain on the hosted runner; public logs contain only validated DLL
-// basenames, NTSTATUS values and bounded counts. This does not change LPAC.
+// basenames, fixed non-DLL extension classes, NTSTATUS values and bounded
+// counts. This does not change LPAC.
 internal static class Program
 {
     private sealed class Correlator(HashSet<int> workerPids)
     {
         private static readonly Regex DllName = new("^[A-Za-z0-9_.-]{1,76}\\.(dll|pyd|exe)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        private readonly Dictionary<ulong, string> pending = new();
+        private readonly Dictionary<ulong, (string Label, bool IsDllCandidate)> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
         public int TotalCreates { get; private set; }
@@ -25,6 +26,7 @@ internal static class Program
         public int WorkerCreates { get; private set; }
         public int CandidateCreates { get; private set; }
         public int MatchedCompletions { get; private set; }
+        public int MatchedCandidateCompletions { get; private set; }
         public int MatchedStatuses { get; private set; }
 
         public void Create(int pid, ulong irp, string? path)
@@ -33,24 +35,48 @@ internal static class Program
             if (pid < 0) UnknownPidCreates++;
             if (!workerPids.Contains(pid)) return;
             WorkerCreates++;
-            if (irp == 0 || string.IsNullOrWhiteSpace(path)) return;
+            if (irp == 0) return;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                if (pending.Count < 20_000) pending[irp] = ("extension=unavailable", false);
+                return;
+            }
             string? basename;
-            try { basename = Path.GetFileName(path); }
-            catch (ArgumentException) { return; }
-            if (string.IsNullOrEmpty(basename) || !DllName.IsMatch(basename)) return;
-            CandidateCreates++;
-            if (pending.Count < 20_000) pending[irp] = basename.ToLowerInvariant();
+            string extension;
+            try
+            {
+                basename = Path.GetFileName(path);
+                extension = Path.GetExtension(path)?.ToLowerInvariant() ?? "";
+            }
+            catch (ArgumentException)
+            {
+                if (pending.Count < 20_000) pending[irp] = ("extension=invalid", false);
+                return;
+            }
+            var isDllCandidate = !string.IsNullOrEmpty(basename) && DllName.IsMatch(basename);
+            if (isDllCandidate) CandidateCreates++;
+            // The remaining file requests might be manifests or runtime data.
+            // Preserve only a fixed extension class, never a basename or path.
+            var safeExtension = extension switch
+            {
+                ".manifest" or ".mui" or ".json" or ".dat" or ".zip" or ".pyc" or ".config" => extension,
+                "" => "none",
+                _ => "other",
+            };
+            var label = isDllCandidate ? basename!.ToLowerInvariant() : $"extension={safeExtension}";
+            if (pending.Count < 20_000) pending[irp] = (label, isDllCandidate);
         }
 
         public void End(ulong irp, int ntStatus)
         {
             TotalCompletions++;
-            if (!pending.Remove(irp, out var basename)) return;
+            if (!pending.Remove(irp, out var request)) return;
             MatchedCompletions++;
+            if (request.IsDllCandidate) MatchedCandidateCompletions++;
             var status = unchecked((uint)ntStatus);
             MatchedStatuses++;
             if ((status & 0xC0000000U) != 0xC0000000U) return;
-            var key = $"{basename} status=0x{status:x8}";
+            var key = $"{request.Label} status=0x{status:x8}";
             failures[key] = failures.GetValueOrDefault(key) + 1;
         }
 
@@ -87,9 +113,9 @@ internal static class Program
 
         public void Print(int workerCount)
         {
-            Console.WriteLine($"LPAC TraceEvent summary: worker_pids={workerCount} total_creates={TotalCreates} total_completions={TotalCompletions} unknown_pid_creates={UnknownPidCreates} worker_creates={WorkerCreates} candidate_creates={CandidateCreates} matched_completions={MatchedCompletions} matched_statuses={MatchedStatuses} candidate_failure_kinds={failures.Count}");
+            Console.WriteLine($"LPAC TraceEvent summary: worker_pids={workerCount} total_creates={TotalCreates} total_completions={TotalCompletions} unknown_pid_creates={UnknownPidCreates} worker_creates={WorkerCreates} dll_candidate_creates={CandidateCreates} matched_completions={MatchedCompletions} matched_dll_completions={MatchedCandidateCompletions} matched_statuses={MatchedStatuses} failing_status_kinds={failures.Count}");
             foreach (var failure in failures.OrderByDescending(item => item.Value).Take(30))
-                Console.WriteLine($"LPAC TraceEvent candidate: {failure.Key} count={failure.Value}");
+                Console.WriteLine($"LPAC TraceEvent file status: {failure.Key} count={failure.Value}");
             Console.WriteLine($"LPAC TraceEvent loader context: worker_image_loads={WorkerImageLoads} python_image_loaded={PythonImageLoaded.ToString().ToLowerInvariant()} total_registry_events={TotalRegistryEvents} worker_registry_events={WorkerRegistryEvents} unknown_pid_registry_events={UnknownPidRegistryEvents} registry_status_kinds={registryStatuses.Count}");
             foreach (var status in registryStatuses.OrderByDescending(item => item.Value).Take(20))
                 Console.WriteLine($"LPAC TraceEvent registry status: {status.Key} count={status.Value}");
@@ -106,9 +132,11 @@ internal static class Program
             fixture.End(10, unchecked((int)0xC0000022U));
             fixture.Create(4, 11, @"C:\private\should-not-appear.dll");
             fixture.End(11, unchecked((int)0xC0000022U));
+            fixture.Create(4242, 12, @"C:\private\owner-secret.manifest");
+            fixture.End(12, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");
-            if (fixture.WorkerCreates != 1 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 1)
+            if (fixture.WorkerCreates != 2 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 2)
                 return 2;
             fixture.Print(1);
             return 0;

@@ -126,6 +126,22 @@ def test_verify_rejects_authenticated_unsafe_note_path(tmp_path):
         verify_encrypted_export(output, password)
 
 
+@pytest.mark.parametrize("path", ["NUL.md", "folder /note.md", "part\\note.md", "part/COM1.md", "part/<note>.md"])
+def test_verify_rejects_authenticated_nonportable_note_path(tmp_path, path):
+    database, vault = _fixture(tmp_path)
+    output = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, output, password)
+    payload = _decode(output, password)
+    payload["notes"][0]["path"] = path
+    header = output.read_bytes()[:len(MAGIC) + 28]
+    nonce = header[len(MAGIC)+16:]
+    output.write_bytes(header + AESGCM(_key(password, header[len(MAGIC):len(MAGIC)+16])).encrypt(
+        nonce, json.dumps(payload).encode("utf-8"), header))
+    with pytest.raises(ValueError, match="note path"):
+        verify_encrypted_export(output, password)
+
+
 def test_verify_enforces_note_collection_limit(tmp_path, monkeypatch):
     database, vault = _fixture(tmp_path)
     output = tmp_path / "portable.omx"

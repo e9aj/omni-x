@@ -27,6 +27,18 @@ MAX_NOTE = 500_000
 MAX_NOTES_TOTAL = 8_000_000
 MAX_TOTAL = 70_000_000
 KDF_N = 1 << 15
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{kind}{number}" for kind in ("COM", "LPT") for number in "123456789¹²³")}
+
+
+def _portable_note_path(path: str) -> bool:
+    if not isinstance(path, str) or not 1 <= len(path) <= 400 or not path.lower().endswith(".md") or path.startswith("/"):
+        return False
+    for part in path.split("/"):
+        if (part in {"", ".", ".."} or part.endswith((" ", "."))
+                or any(ord(character) < 32 or character in '\\:<>"|?*' for character in part)
+                or part.rstrip(" .").split(".", 1)[0].upper() in _WINDOWS_RESERVED):
+            return False
+    return True
 
 
 def _key(passphrase: str, salt: bytes) -> bytes:
@@ -105,7 +117,7 @@ def _notes(vault_path: Path) -> list[dict[str, str]]:
                 raise ValueError("redirected Brain file is unavailable")
             if path.suffix.lower() == ".md":
                 relative = path.relative_to(root).as_posix()
-                if len(relative) > 400 or not stat.S_ISREG(path.lstat().st_mode):
+                if not _portable_note_path(relative) or not stat.S_ISREG(path.lstat().st_mode):
                     raise ValueError("Brain note path is invalid")
                 if relative.casefold() in selected_keys:
                     raise ValueError("Brain note path collides on case-insensitive filesystems")
@@ -204,9 +216,7 @@ def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
         if not isinstance(note, dict) or set(note) != {"path", "sha256", "content_b64"}:
             raise ValueError("encrypted Brain note manifest is invalid")
         path = note["path"]
-        if not isinstance(path, str) or len(path) > 400 or not path.lower().endswith(".md") or \
-                path.startswith("/") or any(part in {"", ".", ".."} for part in path.split("/")) or \
-                "\\" in path or ":" in path or not isinstance(note["content_b64"], str) or \
+        if not _portable_note_path(path) or not isinstance(note["content_b64"], str) or \
                 not isinstance(note["sha256"], str) or path.casefold() in seen:
             raise ValueError("encrypted Brain note path is invalid")
         seen.add(path.casefold())

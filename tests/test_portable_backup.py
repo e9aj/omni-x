@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from omnix.brain import MarkdownVault
 from omnix.portable_backup import (
+    compare_staged_recovery,
     MAGIC,
     _key,
     create_encrypted_export,
@@ -316,3 +317,28 @@ def test_staging_rejects_redirected_parent(tmp_path):
     with pytest.raises(ValueError, match="ordinary directory"):
         stage_encrypted_export(archive, parent / "new-stage", "long synthetic passphrase")
     assert not (tmp_path / "actual" / "new-stage").exists()
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_compare_stage_reports_changes_without_mutating_data(tmp_path):
+    database = tmp_path / "state.sqlite3"
+    store = Store(database)
+    store.db.close()
+    vault = MarkdownVault(tmp_path / "Brain")
+    vault.write("same.md", "unchanged")
+    vault.write("changed.md", "old")
+    vault.write("removed.md", "old only")
+    archive = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault.root, archive, password)
+    stage = tmp_path / "stage"
+    stage_encrypted_export(archive, stage, password)
+    vault.write("changed.md", "new")
+    (vault.root / "removed.md").unlink()
+    vault.write("added.md", "new only")
+    before = database.read_bytes()
+    result = compare_staged_recovery(archive, stage, password, database, vault.root)
+    assert result["notes"] == {"current_only": 1, "recovered_only": 1, "same": 1, "different": 1}
+    assert result["live_data_modified"] is False
+    assert database.read_bytes() == before
+    verify_staged_export(archive, stage, password)

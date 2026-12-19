@@ -396,6 +396,38 @@ def preview_staged_recovery(source: Path, staged_directory: Path, passphrase: st
         memory.close()
 
 
+def compare_staged_recovery(source: Path, staged_directory: Path, passphrase: str,
+                            database: Path, vault: Path) -> dict[str, object]:
+    """Compare an authenticated offline stage with current data without modifying either."""
+    preview = preview_staged_recovery(source, staged_directory, passphrase)
+    _metadata, recovered, recovered_notes = _verified_contents(source, passphrase)
+    current = _snapshot(database)
+    counts = []
+    for snapshot in (current, recovered):
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(snapshot)
+            connection.execute("PRAGMA query_only=ON")
+            counts.append({name: int(connection.execute(query).fetchone()[0]) for name, query in (
+                ("sessions", "SELECT COUNT(*) FROM sessions"),
+                ("messages", "SELECT COUNT(*) FROM messages"),
+                ("jobs", "SELECT COUNT(*) FROM jobs"),
+            )})
+        finally:
+            connection.close()
+    existing = {note["path"]: note["sha256"] for note in _notes(vault)}
+    incoming = {path: hashlib.sha256(content).hexdigest() for path, content in recovered_notes}
+    common = existing.keys() & incoming.keys()
+    return {"stage_verified": bool(preview["core_schema_recognised"]),
+            "database_counts": {name: {"current": counts[0][name], "recovered": counts[1][name]}
+                                for name in counts[0]},
+            "notes": {"current_only": len(existing.keys() - incoming.keys()),
+                      "recovered_only": len(incoming.keys() - existing.keys()),
+                      "same": sum(existing[path] == incoming[path] for path in common),
+                      "different": sum(existing[path] != incoming[path] for path in common)},
+            "live_data_modified": False}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
     action = parser.add_subparsers(dest="action", required=True)
@@ -414,6 +446,11 @@ def main() -> None:
     preview = action.add_parser("preview-stage", help="read-only core-schema and count preview of an exact offline stage")
     preview.add_argument("--input", type=Path, required=True)
     preview.add_argument("--staged-directory", type=Path, required=True)
+    compare = action.add_parser("compare-stage", help="compare verified recovery with current data without writing")
+    compare.add_argument("--input", type=Path, required=True)
+    compare.add_argument("--staged-directory", type=Path, required=True)
+    compare.add_argument("--database", type=Path, required=True)
+    compare.add_argument("--vault", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
@@ -426,6 +463,8 @@ def main() -> None:
         result = stage_encrypted_export(args.input, args.output_directory, password)
     elif args.action == "verify-stage":
         result = verify_staged_export(args.input, args.staged_directory, password)
+    elif args.action == "compare-stage":
+        result = compare_staged_recovery(args.input, args.staged_directory, password, args.database, args.vault)
     else:
         result = preview_staged_recovery(args.input, args.staged_directory, password)
     print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,

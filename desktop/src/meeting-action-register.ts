@@ -46,6 +46,48 @@ export function reviewedMeetingActions(items: MeetingAction[], source: string, c
   return selected;
 }
 
+/** Preview which action reviews can survive a changed transcript. */
+export function previewMeetingActionReconciliation(previous: MeetingAction[], previousSource: string, currentSource: string) {
+  const before = extractMeetingActionRegister(previousSource);
+  const after = extractMeetingActionRegister(currentSource);
+  if (previous.length > 12) throw new Error("The previous action review is invalid.");
+  const countSources = (items: MeetingAction[]) => {
+    const counts = new Map<string, number>();
+    for (const item of items) counts.set(item.source, (counts.get(item.source) ?? 0) + 1);
+    return counts;
+  };
+  const oldCounts = countSources(before.items), newCounts = countSources(after.items);
+  const originals = new Map(before.items.map((item) => [item.line, item]));
+  const edits = new Map<number, MeetingAction>();
+  const duplicateLines = new Set<number>();
+  for (const item of previous) {
+    if (edits.has(item.line)) duplicateLines.add(item.line);
+    edits.set(item.line, item);
+  }
+  const bySource = new Map(before.items.map((item) => [item.source, item]));
+  const carried = new Set<number>();
+  const items = after.items.map((item) => {
+    const original = bySource.get(item.source);
+    // An omitted or repeated line prevents proving that a review belongs here.
+    if (before.omitted || after.omitted || oldCounts.get(item.source) !== 1 ||
+        newCounts.get(item.source) !== 1 || !original || duplicateLines.has(original.line)) return item;
+    const edit = edits.get(original.line);
+    if (!edit || originals.get(edit.line)?.source !== edit.source || edit.source !== item.source ||
+        !validMeetingAction(edit) || typeof edit.reviewed !== "boolean") return item;
+    carried.add(edit.line);
+    return { ...item, action: edit.action, owner: edit.owner, due: edit.due, reviewed: edit.reviewed };
+  });
+  const discarded = previous.filter((item) => {
+    if (carried.has(item.line)) return false;
+    const original = originals.get(item.line);
+    return item.reviewed || !original || item.action !== original.action ||
+      item.owner !== original.owner || item.due !== original.due;
+  });
+  const retained = items.filter((item) => item.reviewed).length;
+  return { items, omitted: after.omitted, retained,
+    reset: Math.max(0, previous.filter((item) => item.reviewed).length - retained), discarded };
+}
+
 function markdownText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/([\\`*_{}\[\]()#+\-.!|])/g, "\\$1");

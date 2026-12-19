@@ -294,67 +294,81 @@ class TaskService:
                 break
             after_id = batch[-1]["id"]
             for goal in batch:
-                index = int(goal.get("current_step", -1))
-                steps = goal.get("steps") or []
-                if not 0 <= index < len(steps):
-                    continue
-                current = steps[index]
-                attempts = current.get("attempts")
-                if (current.get("task_state") in {"failed", "cancelled"} and current.get("job_id")
-                        and isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 3):
-                    # The previous owner may have crashed after settling its
-                    # final attempt but before recording the durable stop.
-                    # Reuse the exact-bound, idempotent stop transaction;
-                    # never dispatch or reset an uncertain terminal job.
-                    try:
-                        for child_id in self.store.pause_exhausted_goal_after_job(current["job_id"]):
-                            child_cancel = self._cancel.get(child_id)
-                            if child_cancel:
-                                child_cancel.set()
-                    except Exception:
-                        try:
-                            self.store.event(goal["id"], "goal_continuation_blocked",
-                                             "Attempt-limit recovery could not be completed; review this goal before further work.")
-                        except Exception:
-                            pass
-                    continue
-                if current.get("task_state") == "completed" and current.get("job_id"):
-                    goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
-                # A crash may land between an owner-approved failed-step reset
-                # and creation of its replacement job. The saved prior job
-                # distinguishes this from a first, untouched milestone.
-                # Require another explicit Resume rather than dispatching a
-                # retry from startup recovery.
-                index = int(goal.get("current_step", -1))
-                steps = goal.get("steps") or []
-                current = steps[index] if 0 <= index < len(steps) else None
-                if current and current.get("state") == "pending" and not current.get("job_id"):
-                    try:
-                        if self.store.pause_interrupted_goal_start_after_restart(goal["id"], index):
-                            continue
-                    except Exception:
-                        # Never queue when an interrupted owner action could
-                        # not be resolved against its durable checkpoint.
-                        self.store.event(goal["id"], "goal_continuation_blocked",
-                                         "Interrupted start could not be reviewed; owner action required.")
-                        continue
-                if (current and current.get("state") == "pending" and not current.get("job_id")
-                        and current.get("prior_job_ids")):
-                    try:
-                        self.store.pause_unqueued_goal_retry_after_restart(goal["id"], index)
-                    except Exception:
-                        try:
-                            self.store.event(goal["id"], "goal_continuation_blocked",
-                                             "Interrupted retry could not be paused; review this goal before further work.")
-                        except Exception:
-                            pass
-                    continue
                 try:
-                    self._queue_goal_cursor_if_ready(goal)
+                    self._recover_one_goal(goal)
                 except Exception:
-                    # A changed policy must not turn into an unattended task
-                    # on a later restart after the policy changes again.
-                    self._pause_blocked_goal_cursor(goal)
+                    # A damaged or unexpectedly unreadable checkpoint must not
+                    # prevent unrelated goals from recovering. Keep this goal
+                    # inert and require its owner to review the saved state.
+                    try:
+                        self._pause_blocked_goal_cursor(self.store.get_goal(goal["id"]))
+                        self.store.event(goal["id"], "goal_continuation_blocked",
+                                         "Goal recovery could not read a saved checkpoint; owner review required.")
+                    except Exception:
+                        pass
+
+    def _recover_one_goal(self, goal: dict) -> None:
+        index = int(goal.get("current_step", -1))
+        steps = goal.get("steps") or []
+        if not 0 <= index < len(steps):
+            return
+        current = steps[index]
+        attempts = current.get("attempts")
+        if (current.get("task_state") in {"failed", "cancelled"} and current.get("job_id")
+                and isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 3):
+            # The previous owner may have crashed after settling its
+            # final attempt but before recording the durable stop.
+            # Reuse the exact-bound, idempotent stop transaction;
+            # never dispatch or reset an uncertain terminal job.
+            try:
+                for child_id in self.store.pause_exhausted_goal_after_job(current["job_id"]):
+                    child_cancel = self._cancel.get(child_id)
+                    if child_cancel:
+                        child_cancel.set()
+            except Exception:
+                try:
+                    self.store.event(goal["id"], "goal_continuation_blocked",
+                                     "Attempt-limit recovery could not be completed; review this goal before further work.")
+                except Exception:
+                    pass
+            return
+        if current.get("task_state") == "completed" and current.get("job_id"):
+            goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
+        # A crash may land between an owner-approved failed-step reset
+        # and creation of its replacement job. The saved prior job
+        # distinguishes this from a first, untouched milestone.
+        # Require another explicit Resume rather than dispatching a
+        # retry from startup recovery.
+        index = int(goal.get("current_step", -1))
+        steps = goal.get("steps") or []
+        current = steps[index] if 0 <= index < len(steps) else None
+        if current and current.get("state") == "pending" and not current.get("job_id"):
+            try:
+                if self.store.pause_interrupted_goal_start_after_restart(goal["id"], index):
+                    return
+            except Exception:
+                # Never queue when an interrupted owner action could
+                # not be resolved against its durable checkpoint.
+                self.store.event(goal["id"], "goal_continuation_blocked",
+                                 "Interrupted start could not be reviewed; owner action required.")
+                return
+        if (current and current.get("state") == "pending" and not current.get("job_id")
+                and current.get("prior_job_ids")):
+            try:
+                self.store.pause_unqueued_goal_retry_after_restart(goal["id"], index)
+            except Exception:
+                try:
+                    self.store.event(goal["id"], "goal_continuation_blocked",
+                                     "Interrupted retry could not be paused; review this goal before further work.")
+                except Exception:
+                    pass
+            return
+        try:
+            self._queue_goal_cursor_if_ready(goal)
+        except Exception:
+            # A changed policy must not turn into an unattended task
+            # on a later restart after the policy changes again.
+            self._pause_blocked_goal_cursor(goal)
 
     def goal_recovery_proposal(self, goal_id: str) -> dict:
         """Show the current exact failed-job checkpoint without a provider call."""

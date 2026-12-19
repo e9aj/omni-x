@@ -220,6 +220,42 @@ def test_queued_goal_start_clears_interrupted_intent_without_losing_job(tmp_path
         store.db.close()
 
 
+def test_restart_recovers_other_goals_when_one_saved_checkpoint_fails(monkeypatch, tmp_path):
+    store = Store(tmp_path / "goal-independent-recovery.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("recovery must not execute"))
+    try:
+        goals = [store.create_goal(f"Review local fixture {index}", [f"Check fixture {index}"])
+                 for index in range(2)]
+        broken, healthy = sorted(goals, key=lambda goal: goal["id"])
+        store.set_goal_state(broken["id"], "active")
+        broken_job = store.queue_goal_step(broken["id"], 0, {})
+        assert store.finish_job(broken_job, "completed", result="Saved local result")
+        store.set_goal_state(healthy["id"], "active")
+
+        original_advance = store.advance_goal_after_completed_job
+
+        def fail_one_checkpoint(job_id):
+            if job_id == broken_job:
+                raise ValueError("synthetic unreadable checkpoint")
+            return original_advance(job_id)
+
+        monkeypatch.setattr(store, "advance_goal_after_completed_job", fail_one_checkpoint)
+        monkeypatch.setattr(service, "_queue_goal_step", lambda goal: store.queue_goal_step(
+            goal["id"], goal["current_step"], {}))
+        service._recover_goal_execution()
+
+        blocked = store.get_goal(broken["id"])
+        recovered = store.get_goal(healthy["id"])
+        assert blocked["steps"][0]["job_id"] == broken_job
+        assert blocked["steps"][0]["state"] == "running"
+        assert any(event["kind"] == "goal_continuation_blocked" for event in blocked["history"])
+        assert recovered["steps"][0]["job_id"] is not None
+        assert len(store.jobs(10)) == 2
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)

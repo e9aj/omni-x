@@ -2248,8 +2248,8 @@ if (-not (Test-Path -LiteralPath $migrationSourcePath -PathType Leaf)) { throw '
 Write-Host "Synthetic conversation fixture: workspace=$WorkspaceRoot; relative_path=$migrationSourceName; bytes=$((Get-Item -LiteralPath $migrationSourcePath).Length)"
 $migrationSourceHash = (Get-FileHash -LiteralPath $migrationSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $taskCountBeforeImport = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
-Set-DesktopValueWithKeyboard 'ChatGPT export path' $migrationSourceName
-$migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit)
+Set-DesktopValueWithKeyboard 'AI conversation export path' $migrationSourceName
+$migrationPathControl = Find-DesktopControl 'AI conversation export path' ([System.Windows.Automation.ControlType]::Edit)
 $migrationPathValue = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
 if ($migrationPathValue -cne $migrationSourceName) { throw "Packaged ChatGPT export path did not reach the exact workspace-relative value (observed '$migrationPathValue')" }
 $inspectExportControl = Find-DesktopControl 'Inspect export' ([System.Windows.Automation.ControlType]::Button)
@@ -2286,7 +2286,7 @@ catch {
       }
     } catch { }
   }
-  $migrationPathControl = Find-DesktopControl 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 2
+  $migrationPathControl = Find-DesktopControl 'AI conversation export path' ([System.Windows.Automation.ControlType]::Edit) 2
   $observedMigrationPath = $migrationPathControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   $inspectExportEnabled = $inspectExportControl -and $inspectExportControl.Current.IsEnabled
   try {
@@ -2364,7 +2364,7 @@ try {
   if ($taskCountAfterImport -ne $taskCountBeforeImport) { throw 'Selective conversation import started a task or provider request' }
   Invoke-DesktopButton 'Discard inspected export from this window' -ForcePointer
   Refresh-DesktopWindow
-  $forgottenExportPath = Find-DesktopControlAfterRefresh 'ChatGPT export path' ([System.Windows.Automation.ControlType]::Edit) 10
+  $forgottenExportPath = Find-DesktopControlAfterRefresh 'AI conversation export path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($forgottenExportPath.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value) { throw 'Discarding import review retained the source path' }
   if (Find-DesktopControl 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 1 -Optional) { throw 'Discarding import review retained the conversation selector' }
   $preservedImport = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($migrationNotePath))" -Headers $Headers -TimeoutSec 3
@@ -2412,7 +2412,7 @@ try {
   if ($laterBackendCategory -cne 'exact_row_201') { throw "Synthetic later-page backend fixture failed: $laterBackendCategory" }
   $taskCountBeforeLater = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
   Invoke-DesktopButton 'Brain'
-  Set-DesktopValueWithKeyboard 'ChatGPT export path' $laterSourceName
+  Set-DesktopValueWithKeyboard 'AI conversation export path' $laterSourceName
   Invoke-DesktopButton 'Inspect export' -ForcePointer
   [void](Find-DesktopControlAfterRefresh 'Next page' ([System.Windows.Automation.ControlType]::Button) 30)
   [void](Find-DesktopTextContaining 'Conversations 1–200 of 201' 30)

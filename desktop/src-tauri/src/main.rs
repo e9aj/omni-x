@@ -1980,8 +1980,8 @@ blocking_backend_command! {
         let (method, path, body) = match action.as_str() {
             "list" if assessment_id.is_none() && finding_id.is_none() && payload.is_none() => ("GET", "/v1/security/assessments".to_owned(), None),
             "create" if assessment_id.is_none() && finding_id.is_none() && payload.is_some() => ("POST", "/v1/security/assessments".to_owned(), payload),
-            "get" | "report" | "remediation_worklist" | "closure_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_none() => {
-                let suffix = match action.as_str() { "report" => "/report", "remediation_worklist" => "/remediation-worklist", "closure_review" => "/closure-review", _ => "" };
+            "get" | "report" | "remediation_worklist" | "closure_review" | "scope_coverage" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_none() => {
+                let suffix = match action.as_str() { "report" => "/report", "remediation_worklist" => "/remediation-worklist", "closure_review" => "/closure-review", "scope_coverage" => "/scope-coverage", _ => "" };
                 ("GET", format!("/v1/security/assessments/{}{suffix}", assessment_id.as_deref().unwrap_or_default()), None)
             }
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),

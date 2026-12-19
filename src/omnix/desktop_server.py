@@ -531,6 +531,14 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 6 and parts[5] == "remediation-worklist":
                     from .security_assessments import remediation_worklist
                     self._json(200, remediation_worklist(assessment))
+                elif len(parts) == 6 and parts[5] == "scope-coverage":
+                    from .guardian_scope_coverage import assessment_scope_coverage
+                    try:
+                        coverage = assessment_scope_coverage(self._store().security_report_assessment(parts[4]))
+                    except ValueError as exc:
+                        self._json(409, {"error": str(exc)})
+                    else:
+                        self._json(200, coverage)
                 elif len(parts) == 6 and parts[5] == "closure-review":
                     from .security_assessments import assessment_closure_review
                     self._json(200, {"review": assessment_closure_review(assessment)})

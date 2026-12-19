@@ -78,7 +78,7 @@ type ModelInfo = {
 };
 type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
-type MarkdownMigrationPreview = { source_sha256: string; characters: number; preview: string; truncated: boolean };
+type MarkdownMigrationPreview = { source_sha256: string; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const MAX_STUDIO_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
@@ -2870,11 +2870,29 @@ export function App() {
     setMarkdownMigrationStatus("");
     try {
       const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown", { path });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Number.isInteger(result.characters) || result.characters < 1 || result.characters > 5_000_000 || typeof result.preview !== "string" || result.preview.length > 8_000 || typeof result.truncated !== "boolean") throw new Error("Markdown import preview was invalid.");
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Number.isInteger(result.characters) || result.characters < 1 || result.characters > 5_000_000 || result.offset !== 0 || result.next_offset !== (result.characters > 8_000 ? 8_000 : null) || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, result.characters) || result.truncated !== (result.next_offset !== null)) throw new Error("Markdown import preview was invalid.");
       setMarkdownMigrationPreview(result);
-      setMarkdownMigrationStatus(`Preview ready · ${result.characters.toLocaleString()} characters · SHA-256 ${result.source_sha256}`);
+      setMarkdownMigrationStatus(`Local source ready · ${result.characters.toLocaleString()} characters · SHA-256 ${result.source_sha256}. Review further pages if needed before importing the complete file.`);
     } catch (error) { setMarkdownMigrationStatus(String(error)); }
     finally { setMarkdownMigrationBusy(false); }
+  }
+
+  async function inspectMarkdownMigrationPage(offset: number) {
+    const previous = markdownMigrationPreview;
+    const path = markdownMigrationPath.trim();
+    if (!previous || !path || markdownMigrationBusy || !Number.isInteger(offset) || offset < 0 || offset >= previous.characters || offset % 8_000) return;
+    setMarkdownMigrationBusy(true);
+    setMarkdownMigrationStatus("");
+    try {
+      const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown_page", { path, offset, sourceSha256: previous.source_sha256 });
+      const next = offset + 8_000 < previous.characters ? offset + 8_000 : null;
+      if (!result || result.source_sha256 !== previous.source_sha256 || result.characters !== previous.characters || result.offset !== offset || result.next_offset !== next || typeof result.preview !== "string" || Array.from(result.preview).length !== Math.min(8_000, previous.characters - offset) || result.truncated !== (next !== null)) throw new Error("Markdown review page was invalid. Inspect the source again.");
+      setMarkdownMigrationPreview(result);
+      setMarkdownMigrationStatus(`Showing source characters ${offset + 1}–${offset + Array.from(result.preview).length} of ${result.characters.toLocaleString()}. Import will copy the complete unchanged file.`);
+    } catch (error) {
+      setMarkdownMigrationPreview(undefined);
+      setMarkdownMigrationStatus(`${String(error)} No import was made; inspect the source again before importing.`);
+    } finally { setMarkdownMigrationBusy(false); }
   }
 
   async function importMarkdownMigration() {
@@ -5114,11 +5132,13 @@ export function App() {
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
               <h3>Import Markdown knowledge</h3>
-              <p className="muted">Preview one Markdown file from the local workspace, then copy it into a new Brain note. The preview is capped at 8,000 characters; importing stores the complete file up to 5 MB. Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
-              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
+              <p className="muted">Review a Markdown file from the local workspace in 8,000-character pages, then copy the complete unchanged file into a new Brain note (up to 5 MB). Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
+              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} disabled={markdownMigrationBusy} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); }} placeholder="relative/path/to/note.md" /></label>
               <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>
-                <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={`${markdownMigrationPreview.preview}${markdownMigrationPreview.truncated ? "\n\n[Preview truncated at 8,000 characters]" : ""}`} />
+                <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. Import copies the complete file, including pages you have not viewed.</p>
+                <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
+                {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
                 <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationDestination.trim()} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
               </>}

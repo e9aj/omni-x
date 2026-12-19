@@ -454,6 +454,118 @@ def test_exhausted_goal_stops_only_its_owned_specialists(tmp_path):
         store.db.close()
 
 
+@pytest.mark.parametrize("third_settled_before_restart", [False, True])
+def test_startup_reconciles_exhausted_goal_without_replaying_work(tmp_path, third_settled_before_restart):
+    path = tmp_path / f"goal-exhausted-restart-{third_settled_before_restart}.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Recover the exact final attempt", ["Check local evidence"],
+                             request_limit=8, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    prior = []
+    for _ in range(2):
+        old = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(old)
+        assert store.finish_running_job(old, "failed", error="synthetic failure")
+        prior.append(old)
+        store.reset_goal_step(goal["id"], 0)
+    final_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(final_id)
+    child = store.create_job("Synthetic child whose state is uncertain", parent_job_id=final_id,
+                             delegation_role="Reviewer")
+    assert store.delegations(final_id)[0]["state"] == "running"
+    if third_settled_before_restart:
+        assert store.finish_running_job(final_id, "failed", error="private synthetic failure")
+    store.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered,
+                          executor=lambda *_args: pytest.fail("startup must not replay exhausted work"))
+    try:
+        assert recovered.get_goal(goal["id"])["state"] == "active"
+        assert recovered.job(final_id)["state"] == "failed"
+        assert recovered.job(child)["state"] == "queued"
+        service.start()
+        deadline = time.monotonic() + 3
+        current = recovered.get_goal(goal["id"])
+        while time.monotonic() < deadline and current["state"] != "paused":
+            time.sleep(0.01)
+            current = recovered.get_goal(goal["id"])
+        assert current["state"] == "paused"
+        assert current["steps"][0]["job_id"] == final_id
+        assert current["steps"][0]["prior_job_ids"] == prior
+        assert current["steps"][0]["attempts"] == 3
+        assert [item["kind"] for item in current["history"]].count("goal_retry_limit_reached") == 1
+        assert all("private synthetic failure" not in item["detail"] for item in current["history"])
+        with pytest.raises(ValueError, match="retry limit reached"):
+            service.goal_action(goal["id"], "resume")
+        service._recover_goal_execution()
+        assert [item["kind"] for item in recovered.goal_history(goal["id"])].count("goal_retry_limit_reached") == 1
+        assert recovered.job(child)["state"] == "cancelled"
+        assert recovered.delegations(final_id)[0]["state"] == "cancelled"
+    finally:
+        service.close()
+        recovered.db.close()
+
+
+def test_nonexhausted_goal_restart_cancels_orphaned_children_without_retry(tmp_path):
+    path = tmp_path / "goal-orphaned-child-restart.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Review interrupted local work", ["Check the local result"],
+                             request_limit=8, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(root)
+    child = store.create_job("Synthetic specialist", parent_job_id=root, delegation_role="Reviewer")
+    grandchild = store.create_job("Synthetic nested specialist", parent_job_id=child, delegation_role="Verifier")
+    assert store.delegations(root)[0]["state"] == "running"
+    assert store.delegations(child)[0]["state"] == "running"
+    before_budget = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+    store.db.close()
+
+    recovered = Store(path)
+    service = TaskService(Settings(), store=recovered,
+                          executor=lambda *_args: pytest.fail("orphaned child must not execute"))
+    try:
+        assert recovered.job(root)["state"] == "failed"
+        service.start()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and any(recovered.job(job_id)["state"] != "cancelled" for job_id in (child, grandchild)):
+            time.sleep(0.01)
+        assert [recovered.job(job_id)["state"] for job_id in (child, grandchild)] == ["cancelled", "cancelled"]
+        assert recovered.delegations(root)[0]["state"] == "cancelled"
+        assert recovered.delegations(child)[0]["state"] == "cancelled"
+        assert recovered.get_goal(goal["id"])["state"] == "active"
+        assert recovered.get_goal(goal["id"])["steps"][0]["job_id"] == root
+        assert (recovered.request_budget(goal["id"]), recovered.token_budget(goal["id"])) == before_budget
+        assert not any(row["id"] not in {root, child, grandchild} for row in recovered.jobs())
+    finally:
+        service.close()
+        recovered.db.close()
+
+
+def test_goal_child_claim_checks_current_goal_state_even_while_parent_runs(tmp_path):
+    store = Store(tmp_path / "paused-goal-child.sqlite")
+    try:
+        goal = store.create_goal("Pause before specialist claim", ["Review local evidence"],
+                                 request_limit=4, token_limit=2000)
+        store.set_goal_state(goal["id"], "active")
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        child = store.create_job("Queued specialist", parent_job_id=root, delegation_role="Reviewer")
+        before_budget = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+        # Model the small crash window before the pause transaction settles
+        # its already-running root; a child must still recheck the goal.
+        with store.db:
+            store.db.execute("UPDATE goals SET state='paused' WHERE id=?", (goal["id"],))
+        assert store.job(root)["state"] == "running"
+        assert not store.claim_job(child)
+        assert store.job(child)["state"] == "cancelled"
+        assert store.delegations(root)[0]["state"] == "cancelled"
+        assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == before_budget
+    finally:
+        store.db.close()
+
+
 def test_goal_queued_checkpoint_recovers_after_service_restart_without_duplicate_job(tmp_path):
     path = tmp_path / "goal-restart.sqlite"
     first_store = Store(path)

@@ -2212,9 +2212,45 @@ class Store:
             now = time.time()
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
-                row = self.db.execute("SELECT policy_json FROM jobs WHERE id=? AND state='queued'", (job_id,)).fetchone()
+                row = self.db.execute("SELECT policy_json,parent_job_id FROM jobs WHERE id=? AND state='queued'", (job_id,)).fetchone()
                 if not row:
                     return False
+                if row["parent_job_id"]:
+                    parent = self.db.execute("SELECT state FROM jobs WHERE id=?", (row["parent_job_id"],)).fetchone()
+                    lineage = self.db.execute(
+                        "WITH RECURSIVE parents(id,parent_job_id,policy_json) AS ("
+                        "SELECT id,parent_job_id,policy_json FROM jobs WHERE id=? "
+                        "UNION SELECT j.id,j.parent_job_id,j.policy_json FROM jobs j JOIN parents p ON j.id=p.parent_job_id) "
+                        "SELECT id,policy_json FROM parents", (row["parent_job_id"],)).fetchall()
+                    goal_owned = False
+                    goal_active = False
+                    for ancestor in lineage:
+                        try:
+                            ancestor_policy = json.loads(ancestor["policy_json"] or "{}")
+                        except (TypeError, ValueError):
+                            continue
+                        if isinstance(ancestor_policy, dict) and (ancestor_policy.get("goal_id") or ancestor_policy.get("goal_step_id")):
+                            goal_owned = True
+                            goal_id = ancestor_policy.get("goal_id")
+                            step_id = ancestor_policy.get("goal_step_id")
+                            if isinstance(goal_id, str) and isinstance(step_id, str):
+                                goal = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone()
+                                if goal and goal["state"] == "active":
+                                    try:
+                                        steps = json.loads(goal["steps_json"])
+                                        index = int(goal["current_step"])
+                                        goal_active = bool(0 <= index < len(steps) and steps[index].get("id") == step_id
+                                                           and steps[index].get("job_id") == ancestor["id"]
+                                                           and steps[index].get("state") == "running")
+                                    except (TypeError, ValueError, KeyError):
+                                        pass
+                            break
+                    if not parent or (goal_owned and (parent["state"] != "running" or not goal_active)):
+                        self.db.execute("UPDATE jobs SET state='cancelled',error='owning parent is not running',finished=?,updated=? "
+                                        "WHERE id=? AND state='queued'", (now, now, job_id))
+                        self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='owning parent is not running',updated=? "
+                                        "WHERE child_job_id=? AND state='running'", (now, job_id))
+                        return False
                 try:
                     policy = json.loads(row["policy_json"] or "{}")
                 except (TypeError, ValueError):

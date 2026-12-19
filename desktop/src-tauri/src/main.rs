@@ -1617,6 +1617,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_inspect_markdown_page(path: String, offset: u32, source_sha256: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md") ||
+            offset > 5_000_000 || offset % 8_000 != 0 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("Markdown review page is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/markdown?path={}&offset={offset}&source_sha256={}",
+            encode_query(&path), encode_query(&source_sha256)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_import_markdown(path: String, source_sha256: String, destination: String) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md") ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
@@ -2688,6 +2700,7 @@ fn main() {
             backend_brain_import_conversation,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,
+            backend_brain_inspect_markdown_page,
             backend_brain_import_markdown,
             backend_tasks,
             backend_task_detail,

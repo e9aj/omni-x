@@ -267,6 +267,25 @@ class TaskService:
                 if not 0 <= index < len(steps):
                     continue
                 current = steps[index]
+                attempts = current.get("attempts")
+                if (current.get("task_state") in {"failed", "cancelled"} and current.get("job_id")
+                        and isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 3):
+                    # The previous owner may have crashed after settling its
+                    # final attempt but before recording the durable stop.
+                    # Reuse the exact-bound, idempotent stop transaction;
+                    # never dispatch or reset an uncertain terminal job.
+                    try:
+                        for child_id in self.store.pause_exhausted_goal_after_job(current["job_id"]):
+                            child_cancel = self._cancel.get(child_id)
+                            if child_cancel:
+                                child_cancel.set()
+                    except Exception:
+                        try:
+                            self.store.event(goal["id"], "goal_continuation_blocked",
+                                             "Attempt-limit recovery could not be completed; review this goal before further work.")
+                        except Exception:
+                            pass
+                    continue
                 if current.get("task_state") == "completed" and current.get("job_id"):
                     goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
                 try:

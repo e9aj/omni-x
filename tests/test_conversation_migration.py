@@ -399,3 +399,65 @@ def test_markdown_preview_discloses_truncation_but_import_preserves_complete_fil
     imported = (tmp_path / "vault" / result["path"]).read_text(encoding="utf-8")
     assert content in imported
     assert result["characters"] == len(content)
+
+
+def test_markdown_review_pages_are_bounded_and_bound_to_exact_source(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "long-note.md"
+    content = "A" * 8_000 + "Later approved content" + "B" * 8_000
+    source.write_text(content, encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    first = inspect_markdown_source(extractor, source.name)
+    assert first["offset"] == 0 and first["next_offset"] == 8_000
+    assert first["preview"] == "A" * 8_000
+    later = inspect_markdown_source(extractor, source.name, 8_000, first["source_sha256"])
+    assert later["offset"] == 8_000 and later["next_offset"] == 16_000
+    assert later["preview"].startswith("Later approved content")
+    final = inspect_markdown_source(extractor, source.name, 16_000, first["source_sha256"])
+    assert final["next_offset"] is None and final["truncated"] is False
+    with pytest.raises(ConversationImportError, match="page is invalid"):
+        inspect_markdown_source(extractor, source.name, 8_001, first["source_sha256"])
+    source.write_text(content + " changed", encoding="utf-8")
+    with pytest.raises(ConversationImportError, match="changed since preview"):
+        inspect_markdown_source(extractor, source.name, 8_000, first["source_sha256"])
+    assert not (tmp_path / "vault").exists()
+    source.write_text("😀" * 8_000 + "Visible after Unicode page", encoding="utf-8")
+    unicode_first = inspect_markdown_source(extractor, source.name)
+    assert len(unicode_first["preview"]) == 8_000 and unicode_first["next_offset"] == 8_000
+    assert inspect_markdown_source(extractor, source.name, 8_000, unicode_first["source_sha256"])["preview"] == "Visible after Unicode page"
+
+
+def test_markdown_review_page_api_requires_auth_and_exact_hash(monkeypatch, tmp_path):
+    from omnix.desktop_server import DesktopServer, Handler
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "note.md").write_text("A" * 8_000 + "Later private local text", encoding="utf-8")
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/v1/brain/import/markdown?path=note.md"
+    headers = {"Authorization": "Bearer unit-test-token", "Origin": "tauri://localhost"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=3) as response:
+            first = json.loads(response.read())
+        page_url = base + f"&offset=8000&source_sha256={first['source_sha256']}"
+        with urllib.request.urlopen(urllib.request.Request(page_url, headers=headers), timeout=3) as response:
+            later = json.loads(response.read())
+        assert later["preview"] == "Later private local text"
+        assert later["next_offset"] is None
+        with pytest.raises(urllib.error.HTTPError) as unauthorised:
+            urllib.request.urlopen(page_url, timeout=3)
+        assert unauthorised.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as missing_hash:
+            urllib.request.urlopen(urllib.request.Request(base + "&offset=8000", headers=headers), timeout=3)
+        assert missing_hash.value.code == 400
+        assert not (tmp_path / "vault").exists()
+    finally:
+        server.shutdown()
+        thread.join(3)
+        server.server_close()

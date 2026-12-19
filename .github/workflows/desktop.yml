@@ -1348,6 +1348,13 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_runtime_execute.py
+      - name: Inspect packaged Python PE loader metadata
+        if: always()
+        shell: pwsh
+        timeout-minutes: 1
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_lpac_python_pe.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

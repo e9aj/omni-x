@@ -336,19 +336,31 @@ def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, ex
             "complete": True, "failed": None}
 
 
-def inspect_markdown_source(extractor: DocumentExtractor, path: str) -> dict:
-    """Preview one user-selected Markdown file for a local Brain import."""
+def inspect_markdown_source(extractor: DocumentExtractor, path: str, offset: int = 0,
+                            expected_sha256: str | None = None) -> dict:
+    """Review one bounded page of an unchanged local Markdown import source."""
     if not isinstance(path, str) or Path(path).suffix.lower() != ".md":
         raise ConversationImportError("choose one Markdown (.md) file from the workspace")
+    if type(offset) is not int or offset < 0 or offset > MAX_MARKDOWN_IMPORT_BYTES or offset % 8_000:
+        raise ConversationImportError("Markdown review page is invalid")
+    if offset and (not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256)):
+        raise ConversationImportError("Markdown preview is invalid; inspect the source again")
     raw = extractor.read_bytes(path, max_bytes=MAX_MARKDOWN_IMPORT_BYTES)
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ConversationImportError("Markdown source changed since preview; inspect it again before importing")
     try:
         content = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
         raise ConversationImportError("Markdown source is not UTF-8") from exc
     if not content.strip():
         raise ConversationImportError("Markdown source is empty")
-    return {"source_sha256": hashlib.sha256(raw).hexdigest(), "characters": len(content),
-            "preview": content[:8_000], "truncated": len(content) > 8_000}
+    if offset >= len(content):
+        raise ConversationImportError("Markdown review page is unavailable")
+    next_offset = offset + 8_000 if offset + 8_000 < len(content) else None
+    return {"source_sha256": digest, "characters": len(content), "offset": offset,
+            "next_offset": next_offset, "preview": content[offset:offset + 8_000],
+            "truncated": next_offset is not None}
 
 
 def import_markdown_source(extractor: DocumentExtractor, vault, path: str, expected_sha256: str, destination: str) -> dict:

@@ -363,9 +363,19 @@ class Handler(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/v1/brain/import/markdown":
             from .conversation_migration import inspect_markdown_source
             from .document_intelligence import DocumentExtractor
-            relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            query = parse_qs(urlsplit(self.path).query)
             try:
-                self._json(200, inspect_markdown_source(DocumentExtractor(workspace_dir()), relative))
+                if set(query) == {"path"} and all(len(values) == 1 for values in query.values()):
+                    result = inspect_markdown_source(DocumentExtractor(workspace_dir()), query["path"][0])
+                elif set(query) == {"path", "offset", "source_sha256"} and all(len(values) == 1 for values in query.values()):
+                    offset = query["offset"][0]
+                    if not offset.isascii() or not offset.isdecimal() or len(offset) > 7:
+                        raise ValueError("Markdown review page is invalid")
+                    result = inspect_markdown_source(DocumentExtractor(workspace_dir()), query["path"][0],
+                                                     int(offset), query["source_sha256"][0])
+                else:
+                    raise ValueError("Markdown review request is invalid")
+                self._json(200, result)
             except (ValueError, OSError) as exc:
                 self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/search":

@@ -1,0 +1,26 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./screen-selective-redaction.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { screenTextMatches, previewSelectiveRedaction, selectiveRedactionMatches } = module.exports;
+const text = "Alice here\nAlice and alice\nAlice again";
+assert.deepEqual(screenTextMatches(text, "Alice").map(({ line, column }) => [line, column]), [[1, 1], [2, 1], [3, 1]]);
+const preview = previewSelectiveRedaction(text, "Alice", [2, 0]);
+assert.equal(preview.text, "[REDACTED] here\nAlice and alice\n[REDACTED] again");
+assert.deepEqual(preview.selected, [0, 2]);
+assert.equal(selectiveRedactionMatches(preview, text, "Alice", [0, 2]), true);
+assert.equal(selectiveRedactionMatches(preview, text + "!", "Alice", [0, 2]), false);
+assert.equal(selectiveRedactionMatches(preview, text, "alice", [0, 2]), false);
+assert.equal(selectiveRedactionMatches(preview, text, "Alice", [1]), false);
+assert.throws(() => previewSelectiveRedaction(text, "Alice", [0, 0]));
+assert.throws(() => previewSelectiveRedaction(text, "Alice", [3]));
+assert.throws(() => screenTextMatches("ab ".repeat(101), "ab"));
+assert.throws(() => screenTextMatches(text, "a"));
+assert.throws(() => screenTextMatches(text, "Alice\n"));
+assert.deepEqual(screenTextMatches("😀😀", "😀").map((m) => [m.start, m.end]), [[0, 2], [2, 4]]);
+assert.throws(() => previewSelectiveRedaction("x".repeat(20_000), "xx", [0]));
+console.log("screen selective redaction checks passed");

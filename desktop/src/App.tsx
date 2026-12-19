@@ -121,6 +121,7 @@ const StudioView = lazy(() => import("./StudioView"));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
+const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
@@ -7808,6 +7809,7 @@ export function App() {
               {clipboardImageUrl && <>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <FeatureLoadBoundary feature="Screenshot text excerpt"><Suspense fallback={<p role="status">Loading text selection…</p>}><ScreenTextExcerpt key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(text); setClipboardImageStatus("Reviewed excerpt applied to the text only. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
+                <FeatureLoadBoundary feature="Selective screenshot text redaction"><Suspense fallback={<p role="status">Loading text redaction…</p>}><ScreenSelectiveRedaction key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrText(text); setClipboardImageStatus("Selected text occurrences redacted locally. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={previewEverySelectedScreenshotTextMatch}>Preview all exact matches</button>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={scanScreenshotReviewForSensitiveText}>Find possible private text locally</button>

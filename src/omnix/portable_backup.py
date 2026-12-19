@@ -20,7 +20,9 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .brain import MarkdownVault, _windows_open_pinned_regular_file, _windows_pin_directories
+from .brain import (MarkdownVault, _require_private_regular_file, _reject_windows_devices,
+                    _windows_open_pinned_regular_file, _windows_pin_directories)
+from .native_browser import _open_posix_beneath, _windows_final_path
 
 MAGIC = b"OMX-EXPORT-1\0"
 MAX_DB = 50_000_000
@@ -185,12 +187,33 @@ def create_encrypted_export(database: Path, vault: Path, destination: Path, pass
     return {"notes": len(notes), "database_bytes": len(db), "encrypted_bytes": len(header) + len(ciphertext)}
 
 
+def _read_archive(source: Path) -> bytes:
+    """Read a bounded regular archive through a verified, non-redirected handle."""
+    source = source.expanduser()
+    if ".." in source.parts:
+        raise ValueError("redirected encrypted export path")
+    source = source.absolute()
+    if os.name == "nt":
+        _reject_windows_devices(source)
+        fd = _windows_open_pinned_regular_file(source)
+    else:
+        fd = _open_posix_beneath(source, Path(source.anchor))
+    with os.fdopen(fd, "rb") as stream:
+        _require_private_regular_file(stream.fileno())
+        if os.name == "nt" and _windows_final_path(stream) != source:
+            raise ValueError("redirected encrypted export path")
+        size = os.fstat(stream.fileno()).st_size
+        if not len(MAGIC) + 44 <= size <= MAX_TOTAL + 100:
+            raise ValueError("encrypted export size is invalid")
+        blob = stream.read(MAX_TOTAL + 101)
+    if len(blob) != size:
+        raise ValueError("encrypted export changed or exceeded its size limit")
+    return blob
+
+
 def _verified_contents(source: Path, passphrase: str) -> tuple[dict[str, int], bytes, list[tuple[str, bytes]]]:
     """Authenticate every entry before permitting any staging write."""
-    source = source.expanduser().resolve(strict=True)
-    if not source.is_file() or source.stat().st_size > MAX_TOTAL + 100 or source.stat().st_size < len(MAGIC) + 44:
-        raise ValueError("encrypted export size is invalid")
-    blob = source.read_bytes()
+    blob = _read_archive(source)
     if not blob.startswith(MAGIC):
         raise ValueError("encrypted export format is invalid")
     salt, nonce = blob[len(MAGIC):len(MAGIC)+16], blob[len(MAGIC)+16:len(MAGIC)+28]

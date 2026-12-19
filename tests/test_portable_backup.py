@@ -16,6 +16,7 @@ from omnix.portable_backup import (
     recovery_rollback_manifest,
     MAGIC,
     _key,
+    _read_archive,
     create_encrypted_export,
     stage_encrypted_export,
     preview_staged_recovery,
@@ -23,6 +24,38 @@ from omnix.portable_backup import (
     verify_staged_export,
 )
 from omnix.store import Store
+
+
+def test_archive_reads_are_bounded_and_reject_redirected_files(tmp_path, monkeypatch):
+    archive = tmp_path / "fixture.omx"
+    data = b"x" * (len(MAGIC) + 144)
+    archive.write_bytes(data)
+    assert _read_archive(archive) == data
+    monkeypatch.setattr("omnix.portable_backup.MAX_TOTAL", 1)
+    with pytest.raises(ValueError, match="size"):
+        _read_archive(archive)
+    monkeypatch.undo()
+    linked = tmp_path / "linked.omx"
+    try:
+        os.link(archive, linked)
+    except OSError:
+        pytest.skip("hard links are unavailable on this filesystem")
+    with pytest.raises((ValueError, OSError)):
+        _read_archive(linked)
+
+
+def test_archive_rejects_symbolic_links_and_parent_traversal(tmp_path):
+    archive = tmp_path / "fixture.omx"
+    archive.write_bytes(b"x" * (len(MAGIC) + 44))
+    with pytest.raises(ValueError, match="redirected"):
+        _read_archive(tmp_path / "child" / ".." / archive.name)
+    linked = tmp_path / "link.omx"
+    try:
+        linked.symlink_to(archive)
+    except OSError:
+        pytest.skip("symbolic links are unavailable on this filesystem")
+    with pytest.raises((ValueError, OSError)):
+        _read_archive(linked)
 
 
 def _fixture(tmp_path):

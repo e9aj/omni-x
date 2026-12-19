@@ -3,7 +3,10 @@ import { createServer } from 'vite';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom' });
+// SSR tests load one component directly and do not need a background browser
+// dependency scan, which can race server.close() after the assertions finish.
+const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] },
+  server: { middlewareMode: true }, appType: 'custom' });
 try {
   const { default: SafeMarkdown } = await server.ssrLoadModule('/src/SafeMarkdown.tsx');
   const html = renderToStaticMarkup(createElement(SafeMarkdown, {

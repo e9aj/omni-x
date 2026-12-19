@@ -11,6 +11,10 @@ on:
         description: Build a separate instrumented worker and test synthetic LPAC boundaries
         type: boolean
         default: false
+      lpac_immutable_experiment:
+        description: Test private read-only runtime staging with actual workers
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -1600,6 +1604,14 @@ jobs:
         env:
           OMNIX_LPAC_CPYTHON_EXPERIMENT: '1'
         run: ./scripts/run_lpac_cpython_experiment.ps1
+      - name: Experimental protected LPAC runtime staging
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_immutable_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-immutable-experiment]'))) }}
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_immutable.py
       - uses: actions/setup-python@v5
         if: always()
         with:

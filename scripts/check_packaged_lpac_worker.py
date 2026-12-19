@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from omnix.windows_lpac_worker import LpacWorker
+from omnix.windows_lpac_worker import ImmutableRuntimeError, LpacWorker
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
 from omnix.process_identity import current_windows_creation_time
 from omnix.providers import PROVIDERS
@@ -42,7 +42,7 @@ def _probe_request(case: str, handle: int | None, pid: int, created: int) -> tup
     return request, expected
 
 
-def _check_packaged_case(bundle: Path, case: str) -> None:
+def _check_packaged_case(bundle: Path, case: str, *, immutable_runtime: bool = False) -> None:
     if os.name != "nt":
         raise RuntimeError("packaged LPAC worker check requires Windows")
     import msvcrt
@@ -72,6 +72,7 @@ def _check_packaged_case(bundle: Path, case: str) -> None:
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_stdin, child_stdout, child_stderr))
         with LpacWorker(executable, ("--provider-worker",), ipc_handles=handles, stage_bundle=True,
+                        immutable_runtime=immutable_runtime,
                         parent_watch=case != "legacy-invalid") as worker:
             phase = "started"
             if os.environ.get("OMNIX_LPAC_TRACE_ACTIVE") == "1" and worker.pid:
@@ -103,6 +104,8 @@ def _check_packaged_case(bundle: Path, case: str) -> None:
             raise RuntimeError("packaged worker never reached the governed input path")
         if json.loads(output) != expected:
             raise RuntimeError("packaged worker did not return the exact expected probe response")
+    except ImmutableRuntimeError:
+        raise
     except Exception:
         diagnostic = classify_lpac_boot(error_output, output, code, phase)
         raise RuntimeError(f"packaged provider LPAC {case} exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None
@@ -111,9 +114,9 @@ def _check_packaged_case(bundle: Path, case: str) -> None:
             close_fd(fd)
 
 
-def check_packaged_worker(bundle: Path) -> None:
+def check_packaged_worker(bundle: Path, *, immutable_runtime: bool = False) -> None:
     for case in _CASES:
-        _check_packaged_case(bundle, case)
+        _check_packaged_case(bundle, case, immutable_runtime=immutable_runtime)
 
 
 if __name__ == "__main__":

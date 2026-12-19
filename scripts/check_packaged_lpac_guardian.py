@@ -6,11 +6,11 @@ import json
 import os
 from pathlib import Path
 
-from omnix.windows_lpac_worker import LpacWorker
+from omnix.windows_lpac_worker import ImmutableRuntimeError, LpacWorker
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
 
 
-def check_guardian_worker(bundle: Path) -> None:
+def check_guardian_worker(bundle: Path, *, immutable_runtime: bool = False) -> None:
     if os.name != "nt":
         raise RuntimeError("packaged Guardian LPAC check requires Windows")
     import msvcrt
@@ -44,7 +44,8 @@ def check_guardian_worker(bundle: Path) -> None:
         for fd in (child_stdin, child_stdout, child_stderr):
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_stdin, child_stdout, child_stderr))
-        with LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True) as worker:
+        with LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True,
+                        immutable_runtime=immutable_runtime) as worker:
             phase = "started"
             if os.environ.get("OMNIX_LPAC_TRACE_ACTIVE") == "1" and worker.pid:
                 try:
@@ -69,6 +70,8 @@ def check_guardian_worker(bundle: Path) -> None:
             raise RuntimeError("packaged Guardian worker did not complete")
         if json.loads(output) != expected:
             raise RuntimeError("packaged Guardian worker returned invalid or unredacted metadata")
+    except ImmutableRuntimeError:
+        raise
     except Exception:
         diagnostic = classify_lpac_boot(error_output, output, code, phase)
         raise RuntimeError(f"packaged Guardian LPAC exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None

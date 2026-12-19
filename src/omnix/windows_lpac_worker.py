@@ -27,6 +27,19 @@ class LpacUnavailable(RuntimeError):
     """The requested Windows isolation could not be proved before execution."""
 
 
+class ImmutableRuntimeError(LpacUnavailable):
+    """A fixed diagnostic category, with no paths or native error text."""
+
+    CATEGORIES = frozenset({"profile", "directory", "staging", "launch", "access",
+                            "cleanup", "worker_boot", "native_compile", "host_control", "native_boundary"})
+
+    def __init__(self, category: str):
+        if category not in self.CATEGORIES:
+            raise ValueError("invalid immutable runtime diagnostic category")
+        self.category = category
+        super().__init__(category)
+
+
 _CREATE_SUSPENDED = 0x00000004
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -251,6 +264,7 @@ class LpacWorker:
                  *, ipc_handles: tuple[int, int, int] | None = None,
                  stage_binary: bool = False, stage_bundle: bool = False,
                  parent_watch: bool = False,
+                 immutable_runtime: bool = False,
                  capture_image_mitigations: bool = False,
                  diagnostic_attach: Callable[[int, int], None] | None = None):
         if os.name != "nt":
@@ -274,6 +288,11 @@ class LpacWorker:
             raise ValueError("LPAC parent watch requires a staged bundle and explicit IPC")
         if type(capture_image_mitigations) is not bool:
             raise ValueError("LPAC mitigation diagnostic selection is invalid")
+        if (type(immutable_runtime) is not bool or immutable_runtime and
+                (not stage_bundle or os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC") != "1"
+                 or os.environ.get("GITHUB_ACTIONS") != "true"
+                 or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted")):
+            raise ValueError("immutable runtime staging requires the hosted diagnostic gate")
         if diagnostic_attach is not None and (not callable(diagnostic_attach) or not stage_bundle
                                               or os.environ.get("OMNIX_LPAC_LOADER_DIAGNOSTIC") != "1"):
             raise ValueError("LPAC diagnostic attach requires the explicit packaged test gate")
@@ -292,22 +311,39 @@ class LpacWorker:
         self.parent_watch_handle: int | None = None
         self.image_mitigations: dict[str, bool] | None = None
         self._staged_executable: Path | None = None
+        self._runtime_stage_root: Path | None = None
         self._staged_files: list[Path] = []
         self._staged_directories: list[Path] = []
         self.pid: int | None = None
+        phase = "profile"
         try:
             self._create_profile()
+            self._stage_root = self._folder
+            if immutable_runtime:
+                from .windows_lpac_runtime_stage import create_runtime_directory
+                phase = "directory"
+                self._runtime_stage_root = create_runtime_directory(
+                    self._folder.parents[2], self._kernel, self._advapi, self._sid)
+                self._stage_root = self._runtime_stage_root
+            phase = "staging"
             if stage_binary or stage_bundle:
-                self._staged_executable = self._folder / executable.name
+                self._staged_executable = self._stage_root / executable.name
                 self._stage_file(executable, self._staged_executable)
             if stage_bundle:
                 self._stage_onedir(executable.parent / "_internal")
+            phase = "launch"
             self._launch(str(self._staged_executable or executable), arguments, ipc_handles)
         except BaseException as exc:
             try:
                 self.close()
             except LpacUnavailable as cleanup_error:
+                if immutable_runtime and isinstance(exc, Exception):
+                    raise ImmutableRuntimeError("cleanup") from None
                 exc.add_note(f"LPAC launch cleanup was unverified: {cleanup_error}")
+            if immutable_runtime and isinstance(exc, Exception):
+                if isinstance(exc, ImmutableRuntimeError):
+                    raise exc from None
+                raise ImmutableRuntimeError(phase) from None
             raise
 
     def _create_profile(self) -> None:
@@ -352,9 +388,9 @@ class LpacWorker:
         _require(info.st_size <= 400_000_000, "LPAC bundle file exceeds its size limit")
         try:
             with os.fdopen(_windows_open_pinned_regular_file(source_path), "rb") as source, destination.open("xb") as staged:
+                self._staged_files.append(destination)
                 _require(_windows_final_path(source) == source_path,
                          "LPAC bundle file resolved outside its selected path")
-                self._staged_files.append(destination)
                 digest = hashlib.sha256()
                 copied = 0
                 while chunk := source.read(1024 * 1024):
@@ -382,7 +418,7 @@ class LpacWorker:
             _require(depth <= 12 and len(self._staged_directories) + len(directories) <= 500,
                      "LPAC bundle directory limit exceeded")
             self._safe_bundle_file(current, directory=True)
-            target_directory = self._folder / relative
+            target_directory = self._stage_root / relative
             target_directory.mkdir()
             self._staged_directories.append(target_directory)
             with os.scandir(current) as entries:
@@ -400,7 +436,7 @@ class LpacWorker:
                              "LPAC bundle file count or total size limit exceeded")
                     files.append((path, relative / entry.name))
         for source_path, relative in files:
-            self._stage_file(source_path, self._folder / relative)
+            self._stage_file(source_path, self._stage_root / relative)
 
     def _launch(self, application: str, arguments: tuple[str, ...], ipc_handles: tuple[int, int, int] | None) -> None:
         kernel = self._kernel
@@ -455,6 +491,14 @@ class LpacWorker:
                 "Windows LPAC worker could not be created")
             self.pid = int(self._process.dwProcessId)
             _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)
+            if self._runtime_stage_root is not None:
+                from .windows_lpac_runtime_stage import verify_runtime_access
+                try:
+                    verify_runtime_access(self._process.hProcess,
+                        [self._runtime_stage_root, *self._staged_directories, *self._staged_files],
+                        self._runtime_stage_root.parent, kernel, self._advapi, _GenericMapping)
+                except Exception:
+                    raise ImmutableRuntimeError("access") from None
             self._job = kernel.CreateJobObjectW(None, None)
             _require(bool(self._job), "owned LPAC Job Object could not be created")
             limits = _ExtendedLimitInformation()
@@ -535,6 +579,11 @@ class LpacWorker:
                 directory.rmdir()
             except OSError:
                 failures.append("staged worker directory could not be removed")
+        if self._runtime_stage_root is not None:
+            try:
+                self._runtime_stage_root.rmdir()
+            except OSError:
+                failures.append("protected runtime directory could not be removed")
         if self._sid:
             if self._advapi.FreeSid(self._sid):
                 failures.append("AppContainer SID could not be released")
@@ -544,6 +593,8 @@ class LpacWorker:
                 failures.append("disposable AppContainer profile could not be removed")
             self._profile_created = False
         if failures:
+            if self._runtime_stage_root is not None:
+                raise ImmutableRuntimeError("cleanup")
             raise LpacUnavailable("; ".join(failures))
 
     def __enter__(self) -> "LpacWorker":

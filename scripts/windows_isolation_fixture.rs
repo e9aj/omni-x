@@ -201,10 +201,42 @@ fn diagnostic_load_error(error: u32) -> i32 {
     }
 }
 
+// Fixed synthetic fixture only. Obtain handles to test access rights without
+// changing, deleting or writing any file, including when the policy is wrong.
+fn immutable_runtime_access(expect_denial: bool) -> i32 {
+    let Ok(executable) = env::current_exe() else { return 96; };
+    let Some(root) = executable.parent() else { return 96; };
+    let marker = root.join("_internal").join("omnix-lpac-immutable-fixture.txt");
+    if fs::File::open(&executable).is_err() || fs::File::open(&marker).is_err() { return 97; }
+    // The executable is mapped while running, so write-open may be denied by
+    // image sharing even to the host. Check its DACL before launch instead.
+    for path in [&marker] {
+        for access in [0x0002, 0x0004, 0x0010, 0x0100, 0x10000, 0x40000, 0x80000] {
+            let result = fs::OpenOptions::new().access_mode(access).open(path);
+            match result {
+                Err(error) if expect_denial && error.raw_os_error() == Some(5) => {}
+                Ok(_) if !expect_denial => {}
+                _ => return 98,
+            }
+        }
+    }
+    for access in [0x0002, 0x0004, 0x0040, 0x0100, 0x10000, 0x40000, 0x80000] {
+        let result = fs::OpenOptions::new().access_mode(access).custom_flags(0x02000000).open(root);
+        match result {
+            Err(error) if expect_denial && error.raw_os_error() == Some(5) => {}
+            Ok(_) if !expect_denial => {}
+            _ => return 99,
+        }
+    }
+    0
+}
+
 fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
+        "runtime-immutable-control" if args[2] == "synthetic" => immutable_runtime_access(false),
+        "runtime-immutable-probe" if args[2] == "synthetic" => immutable_runtime_access(true),
         "runtime-actctx-1" if args[2] == "python313.dll" => probe_activation_context(1),
         "runtime-actctx-2" if args[2] == "python313.dll" => probe_activation_context(2),
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),

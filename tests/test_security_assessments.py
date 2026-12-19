@@ -1129,6 +1129,33 @@ def test_approved_remediation_requires_explicit_withdrawal_before_plan_change(tm
     store.db.close()
 
 
+def test_legacy_post_approval_plan_cannot_be_marked_fixed_without_renewed_approval(tmp_path):
+    store = Store(tmp_path / "legacy-remediation-approval.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], finding_payload())
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    with store.db:
+        store.db.execute("UPDATE security_assessment_findings SET state='remediation_approved' WHERE id=?", (finding["id"],))
+        store.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_state_changed','Finding state changed to remediation_approved',?)", (assessment["id"], finding["id"], time.time()))
+        store.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_remediation_updated',?,?)", (assessment["id"], finding["id"], json.dumps({
+            "owner": "Fixture team", "due_date": None, "plan": "Late legacy plan",
+            "verification_note": "Legacy owner note after approval",
+        }), time.time()))
+    with pytest.raises(ValueError, match="withdraw and reapprove this legacy finding"):
+        transition_finding(store, assessment["id"], finding["id"], "fixed", "remediation_approved")
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "remediation_approved")
+    finding = transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
+    with pytest.raises(ValueError, match="verification note"):
+        transition_finding(store, assessment["id"], finding["id"], "fixed", "remediation_approved")
+    finding = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": None, "plan": "Late legacy plan",
+        "verification_note": "Owner rechecked the controlled fixture", "expected_updated": finding["updated"],
+    })
+    fixed = transition_finding(store, assessment["id"], finding["id"], "fixed", "remediation_approved")
+    assert fixed["state"] == "fixed"
+    store.db.close()
+
+
 def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     store = Store(tmp_path / "guardian-report.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))

@@ -4521,12 +4521,16 @@ if (-not $ChatGPTOnly) {
   $finding = @($assessment.findings | Where-Object { $_.title -ceq $findingTitle } | Select-Object -First 1)[0]
   if (-not $finding -or $finding.state -cne 'open' -or $finding.target -cne $assessmentTarget) { throw 'Packaged Security workspace did not persist the exact-scope synthetic finding' }
   Invoke-DesktopButton 'Mark reviewed' -ForcePointer
-  Invoke-DesktopButton 'Approve remediation' -ForcePointer
-  Confirm-DesktopDialog 'OK'
   Set-DesktopValueWithKeyboard 'Remediation owner reference' 'Synthetic security team'
   Set-DesktopValueWithKeyboard 'Remediation plan' 'Update the pinned synthetic component and rerun the local fixture.'
-  Set-DesktopValueWithKeyboard 'Verification note' 'Synthetic fixture regression passed after the controlled update.'
   Invoke-DesktopButton 'Save remediation record' -ForcePointer
+  $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
+  $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
+  if ($finding.state -cne 'triaged' -or $finding.remediation.owner -cne 'Synthetic security team' -or $finding.remediation.plan -cne 'Update the pinned synthetic component and rerun the local fixture.') { throw 'Packaged Guardian did not save the exact remediation plan before approval' }
+  Invoke-DesktopButton 'Approve saved remediation plan' -ForcePointer
+  Confirm-DesktopDialog 'OK'
+  Set-DesktopValueWithKeyboard 'Verification note' 'Synthetic fixture regression passed after the controlled update.'
+  Invoke-DesktopButton 'Save verification note' -ForcePointer
   $assessment = @((Invoke-RestMethod -Uri "$Base/v1/security/assessments" -Headers $Headers -TimeoutSec 3).assessments | Where-Object { $_.id -ceq $assessment.id } | Select-Object -First 1)[0]
   $finding = @($assessment.findings | Where-Object { $_.id -ceq $finding.id } | Select-Object -First 1)[0]
   if ($finding.state -cne 'remediation_approved' -or $finding.remediation.owner -cne 'Synthetic security team' -or $finding.remediation.verification_note -cne 'Synthetic fixture regression passed after the controlled update.' -or $finding.remediation.verification_current -ne $true) { throw 'Packaged Guardian remediation form did not persist current bounded verification evidence' }

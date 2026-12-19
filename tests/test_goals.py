@@ -2465,6 +2465,14 @@ def test_goal_milestone_suggestion_is_bounded_editable_and_inert(tmp_path):
             "Inspect   the local fixture\nInspect the local fixture; Record the finding")
         assert repeated["method"] == "explicit_clauses"
         assert repeated["acceptance_criteria"] == ["Inspect   the local fixture", "Record the finding"]
+        ordered = service.suggest_goal_milestones(
+            "First, inspect the local fixture. Then, record the finding. Finally, verify the saved result.")
+        assert ordered["method"] == "explicit_clauses"
+        assert ordered["acceptance_criteria"] == [
+            "inspect the local fixture.", "record the finding.", "verify the saved result."]
+        assert ordered["source_objective"].startswith("First,")
+        assert service.suggest_goal_milestones(
+            "Inspect the local fixture. Then, record the finding.")["method"] == "review_template"
         assert "Nothing was saved, executed or sent" in explicit["disclosure"]
         assert store.goals() == [] and store.jobs(10) == []
 
@@ -2477,6 +2485,8 @@ def test_goal_milestone_suggestion_is_bounded_editable_and_inert(tmp_path):
             service.suggest_goal_milestones("; ".join(f"Step {index}" for index in range(11)))
         with pytest.raises(ValueError, match="500 characters"):
             service.suggest_goal_milestones("First result\n" + "x" * 501)
+        with pytest.raises(ValueError, match="500 characters"):
+            service.suggest_goal_milestones("First, inspect. Then, " + "x" * 501)
         with pytest.raises(ValueError, match="credential"):
             service.suggest_goal_milestones("Check the local fixture; password=synthetic-secret")
         assert store.goals() == [] and store.jobs(10) == []

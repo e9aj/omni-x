@@ -161,12 +161,22 @@ class TaskService:
         clauses: list[str] = []
         seen: set[str] = set()
         for line in source.splitlines():
-            for fragment in re.split(r";(?=\s|$)", line):
+            fragments = re.split(r";(?=\s|$)", line)
+            # A single-line objective can already specify an ordered plan.
+            # Recognise only explicit sentence-boundary markers; ordinary
+            # prose remains the conservative editable review template.
+            if len(fragments) == 1 and re.match(r"^\s*First,\s", line, re.I):
+                ordered = re.split(r"(?<=[.!?])\s+(?=(?:Then|Next|Finally),\s)", line, flags=re.I)
+                if len(ordered) >= 2:
+                    fragments = ordered
+            for fragment in fragments:
                 item = re.sub(r"^(?:[-*•]\s+|\d{1,2}[.)]\s+)", "", fragment.strip()).strip()
+                if len(fragments) >= 2 and re.match(r"^(?:First|Then|Next|Finally),\s", item, re.I):
+                    item = re.sub(r"^(?:First|Then|Next|Finally),\s+", "", item, flags=re.I)
                 if not item:
                     continue
                 if len(item) > 500:
-                    if len(source.splitlines()) > 1 or ";" in source:
+                    if len(source.splitlines()) > 1 or len(fragments) > 1:
                         raise ValueError("each suggested milestone must be 500 characters or fewer")
                     clauses = []
                     break

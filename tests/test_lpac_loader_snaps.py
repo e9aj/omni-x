@@ -7,6 +7,7 @@ from pathlib import Path
 
 from scripts.lpac_loader_snaps import (
     _temporary_image_loader_flag,
+    classify_operation,
     classify_snap,
     temporary_image_loader_snaps,
 )
@@ -47,6 +48,9 @@ class FakeRegistry:
     def CloseKey(self, _key):
         pass
 
+    def QueryInfoKey(self, _key):
+        return (0, len(self.values), 0)
+
     def DeleteKeyEx(self, *_args):
         if self.values:
             raise OSError("not empty")
@@ -63,6 +67,12 @@ def test_loader_snap_classifier_never_returns_raw_paths_or_debug_text():
     assert classify_snap("1234:5678 - LdrpFindKnownDll - RETURN: Status: 0x00000000") is None
     assert classify_snap("LDR: python313.dll loaded 0x00000000") is None
     assert classify_snap(private * 100) is None
+
+
+def test_loader_operation_labels_are_fixed_and_bounded():
+    assert classify_operation("LdrpCallInitRoutine private-token") == "initialisation"
+    assert classify_operation("LdrpSnapModule private-token") == "import_resolution"
+    assert classify_operation("private-token") == "unclassified"
 
 
 def test_image_flag_restores_existing_value_even_after_diagnostic_failure():
@@ -91,11 +101,31 @@ def test_existing_image_debugger_prevents_diagnostic_without_change():
     assert fake.values == original
 
 
+def test_new_key_preserves_unrelated_values_added_during_diagnostic():
+    fake = FakeRegistry()
+    with _temporary_image_loader_flag(fake):
+        fake.SetValueEx(fake, "Unrelated", 0, fake.REG_DWORD, 7)
+    assert fake.exists and not fake.deleted
+    assert fake.values == {"Unrelated": (7, fake.REG_DWORD)}
+
+
 def test_loader_diagnostic_is_inert_without_explicit_hosted_gate(monkeypatch):
     monkeypatch.delenv("OMNIX_LPAC_DIAGNOSTIC_APPROVED", raising=False)
     with pytest.raises(RuntimeError, match="explicit approval"):
         with temporary_image_loader_snaps():
             pytest.fail("host setting changed without the explicit gate")
+
+
+def test_loader_diagnostic_never_runs_on_self_hosted_runner(monkeypatch):
+    monkeypatch.setattr("scripts.lpac_loader_snaps.os.name", "nt")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    monkeypatch.setenv("OMNIX_LPAC_LOADER_DIAGNOSTIC", "1")
+    monkeypatch.setenv("OMNIX_LPAC_DIAGNOSTIC_APPROVED", "1")
+    monkeypatch.setenv("RUNNER_TEMP", "synthetic")
+    with pytest.raises(RuntimeError, match="explicit approval"):
+        with temporary_image_loader_snaps():
+            pytest.fail("self-hosted runner must never change image debug settings")
 
 
 def test_entry_point_hides_unexpected_failure_details(monkeypatch, capsys):

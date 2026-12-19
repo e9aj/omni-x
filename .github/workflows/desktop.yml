@@ -1438,6 +1438,21 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_mitigations.py
+      - name: Capture redacted packaged LPAC loader diagnostics on disposable hosted runner
+        if: always() && runner.environment == 'github-hosted'
+        shell: pwsh
+        timeout-minutes: 4
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+          OMNIX_LPAC_LOADER_DIAGNOSTIC: '1'
+          OMNIX_LPAC_DIAGNOSTIC_APPROVED: '1'
+        run: |
+          if (-not (Test-Path -LiteralPath 'dist/omnix-backend/omnix-backend.exe')) {
+            Write-Host 'Packaged backend unavailable; loader diagnostic not run'
+            exit 0
+          }
+          python scripts/lpac_loader_snaps.py
+          if ($LASTEXITCODE -ne 0) { throw 'Redacted hosted loader diagnostic did not produce usable evidence' }
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

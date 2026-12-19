@@ -23,6 +23,25 @@ _SLS = 0x2
 _STATUS = re.compile(r"\b0x[0-9a-fA-F]{8}\b")
 _KNOWN = ("python313.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll",
           "ucrtbase.dll", "kernel32.dll", "kernelbase.dll", "ntdll.dll")
+_OPERATIONS = (
+    ("ldrpcallinitroutine", "initialisation"),
+    ("ldrpinitializenode", "initialisation"),
+    ("ldrpinitialize", "initialisation"),
+    ("ldrploadobserver", "notification"),
+    ("ldrpmapdll", "mapping"),
+    ("ldrpfindormapdll", "resolution"),
+    ("ldrpfindknown", "known_dll"),
+    ("ldrpresolvedll", "resolution"),
+    ("ldrpsnap", "import_resolution"),
+    ("ldrploaddll", "load"),
+    ("ldrloaddll", "load"),
+)
+
+
+def classify_operation(text: str) -> str:
+    """Return a fixed loader stage label without retaining debugger text."""
+    lowered = text[:8192].lower()
+    return next((label for name, label in _OPERATIONS if name in lowered), "unclassified")
 
 
 def classify_snap(text: str) -> tuple[str, str] | None:
@@ -47,6 +66,7 @@ def classify_snap(text: str) -> tuple[str, str] | None:
 def temporary_image_loader_snaps():
     """Set and restore only the per-image SLS bit on a disposable hosted VM."""
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_LOADER_DIAGNOSTIC") != "1"
             or os.environ.get("OMNIX_LPAC_DIAGNOSTIC_APPROVED") != "1"
             or not os.environ.get("RUNNER_TEMP")):
@@ -94,13 +114,14 @@ def _temporary_image_loader_flag(winreg):
             else:
                 winreg.SetValueEx(key, "GlobalFlag", 0, original[1], original[0])
     finally:
-        winreg.CloseKey(key)
-        if created:
-            try:
-                winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, path, winreg.KEY_WOW64_64KEY)
-            except OSError:
-                # Preserve unrelated values if another actor used the key.
-                pass
+        try:
+            # Deleting a registry key also deletes its values. Preserve any
+            # unrelated values or subkeys added while the diagnostic ran.
+            empty = created and winreg.QueryInfoKey(key)[:2] == (0, 0)
+        finally:
+            winreg.CloseKey(key)
+        if empty:
+            winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, path, winreg.KEY_WOW64_64KEY)
 
 
 class _OutputDebugString(ctypes.Structure):
@@ -122,7 +143,7 @@ class LoaderCapture:
 
     def __init__(self):
         self._threads: list[threading.Thread] = []
-        self._results: Counter[tuple[str, str]] = Counter()
+        self._results: Counter[tuple[str, str, str]] = Counter()
         self._errors: list[str] = []
 
     def attach(self, pid: int, process_handle: int) -> None:
@@ -185,7 +206,7 @@ class LoaderCapture:
                                 line = raw.decode("utf-16-le" if info.unicode else "ascii", errors="replace")
                                 result = classify_snap(line)
                                 if result is not None:
-                                    self._results[result] += 1
+                                    self._results[(*result, classify_operation(line))] += 1
                     elif event.kind in (3, 6):  # CREATE_PROCESS / LOAD_DLL image handle
                         handle = ctypes.c_void_p.from_buffer(event.payload.raw).value
                         if handle:
@@ -215,8 +236,9 @@ class LoaderCapture:
         return {"worker_count": len(self._threads),
                 "capture_complete": all(not worker.is_alive() for worker in self._threads) and not self._errors,
                 "errors": sorted(set(self._errors)),
-                "statuses": [{"mentioned_module_class": module, "failure_status_candidate": status, "count": count}
-                             for (module, status), count in sorted(self._results.items())[:20]]}
+                "statuses": [{"mentioned_module_class": module, "failure_status_candidate": status,
+                              "operation_class": operation, "count": count}
+                             for (module, status, operation), count in sorted(self._results.items())[:20]]}
 
 
 def run_hosted_diagnostic(bundle: Path) -> None:

@@ -1556,32 +1556,36 @@ class Handler(BaseHTTPRequestHandler):
                 source_check = None
                 approve = self.server.approvals.request
                 if "source_workforce" in body:
-                    if (not isinstance(source, dict) or set(source) != {"workforce_id", "agent_id", "revision"}
-                            or not all(isinstance(value, str) for value in source.values())):
+                    if (not isinstance(source, dict) or set(source) != {"workforce_id", "agent_id", "revision", "outcome_sha256"}
+                            or not all(isinstance(value, str) for value in source.values())
+                            or not re.fullmatch(r"[a-f0-9]{64}", source["outcome_sha256"])):
                         raise ValueError("skill candidate source is invalid")
                     def source_check():
                         candidate = self.server.tasks.skill_draft_from_workforce(
                             source["workforce_id"], source["agent_id"], source["revision"])
-                        if (body["description"] != candidate["description"]
+                        if (source["outcome_sha256"] != candidate["source_outcome_sha256"]
+                                or body["description"] != candidate["description"]
                                 or body["instructions"] != candidate["instructions"]):
-                            raise ValueError("edited skill content cannot claim Workforce candidate evidence; create an independent manual draft")
+                            raise ValueError("Workforce candidate evidence or content changed; review a fresh candidate or create an independent manual draft")
                     def approve(action):
                         return self.server.approvals.request(
-                            f"{action}; reviewed Workforce source {source['workforce_id']} agent {source['agent_id']} revision {source['revision']}")
+                            f"{action}; reviewed Workforce source {source['workforce_id']} agent {source['agent_id']} revision {source['revision']} outcomes SHA-256 {source['outcome_sha256']}")
                 elif "source_workflow" in body:
-                    if (not isinstance(workflow_source, dict) or set(workflow_source) != {"workflow_id", "sha256"}
+                    if (not isinstance(workflow_source, dict) or set(workflow_source) != {"workflow_id", "sha256", "outcome_sha256"}
                             or not isinstance(workflow_source["workflow_id"], str)
                             or not re.fullmatch(r"[a-f0-9-]{36}", workflow_source["workflow_id"])
                             or not isinstance(workflow_source["sha256"], str)
-                            or not re.fullmatch(r"[a-f0-9]{64}", workflow_source["sha256"])):
+                            or not re.fullmatch(r"[a-f0-9]{64}", workflow_source["sha256"])
+                            or not isinstance(workflow_source["outcome_sha256"], str)
+                            or not re.fullmatch(r"[a-f0-9]{64}", workflow_source["outcome_sha256"])):
                         raise ValueError("workflow skill candidate source is invalid")
                     def source_check():
                         self.server.tasks.verify_workflow_skill_candidate(
-                            workflow_source["workflow_id"], workflow_source["sha256"],
+                            workflow_source["workflow_id"], workflow_source["sha256"], workflow_source["outcome_sha256"],
                             body["name"], body["description"], body["instructions"])
                     def approve(action):
                         return self.server.approvals.request(
-                            f"{action}; reviewed workflow source {workflow_source['workflow_id']} definition SHA-256 {workflow_source['sha256']}")
+                            f"{action}; reviewed workflow source {workflow_source['workflow_id']} definition SHA-256 {workflow_source['sha256']} outcomes SHA-256 {workflow_source['outcome_sha256']}")
                 record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"],
                                                          approve, source_check=source_check)
                 self._json(200, {"skill": self.server.skill_payload(record)})

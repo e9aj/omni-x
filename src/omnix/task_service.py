@@ -992,16 +992,20 @@ class TaskService:
         description = f"Candidate from saved workflow {workflow_id[:8]} after three completed runs"
         return {"name": f"{clean_name}-{workflow_id[:8]}", "description": description,
                 "instructions": instructions, "source_workflow_sha256": source["sha256"],
+                "source_outcome_sha256": source["outcome_sha256"],
                 "completed_runs": source["completed_runs"],
                 "disclosure": "Local run states only; no independent quality validation. Draft remains disabled and requires separate creation and enable approvals."}
 
-    def verify_workflow_skill_candidate(self, workflow_id: str, source_sha256: str,
+    def verify_workflow_skill_candidate(self, workflow_id: str, source_sha256: str, outcome_sha256: str,
                                         name: str, description: str, instructions: str) -> None:
         """Recheck the exact reviewed workflow candidate before a disabled draft write."""
         if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
             raise ValueError("workflow candidate source digest is invalid")
+        if not isinstance(outcome_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", outcome_sha256):
+            raise ValueError("workflow candidate outcome digest is invalid")
         candidate = self.skill_draft_from_workflow(workflow_id)
         if (candidate["source_workflow_sha256"] != source_sha256
+                or candidate["source_outcome_sha256"] != outcome_sha256
                 or candidate["name"] != name or candidate["description"] != description
                 or candidate["instructions"] != instructions):
             raise ValueError("workflow candidate changed; reload it or create an independent manual draft")
@@ -1028,6 +1032,7 @@ class TaskService:
                 "description": f"Candidate from saved Workforce agent {agent_id[:8]} revision {revision[:12]}",
                 "instructions": instructions, "source_workforce_revision": revision,
                 "workforce_id": workforce_id, "agent_id": agent_id,
+                "source_outcome_sha256": source["outcome_sha256"],
                 "completed_runs": source["completed_runs"], "rated_runs": source["rated_runs"],
                 "positive_ratings": source["positive_ratings"], "disclosure": disclosure}
 

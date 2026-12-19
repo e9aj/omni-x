@@ -895,8 +895,8 @@ export function App() {
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillRevisionSource, setSkillRevisionSource] = useState<{ name: string; sha256: string }>();
-  const [skillCandidateSource, setSkillCandidateSource] = useState<{ workforce_id: string; agent_id: string; revision: string }>();
-  const [skillWorkflowSource, setSkillWorkflowSource] = useState<{ workflow_id: string; sha256: string }>();
+  const [skillCandidateSource, setSkillCandidateSource] = useState<{ workforce_id: string; agent_id: string; revision: string; outcome_sha256: string }>();
+  const [skillWorkflowSource, setSkillWorkflowSource] = useState<{ workflow_id: string; sha256: string; outcome_sha256: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
   const [skillDraftSaving, setSkillDraftSaving] = useState(false);
   const [skillFileReview, setSkillFileReview] = useState<LocalSkillFileReview>();
@@ -4919,14 +4919,14 @@ export function App() {
   async function stageWorkflowSkillDraft(workflowId: string) {
     if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the current unsaved skill draft with this saved workflow candidate? No skill will be created or enabled by this review.")) return;
     try {
-      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workflow_sha256: string; completed_runs: number; disclosure: string } }>("backend_workflow_skill_draft", { id: workflowId });
+      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workflow_sha256: string; source_outcome_sha256: string; completed_runs: number; disclosure: string } }>("backend_workflow_skill_draft", { id: workflowId });
       const draft = result?.draft;
-      if (!draft || typeof draft.name !== "string" || typeof draft.description !== "string" || typeof draft.instructions !== "string" || !/^[a-f0-9]{64}$/.test(draft.source_workflow_sha256) || draft.completed_runs !== 3) throw new Error("Workflow skill candidate is invalid.");
+      if (!draft || typeof draft.name !== "string" || typeof draft.description !== "string" || typeof draft.instructions !== "string" || !/^[a-f0-9]{64}$/.test(draft.source_workflow_sha256) || !/^[a-f0-9]{64}$/.test(draft.source_outcome_sha256) || draft.completed_runs !== 3) throw new Error("Workflow skill candidate is invalid.");
       setSkillDraftName(draft.name); setSkillDraftDescription(draft.description); setSkillDraftInstructions(draft.instructions);
       setSkillRevisionSource(undefined);
       setSkillCandidateSource(undefined);
-      setSkillWorkflowSource({ workflow_id: workflowId, sha256: draft.source_workflow_sha256 });
-      setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256}. ${draft.disclosure} Exact sourced creation rechecks the saved workflow and three-run evidence. To edit the candidate, switch to an independent manual draft before requesting creation.`);
+      setSkillWorkflowSource({ workflow_id: workflowId, sha256: draft.source_workflow_sha256, outcome_sha256: draft.source_outcome_sha256 });
+      setSkillDraftSourceNotice(`Candidate from workflow ${workflowId.slice(0, 8)} · definition SHA-256 ${draft.source_workflow_sha256} · reviewed outcomes SHA-256 ${draft.source_outcome_sha256}. ${draft.disclosure} Exact sourced creation rechecks the saved workflow and three-run evidence. To edit the candidate, switch to an independent manual draft before requesting creation.`);
       navigateTo("Tools & Skills", "Extensions"); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
   }
@@ -4936,16 +4936,16 @@ export function App() {
     setSkillCandidateBusy(true);
     setSkillCandidateStatus("Checking the exact saved specialist revision and settled task evidence…");
     try {
-      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workforce_revision: string; workforce_id: string; agent_id: string; completed_runs: number; rated_runs: number; positive_ratings: number; disclosure: string } }>("backend_workforce_skill_candidate", { workforceId: agent.team_id, agentId: agent.agent_id, revision: agent.workforce_revision });
+      const result = await invoke<{ draft: { name: string; description: string; instructions: string; source_workforce_revision: string; source_outcome_sha256: string; workforce_id: string; agent_id: string; completed_runs: number; rated_runs: number; positive_ratings: number; disclosure: string } }>("backend_workforce_skill_candidate", { workforceId: agent.team_id, agentId: agent.agent_id, revision: agent.workforce_revision });
       const draft = result?.draft;
-      if (!draft || draft.workforce_id !== agent.team_id || draft.agent_id !== agent.agent_id || draft.source_workforce_revision !== agent.workforce_revision || draft.completed_runs !== 3 || !Number.isInteger(draft.rated_runs) || draft.rated_runs < 0 || draft.rated_runs > 3 || !Number.isInteger(draft.positive_ratings) || draft.positive_ratings < 0 || draft.positive_ratings > draft.rated_runs || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(draft.name) || !draft.description.trim() || draft.description.length > 200 || !draft.instructions.trim() || draft.instructions.length > 15000 || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Saved specialist skill candidate is invalid.");
+      if (!draft || draft.workforce_id !== agent.team_id || draft.agent_id !== agent.agent_id || draft.source_workforce_revision !== agent.workforce_revision || !/^[a-f0-9]{64}$/.test(draft.source_outcome_sha256) || draft.completed_runs !== 3 || !Number.isInteger(draft.rated_runs) || draft.rated_runs < 0 || draft.rated_runs > 3 || !Number.isInteger(draft.positive_ratings) || draft.positive_ratings < 0 || draft.positive_ratings > draft.rated_runs || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(draft.name) || !draft.description.trim() || draft.description.length > 200 || !draft.instructions.trim() || draft.instructions.length > 15000 || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Saved specialist skill candidate is invalid.");
       setSkillDraftName(draft.name);
       setSkillRevisionSource(undefined);
-      setSkillCandidateSource({ workforce_id: draft.workforce_id, agent_id: draft.agent_id, revision: draft.source_workforce_revision });
+      setSkillCandidateSource({ workforce_id: draft.workforce_id, agent_id: draft.agent_id, revision: draft.source_workforce_revision, outcome_sha256: draft.source_outcome_sha256 });
       setSkillWorkflowSource(undefined);
       setSkillDraftDescription(draft.description);
       setSkillDraftInstructions(draft.instructions);
-      setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} Editing the description or instructions requires switching to an independent manual draft. Creating a disabled skill and enabling it each require separate review.`);
+      setSkillDraftSourceNotice(`Candidate from saved specialist ${agent.role} · exact team revision ${draft.source_workforce_revision.slice(0, 12)} · reviewed outcomes SHA-256 ${draft.source_outcome_sha256} · last ${draft.completed_runs} attributed tasks completed · ${draft.positive_ratings}/${draft.rated_runs} reviewed ratings positive. ${draft.disclosure} Editing the description or instructions requires switching to an independent manual draft. Creating a disabled skill and enabling it each require separate review.`);
       setSkillCandidateStatus("");
       navigateTo("Tools & Skills", "Extensions");
     } catch (error) { setSkillCandidateStatus(`No candidate was staged: ${String(error)}`); }

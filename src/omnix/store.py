@@ -2683,11 +2683,13 @@ class Store:
         row = self.db.execute("SELECT name,definition_json,updated FROM workflows WHERE id=?", (workflow_id,)).fetchone()
         if not row:
             raise ValueError("workflow was not found")
-        runs = self.db.execute("SELECT state FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
+        runs = self.db.execute("SELECT id,state,finished FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC,id DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
         if len(runs) != 3 or any(run["state"] != "completed" for run in runs):
             raise ValueError("skill candidate requires three consecutive completed runs since the latest workflow edit")
         return {"name": row["name"], "definition": json.loads(row["definition_json"]),
-                "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3}
+                "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3,
+                "outcome_sha256": hashlib.sha256(json.dumps([dict(run) for run in runs],
+                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
 
     @_locked
     def workforce_skill_candidate(self, workforce_id: str, agent_id: str, revision: str) -> dict:
@@ -2721,7 +2723,7 @@ class Store:
                 or re.search(r"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b", prompt)):
             raise ValueError("saved specialist instruction is sensitive or too large for a skill candidate")
         runs = self.db.execute(
-            """SELECT j.state,j.finished,l.rating FROM jobs j
+            """SELECT j.id,j.state,j.finished,l.rating FROM jobs j
                JOIN delegations d ON d.child_job_id=j.id AND d.role=?
                LEFT JOIN task_learning l ON l.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
@@ -2738,7 +2740,9 @@ class Store:
         return {"team_name": row["name"], "role": member.get("role", "Specialist"),
                 "prompt": prompt.strip(), "workforce_id": workforce_id, "agent_id": agent_id,
                 "revision": revision, "completed_runs": 3, "rated_runs": len(ratings),
-                "positive_ratings": sum(rating >= 4 for rating in ratings)}
+                "positive_ratings": sum(rating >= 4 for rating in ratings),
+                "outcome_sha256": hashlib.sha256(json.dumps([dict(run) for run in runs],
+                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
 
     @_locked
     def start_workflow_run(self, workflow_id: str) -> str:

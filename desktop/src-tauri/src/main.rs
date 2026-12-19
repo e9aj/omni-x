@@ -2191,15 +2191,20 @@ blocking_backend_command! {
         if source_workforce.is_some() && source_workflow.is_some() { return Err("skill draft has conflicting sources".into()); }
         let mut body = json!({"name": name, "description": description, "instructions": instructions});
         if let Some(source) = source_workforce {
-            if !source.is_object() { return Err("skill candidate source is invalid".into()); }
+            let outcome = source.get("outcome_sha256").and_then(Value::as_str).ok_or("skill candidate outcome digest is invalid")?;
+            if source.as_object().map_or(true, |fields| fields.len() != 4)
+                || outcome.len() != 64 || !outcome.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+                return Err("skill candidate source is invalid".into());
+            }
             body["source_workforce"] = source;
         }
         if let Some(source) = source_workflow {
             let id = source.get("workflow_id").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
             let digest = source.get("sha256").and_then(Value::as_str).ok_or("workflow skill candidate source is invalid")?;
-            if source.as_object().map_or(true, |fields| fields.len() != 2)
+            let outcome = source.get("outcome_sha256").and_then(Value::as_str).ok_or("workflow skill candidate outcome digest is invalid")?;
+            if source.as_object().map_or(true, |fields| fields.len() != 3)
                 || id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-                || digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+                || [digest, outcome].iter().any(|value| value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))) {
                 return Err("workflow skill candidate source is invalid".into());
             }
             body["source_workflow"] = source;

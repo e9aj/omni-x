@@ -194,6 +194,7 @@ def test_completed_workflow_stages_review_only_skill_candidate(tmp_path, monkeyp
         assert store.finish_workflow_run(run_id, "completed", {"read": "private synthetic result"})
     preview = service.skill_draft_from_workflow(workflow_id)
     assert preview["completed_runs"] == 3 and "Read the selected local fixture" in preview["instructions"]
+    assert len(preview["source_outcome_sha256"]) == 64
     assert "private synthetic result" not in json.dumps(preview)
     assert "approval" in preview["disclosure"] and not (tmp_path / ".omnix").exists()
 
@@ -242,15 +243,15 @@ def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_
 
         def check_source(draft):
             return lambda: service.verify_workflow_skill_candidate(
-                workflow_id, draft["source_workflow_sha256"], draft["name"],
+                workflow_id, draft["source_workflow_sha256"], draft["source_outcome_sha256"], draft["name"],
                 draft["description"], draft["instructions"])
 
         check_source(candidate)()
         with pytest.raises(ValueError, match="workflow candidate changed"):
-            service.verify_workflow_skill_candidate(workflow_id, candidate["source_workflow_sha256"],
+            service.verify_workflow_skill_candidate(workflow_id, candidate["source_workflow_sha256"], candidate["source_outcome_sha256"],
                 candidate["name"], candidate["description"], candidate["instructions"] + "\nUnreviewed edit")
         with pytest.raises(ValueError, match="source digest is invalid"):
-            service.verify_workflow_skill_candidate(workflow_id, "0", candidate["name"],
+            service.verify_workflow_skill_candidate(workflow_id, "0", candidate["source_outcome_sha256"], candidate["name"],
                 candidate["description"], candidate["instructions"])
 
         approvals = []
@@ -271,6 +272,20 @@ def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_
         fresh = service.skill_draft_from_workflow(workflow_id)
         assert fresh["source_workflow_sha256"] == candidate["source_workflow_sha256"]
         assert fresh["name"] != candidate["name"]
+        def replace_successful_outcome(_action):
+            run_id = store.start_workflow_run(workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {"review": "private replacement result"})
+            return True
+
+        with pytest.raises(ValueError, match="workflow candidate changed"):
+            manager.create_draft(fresh["name"], fresh["description"], fresh["instructions"],
+                                 replace_successful_outcome, source_check=check_source(fresh))
+        assert manager.browse() == []
+        replaced = service.skill_draft_from_workflow(workflow_id)
+        assert replaced["source_workflow_sha256"] == fresh["source_workflow_sha256"]
+        assert replaced["instructions"] == fresh["instructions"]
+        assert replaced["source_outcome_sha256"] != fresh["source_outcome_sha256"]
+        fresh = replaced
         created = manager.create_draft(fresh["name"], fresh["description"], fresh["instructions"],
                                        lambda _action: True, source_check=check_source(fresh))
         assert created.installed and not created.enabled
@@ -308,7 +323,8 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
                "Content-Type": "application/json"}
     payload = {"name": candidate["name"], "description": candidate["description"],
                "instructions": candidate["instructions"],
-               "source_workflow": {"workflow_id": workflow_id, "sha256": candidate["source_workflow_sha256"]}}
+               "source_workflow": {"workflow_id": workflow_id, "sha256": candidate["source_workflow_sha256"],
+                                   "outcome_sha256": candidate["source_outcome_sha256"]}}
 
     def send(body, *, authenticated=True):
         request = urllib.request.Request(url, data=json.dumps(body).encode(),
@@ -346,7 +362,8 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
             assert store.finish_workflow_run(run_id, "completed", {"review": "private new result"})
         fresh = service.skill_draft_from_workflow(workflow_id)
         payload.update(name=fresh["name"], description=fresh["description"], instructions=fresh["instructions"],
-                       source_workflow={"workflow_id": workflow_id, "sha256": fresh["source_workflow_sha256"]})
+                       source_workflow={"workflow_id": workflow_id, "sha256": fresh["source_workflow_sha256"],
+                                        "outcome_sha256": fresh["source_outcome_sha256"]})
         server.approvals.request = lambda action: approvals.append(action) or True
         with send(payload) as response:
             created = json.load(response)["skill"]
@@ -509,7 +526,8 @@ def test_sourced_skill_creation_rechecks_workforce_after_approval_before_write(t
     url = f"http://127.0.0.1:{server.server_port}/v1/skills/draft"
     headers = {"Authorization": "Bearer synthetic-sourced-draft-token", "Origin": "tauri://localhost",
                "Content-Type": "application/json"}
-    source = {"workforce_id": team_id, "agent_id": agent_id, "revision": team["revision"]}
+    source = {"workforce_id": team_id, "agent_id": agent_id, "revision": team["revision"],
+              "outcome_sha256": candidate["source_outcome_sha256"]}
 
     def submit(name: str, candidate_source=source, *, description=None, instructions=None):
         body = {"name": name, "description": candidate["description"] if description is None else description,
@@ -542,6 +560,21 @@ def test_sourced_skill_creation_rechecks_workforce_after_approval_before_write(t
 
         for _ in range(3):
             outcome()
+        source["outcome_sha256"] = service.skill_draft_from_workforce(team_id, agent_id, team["revision"])["source_outcome_sha256"]
+        def replace_successful_outcome(action: str) -> bool:
+            approved_actions.append(action)
+            outcome()
+            return True
+        server.approvals = SimpleNamespace(request=replace_successful_outcome)
+        with pytest.raises(urllib.error.HTTPError) as stale_successful_run:
+            submit("reviewer-sourced-new-success")
+        assert stale_successful_run.value.code == 400
+        assert not (workspace / ".omnix" / "skills" / "reviewer-sourced-new-success").exists()
+        assert len(approved_actions) == 2
+        refreshed = service.skill_draft_from_workforce(team_id, agent_id, team["revision"])
+        assert refreshed["instructions"] == candidate["instructions"]
+        assert refreshed["source_outcome_sha256"] != source["outcome_sha256"]
+        source["outcome_sha256"] = refreshed["source_outcome_sha256"]
         def change_during_approval(action: str) -> bool:
             approved_actions.append(action)
             outcome("failed")
@@ -550,7 +583,7 @@ def test_sourced_skill_creation_rechecks_workforce_after_approval_before_write(t
         with pytest.raises(urllib.error.HTTPError) as stale_after_approval:
             submit("reviewer-sourced-raced")
         assert stale_after_approval.value.code == 400
-        assert len(approved_actions) == 2
+        assert len(approved_actions) == 3
         assert not (workspace / ".omnix" / "skills" / "reviewer-sourced-raced").exists()
         with pytest.raises(urllib.error.HTTPError) as malformed:
             submit("reviewer-sourced-malformed", {**source, "enable": True})

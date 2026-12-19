@@ -7,6 +7,26 @@ from scripts.check_lpac_experimental_core import diagnostic_category, host_load_
 from scripts.prepare_lpac_cpython_source import without_core_manifest_resource
 
 
+def test_static_core_abi_requires_x64_dll_exports_and_no_manifest(monkeypatch, tmp_path):
+    from scripts import check_lpac_experimental_core as experiment
+    from scripts import check_lpac_python_pe as pe
+    exports = ["Py_Initialize", "Py_GetVersion", "Py_FinalizeEx", "PyImport_ImportModule",
+               "PyObject_CallObject", "PyErr_Occurred", "PyLong_FromLong"]
+    original = {"machine": 0x8664, "pe32_plus": True, "dll": True, "exports": exports,
+                "imports": ["kernel32.dll"], "embedded_manifest_present": True,
+                "external_manifest_present": False, "certificate_table_present": True}
+    built = original | {"embedded_manifest_present": False, "certificate_table_present": False}
+    monkeypatch.setattr(pe, "inspect_python_pe", lambda path, **_kwargs: original if path.name == "original" else built)
+    report = experiment.validate_core_abi(tmp_path / "original", tmp_path / "built")
+    assert report["missing_exports"] == 0 and report["experimental_certificate_table"] is False
+    for change in ({"machine": 0x14C}, {"dll": False}, {"exports": exports[:-1]},
+                   {"embedded_manifest_present": True}, {"external_manifest_present": True}):
+        broken = built | change
+        monkeypatch.setattr(pe, "inspect_python_pe", lambda path, **_kwargs: original if path.name == "original" else broken)
+        with pytest.raises(ValueError):
+            experiment.validate_core_abi(tmp_path / "original", tmp_path / "built")
+
+
 RESOURCE = b'''// Resource script for Python core DLL.
 // Include the manifest file that indicates we support all current versions of Windows.
 2 RT_MANIFEST "python.manifest"

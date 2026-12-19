@@ -18,7 +18,7 @@ _DLL_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,76}\.dll", re.IGNORECASE)
 
 
 def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
-                      include_imports: bool = False) -> dict[str, object]:
+                      include_imports: bool = False, include_exports: bool = False) -> dict[str, object]:
     """Inspect PE directories without loading an image or exposing resource data."""
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or not 1 <= max_bytes <= MAX_PE_BYTES:
         raise ValueError("PE metadata limit is invalid")
@@ -225,6 +225,43 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
             "manifest_category": "both" if embedded and external else "embedded" if embedded else "external" if external else "none"}
     if include_imports:
         result["imports"] = sorted(imports)
+    if include_exports:
+        export_rva, export_size = directory(0)
+        if not export_rva or not 40 <= export_size <= 4 * 1024 * 1024:
+            raise ValueError("packaged Python PE export directory is invalid")
+        export = offset_for(export_rva, 40)
+        function_count, name_count = u32(export + 20), u32(export + 24)
+        if not 1 <= function_count <= 65536 or not 1 <= name_count <= 65536:
+            raise ValueError("packaged Python PE export count is invalid")
+        functions = offset_for(u32(export + 28), function_count * 4)
+        names = offset_for(u32(export + 32), name_count * 4)
+        ordinals = offset_for(u32(export + 36), name_count * 2)
+        exported = set()
+        for index in range(name_count):
+            ordinal = u16(ordinals + index * 2)
+            if ordinal >= function_count or not u32(functions + ordinal * 4):
+                raise ValueError("packaged Python PE export ordinal is invalid")
+            name_rva = u32(names + index * 4)
+            start = offset_for(name_rva, 1)
+            end = data.find(b"\0", start, min(start + 257, len(data)))
+            if end < 0:
+                raise ValueError("packaged Python PE export name is invalid")
+            offset_for(name_rva, end - start + 1)
+            try:
+                name = data[start:end].decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ValueError("packaged Python PE export name is invalid") from exc
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,255}", name) or name in exported:
+                raise ValueError("packaged Python PE export name is invalid")
+            exported.add(name)
+        certificate_offset, certificate_size = directory(4)
+        if (certificate_offset or certificate_size) and (
+                certificate_offset < 0x40 or certificate_size < 8 or
+                certificate_offset + certificate_size > len(data)):
+            raise ValueError("packaged Python PE certificate table is invalid")
+        result.update(machine=u16(pe + 4), pe32_plus=magic == 0x20B, dll=bool(u16(pe + 22) & 0x2000),
+                      exports=sorted(exported), export_function_count=function_count,
+                      certificate_table_present=bool(certificate_size))
     return result
 
 

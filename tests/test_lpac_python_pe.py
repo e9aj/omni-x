@@ -121,6 +121,34 @@ def test_normal_import_metadata_is_opt_in_and_strict(tmp_path):
         inspect_python_pe(runtime, include_imports=True)
 
 
+def test_export_metadata_requires_valid_bounded_names_and_ordinals(tmp_path):
+    image = synthetic_pe(manifest=False)
+    struct.pack_into("<H", image, 0x84, 0x8664)
+    struct.pack_into("<H", image, 0x96, 0x2000)
+    struct.pack_into("<II", image, 0x98 + 112, 0x1400, 0x180)
+    # Export directory, function RVA, name RVA and ordinal.
+    struct.pack_into("<IIIII", image, 0x600 + 20, 1, 1, 0x1440, 0x1448, 0x1450)
+    struct.pack_into("<I", image, 0x640, 0x1100)
+    struct.pack_into("<I", image, 0x648, 0x1460)
+    struct.pack_into("<H", image, 0x650, 0)
+    image[0x660:0x66e] = b"Py_Initialize\0"
+    runtime = tmp_path / "python313.dll"
+    runtime.write_bytes(image)
+    result = inspect_python_pe(runtime, include_exports=True)
+    assert result["machine"] == 0x8664 and result["pe32_plus"] and result["dll"]
+    assert result["exports"] == ["Py_Initialize"] and result["export_function_count"] == 1
+    assert result["certificate_table_present"] is False
+    struct.pack_into("<H", image, 0x650, 1)
+    runtime.write_bytes(image)
+    with pytest.raises(ValueError, match="ordinal"):
+        inspect_python_pe(runtime, include_exports=True)
+    struct.pack_into("<H", image, 0x650, 0)
+    image[0x660:0x66e] = b"bad-name!\0"
+    runtime.write_bytes(image)
+    with pytest.raises(ValueError, match="export name"):
+        inspect_python_pe(runtime, include_exports=True)
+
+
 def test_pe_metadata_rejects_unsafe_names_malformed_tables_and_redirects(tmp_path: Path):
     runtime = tmp_path / "python313.dll"
     runtime.write_bytes(synthetic_pe(delay_name=b"..\\private.dll"))

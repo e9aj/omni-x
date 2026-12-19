@@ -17,6 +17,33 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def validate_core_abi(original: Path, experimental: Path) -> dict[str, int | bool]:
+    """Check static ABI prerequisites before loading a disposable source build."""
+    try:
+        from .check_lpac_python_pe import inspect_python_pe
+    except ImportError:
+        from check_lpac_python_pe import inspect_python_pe
+    before = inspect_python_pe(original, include_imports=True, include_exports=True)
+    after = inspect_python_pe(experimental, include_imports=True, include_exports=True)
+    required = {"Py_Initialize", "Py_GetVersion", "Py_FinalizeEx", "PyImport_ImportModule",
+                "PyObject_CallObject", "PyErr_Occurred", "PyLong_FromLong"}
+    for image in (before, after):
+        if (image["machine"] != 0x8664 or not image["pe32_plus"] or not image["dll"]
+                or not required.issubset(image["exports"])):
+            raise ValueError("Python core architecture or required exports could not be verified")
+    if after["embedded_manifest_present"] or after["external_manifest_present"]:
+        raise ValueError("experimental Python core still has a manifest")
+    old_exports, new_exports = set(before["exports"]), set(after["exports"])
+    old_imports, new_imports = set(before["imports"]), set(after["imports"])
+    # Counts are evidence of structural differences, not ABI compatibility or
+    # signature verification. Source-built files are never distributed.
+    return {"original_exports": len(old_exports), "experimental_exports": len(new_exports),
+            "missing_exports": len(old_exports - new_exports), "added_exports": len(new_exports - old_exports),
+            "missing_imports": len(old_imports - new_imports), "added_imports": len(new_imports - old_imports),
+            "original_certificate_table": bool(before["certificate_table_present"]),
+            "experimental_certificate_table": bool(after["certificate_table_present"])}
+
+
 def check_core_manifest(path: Path) -> None:
     """Require no PE manifest resource, reading the image as data only."""
     import ctypes
@@ -299,6 +326,8 @@ def main() -> None:
         if not path.resolve().is_relative_to(temp) or path.resolve() == temp:
             raise SystemExit("experiment files must be inside runner temporary storage")
     check_core_manifest(args.core.resolve(strict=True))
+    abi = validate_core_abi(args.bundle / "_internal" / "python313.dll", args.core.resolve(strict=True))
+    print("Experimental core static ABI: " + " ".join(f"{key}={value}" for key, value in abi.items()))
     original, experimental = make_experimental_copy(args.bundle, args.core, args.destination)
     host_load_control(args.destination / "_internal" / "python313.dll")
     print(f"Original core SHA-256={original}; experimental core SHA-256={experimental}")

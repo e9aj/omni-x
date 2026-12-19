@@ -64,3 +64,7 @@ The classifications above remain open. [Protected staging](../src/omnix/windows_
 ### 19 December 2026 - implementation checkpoint
 
 P1-03 and P1-07 remain partially implemented despite additional workflow drafting and Goal prerequisite recovery coverage. PRODUCT-01 remains partially implemented with opt-in temporary edit history. Model selection remains subject to provider eligibility and packaged acceptance. P0-05 and P0-06 remain blocked pending actual packaged isolation and comparable operating-system-cold evidence. No release readiness claim is made.
+
+### 19 December 2026 - isolation and review checkpoint
+
+P0-05 remains blocked. The native access fixture passed at de99091, while both packaged workers failed bootstrap. The redacted File I/O trace did not identify the missing dependency. P0-06 remains blocked pending an explanation of the hidden WebView outlier and comparable OS-cold evidence. PRODUCT-09 and P1-10 remain partially implemented with local review and recovery tests. Packaged acceptance is still outstanding.

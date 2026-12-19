@@ -190,6 +190,41 @@ def check_socket_extension(destination: Path, environment: dict[str, str]) -> bo
     return True
 
 
+def check_socket_dependencies(destination: Path, environment: dict[str, str]) -> bool:
+    """Forward fixed dependency observations only, never raw process output."""
+    try:
+        from .check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES
+        from .check_lpac_extension_load import LOAD_CODES
+    except ImportError:
+        from check_lpac_socket_dependencies import DEPENDENCIES, MAX_PROBES
+        from check_lpac_extension_load import LOAD_CODES
+    env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
+    try:
+        result = subprocess.run([sys.executable, "scripts/check_lpac_socket_dependencies.py"], env=env,
+                                capture_output=True, timeout=480, check=False)
+    except subprocess.TimeoutExpired:
+        print("LPAC dependency observation: unavailable")
+        return False
+    lines = result.stdout[:16384].splitlines()
+    allowed = {f"LPAC dependency: name={name} origin={origin} host={host} lpac={lpac}".encode("ascii")
+               for name in DEPENDENCIES for origin in ("core", "socket", "both")
+               for host, lpac in (("loaded", category) for category in LOAD_CODES.values())}
+    allowed.update(f"LPAC dependency: name={name} origin={origin} host={host} lpac=not_run".encode("ascii")
+                   for name in DEPENDENCIES for origin in ("core", "socket", "both")
+                   for host in LOAD_CODES.values() if host != "loaded")
+    observations = [line for line in lines if line.startswith(b"LPAC dependency:")]
+    counts = [line for line in lines if line.startswith(b"LPAC dependency unprobed count=")]
+    names = [line.split(b" ")[2] for line in observations if line in allowed]
+    if (result.returncode != 0 or not 1 <= len(observations) <= MAX_PROBES
+            or any(line not in allowed for line in observations) or len(set(names)) != len(observations)
+            or len(counts) != 1 or counts[0] not in {f"LPAC dependency unprobed count={n}".encode("ascii") for n in range(257)}):
+        print("LPAC dependency observation: unavailable")
+        return False
+    for line in [*observations, *counts]:
+        print(line.decode("ascii"))
+    return True
+
+
 def protected_worker_summary(output: bytes) -> list[tuple[str, str, str]]:
     """Extract only allowlisted categories from the bounded diagnostic output."""
     pattern = re.compile(rb"Immutable LPAC actual worker: kind=(native-access|provider|guardian|protocol) "
@@ -227,6 +262,7 @@ def main() -> None:
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     env.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)
     failed = not check_socket_extension(args.destination, env)
+    failed |= not check_socket_dependencies(args.destination, env)
     for kind, script in (("provider", "scripts/check_packaged_lpac_worker.py"),
                          ("guardian", "scripts/check_packaged_lpac_guardian.py"),
                          ("protocol-boundaries", "scripts/check_packaged_lpac_protocol_boundaries.py")):

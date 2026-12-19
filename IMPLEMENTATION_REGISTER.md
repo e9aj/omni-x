@@ -899,3 +899,9 @@ Exact c54ed8a passed 1,554 local Python tests with 47 skipped and passed hosted 
 Goal recovery supports a reviewed prerequisite while preserving the failed attempt and checking worker ownership. Natural-language workflow drafts support bounded local text operations and explicit dependencies. Screen transcription can retain opt-in grouped undo history in memory. Router fallbacks and Council discovery now rank local availability evidence by reliability and latency. Explicit route choices and existing Free and tool gates remain in force.
 
 The isolated Python suite at 3d113a3 passed 1,585 tests with 47 skipped. The later routing batch passed 51 focused tests. The synthetic accounting benchmark measured 0.296 ms for full re-encoding and 0.031 ms for cached deltas, with equal estimates. This measures accounting only, without provider calls or billing. Run scripts/benchmark_governor_accounting.py to repeat it.
+
+### 19 December 2026 - model evidence and local validation
+
+Exact 3c23462 passed the isolated Python suite with 1,594 passed and 47 skipped. Frontend typecheck, production build and 82 test files passed. Bandit scanned 24,767 source lines without medium or high findings. Rust tests passed 29 with one ignored, and Clippy passed with the compile-only bundle configuration.
+
+Models now displays a restricted view of saved OmniRoute probe evidence. The list does not run inference. The Guardian retest and meeting action recovery batches retain fresh review requirements. No new dependencies or database migrations were introduced.

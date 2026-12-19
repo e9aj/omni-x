@@ -93,6 +93,7 @@ def test_pe_metadata_bounds_tls_callbacks_without_exposing_addresses(tmp_path: P
     runtime.write_bytes(malformed)
     with pytest.raises(ValueError, match="TLS callback table"):
         inspect_python_pe(runtime)
+
     malformed = synthetic_pe(tls_callback=True)
     struct.pack_into("<I", malformed, 0x98 + 112 + 9 * 8 + 4, 8)
     runtime.write_bytes(malformed)
@@ -103,6 +104,21 @@ def test_pe_metadata_bounds_tls_callbacks_without_exposing_addresses(tmp_path: P
     runtime.write_bytes(malformed)
     with pytest.raises(ValueError, match="optional header"):
         inspect_python_pe(runtime)
+
+def test_normal_import_metadata_is_opt_in_and_strict(tmp_path):
+    image = synthetic_pe()
+    optional = 0x98
+    struct.pack_into("<II", image, optional + 112 + 8, 0x1400, 40)
+    struct.pack_into("<I", image, 0x600 + 12, 0x1480)
+    image[0x680:0x68e] = b"PYTHON313.dll\0"
+    runtime = tmp_path / "synthetic.dll"
+    runtime.write_bytes(image)
+    assert "imports" not in inspect_python_pe(runtime)
+    assert inspect_python_pe(runtime, include_imports=True)["imports"] == ["python313.dll"]
+    image[0x680:0x68e] = b"..\\private.dll\0"
+    runtime.write_bytes(image)
+    with pytest.raises(ValueError, match="import name"):
+        inspect_python_pe(runtime, include_imports=True)
 
 
 def test_pe_metadata_rejects_unsafe_names_malformed_tables_and_redirects(tmp_path: Path):

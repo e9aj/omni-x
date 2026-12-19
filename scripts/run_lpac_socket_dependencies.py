@@ -1,0 +1,95 @@
+"""Opt-in hosted-only copy and cleanup for the fixed LPAC dependency probe."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import stat
+import uuid
+
+try:
+    from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
+    from .check_lpac_experimental_core import check_socket_dependencies
+except ImportError:  # Direct hosted script invocation.
+    from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
+    from check_lpac_experimental_core import check_socket_dependencies
+
+
+def copy_bundle(source: Path, destination: Path) -> None:
+    """Copy a bounded plain-file build into a new owned directory, verifying bytes."""
+    if source.absolute() != source.resolve(strict=True) or not stat.S_ISDIR(_checked(source).st_mode):
+        raise ValueError("invalid build directory")
+    if destination.exists() or not (source / "omnix-backend.exe").is_file() or not (source / "_internal").is_dir():
+        raise ValueError("invalid build directory")
+    pending = [(source, Path(), 0)]
+    files, directories, total = [], [], 0
+    while pending:
+        directory, relative, depth = pending.pop()
+        if depth > 12:
+            raise ValueError("build exceeds bounds")
+        _checked(directory)
+        directories.append(relative)
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                info = _checked(path)
+                if len(files) + len(directories) + len(pending) >= 2500:
+                    raise ValueError("build exceeds bounds")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append((path, relative / entry.name, depth + 1))
+                else:
+                    total += info.st_size
+                    if info.st_size > 400_000_000 or total > 750_000_000:
+                        raise ValueError("build exceeds bounds")
+                    files.append((path, relative / entry.name, info.st_size))
+    destination.mkdir()
+    for relative in directories:
+        if relative != Path():
+            (destination / relative).mkdir(parents=True, exist_ok=False)
+    for path, relative, size in files:
+        _checked(path)
+        digest = hashlib.sha256()
+        copied = 0
+        with path.open("rb") as original, (destination / relative).open("xb") as output:
+            while chunk := original.read(1024 * 1024):
+                copied += len(chunk)
+                if copied > size:
+                    raise ValueError("build changed during copy")
+                digest.update(chunk)
+                output.write(chunk)
+        with (destination / relative).open("rb") as output:
+            if copied != size or hashlib.file_digest(output, "sha256").digest() != digest.digest():
+                raise ValueError("build copy verification failed")
+
+
+def main() -> int:
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") != "1" or not os.environ.get("RUNNER_TEMP")):
+        print("LPAC dependency experiment: hosted opt-in required")
+        return 1
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    identity = uuid.uuid4().hex
+    root = temp / ("omnix-cpython-experiment-" + identity)
+    created = False
+    success = False
+    try:
+        create_experiment(root, temp, identity)
+        created = True
+        bundle = root / "bundle"
+        copy_bundle(Path("dist/omnix-backend").absolute(), bundle)
+        success = check_socket_dependencies(bundle, dict(os.environ))
+    except (OSError, ValueError, RuntimeError):
+        print("LPAC dependency experiment: unavailable")
+    finally:
+        if created:
+            try:
+                remove_experiment(root, temp, identity)
+            except (OSError, ValueError):
+                print("LPAC dependency experiment cleanup: unverified")
+                success = False
+    return 0 if success else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

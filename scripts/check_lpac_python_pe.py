@@ -17,7 +17,8 @@ MAX_PE_BYTES = 64 * 1024 * 1024
 _DLL_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,76}\.dll", re.IGNORECASE)
 
 
-def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[str, object]:
+def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
+                      include_imports: bool = False) -> dict[str, object]:
     """Inspect PE directories without loading an image or exposing resource data."""
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or not 1 <= max_bytes <= MAX_PE_BYTES:
         raise ValueError("PE metadata limit is invalid")
@@ -116,6 +117,31 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
             else:
                 raise ValueError("packaged Python PE TLS callback count exceeds its limit")
 
+    imports: list[str] = []
+    if include_imports:
+        import_rva, import_size = directory(1)
+        if import_rva or import_size:
+            if not import_rva or not 20 <= import_size <= 8192:
+                raise ValueError("packaged Python PE import directory is invalid")
+            start = offset_for(import_rva, import_size)
+            for index in range(min(import_size // 20, 128)):
+                descriptor = start + index * 20
+                if data[descriptor:descriptor + 20] == b"\0" * 20:
+                    break
+                name_start = offset_for(u32(descriptor + 12), 1)
+                name_end = data.find(b"\0", name_start, min(name_start + 81, len(data)))
+                if name_end < 0:
+                    raise ValueError("packaged Python PE import name is invalid")
+                try:
+                    name = data[name_start:name_end].decode("ascii").casefold()
+                except UnicodeDecodeError as exc:
+                    raise ValueError("packaged Python PE import name is invalid") from exc
+                if not _DLL_NAME.fullmatch(name) or name in imports:
+                    raise ValueError("packaged Python PE import name is invalid")
+                imports.append(name)
+            else:
+                raise ValueError("packaged Python PE import directory is unterminated")
+
     delay_rva, delay_size = directory(13)
     delay_names: list[str] = []
     if delay_rva or delay_size:
@@ -193,10 +219,13 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES) -> dict[s
         if not stat.S_ISREG(sidecar_info.st_mode) or stat.S_ISLNK(sidecar_info.st_mode) or not 1 <= sidecar_info.st_size <= 1024 * 1024:
             raise ValueError("packaged Python PE manifest sidecar is invalid")
         external = True
-    return {"delay_import_count": len(delay_names), "delay_imports": sorted(delay_names, key=str.casefold),
+    result = {"delay_import_count": len(delay_names), "delay_imports": sorted(delay_names, key=str.casefold),
             "entry_point_present": entry_point_present, "tls_callback_count": tls_callback_count,
             "embedded_manifest_present": embedded, "external_manifest_present": external,
             "manifest_category": "both" if embedded and external else "embedded" if embedded else "external" if external else "none"}
+    if include_imports:
+        result["imports"] = sorted(imports)
+    return result
 
 
 def inspect_packaged_runtime(bundle: Path) -> dict[str, object]:

@@ -99,3 +99,9 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - Draft a local text workflow, review its operations and dependencies, then simulate before execution.
 - Enable temporary Screen edit history, undo and redo a grouped edit, then clear the image and confirm history is gone.
 - Review model selection with existing local probe evidence. Confirm Strict Free and tool restrictions remain enforced.
+
+### 19 December 2026 - model and Guardian review
+
+- Inspect saved model probe evidence in Models. Refreshing the catalogue must not start inference.
+- Record a failed Guardian retest and confirm a previous passing note cannot close the finding. Review a fresh passing retest before closure.
+- Reopen a saved meeting action register and review each item against the current transcript.

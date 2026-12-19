@@ -242,6 +242,47 @@ fn run() -> i32 {
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
         "runtime-actctx-external" => probe_external_activation_context(&args[2]),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
+        "runtime-load-socket-dependency" => {
+            // Hosted-only fixed dependency names. No caller-selected path or
+            // search directory is accepted, and no Python initializer is run.
+            let api_set = matches!(args[2].as_str(),
+                "api-ms-win-crt-conio-l1-1-0.dll" | "api-ms-win-crt-convert-l1-1-0.dll" |
+                "api-ms-win-crt-environment-l1-1-0.dll" | "api-ms-win-crt-filesystem-l1-1-0.dll" |
+                "api-ms-win-crt-heap-l1-1-0.dll" | "api-ms-win-crt-locale-l1-1-0.dll" |
+                "api-ms-win-crt-math-l1-1-0.dll" | "api-ms-win-crt-multibyte-l1-1-0.dll" |
+                "api-ms-win-crt-process-l1-1-0.dll" | "api-ms-win-crt-runtime-l1-1-0.dll" |
+                "api-ms-win-crt-stdio-l1-1-0.dll" | "api-ms-win-crt-string-l1-1-0.dll" |
+                "api-ms-win-crt-time-l1-1-0.dll" | "api-ms-win-crt-utility-l1-1-0.dll");
+            if api_set {
+                // API-set contracts are resolved by name through System32.
+                let name: Vec<u16> = args[2].encode_utf16().chain(Some(0)).collect();
+                unsafe {
+                    let module = LoadLibraryExW(name.as_ptr(), ptr::null_mut(), 0x0800);
+                    if !module.is_null() { FreeLibrary(module); return 0; }
+                    let error = GetLastError();
+                    return if error == 127 { 88 } else { diagnostic_load_error(error) };
+                }
+            }
+            let (root, name, flags) = match args[2].as_str() {
+                "python313.dll" | "vcruntime140.dll" | "vcruntime140_1.dll" => {
+                    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+                    (std::path::Path::new(&root).join("_internal"), args[2].as_str(), 0x1100)
+                }
+                "kernel32.dll" | "kernelbase.dll" | "ntdll.dll" | "ws2_32.dll" | "ucrtbase.dll" |
+                "advapi32.dll" | "bcrypt.dll" | "crypt32.dll" | "msvcrt.dll" => {
+                    let Ok(root) = env::var("SystemRoot") else { return 93; };
+                    (std::path::Path::new(&root).join("System32"), args[2].as_str(), 0x0800)
+                }
+                _ => return 92,
+            };
+            let image: Vec<u16> = root.join(name).as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let module = LoadLibraryExW(image.as_ptr(), ptr::null_mut(), flags);
+                if !module.is_null() { FreeLibrary(module); return 0; }
+                let error = GetLastError();
+                if error == 127 { 88 } else { diagnostic_load_error(error) }
+            }
+        }
         "runtime-load-socket-after-core" if args[2] == "_socket.pyd" => {
             // Hosted-only comparison. Keep the exact staged Python DLL loaded
             // while resolving the fixed extension, without calling PyInit.

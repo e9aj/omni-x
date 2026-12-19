@@ -711,3 +711,9 @@ Exact 00bd98c passed CI and Security and failed Windows Desktop. Actual LPAC wor
 ### 19 December 2026 - local implementation checkpoint
 
 The isolated Python suite passed at 3d113a3 with 1,585 passed and 47 skipped. Routing and Council focused tests passed at the later 08eb894 checkpoint. This evidence does not establish packaged acceptance or production LPAC isolation. Release remains blocked pending exact-head hosted Windows validation and the outstanding security boundaries.
+
+### 19 December 2026 - hosted diagnostic follow-up
+
+Exact de99091 Security passed and Windows Desktop failed. CI was still running its Windows Python 3.13 job at review. The hidden builder took 7,269 ms in one phase sample. Separate fresh-profile accessible-input samples were 1,060, 1,247 and 1,044 ms, with reused-profile samples of 1,062, 956 and 971 ms. These are separate launches with uncontrolled operating-system caches. The original 29.4-second outlier remains unexplained.
+
+Exact 3c23462 passed local Python, frontend, Bandit and Rust validation as recorded in the implementation register. Hosted exact-head validation is pending. Release remains blocked by production isolation and packaged acceptance.

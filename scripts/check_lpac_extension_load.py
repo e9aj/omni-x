@@ -45,7 +45,8 @@ def disposable_bundle(environment: dict[str, str]) -> Path:
     """Require the hosted experiment and a non-redirected temporary bundle."""
     if (os.name != "nt" or environment.get("GITHUB_ACTIONS") != "true"
             or environment.get("RUNNER_ENVIRONMENT") != "github-hosted"
-            or environment.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"
+            or not (environment.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") == "1"
+                    or environment.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") == "1")
             or environment.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC") != "1"):
         raise ValueError("hosted experiment required")
     root = Path(environment["RUNNER_TEMP"]).resolve(strict=True)

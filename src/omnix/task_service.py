@@ -282,7 +282,8 @@ class TaskService:
                     paid_authorized: bool = False, workforce_id: str | None = None,
                     workforce_revision: str | None = None, step_index: int | None = None,
                     expected_step_id: str | None = None, expected_job_id: str | None = None,
-                    revised_criterion: str | None = None, rejection_reason: str | None = None) -> dict:
+                    revised_criterion: str | None = None, rejection_reason: str | None = None,
+                    result_sha256: str | None = None, result_excerpt: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -332,10 +333,17 @@ class TaskService:
                     event.set()
             self._wake.set()
             return {"goal": updated}
-        if action == "accept":
+        if action in {"accept", "accept_verified"}:
             if isinstance(step_index, bool) or not isinstance(step_index, int):
                 raise ValueError("milestone index is required for evidence review")
-            goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
+            if action == "accept_verified":
+                if any(value is None for value in (expected_step_id, expected_job_id, result_sha256, result_excerpt)):
+                    raise ValueError("exact result binding is required for verified acceptance")
+                goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [],
+                    expected_step_id=expected_step_id, expected_job_id=expected_job_id,
+                    result_sha256=result_sha256, result_excerpt=result_excerpt)
+            else:
+                goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
             try:
                 task_id = self._queue_goal_cursor_if_ready(goal)
             except (ValueError, RuntimeError):
@@ -352,7 +360,7 @@ class TaskService:
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept, reject or replan")
+        raise ValueError("goal action must be start, resume, pause, cancel, accept, accept_verified, reject or replan")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

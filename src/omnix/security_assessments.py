@@ -728,3 +728,44 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                           f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}", ""])
     lines.extend(["## Limitations", "", "This is a local record, not a scan result, penetration-test attestation or proof of remediation. The supplied authorisation reference is not retained or included in the export; target ownership and authorisation remain the assessor's responsibility to verify independently.", ""])
     return "\n".join(lines)
+
+
+def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict:
+    """Summarise unresolved saved findings without free-text evidence or plans."""
+    today = as_of if as_of is not None else datetime.now(timezone.utc).date()
+    if type(today) is not date or not isinstance(assessment, dict) or not isinstance(assessment.get("id"), str):
+        raise ValueError("remediation worklist input is invalid")
+    findings = assessment.get("findings")
+    if not isinstance(findings, list) or len(findings) > 1000:
+        raise ValueError("remediation worklist exceeds its finding limit")
+    severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+    due_order = {"overdue": 0, "due_today": 1, "upcoming": 2, "unscheduled": 3}
+    items = []
+    for finding in findings:
+        if not isinstance(finding, dict) or finding.get("state") not in FINDING_STATES or finding.get("severity") not in SEVERITIES or not isinstance(finding.get("id"), str):
+            raise ValueError("remediation worklist finding is invalid")
+        if finding["state"] in {"fixed", "accepted"}:
+            continue
+        remediation = finding.get("remediation")
+        if remediation is not None and not isinstance(remediation, dict):
+            raise ValueError("remediation worklist record is invalid")
+        due = remediation.get("due_date") if remediation else None
+        if due is None:
+            timing = "unscheduled"
+        else:
+            if not isinstance(due, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+                raise ValueError("remediation worklist date is invalid")
+            try:
+                parsed = date.fromisoformat(due)
+            except ValueError as exc:
+                raise ValueError("remediation worklist date is invalid") from exc
+            timing = "overdue" if parsed < today else "due_today" if parsed == today else "upcoming"
+        items.append({"finding_id": finding["id"], "severity": finding["severity"],
+                      "state": finding["state"], "due_date": due, "timing": timing})
+    items.sort(key=lambda item: (due_order[item["timing"]], item["due_date"] or "9999-12-31",
+                                 severity_order[item["severity"]], item["finding_id"]))
+    return {"assessment_id": assessment["id"], "as_of_utc": today.isoformat(),
+            "provenance": "saved_assessor_records_not_independently_verified",
+            "unresolved_count": len(items), "overdue_count": sum(item["timing"] == "overdue" for item in items),
+            "critical_or_high_count": sum(item["severity"] in {"critical", "high"} for item in items),
+            "items": items}

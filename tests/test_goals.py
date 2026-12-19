@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 import time
@@ -110,6 +111,57 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
         assert store.token_budget(goal["id"])["limit_count"] == 12000
         with pytest.raises(ValueError, match="unstarted draft"):
             store.modify_goal_draft(goal["id"], "changed", ["criterion"], "normal", 4, 1000)
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_exact_result_excerpt_binds_owner_evidence_and_detects_later_change(tmp_path):
+    store = Store(tmp_path / "goal-result-binding.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("no provider call expected"))
+    try:
+        goal = service.create_goal("Review a saved local result", ["Cite the exact excerpt"])
+        store.set_goal_state(goal["id"], "active")
+        task_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(task_id)
+        result = "Synthetic fixture says the local report has three checked rows."
+        assert store.finish_running_job(task_id, "completed", result=result)
+        current = store.advance_goal_after_completed_job(task_id)
+        step = current["steps"][0]
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "not_accepted"
+        common = dict(step_index=0, expected_step_id=step["id"], expected_job_id=task_id,
+                      result_excerpt="three checked rows")
+        with pytest.raises(ValueError, match="result changed"):
+            service.goal_action(goal["id"], "accept_verified", "Owner checked the row count.",
+                                step["criterion_ids"], result_sha256="0" * 64, **common)
+        with pytest.raises(ValueError, match="not present"):
+            service.goal_action(goal["id"], "accept_verified", "Owner checked the row count.",
+                                step["criterion_ids"], result_sha256=hashlib.sha256(result.encode()).hexdigest(),
+                                **(common | {"result_excerpt": "four checked rows"}))
+        with pytest.raises(ValueError, match="milestone changed"):
+            service.goal_action(goal["id"], "accept_verified", "Owner checked the row count.",
+                                step["criterion_ids"], result_sha256=hashlib.sha256(result.encode()).hexdigest(),
+                                **(common | {"expected_step_id": str(uuid.uuid4())}))
+        assert store.get_goal(goal["id"])["steps"][0]["state"] == "completed"
+        accepted = service.goal_action(goal["id"], "accept_verified", "Owner checked the row count.",
+                                       step["criterion_ids"], result_sha256=hashlib.sha256(result.encode()).hexdigest(),
+                                       **common)
+        assert accepted["goal"]["state"] == "completed" and accepted["task_id"] is None
+        binding = accepted["goal"]["steps"][0]["result_binding"]
+        assert binding["job_id"] == task_id and binding["method"] == "exact_result_excerpt"
+        assert "three checked rows" not in json.dumps(binding)
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "current"
+        reopened = Store(store.path)
+        try:
+            assert reopened.goal_evidence_bindings(goal["id"])[0]["status"] == "current"
+        finally:
+            reopened.db.close()
+        assert all("three checked rows" not in item["detail"] for item in accepted["goal"]["history"])
+        # Simulated local database corruption after acceptance is visible in the
+        # on-demand integrity check; it cannot silently preserve a current mark.
+        store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed synthetic result", task_id))
+        store.db.commit()
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "changed_or_missing"
     finally:
         service.close()
         store.db.close()
@@ -961,6 +1013,53 @@ def test_goal_rejection_api_requires_exact_fields_and_pauses_without_dispatch(mo
         assert result["task_id"] is None and result["continued"] is False
         assert result["goal"]["steps"][1]["job_id"] is None
         assert all("Citation missing" not in event["detail"] for event in result["goal"]["history"])
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_exact_result_binding_api_is_authenticated_and_field_strict(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-binding-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer goal-binding-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        goal = server.tasks.create_goal("Local binding API fixture", ["Confirm the saved row count"])
+        store = server.tasks.store
+        store.set_goal_state(goal["id"], "active")
+        task_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(task_id)
+        result = "Synthetic saved result contains three checked rows."
+        assert store.finish_running_job(task_id, "completed", result=result)
+        step = store.advance_goal_after_completed_job(task_id)["steps"][0]
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        payload = {"action": "accept_verified", "step_index": 0, "expected_step_id": step["id"],
+                   "expected_job_id": task_id, "result_sha256": hashlib.sha256(result.encode()).hexdigest(),
+                   "result_excerpt": "three checked rows", "evidence": "Owner checked the saved row count.",
+                   "accepted_criteria": step["criterion_ids"]}
+        with pytest.raises(urllib.error.HTTPError) as bad_fields:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"extra": True}).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert bad_fields.value.code == 400
+        bad_fields.value.close()
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                           headers=headers, method="POST"), timeout=2) as response:
+            accepted = json.loads(response.read())
+        assert accepted["goal"]["state"] == "completed"
+        binding_url = url + "/evidence-bindings"
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(binding_url, timeout=2)
+        assert unauthenticated.value.code == 401
+        unauthenticated.value.close()
+        with urllib.request.urlopen(urllib.request.Request(binding_url, headers=headers), timeout=2) as response:
+            projection = json.loads(response.read())
+        assert projection == {"goal_id": goal["id"], "bindings": [
+            {"step_index": 0, "step_id": step["id"], "status": "current"}]}
+        assert "three checked rows" not in json.dumps(projection)
     finally:
         server.shutdown()
         thread.join(timeout=2)

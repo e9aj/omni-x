@@ -1695,8 +1695,8 @@ blocking_backend_command! {
         let (method, path, body) = match action.as_str() {
             "list" if assessment_id.is_none() && finding_id.is_none() && payload.is_none() => ("GET", "/v1/security/assessments".to_owned(), None),
             "create" if assessment_id.is_none() && finding_id.is_none() && payload.is_some() => ("POST", "/v1/security/assessments".to_owned(), payload),
-            "get" | "report" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_none() => {
-                let suffix = if action == "report" { "/report" } else { "" };
+            "get" | "report" | "remediation_worklist" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_none() => {
+                let suffix = match action.as_str() { "report" => "/report", "remediation_worklist" => "/remediation-worklist", _ => "" };
                 ("GET", format!("/v1/security/assessments/{}{suffix}", assessment_id.as_deref().unwrap_or_default()), None)
             }
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
@@ -1806,10 +1806,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>) state {
+    backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "reject" | "modify" | "replan") { return Err("invalid goal action".into()); }
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "accept_verified" | "reject" | "modify" | "replan") { return Err("invalid goal action".into()); }
         let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?}) }
+        else if action == "accept_verified" {
+            let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
+            let job_id = expected_job_id.ok_or("expected task identifier is required")?;
+            let digest = result_sha256.ok_or("task result digest is required")?;
+            let excerpt = result_excerpt.ok_or("task result excerpt is required")?;
+            let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+            if !valid_id(&step_id) || !valid_id(&job_id) || digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(8..=500).contains(&excerpt.len()) { return Err("verified goal evidence is invalid".into()); }
+            json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "result_sha256": digest, "result_excerpt": excerpt})
+        }
         else if action == "reject" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
             let job_id = expected_job_id.ok_or("expected task identifier is required")?;

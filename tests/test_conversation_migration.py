@@ -44,6 +44,34 @@ def test_chatgpt_export_selective_import_keeps_provenance_and_skips_private_mess
         import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json", item["id"], preview["source_sha256"], "projects/imported/fixture.md")
 
 
+def test_chatgpt_preview_limit_and_actual_import_limit_are_disclosed_separately(tmp_path):
+    payload = export_payload()
+    payload[0]["mapping"]["a"]["message"]["content"]["parts"] = ["Visible " + "x" * 500]
+    export = tmp_path / "conversations.json"
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    selected = inspect_export(extractor, export.name)["conversations"][0]
+    assert selected["preview_truncated"] is True
+    assert selected["import_truncated"] is False
+    assert len(selected["preview"]) == 400
+
+    for index in range(101):
+        payload[0]["mapping"][f"visible-{index}"] = {"message": {
+            "author": {"role": "user"}, "content": {"parts": [f"Visible message {index}"]},
+            "create_time": index + 10, "metadata": {}}}
+    export.write_text(json.dumps(payload), encoding="utf-8")
+    preview = inspect_export(extractor, export.name)
+    selected = preview["conversations"][0]
+    assert selected["message_count"] == 100
+    assert selected["preview_truncated"] is True
+    assert selected["import_truncated"] is True
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), export.name,
+                                selected["id"], preview["source_sha256"], "limited.md")
+    note = (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
+    assert "[Import truncated to the local safety limit.]" in note
+    assert "private chain of thought" not in note and "hidden tool call" not in note
+
+
 def test_chatgpt_import_uses_only_active_branch_in_parent_order(tmp_path):
     payload = export_payload()
     conversation = payload[0]

@@ -407,6 +407,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.tasks.store.workforce_learning_overview())
         elif self.path == "/v1/goals":
             self._json(200, {"goals": self.server.tasks.store.goals()})
+        elif self.path.startswith("/v1/goals/"):
+            parts = urlsplit(self.path).path.split("/")
+            if (len(parts) != 5 or parts[4] != "evidence-bindings"
+                    or not re.fullmatch(r"[0-9a-f-]{36}", parts[3])):
+                self._json(404, {"error": "goal evidence binding not found"})
+            else:
+                try:
+                    self._json(200, {"goal_id": parts[3], "bindings":
+                                     self.server.tasks.store.goal_evidence_bindings(parts[3])})
+                except KeyError:
+                    self._json(404, {"error": "goal not found"})
         elif self.path == "/v1/security/assessments":
             self._json(200, {"assessments": self._store().security_assessments()})
         elif self.path.startswith("/v1/security/assessments/"):
@@ -420,6 +431,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 6 and parts[5] == "report":
                     from .security_assessments import report_markdown
                     self._json(200, {"markdown": report_markdown(assessment), "assessment_id": assessment["id"]})
+                elif len(parts) == 6 and parts[5] == "remediation-worklist":
+                    from .security_assessments import remediation_worklist
+                    self._json(200, remediation_worklist(assessment))
                 elif len(parts) == 6 and parts[5] == "source-review":
                     self._json(405, {"error": "source review requires an authenticated POST request"})
                 elif len(parts) == 5:
@@ -1170,6 +1184,13 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body) != {"action", "evidence", "accepted_criteria", "step_index"}:
                         raise ValueError("goal evidence fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"], step_index=body["step_index"])
+                elif action == "accept_verified":
+                    if set(body) != {"action", "evidence", "accepted_criteria", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}:
+                        raise ValueError("goal result binding fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"],
+                        step_index=body["step_index"], expected_step_id=body["expected_step_id"],
+                        expected_job_id=body["expected_job_id"], result_sha256=body["result_sha256"],
+                        result_excerpt=body["result_excerpt"])
                 elif action == "replan":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "revised_criterion"}:
                         raise ValueError("goal replan fields are invalid")

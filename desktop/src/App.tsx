@@ -73,7 +73,7 @@ type ModelInfo = {
   capabilities: Record<string, boolean>;
 };
 type BrainNote = { path: string; size: number; updated: number };
-type MigrationConversation = { id: string; title: string; preview: string; message_count: number };
+type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
 type MarkdownMigrationPreview = { source_sha256: string; characters: number; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const MAX_STUDIO_CHARS = 100_000;
@@ -318,6 +318,7 @@ type WorkflowRun = { id: string; state: string; error?: string | null; result?: 
 type NavigationItem = { label: string; section: string; icon: string };
 type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
+type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   { label: "Workspace", items: [
     { label: "Chat", section: "Chat", icon: "chat" },
@@ -631,6 +632,7 @@ export function App() {
   const [securityNotice, setSecurityNotice] = useState("");
   const [securityBusy, setSecurityBusy] = useState(false);
   const [securityReportPreview, setSecurityReportPreview] = useState<{ assessmentId: string; updated: number; markdown: string } | null>(null);
+  const [securityWorklist, setSecurityWorklist] = useState<{ updated: number; data: SecurityRemediationWorklist } | null>(null);
   const [sessionId, setSessionId] = useState<string>(
     savedSession,
   );
@@ -759,6 +761,8 @@ export function App() {
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
   const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
+  const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string } | null>(null);
+  const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
   const [goalRejectionDraft, setGoalRejectionDraft] = useState<Record<string, string>>({});
   const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
   const [goalReplanNotice, setGoalReplanNotice] = useState<Record<string, string>>({});
@@ -2684,7 +2688,7 @@ export function App() {
     setMigrationBatchImportedPaths([]);
     try {
       const result = await invoke<{ source_sha256: string; conversations: MigrationConversation[]; truncated: boolean }>("backend_brain_import_conversations", { path });
-      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1)) throw new Error("Conversation export preview was invalid.");
+      if (!result || !/^[a-f0-9]{64}$/.test(result.source_sha256) || !Array.isArray(result.conversations) || result.conversations.length > 200 || !result.conversations.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.preview === "string" && Number.isInteger(item.message_count) && item.message_count >= 1 && item.message_count <= 100 && typeof item.preview_truncated === "boolean" && typeof item.import_truncated === "boolean")) throw new Error("Conversation export preview was invalid.");
       setMigrationItems(result.conversations);
       setMigrationSourceHash(result.source_sha256);
       setMigrationSelection(result.conversations[0]?.id ?? "");
@@ -3062,6 +3066,36 @@ export function App() {
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
       if (action === "accept") setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
       setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  async function loadGoalResult(goal: GoalItem, step: GoalStep) {
+    if (!step.job_id || goalBusy) return;
+    setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt("");
+    try {
+      const response = await invoke<{ task: TaskItem }>("backend_task_detail", { taskId: step.job_id });
+      const task = response?.task;
+      if (task?.id !== step.job_id || task.state !== "completed" || typeof task.result !== "string" || !task.result.trim() || task.result.length > 100_000) throw new Error("The completed task result is unavailable or too large for exact review.");
+      setGoalResultReview({ goalId: goal.id, stepId: step.id, jobId: step.job_id, result: task.result });
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  async function acceptGoalWithResult(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const review = goalResultReview;
+    const reviewKey = `${goal.id}:${stepIndex}`;
+    const evidence = goalEvidence[reviewKey] ?? "";
+    const selected = goalSelectedCriteria[reviewKey] ?? step.criterion_ids;
+    const excerpt = goalResultExcerpt.trim();
+    if (goalBusy || !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id || !evidence.trim() || excerpt.length < 8 || excerpt.length > 500 || !review.result.includes(excerpt)) return;
+    setGoalBusy(true);
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review.result));
+      const resultSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      await invoke("backend_goal_action", { id: goal.id, action: "accept_verified", evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt });
+      const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
+      setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
+      setGoalResultReview(null); setGoalResultExcerpt(""); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
@@ -3956,6 +3990,15 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function reviewSecurityRemediation(item: SecurityAssessment) {
+    setSecurityBusy(true); setSecurityNotice(""); setSecurityWorklist(null);
+    try {
+      const data = await invoke<SecurityRemediationWorklist>("backend_security_workspace", { action: "remediation_worklist", assessmentId: item.id, findingId: null, payload: null });
+      if (data?.assessment_id !== item.id || data.provenance !== "saved_assessor_records_not_independently_verified" || !Array.isArray(data.items) || data.items.length > 1000 || data.unresolved_count !== data.items.length) throw new Error("Remediation worklist response is invalid.");
+      setSecurityWorklist({ updated: item.updated, data });
+    } catch (error) { setSecurityNotice(String(error)); }
+    finally { setSecurityBusy(false); }
+  }
   async function downloadSecurityReport(item: SecurityAssessment) {
     const preview = securityReportPreview;
     if (!preview || preview.assessmentId !== item.id || preview.updated !== item.updated) {
@@ -4254,7 +4297,7 @@ export function App() {
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
               <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
-              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
+              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
               {selectedSecurityAssessment && <>
                 <article className="candidate" aria-label={`Assessment ${selectedSecurityAssessment.title}`}>
                   <strong>{selectedSecurityAssessment.title}</strong>
@@ -4271,6 +4314,13 @@ export function App() {
                   {selectedSecurityAssessment.methods.includes("website_passive") && ["authorised", "active"].includes(selectedSecurityAssessment.state) && selectedSecurityAssessment.authorization_expires != null && selectedSecurityAssessment.authorization_expires > Date.now() / 1000 && selectedSecurityAssessment.targets.filter((target) => target.startsWith("https://")).map((target) => <button key={target} type="button" disabled={!status.connected || securityBusy} onClick={() => void runPassiveWebsiteReview(selectedSecurityAssessment, target)}>Review HTTPS headers · {target}</button>)}
                   {selectedSecurityAssessment.methods.includes("report_import") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Import an external SARIF report" onSubmit={(event) => void importSecuritySarif(event, selectedSecurityAssessment)}><h4>Import external SARIF 2.1.0</h4><label>Exact target covered by this report<select aria-label="SARIF assessment target" value={securityImportTarget} onChange={(event) => setSecurityImportTarget(event.target.value)}><option value="">Choose allowlisted target</option>{selectedSecurityAssessment.targets.map((target) => <option key={target} value={target}>{target}</option>)}</select></label><label>Scanner report<input aria-label="SARIF report file" name="sarifFile" type="file" accept=".sarif,.json,application/json" disabled={!status.connected || securityBusy || !["authorised", "active"].includes(selectedSecurityAssessment.state)} /></label><small>Maximum 600 KB; up to 500 results and 200 imported findings. This parses a limited SARIF field subset and does not validate the full schema. OMNI-X stores only bounded rule identifiers, safe relative file hints, levels, digest and audit counts. Scanner messages, snippets, credentials and raw report content are discarded. Provenance is unverified; no scanner executes and no target is contacted.</small><button type="submit" disabled={!status.connected || securityBusy || !securityImportTarget || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Import unverified findings</button></form>}
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void previewSecurityReport(selectedSecurityAssessment)}>Preview redacted Markdown report</button>
+                  <button type="button" disabled={!status.connected || securityBusy} onClick={() => void reviewSecurityRemediation(selectedSecurityAssessment)}>Review remediation worklist</button>
+                  {securityWorklist?.data.assessment_id === selectedSecurityAssessment.id && securityWorklist.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Remediation worklist">
+                    <h4>Remediation worklist</h4>
+                    <p>{securityWorklist.data.unresolved_count} unresolved · {securityWorklist.data.overdue_count} overdue · {securityWorklist.data.critical_or_high_count} critical or high</p>
+                    <p className="muted">As of {securityWorklist.data.as_of_utc} UTC. Derived from saved assessor records; findings and remediation are not independently verified.</p>
+                    {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
+                  </section>}
                   {securityReportPreview?.assessmentId === selectedSecurityAssessment.id && securityReportPreview.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Security report preview">
                     <h4>Report preview</h4>
                     <p className="muted">Review targets, finding summaries and owner notes before saving. This plain-text preview stays in this window; no report file is created until you choose Save.</p>
@@ -4292,7 +4342,7 @@ export function App() {
                   <small>Do not paste credentials, personal data, exploit payloads or raw logs. Common credential formats are rejected server-side; evidence is stored in local SQLite.</small>
                   <button type="submit" disabled={!status.connected || securityBusy || !securityFindingTitle.trim() || !securityFindingTarget || !securityFindingSummary.trim() || !securityFindingRecommendation.trim()}>Save finding locally</button>
                 </form>}
-                <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" key={finding.id}>
+                <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
                   {["triaged", "remediation_approved", "fixed"].includes(finding.state) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`${finding.id}-${finding.updated}`} aria-label={`Remediation for ${finding.title}`} onSubmit={(event) => void saveSecurityRemediation(event, selectedSecurityAssessment, finding)}>
@@ -4861,6 +4911,8 @@ export function App() {
               {migrationItems.length > 0 && <>
                 <label>Choose one conversation<select aria-label="Conversation to import" value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
+                {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
+                {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
                 {!migrationConfirming && <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationDestination.trim()} onClick={() => void importSelectedConversation()}>{migrationBusy ? "Importing…" : "Review local import"}</button>}
               {migrationConfirming && <div className="candidate" role="group" aria-label="Confirm local conversation import"><p id="conversation-import-disclosure" className="muted" role="status" aria-live="polite" aria-label={migrationStatus}>{migrationStatus}</p><button type="button" disabled={!status.connected || migrationBusy} aria-label="Confirm local conversation import" aria-describedby="conversation-import-disclosure" onClick={() => void importSelectedConversation(true)}>{migrationBusy ? "Importing…" : "Confirm import"}</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationConfirming(false); setMigrationStatus("Import cancelled. No note was created."); }}>Cancel import</button></div>}
@@ -4874,7 +4926,7 @@ export function App() {
                 {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
                 <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
                   const checked = migrationBatchSelected.includes(item.id);
-                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />}</div>;
+                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}</>}</div>;
                 })}</div>
                 <p className="muted">{migrationBatchSelected.length} of 10 selected. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
                 {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
@@ -4977,6 +5029,13 @@ export function App() {
                         {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [reviewKey]: event.currentTarget.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
                         <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
                         <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0} onClick={() => void actOnGoal(goal, "accept", index)}>Record owner evidence</button>
+                        <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load exact task result for cited evidence</button>
+                        {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div className="candidate" role="group" aria-label="Exact milestone result review">
+                          <p className="muted">Review the complete saved result and cite a literal excerpt. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
+                          <textarea aria-label="Exact completed task result" readOnly rows={10} value={goalResultReview.result} />
+                          <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
+                          <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
+                        </div>}
                         <label>Why this result does not meet the criterion<textarea rows={2} maxLength={2000} value={goalRejectionDraft[`${goal.id}:${item.id}`] ?? ""} onChange={(event) => setGoalRejectionDraft((values) => ({ ...values, [`${goal.id}:${item.id}`]: event.target.value }))} placeholder="Describe the missing evidence or incomplete work" /></label>
                         <button type="button" disabled={!status.connected || goalBusy || !goalRejectionDraft[`${goal.id}:${item.id}`]?.trim()} onClick={() => void rejectGoalStep(goal, item, index)}>Reject result and pause goal</button>
                       </div>}

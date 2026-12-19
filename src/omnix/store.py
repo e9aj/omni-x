@@ -861,11 +861,21 @@ class Store:
             return self.get_goal(goal_id)
 
     @_locked
-    def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str]) -> dict:
+    def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str],
+                         *, expected_step_id: str | None = None, expected_job_id: str | None = None,
+                         result_sha256: str | None = None, result_excerpt: str | None = None) -> dict:
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000 or _LEARNING_SECRET_MARKERS.search(evidence):
             raise ValueError("acceptance evidence must contain 1 to 2000 characters and no credential")
         if not isinstance(accepted_criteria, list) or len(accepted_criteria) > 10 or any(not isinstance(item, str) for item in accepted_criteria):
             raise ValueError("accepted criteria are invalid")
+        bound = expected_step_id is not None or expected_job_id is not None or result_sha256 is not None or result_excerpt is not None
+        if bound and (not isinstance(expected_step_id, str) or len(expected_step_id) != 36
+                      or not isinstance(expected_job_id, str) or len(expected_job_id) != 36
+                      or not isinstance(result_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", result_sha256)
+                      or not isinstance(result_excerpt, str) or not 8 <= len(result_excerpt) <= 500
+                      or not result_excerpt.strip() or "\x00" in result_excerpt
+                      or _LEARNING_SECRET_MARKERS.search(result_excerpt)):
+            raise ValueError("exact result binding requires current milestone, task, digest and bounded excerpt")
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
@@ -883,6 +893,20 @@ class Store:
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before evidence review")
+            binding = None
+            if bound:
+                if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
+                    raise ValueError("goal milestone changed; reload before accepting evidence")
+                digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
+                if digest != result_sha256:
+                    raise ValueError("completed task result changed; review it again")
+                position = job["result"].find(result_excerpt)
+                if position < 0:
+                    raise ValueError("cited excerpt is not present in the completed task result")
+                binding = {"method": "exact_result_excerpt", "job_id": expected_job_id,
+                           "result_sha256": digest,
+                           "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
+                           "excerpt_start": position, "excerpt_length": len(result_excerpt)}
             allowed = set(step["criterion_ids"])
             accepted = set(accepted_criteria)
             if not accepted or accepted != allowed:
@@ -891,6 +915,8 @@ class Store:
             if accepted & already:
                 raise ValueError("an acceptance criterion was already accepted")
             step.update({"state": "accepted", "evidence": evidence.strip(), "accepted_criteria": sorted(accepted), "accepted_at": time.time()})
+            if binding is not None:
+                step["result_binding"] = binding
             covered = already | accepted
             finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)
             all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)
@@ -901,6 +927,37 @@ class Store:
                             (json.dumps(steps, ensure_ascii=False), state, cursor, time.time(), ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
         return self.get_goal(ident)
+
+    @_locked
+    def goal_evidence_bindings(self, ident: str) -> list[dict]:
+        """Check stored result integrity on demand, without returning result text."""
+        row = self.db.execute("SELECT steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row:
+            raise KeyError("goal not found")
+        steps = json.loads(row["steps_json"])
+        statuses = []
+        for index, step in enumerate(steps):
+            status = "not_accepted" if step.get("state") != "accepted" else "legacy_owner_evidence"
+            binding = step.get("result_binding")
+            if step.get("state") == "accepted" and isinstance(binding, dict):
+                status = "changed_or_missing"
+                job_id = step.get("job_id")
+                position, length = binding.get("excerpt_start"), binding.get("excerpt_length")
+                if (binding.get("method") == "exact_result_excerpt" and binding.get("job_id") == job_id
+                        and isinstance(position, int) and not isinstance(position, bool) and position >= 0
+                        and isinstance(length, int) and not isinstance(length, bool) and 8 <= length <= 500
+                        and isinstance(binding.get("result_sha256"), str)
+                        and isinstance(binding.get("excerpt_sha256"), str)):
+                    job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (job_id,)).fetchone()
+                    if job and job["state"] == "completed" and isinstance(job["result"], str):
+                        result = job["result"]
+                        excerpt = result[position:position + length]
+                        if (hashlib.sha256(result.encode("utf-8")).hexdigest() == binding["result_sha256"]
+                                and len(excerpt) == length
+                                and hashlib.sha256(excerpt.encode("utf-8")).hexdigest() == binding["excerpt_sha256"]):
+                            status = "current"
+            statuses.append({"step_index": index, "step_id": step.get("id"), "status": status})
+        return statuses
 
     @_locked
     def reset_goal_step(self, ident: str, step_index: int) -> dict:

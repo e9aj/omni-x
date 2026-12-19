@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import import_sarif_base64, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation
+from omnix.security_assessments import import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, validate_create, validate_finding, validate_remediation
 from omnix.store import Store
 
 
@@ -483,6 +483,32 @@ def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     store.db.close()
 
 
+def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
+    def finding(ident, severity, state, due):
+        return {"id": ident, "severity": severity, "state": state,
+                "title": "private finding title", "summary": "private summary",
+                "remediation": {"due_date": due, "owner": "private owner", "plan": "private plan",
+                                "verification_note": "private note"} if due else None}
+    assessment = {"id": "fixture-assessment", "findings": [
+        finding("later", "high", "triaged", "2027-01-01"),
+        finding("unscheduled", "critical", "open", None),
+        finding("overdue", "low", "remediation_approved", "2026-01-01"),
+        finding("today", "medium", "triaged", "2026-12-19"),
+        finding("fixed", "critical", "fixed", "2026-01-01"),
+        finding("accepted", "critical", "accepted", "2026-01-01"),
+    ]}
+    worklist = remediation_worklist(assessment, as_of=date(2026, 12, 19))
+    assert [item["finding_id"] for item in worklist["items"]] == ["overdue", "today", "later", "unscheduled"]
+    assert worklist["unresolved_count"] == 4 and worklist["overdue_count"] == 1
+    assert worklist["critical_or_high_count"] == 2
+    assert worklist["provenance"] == "saved_assessor_records_not_independently_verified"
+    assert all(word not in json.dumps(worklist) for word in ("private", "owner", "plan", "note"))
+    with pytest.raises(ValueError, match="date is invalid"):
+        remediation_worklist({"id": "fixture", "findings": [finding("bad", "high", "open", "2026-02-30")]})
+    with pytest.raises(ValueError, match="finding limit"):
+        remediation_worklist({"id": "fixture", "findings": assessment["findings"] * 167})
+
+
 def test_security_report_keeps_user_markdown_inert(tmp_path):
     store = Store(tmp_path / "markdown.sqlite3")
     item = store.create_security_assessment(validate_create(assessment_payload(title="Assessment title")))
@@ -650,6 +676,15 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         finding = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "open"}).read())["finding"]
         remediation = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Fix fixture", "verification_note": "", "expected_updated": finding["updated"]}).read())["finding"]
         assert remediation["remediation"]["plan"] == "Fix fixture"
+        worklist_path = f"/v1/security/assessments/{item['id']}/remediation-worklist"
+        with pytest.raises(urllib.error.HTTPError) as private_worklist:
+            call("GET", worklist_path, authorised=False)
+        assert private_worklist.value.code == 401
+        private_worklist.value.close()
+        worklist = json.loads(call("GET", worklist_path).read())
+        assert worklist["assessment_id"] == item["id"] and worklist["unresolved_count"] == 1
+        assert worklist["items"] == [{"finding_id": finding["id"], "severity": "medium", "state": "triaged", "due_date": None, "timing": "unscheduled"}]
+        assert "Fix fixture" not in json.dumps(worklist) and "Team" not in json.dumps(worklist)
         with pytest.raises(urllib.error.HTTPError) as stale:
             call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/remediation", {"owner": "Team", "due_date": None, "plan": "Stale plan", "verification_note": "", "expected_updated": finding["updated"]})
         assert stale.value.code == 400

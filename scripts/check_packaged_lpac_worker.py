@@ -108,6 +108,8 @@ def _check_packaged_case(bundle: Path, case: str, *, immutable_runtime: bool = F
         raise
     except Exception:
         diagnostic = classify_lpac_boot(error_output, output, code, phase)
+        if immutable_runtime:
+            print("Immutable provider boot categories: " + json.dumps(diagnostic, sort_keys=True))
         raise RuntimeError(f"packaged provider LPAC {case} exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None
     finally:
         for fd in tuple(opened):

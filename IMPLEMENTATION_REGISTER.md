@@ -829,3 +829,9 @@ Exact 3e7c344 same-checkout asset comparison reduced initial JS/CSS from 812,513
 Exact 3e7c344 passed the full local Python suite with 1,443 passed and 56 skipped. Its frontend typecheck, production build and 83 Node checks passed. Exact 75b2287 Security passed while CI and Windows Desktop were in progress at review. The protected-staging experiment remains unproved until hosted results are available.
 
 Local command-output compression can retain a short exact final diagnostic tail within the existing character and line limits, with an explicit omission count. This applies only to the command tool and does not alter other tool results. Focused optimisation, governor, runtime and tool tests passed.
+
+### Protected staging validation follow-up
+
+Exact 75b2287 Security passed, CI failed on two cleanup fixture cases, and Windows Desktop failed. The hosted protected-staging native access probe passed, while the actual provider and Guardian checks failed. The cleanup regression was corrected in fcdf26b and focused tests passed. The original worker failure categories were too broad; this follow-up reports fixed, redacted boot categories. The separately packaged boundary probe and full protocol are included in the 857c0e6 experiment. No shipping execution route is enabled.
+
+Exact bc02a79 passed CI and Security and failed Windows Desktop. The file trace mapped then unloaded Python without identifying a specific denied file. A previous first launch took 7,773 ms to input, including 6,490 ms in the hidden WebView builder and 15 ms of UI-thread CPU. Later fresh-profile samples were 933–1,175 ms; OS caches were uncontrolled. No supported native change has yet demonstrated an OS-cold improvement.

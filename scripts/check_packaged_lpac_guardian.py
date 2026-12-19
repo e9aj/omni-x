@@ -74,6 +74,8 @@ def check_guardian_worker(bundle: Path, *, immutable_runtime: bool = False) -> N
         raise
     except Exception:
         diagnostic = classify_lpac_boot(error_output, output, code, phase)
+        if immutable_runtime:
+            print("Immutable Guardian boot categories: " + json.dumps(diagnostic, sort_keys=True))
         raise RuntimeError(f"packaged Guardian LPAC exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None
     finally:
         for fd in tuple(opened):

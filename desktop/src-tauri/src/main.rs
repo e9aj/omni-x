@@ -2216,6 +2216,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_configure_json_check(id: String, step_index: u32, step_id: String, criterion_id: String, pointer: Option<String>, expected_json: Option<String>) state {
+        let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&criterion_id) || step_index >= 10
+            || pointer.is_some() != expected_json.is_some()
+            || pointer.as_ref().is_some_and(|value| value.len() > 300)
+            || expected_json.as_ref().is_some_and(|value| value.len() > 1000) {
+            return Err("goal JSON check is invalid".into());
+        }
+        request(&state, "POST", &format!("/v1/goals/{id}"), Some(json!({
+            "action": "configure_json_check", "step_index": step_index, "expected_step_id": step_id,
+            "expected_criterion_id": criterion_id, "check_pointer": pointer, "check_expected_json": expected_json
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("goal input is invalid".into()); }
         request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})))
@@ -3309,6 +3325,7 @@ fn main() {
             backend_goal_execution_preview,
             backend_goal_history_page,
             backend_goal_create,
+            backend_goal_configure_json_check,
             backend_goal_suggest_milestones,
             backend_goal_action,
             backend_goal_recovery_proposal,

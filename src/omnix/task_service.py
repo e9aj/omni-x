@@ -263,6 +263,11 @@ class TaskService:
     def _queue_goal_cursor_if_ready(self, goal: dict | None) -> str | None:
         if not goal or goal.get("state") != "active":
             return None
+        verified = self.store.auto_verify_goal_result(goal["id"])
+        if verified is not None:
+            goal = verified
+            if goal.get("state") != "active":
+                return None
         index = int(goal.get("current_step", -1))
         steps = goal.get("steps") or []
         if not 0 <= index < len(steps):
@@ -485,7 +490,8 @@ class TaskService:
                     expected_current_step: int | None = None, expected_step_ids: list[str] | None = None,
                     ordered_future_step_ids: list[str] | None = None,
                     before_step_id: str | None = None, dependency_id: str | None = None,
-                    expected_dependencies: list[str] | None = None) -> dict:
+                    expected_dependencies: list[str] | None = None, expected_criterion_id: str | None = None,
+                    check_pointer: str | None = None, check_expected_json: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -535,11 +541,12 @@ class TaskService:
                         return {"goal": goal, "task_id": existing["id"], "continued": False}
                     if existing and existing["state"] == "completed":
                         goal = self.store.advance_goal_after_completed_job(existing["id"]) or goal
-                        current = goal["steps"][goal["current_step"]]
-                        if current.get("state") == "pending" and not current.get("job_id"):
-                            task_id = self._queue_goal_step(goal)
+                        task_id = self._queue_goal_cursor_if_ready(goal)
+                        if task_id:
                             return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
-                        return {"goal": self.store.get_goal(goal_id), "task_id": existing["id"], "continued": False, "awaiting_review": True}
+                        saved = self.store.get_goal(goal_id)
+                        return {"goal": saved, "task_id": existing["id"], "continued": False,
+                                "awaiting_review": saved["state"] != "completed"}
                     task_id = self._queue_goal_step(goal)
                     return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
                 except Exception:
@@ -591,6 +598,10 @@ class TaskService:
         if action == "replan":
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)
+            return {"goal": goal, "task_id": None, "continued": False}
+        if action == "configure_json_check":
+            goal = self.store.configure_goal_json_check(goal_id, step_index, expected_step_id,
+                expected_criterion_id, check_pointer, check_expected_json)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "reorder_future":
             goal = self.store.reorder_goal_future(goal_id, expected_current_step,

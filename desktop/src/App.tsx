@@ -130,6 +130,7 @@ const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then(
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
+const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
 const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
@@ -162,7 +163,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; depends_on?: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; depends_on?: string[]; automatic_json_check?: { criterion_id: string; pointer: string; expected_json: string }; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; checkpoint_unavailable?: boolean; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalListPage = { goals: GoalItem[]; older_cursor: string | null; page_limit: number };
 function requireGoalListPage(result: GoalListPage): GoalListPage {
@@ -7383,6 +7384,13 @@ export function App() {
                     return <details key={item.id} open={index === goal.current_step || waitingForEvidence}>
                     <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}{item.replan_count ? ` · recovery plan ${item.replan_count}` : ""}</summary>
                       <p>{item.prompt}</p>
+                      {(item.automatic_json_check || ((goal.state === "draft" || goal.state === "paused") && index >= goal.current_step && item.state === "pending" && !item.job_id && !item.attempts)) &&
+                        <FeatureLoadBoundary key={`auto-check:${goal.id}:${item.id}`} feature="Goal automatic verification"><Suspense fallback={<p role="status">Loading verification settings…</p>}>
+                          <GoalAutomaticCheck goalId={goal.id} index={index} stepId={item.id} criterionId={item.criterion_ids[0]} config={item.automatic_json_check}
+                            criterionText={goal.acceptance_criteria.find((criterion) => criterion.id === item.criterion_ids[0])?.text ?? ""}
+                            editable={status.connected && !goalBusy && (goal.state === "draft" || goal.state === "paused") && index >= goal.current_step && item.state === "pending" && !item.job_id && !item.attempts}
+                            onSaved={(saved) => setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current))} />
+                        </Suspense></FeatureLoadBoundary>}
                       {Boolean(item.depends_on?.length) && <p className="muted" role="note">Requires accepted evidence for {item.depends_on?.map((id) => { const dependencyIndex = goal.steps.findIndex((step) => step.id === id); return dependencyIndex < 0 ? "an unavailable milestone" : `milestone ${dependencyIndex + 1}: ${goal.steps[dependencyIndex].title}`; }).join(" · ")}.</p>}
                       {goalRemovableDependencies(goal, item.id).map((id) => <button type="button" key={id} disabled={!status.connected || goalBusy} onClick={() => void removeGoalDependency(goal, item, id)}>Review removal of {goal.steps.find((step) => step.id === id)?.title} dependency</button>)}
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}

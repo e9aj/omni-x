@@ -59,3 +59,10 @@ def check_goal_json_result(result: str, pointer: str, expected_json: str) -> str
     if type(expected) in (int, float) and type(actual) in (int, float):
         return "matched" if actual == expected else "different"
     return "matched" if type(actual) is type(expected) and actual == expected else "different"
+
+
+def goal_json_check_criterion(pointer: str, expected_json: str) -> str:
+    """Canonical content-only criterion eligible for automatic acceptance."""
+    if not isinstance(pointer, str) or not isinstance(expected_json, str):
+        raise ValueError("invalid goal JSON criterion")
+    return f"JSON result value at {json.dumps(pointer, ensure_ascii=False)} equals {expected_json.strip()}."

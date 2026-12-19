@@ -4,7 +4,7 @@ param(
 )
 
 # Run only after normal acceptance in the disposable hosted runner.
-if (-not $env:RUNNER_TEMP -or -not $env:RUNNER_NAME -or -not $env:OMNIX_IPC_TOKEN) {
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP -or -not $env:RUNNER_NAME -or -not $env:OMNIX_IPC_TOKEN) {
   throw 'Process-cold measurement requires the hosted runner and its synthetic IPC token'
 }
 if (-not ('OmnixInputWindow' -as [type])) {
@@ -147,6 +147,12 @@ try {
   }
   foreach ($result in $results) {
     Write-Host "Hosted startup sample: round=$($result.round); $($result.sample); accessible_input_ms=$($result.input_ms); hidden_builder_ms=$($result.hidden_builder_ms)"
+  }
+  # Publish only fixed labels and numeric observations after all probes finish.
+  # The separate control step can then compare medians on this same runner.
+  if ($env:GITHUB_ENV) {
+    $summary = ConvertTo-Json -InputObject @($results) -Compress -Depth 3
+    "OMNIX_STARTUP_PRODUCT_SAMPLES=$summary" >> $env:GITHUB_ENV
   }
   Write-Host 'Three fixed pairs use the same installed app and exact enabled-input probe. Each first process uses a fresh synthetic WebView data directory; each second reuses it after process exit. OS caches, antivirus and runtime installation are uncontrolled. This is not an OS-cold measurement.'
 } finally {

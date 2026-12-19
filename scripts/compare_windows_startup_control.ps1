@@ -1,0 +1,57 @@
+function Get-OmnixStartupComparison {
+  param([Parameter(Mandatory)][object[]]$Product, [Parameter(Mandatory)][object[]]$Control)
+
+  function Read-Milliseconds($value, [bool]$allowMissing) {
+    if ($allowMissing -and [string]$value -eq 'unavailable') { return $null }
+    if ([string]$value -notmatch '^[0-9]{1,6}$') { throw 'Startup comparison timing is invalid' }
+    $number = [long]$value
+    if ($number -gt 90000) { throw 'Startup comparison timing exceeds its bound' }
+    return $number
+  }
+  function Index-Samples([object[]]$samples, [bool]$isControl) {
+    if ($samples.Count -ne 6) { throw 'Startup comparison requires all six fixed samples' }
+    $indexed = @{}
+    foreach ($sample in $samples) {
+      if ([string]$sample.round -notmatch '^[1-3]$') { throw 'Startup comparison round is invalid' }
+      $label = if ($isControl) { $sample.label } else { $sample.sample }
+      if ($label -notin @('first-process-fresh-udf', 'second-process-same-udf')) { throw 'Startup comparison label is invalid' }
+      $key = "$($sample.round):$label"
+      if ($indexed.ContainsKey($key)) { throw 'Startup comparison has duplicate samples' }
+      $inputValue = if ($isControl) { $sample.input } else { $sample.input_ms }
+      $builderValue = if ($isControl) { $sample.builder } else { $sample.hidden_builder_ms }
+      $indexed[$key] = @{
+        input = Read-Milliseconds $inputValue $false
+        builder = Read-Milliseconds $builderValue (-not $isControl)
+      }
+    }
+    return $indexed
+  }
+  $productIndex = Index-Samples $Product $false
+  $controlIndex = Index-Samples $Control $true
+  foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+    $productInputs = @(); $controlInputs = @(); $productBuilders = @(); $controlBuilders = @()
+    foreach ($round in 1..3) {
+      $key = "${round}:$label"
+      if (-not $productIndex.ContainsKey($key) -or -not $controlIndex.ContainsKey($key)) { throw 'Startup comparison pair is missing' }
+      $productInputs += $productIndex[$key].input
+      $controlInputs += $controlIndex[$key].input
+      $productBuilders += $productIndex[$key].builder
+      $controlBuilders += $controlIndex[$key].builder
+    }
+    $productInput = @($productInputs | Sort-Object)[1]
+    $controlInput = @($controlInputs | Sort-Object)[1]
+    $controlBuilder = @($controlBuilders | Sort-Object)[1]
+    $productBuilder = if ($productBuilders.Count -eq 3 -and $productBuilders -notcontains $null) {
+      @($productBuilders | Sort-Object)[1]
+    } else { $null }
+    [pscustomobject]@{
+      sample = $label
+      product_input_ms = $productInput
+      control_input_ms = $controlInput
+      input_delta_ms = $productInput - $controlInput
+      product_builder_ms = $productBuilder
+      control_builder_ms = $controlBuilder
+      builder_delta_ms = if ($null -ne $productBuilder) { $productBuilder - $controlBuilder } else { $null }
+    }
+  }
+}

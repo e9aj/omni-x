@@ -141,6 +141,18 @@ try {
   foreach ($sample in $results) {
     Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder)"
   }
+  if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES) {
+    if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES.Length -gt 4000) { throw 'Product startup sample summary exceeds its bound' }
+    . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
+    $product = @(ConvertFrom-Json -InputObject $env:OMNIX_STARTUP_PRODUCT_SAMPLES)
+    foreach ($comparison in Get-OmnixStartupComparison -Product $product -Control $results) {
+      $builderDelta = if ($null -eq $comparison.builder_delta_ms) { 'unavailable' } else { $comparison.builder_delta_ms }
+      Write-Host "Hosted WebView comparison medians: $($comparison.sample); product_input_ms=$($comparison.product_input_ms); control_input_ms=$($comparison.control_input_ms); input_delta_ms=$($comparison.input_delta_ms); product_builder_ms=$($comparison.product_builder_ms); control_builder_ms=$($comparison.control_builder_ms); builder_delta_ms=$builderDelta"
+    }
+    Write-Host 'Deltas are product minus control medians from separate runs on the same runner. They do not isolate a causal content cost or reset OS caches.'
+  } else {
+    Write-Host 'Hosted WebView comparison unavailable: the product probe did not publish a complete sample set.'
+  }
   Write-Host 'Control uses a separate minimal Tauri executable and static input, without product backend, React or plugins. These timings are not product accessible-input acceptance. Fresh data directories do not clear OS caches; runner load and antivirus remain uncontrolled.'
 } finally {
   try {

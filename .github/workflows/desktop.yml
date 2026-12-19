@@ -1392,6 +1392,7 @@ jobs:
           cargo build --manifest-path desktop/src-tauri/Cargo.toml --release --locked --features custom-protocol --example webview_control
           if ($LASTEXITCODE -ne 0) { throw 'WebView control build failed' }
           ./scripts/measure_windows_webview_control.ps1 -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe').Path
+          ./scripts/test_windows_startup_control.ps1
       - name: Start bounded LPAC loader file and registry trace
         if: always()
         shell: pwsh

@@ -138,9 +138,11 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     assert workforce_history["roles_are_agent_identities"] is False
     assert researcher["sampled_tasks"] == 1 and researcher["completed"] == 1
     assert researcher["average_user_rating"] == 4 and researcher["user_rating_count"] == 1
-    assert researcher["provider_reported_tokens"] == 150
-    assert researcher["provider_reported_token_samples"] == 1
-    assert researcher["average_provider_reported_tokens"] == 150
+    # A legacy zero pair represents an unreported turn. The measured turn
+    # cannot establish the total for the whole task.
+    assert researcher["provider_reported_tokens"] == 0
+    assert researcher["provider_reported_token_samples"] == 0
+    assert researcher["average_provider_reported_tokens"] is None
     assert not ({"prompt", "result", "feedback", "task_id"} & researcher.keys())
     assert "Per-agent outcomes" in workforce_history["limitations"][0]
     assert "not isolated by project or workspace" in workforce_history["limitations"][1]

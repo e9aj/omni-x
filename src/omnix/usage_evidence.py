@@ -1,6 +1,11 @@
 """Identify tasks with incomplete provider usage without retaining response data."""
 import json
 
+USAGE_EVIDENCE_INDEXES = {
+    "idx_events_missing_usage": "CREATE INDEX IF NOT EXISTS idx_events_missing_usage ON events(task_id) WHERE kind='provider_usage_unavailable'",
+    "idx_usage_missing_pair": "CREATE INDEX IF NOT EXISTS idx_usage_missing_pair ON usage(task_id) WHERE input_tokens=0 AND output_tokens=0",
+}
+
 
 def reported_usage(usage: object) -> tuple[int, int] | None:
     """Accept only a complete, bounded provider-reported token pair."""

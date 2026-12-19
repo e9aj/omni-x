@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,7 @@ from omnix.providers import ProviderError
 from omnix.routing import Route, Router
 from omnix.runtime import AgentRuntime
 from omnix.store import Store
-from omnix.usage_evidence import reported_usage, unreported_usage_tasks
+from omnix.usage_evidence import USAGE_EVIDENCE_INDEXES, reported_usage, unreported_usage_tasks
 from omnix.workforce_matched_comparison import _groups
 
 
@@ -74,3 +75,28 @@ def test_legacy_zero_usage_does_not_make_partial_task_look_complete(tmp_path):
         assert unreported_usage_tasks(store.db, ["mixed", "complete"]) == {"mixed"}
     finally:
         store.db.close()
+
+
+def test_existing_database_gets_backed_up_partial_indexes_once(tmp_path):
+    path = tmp_path / "existing.sqlite"
+    store = Store(path)
+    store.record_usage("task", "fixture", "model", 12, 3)
+    for name in USAGE_EVIDENCE_INDEXES:
+        store.db.execute(f"DROP INDEX {name}")  # fixed test-owned names
+    store.db.commit()
+    store.db.close()
+    reopened = Store(path)
+    try:
+        assert reopened.db.execute("SELECT input_tokens FROM usage WHERE task_id='task'").fetchone()[0] == 12
+        names = {row[0] for row in reopened.db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        assert USAGE_EVIDENCE_INDEXES.keys() <= names
+        backups = list(tmp_path.glob("existing.sqlite.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert backup.execute("SELECT input_tokens FROM usage WHERE task_id='task'").fetchone()[0] == 12
+    finally:
+        reopened.db.close()
+    again = Store(path)
+    again.db.close()
+    assert len(list(tmp_path.glob("existing.sqlite.pre-request-budget-*.bak"))) == 1

@@ -18,6 +18,18 @@ from omnix.windows_lpac_worker import (
 from omnix.process_isolation import _ExtendedLimitInformation
 
 
+def test_product_runtime_requires_verified_gate_and_cannot_use_diagnostic_attach(monkeypatch):
+    import omnix.windows_lpac_worker as runtime
+
+    with pytest.raises(LpacUnavailable, match="verified protected product runtime"):
+        LpacWorker("unused.exe", stage_bundle=True, product_runtime=True)
+    monkeypatch.setattr(runtime, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
+    for options in ({"stage_bundle": False}, {"stage_bundle": True, "immutable_runtime": True},
+                    {"stage_bundle": True, "diagnostic_attach": lambda *_: None}):
+        with pytest.raises(LpacUnavailable, match="verified protected product runtime"):
+            LpacWorker("unused.exe", product_runtime=True, **options)
+
+
 @pytest.mark.parametrize("protected", [False, True])
 def test_launch_uses_verified_runtime_directory_only_for_protected_experiment(tmp_path, monkeypatch, protected):
     seen = []

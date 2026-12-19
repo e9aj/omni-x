@@ -853,3 +853,7 @@ The hosted product and minimal WebView control probes now use the same unique, e
 ### Deferred workflow and diagnostic review
 
 Workflow description validation and the diagnostics comparison now load when requested. The existing review validation and draft revision checks remain in place. A same-checkout production asset comparison against eff418e reduced initial JS/CSS from 812,662 to 809,468 bytes and gzip from 221,659 to 220,791 bytes. Typecheck, build and the prior checkpoint's frontend tests passed. These asset figures do not establish a cold WebView improvement.
+
+### Protected product worker staging
+
+The gated Guardian and provider launch paths now require the shared protected-runtime mode. It uses the same fresh, package-specific read/execute staging and suspended-token access checks as the hosted experiment. Both product verification gates remain off. Sixty-six focused local checks passed, including mocked staging selection and independent gate checks. Actual packaged worker isolation has not passed.

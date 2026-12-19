@@ -210,7 +210,7 @@ def _owned_lpac_handshake(request_id: str, cancel_event, deadline: float) -> byt
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_in, child_out, child_err))
         with LpacWorker(executable, ("--provider-broker-worker",), ipc_handles=handles,
-                        stage_bundle=True, parent_watch=True) as worker:
+                        stage_bundle=True, parent_watch=True, product_runtime=True) as worker:
             for fd in (child_in, child_out, child_err):
                 close(fd)
             if not worker.parent_watch_handle:

@@ -88,6 +88,7 @@ def exchange_guardian_lpac(request: bytes, *, cancel_event=None, deadline: float
 
     def launch(fds: tuple[int, int, int]):
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in fds)
-        return LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles, stage_bundle=True)
+        return LpacWorker(executable, ("--guardian-secret-worker",), ipc_handles=handles,
+                          stage_bundle=True, product_runtime=True)
 
     return _exchange_owned(request, launch, cancel_event=cancel_event, deadline=deadline)

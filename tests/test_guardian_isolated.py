@@ -46,6 +46,18 @@ def test_guardian_product_gate_blocks_without_reading(tmp_path):
         review_python_secret_candidates_isolated(tmp_path, "missing.py")
 
 
+def test_guardian_requires_both_product_verification_gates(monkeypatch):
+    import omnix.guardian_isolated as isolated
+    import omnix.windows_lpac_worker as runtime
+
+    monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", True)
+    assert not isolated.isolated_guardian_ready()
+    monkeypatch.setattr(runtime, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
+    assert isolated.isolated_guardian_ready()
+    monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", False)
+    assert not isolated.isolated_guardian_ready()
+
+
 def test_guardian_forwards_caller_lifetime_to_owned_exchange(monkeypatch, tmp_path):
     import omnix.guardian_isolated as isolated
 
@@ -53,6 +65,7 @@ def test_guardian_forwards_caller_lifetime_to_owned_exchange(monkeypatch, tmp_pa
     event = threading.Event()
     deadline = time.monotonic() + 5
     monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", True)
+    monkeypatch.setattr(isolated.windows_lpac_worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
 
     def exchange(request, *, cancel_event, deadline):
         assert cancel_event is event
@@ -73,6 +86,7 @@ def test_guardian_host_validates_lpac_response_before_recording(monkeypatch, tmp
     fixture = tmp_path / "fixture.py"
     fixture.write_text(f'password = "{marker}"\n', encoding="utf-8")
     monkeypatch.setattr(isolated, "PRODUCT_LPAC_GUARDIAN_VERIFIED", True)
+    monkeypatch.setattr(isolated.windows_lpac_worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
     seen = []
 
     def exchange(request: bytes, **_policy) -> bytes:

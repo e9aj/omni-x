@@ -27,6 +27,11 @@ class LpacUnavailable(RuntimeError):
     """The requested Windows isolation could not be proved before execution."""
 
 
+# Change only after packaged product workers pass the full Windows boundary
+# regression suite. This is deliberately not an environment or user setting.
+PRODUCT_LPAC_RUNTIME_VERIFIED = False
+
+
 class ImmutableRuntimeError(LpacUnavailable):
     """A fixed diagnostic category, with no paths or native error text."""
 
@@ -265,8 +270,13 @@ class LpacWorker:
                  stage_binary: bool = False, stage_bundle: bool = False,
                  parent_watch: bool = False,
                  immutable_runtime: bool = False,
+                 product_runtime: bool = False,
                  capture_image_mitigations: bool = False,
                  diagnostic_attach: Callable[[int, int], None] | None = None):
+        if (type(product_runtime) is not bool or product_runtime and
+                (PRODUCT_LPAC_RUNTIME_VERIFIED is not True or not stage_bundle or immutable_runtime
+                 or diagnostic_attach is not None)):
+            raise LpacUnavailable("verified protected product runtime is unavailable")
         if os.name != "nt":
             raise LpacUnavailable("Windows LPAC is unavailable on this platform")
         executable = Path(application)
@@ -319,7 +329,7 @@ class LpacWorker:
         try:
             self._create_profile()
             self._stage_root = self._folder
-            if immutable_runtime:
+            if immutable_runtime or product_runtime:
                 from .windows_lpac_runtime_stage import create_runtime_directory
                 phase = "directory"
                 self._runtime_stage_root = create_runtime_directory(
@@ -344,6 +354,8 @@ class LpacWorker:
                 if isinstance(exc, ImmutableRuntimeError):
                     raise exc from None
                 raise ImmutableRuntimeError(phase) from None
+            if product_runtime and isinstance(exc, Exception):
+                raise LpacUnavailable("protected product runtime could not be verified") from None
             raise
 
     def _create_profile(self) -> None:

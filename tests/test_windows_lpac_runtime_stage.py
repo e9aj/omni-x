@@ -6,6 +6,31 @@ import pytest
 from omnix.windows_lpac_runtime_stage import immutable_access_valid, runtime_dacl
 
 
+def test_verified_product_launch_uses_protected_staging(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+    import omnix.windows_lpac_worker as worker
+    import omnix.windows_lpac_runtime_stage as stage
+
+    executable = tmp_path / "fixture.exe"
+    executable.write_bytes(b"synthetic")
+    profile = tmp_path / "Packages" / "fixture" / "AC"
+    protected = tmp_path / "protected"
+    calls = []
+    monkeypatch.setattr(worker, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setattr(worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
+    monkeypatch.setattr(worker, "_native", lambda: (None, None, None, None))
+    monkeypatch.setattr(worker.LpacWorker, "_create_profile", lambda self: setattr(self, "_folder", profile))
+    monkeypatch.setattr(stage, "create_runtime_directory", lambda base, *_args: calls.append(("protect", base)) or protected)
+    monkeypatch.setattr(worker.LpacWorker, "_stage_file", lambda self, source, target: calls.append(("file", target)))
+    monkeypatch.setattr(worker.LpacWorker, "_stage_onedir", lambda self, source: calls.append(("bundle", source)))
+    monkeypatch.setattr(worker.LpacWorker, "_launch", lambda self, path, *_args: calls.append(("launch", path)))
+    instance = worker.LpacWorker(executable, stage_bundle=True, product_runtime=True)
+    assert instance._runtime_stage_root == protected and instance._stage_root == protected
+    assert calls == [("protect", profile.parents[2]), ("file", protected / "fixture.exe"),
+                     ("bundle", tmp_path / "_internal"), ("launch", str(protected / "fixture.exe"))]
+
+
 def test_runtime_dacl_is_protected_and_package_specific():
     user, package = "S-1-5-21-123-456-789-1001", "S-1-15-2-123-456"
     dacl = runtime_dacl(user, package)

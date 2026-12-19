@@ -437,3 +437,5 @@ RISK-079 follow-up — High, open. Exact 857c0e6 native protected access passed 
 RISK-079 measurement follow-up — High, open. The shared accessibility observer strengthens both startup probes. It does not change application isolation or establish actual worker readiness. The protected working-directory experiment remains pending hosted validation.
 
 Startup performance follow-up — Medium, open. Deferred workflow validation and diagnostic comparison reduce initial assets by 3,194 bytes. No provider access, data permissions or security policy changed. Hosted cold accessible-input timing remains unverified.
+
+RISK-079 product routing follow-up — High, open. Guardian and provider product launchers now explicitly require protected runtime staging. The shared release gate remains false, and the hosted experiment has not proved actual worker boundaries. No capabilities or permissions were enabled.

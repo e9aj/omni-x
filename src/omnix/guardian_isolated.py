@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import windows_lpac_worker
 from .guardian_isolated_worker import MAX_REQUEST_BYTES, MAX_SOURCE_BYTES, MAX_FINDINGS, PROTOCOL_VERSION
 from .owned_guardian_exchange import exchange_guardian_lpac
 from .windows_lpac_worker import LpacUnavailable
@@ -20,7 +21,7 @@ PRODUCT_LPAC_GUARDIAN_VERIFIED = False
 
 def isolated_guardian_ready() -> bool:
     """An immutable release gate, not a user preference or environment switch."""
-    return PRODUCT_LPAC_GUARDIAN_VERIFIED
+    return PRODUCT_LPAC_GUARDIAN_VERIFIED is True and windows_lpac_worker.PRODUCT_LPAC_RUNTIME_VERIFIED is True
 
 
 def _exchange_lpac(request: bytes, *, cancel_event=None, deadline: float | None = None) -> bytes:

@@ -167,6 +167,7 @@ struct BackendState {
     stopping: AtomicBool,
     exiting: AtomicBool,
     starting: AtomicBool,
+    initial_start_complete: AtomicBool,
     restart_attempts: AtomicU32,
     launched_at: Instant,
 }
@@ -2664,6 +2665,7 @@ fn main() {
         stopping: AtomicBool::new(false),
         exiting: AtomicBool::new(false),
         starting: AtomicBool::new(false),
+        initial_start_complete: AtomicBool::new(false),
         restart_attempts: AtomicU32::new(0),
         launched_at: Instant::now(),
     };
@@ -2688,6 +2690,12 @@ fn main() {
                 let state = handle.state::<BackendState>();
                 if state.stopping.load(Ordering::SeqCst) {
                     break;
+                }
+                // Absence is not a crash while the first launch is deliberately
+                // waiting for cold WebView construction or still attempting to
+                // start. Never let recovery defeat that scheduling boundary.
+                if !state.initial_start_complete.load(Ordering::SeqCst) {
+                    continue;
                 }
                 let needs_restart = if state.starting.load(Ordering::SeqCst) {
                     false
@@ -2842,6 +2850,7 @@ fn main() {
                     let state = startup_handle.state::<BackendState>();
                     match start_backend(&startup_handle, &state) {
                         Ok(()) => {
+                            state.initial_start_complete.store(true, Ordering::SeqCst);
                             eprintln!("OMNI-X backend startup succeeded on attempt {attempt}");
                             return;
                         }
@@ -2855,6 +2864,10 @@ fn main() {
                 supervisor_log(
                     "backend startup exhausted bounded attempts; desktop remains available",
                 );
+                startup_handle
+                    .state::<BackendState>()
+                    .initial_start_complete
+                    .store(true, Ordering::SeqCst);
             });
             Ok(())
         })
@@ -3101,6 +3114,7 @@ mod tests {
             stopping: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             starting: AtomicBool::new(false),
+            initial_start_complete: AtomicBool::new(false),
             restart_attempts: std::sync::atomic::AtomicU32::new(0),
             launched_at: Instant::now(),
         }

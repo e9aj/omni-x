@@ -58,3 +58,11 @@ export function screenCropOverlay(imageWidth: number, imageHeight: number, crop:
     height: pixels.height / imageHeight * 100,
   };
 }
+
+export function screenRedactionQueueMatches(
+  review: { sourceRevision: number; sourceUrl: string; regions: PixelCrop[] },
+  revision: number, url: string, regions: PixelCrop[],
+): boolean {
+  return review.sourceRevision === revision && !!url && review.sourceUrl === url &&
+    regions.length > 0 && JSON.stringify(review.regions) === JSON.stringify(regions);
+}

@@ -12,7 +12,7 @@ import type { StudioMatrixCriterion } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery } from "./studio-matrix-recovery";
-import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
+import { screenRedactionQueueMatches, screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
@@ -583,7 +583,9 @@ export function App() {
   const [screenCropReview, setScreenCropReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
   const [screenResizeReview, setScreenResizeReview] = useState<({ blob: Blob; url: string } & Parameters<typeof screenResizeReviewMatches>[0]) | null>(null);
   const [screenResizeBusy, setScreenResizeBusy] = useState(false);
-  const [screenRedactReview, setScreenRedactReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
+  const [screenRedactReview, setScreenRedactReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels>; regions?: ReturnType<typeof screenCropPixels>[] } | null>(null);
+  const [screenRedactionRegions, setScreenRedactionRegions] = useState<ReturnType<typeof screenCropPixels>[]>([]);
+  const screenRedactionQueueRef = useRef<{ revision: number; url: string; regions: ReturnType<typeof screenCropPixels>[] } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
@@ -620,6 +622,12 @@ export function App() {
     if (screenAllRedactionReview && !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText,
       clipboardImageUrlRef.current, clipboardImageRevisionRef.current)) setScreenAllRedactionReview(null);
   }, [screenAllRedactionReview, screenOcrText, clipboardImageUrl]);
+  useEffect(() => {
+    if (screenRedactionQueueRef.current && screenRedactionQueueRef.current.url !== clipboardImageUrl) {
+      screenRedactionQueueRef.current = null;
+      setScreenRedactionRegions([]);
+    }
+  }, [clipboardImageUrl]);
   useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); if (screenRedactReviewRef.current) URL.revokeObjectURL(screenRedactReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
@@ -1442,12 +1450,36 @@ export function App() {
     setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. ${screenImageHistoryRef.current.canRestore ? "The source can be restored until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
   }
 
-  async function previewReviewedScreenshotRedaction() {
+  function updateScreenRedactionQueue(regions: ReturnType<typeof screenCropPixels>[]) {
+    screenRedactionQueueRef.current = regions.length ? {
+      revision: clipboardImageRevisionRef.current, url: clipboardImageUrlRef.current, regions,
+    } : null;
+    setScreenRedactionRegions(regions);
+    clearScreenRedactReview();
+  }
+  function addScreenRedactionRegion() {
+    if (!screenImageSize || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    try {
+      const bounds = screenCropPixels(screenImageSize.width, screenImageSize.height, screenCrop);
+      const queue = screenRedactionQueueRef.current;
+      const existing = queue && queue.revision === clipboardImageRevisionRef.current && queue.url === clipboardImageUrlRef.current ? queue.regions : [];
+      if (existing.length >= 8 || existing.some((item) => JSON.stringify(item) === JSON.stringify(bounds))) {
+        setClipboardImageStatus("This region is already queued or the eight-region limit has been reached.");
+        return;
+      }
+      updateScreenRedactionQueue([...existing, bounds]);
+      setClipboardImageStatus("Region added to the local redaction queue. The screenshot is unchanged.");
+    } catch (error) { setClipboardImageStatus(String(error)); }
+  }
+  async function previewReviewedScreenshotRedaction(queued = false) {
     const original = clipboardImageBlobRef.current;
     const dimensions = screenImageSize;
     if (!original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     let bounds: ReturnType<typeof screenCropPixels>;
-    try { bounds = screenCropPixels(dimensions.width, dimensions.height, screenCrop); }
+    const queue = screenRedactionQueueRef.current;
+    const regions = queued && queue && queue.revision === clipboardImageRevisionRef.current && queue.url === clipboardImageUrlRef.current ? queue.regions : undefined;
+    if (queued && !regions?.length) return;
+    try { bounds = regions?.[0] ?? screenCropPixels(dimensions.width, dimensions.height, screenCrop); }
     catch (error) { setClipboardImageStatus(String(error)); return; }
     const revision = clipboardImageRevisionRef.current;
     const sourceUrl = clipboardImageUrlRef.current;
@@ -1455,7 +1487,7 @@ export function App() {
     setClipboardImageStatus("Preparing an opaque local redaction preview. The screenshot and reviewed text are unchanged.");
     let bitmap: ImageBitmap | undefined;
     try {
-      const { redactScreenImagePixels } = await import("./screen-image-redaction");
+      const { redactScreenImageRegions } = await import("./screen-image-redaction");
       bitmap = await createImageBitmap(original);
       if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
       if (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height) throw new Error("The reviewed image dimensions changed.");
@@ -1465,7 +1497,7 @@ export function App() {
       if (!context) throw new Error("Local image redaction is unavailable.");
       context.drawImage(bitmap, 0, 0);
       const pixels = context.getImageData(0, 0, dimensions.width, dimensions.height);
-      pixels.data.set(redactScreenImagePixels(pixels.data, dimensions.width, dimensions.height, bounds));
+      pixels.data.set(redactScreenImageRegions(pixels.data, dimensions.width, dimensions.height, regions ?? [bounds]));
       context.putImageData(pixels, 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("The redacted image could not be encoded.");
@@ -1475,10 +1507,10 @@ export function App() {
       clearScreenRedactReview();
       clearScreenCropReview();
       clearScreenResizeReview();
-      const review = { blob, url, sourceRevision: revision, sourceUrl, bounds };
+      const review = { blob, url, sourceRevision: revision, sourceUrl, bounds, ...(regions ? { regions } : {}) };
       screenRedactReviewRef.current = review;
       setScreenRedactReview(review);
-      setClipboardImageStatus(`Previewing an opaque ${bounds.width} × ${bounds.height} pixel redaction locally. Check that it covers the intended private detail before applying. The current image and reviewed text are unchanged.`);
+      setClipboardImageStatus(`Previewing ${regions?.length ?? 1} opaque local redaction region(s). Check every private detail before applying. The current image and reviewed text are unchanged.`);
     } catch (error) {
       if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The image redaction could not be previewed: ${String(error)}. The screenshot and reviewed text were kept.`);
     } finally {
@@ -1492,7 +1524,12 @@ export function App() {
     const original = clipboardImageBlobRef.current;
     const dimensions = screenImageSize;
     if (!review || !original || !dimensions || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
-    if (!screenCropReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height, screenCrop)) {
+    const queue = screenRedactionQueueRef.current;
+    const matches = review.regions
+      ? !!queue && queue.revision === clipboardImageRevisionRef.current && queue.url === clipboardImageUrlRef.current &&
+        screenRedactionQueueMatches({ ...review, regions: review.regions }, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, queue.regions)
+      : screenCropReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height, screenCrop);
+    if (!matches) {
       clearScreenRedactReview();
       setClipboardImageStatus("The image or redaction region changed. Preview it again before applying. The current screenshot and text were kept.");
       return;
@@ -1506,6 +1543,7 @@ export function App() {
     screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
     screenRedactReviewRef.current = null;
     setScreenRedactReview(null);
+    updateScreenRedactionQueue([]);
     clipboardImageUrlRef.current = review.url;
     clipboardImageBlobRef.current = review.blob;
     setClipboardImageUrl(review.url);
@@ -7649,7 +7687,17 @@ export function App() {
                 <button type="button" onClick={() => void previewReviewedScreenshotCrop()}>{screenCropBusy ? "Preparing preview…" : "Preview selected crop"}</button>
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 <button type="button" onClick={() => void previewReviewedScreenshotRedaction()}>{screenCropBusy ? "Preparing preview…" : "Preview opaque redaction of selected region"}</button>
-                {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">The selected {screenRedactReview.bounds.width} × {screenRedactReview.bounds.height} pixel area is opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged. A source remains restorable only until you choose Forget original.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
+                <button type="button" disabled={screenRedactionRegions.length >= 8} onClick={addScreenRedactionRegion}>Add selected region to redaction queue</button>
+                {screenRedactionRegions.length > 0 && <div className="candidate" aria-label="Queued screenshot redactions">
+                  <p>Queued regions are local pixel rectangles. Review the combined preview before applying.</p>
+                  <ol>{screenRedactionRegions.map((region, index) => <li key={index}>
+                    Left {region.left}, top {region.top}, {region.width} × {region.height} pixels
+                    <button type="button" onClick={() => updateScreenRedactionQueue(screenRedactionRegions.filter((_, item) => item !== index))}>Remove region {index + 1}</button>
+                  </li>)}</ol>
+                  <button type="button" onClick={() => void previewReviewedScreenshotRedaction(true)}>Preview queued redactions</button>
+                  <button type="button" onClick={() => updateScreenRedactionQueue([])}>Clear redaction queue</button>
+                </div>}
+                {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">{screenRedactReview.regions ? `All ${screenRedactReview.regions.length} queued regions are` : `The selected ${screenRedactReview.bounds.width} × ${screenRedactReview.bounds.height} pixel area is`} opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged. A source remains restorable only until you choose Forget original.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
                 {screenOriginalAvailable && <><button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button><button type="button" onClick={discardRestorableScreenshotOriginal}>Forget original in this window</button></>}
               </fieldset>}
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenResizeBusy || screenCropBusy || screenOcrBusy || screenNoteSaving}>

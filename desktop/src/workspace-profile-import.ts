@@ -18,22 +18,7 @@ export type PortableWorkspaceProfile = {
 
 export type WorkspaceProfileImportReview = { exactSource: string; profile: PortableWorkspaceProfile };
 
-export function exportableWorkspaceProfile(item: {
-  name: string;
-  appearance: PortableWorkspaceProfile["appearance"];
-  sidebarCollapsed: boolean;
-  communication?: PortableWorkspaceProfile["communication"];
-  reasoning?: PortableWorkspaceProfile["reasoning"];
-}): PortableWorkspaceProfile {
-  return {
-    version: 1,
-    name: item.name,
-    appearance: { ...item.appearance },
-    sidebarCollapsed: item.sidebarCollapsed,
-    communication: item.communication ?? "balanced",
-    reasoning: item.reasoning ?? "standard",
-  };
-}
+export { exportableWorkspaceProfile } from "./workspace-profile-export";
 
 export function parsePortableWorkspaceProfile(raw: string): PortableWorkspaceProfile {
   if (new TextEncoder().encode(raw).byteLength > 64 * 1024) throw new Error("Profile JSON must be 64 KB or smaller.");

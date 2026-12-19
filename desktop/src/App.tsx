@@ -12,7 +12,6 @@ import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import type { StudioMatrixCriterion } from "./studio-matrix";
-import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery } from "./studio-matrix-recovery";
 import { screenRedactionQueueMatches, screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
@@ -41,24 +40,23 @@ import { migrationExcerptMatches, type MigrationExcerpt as ReviewedMigrationExce
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { migrationPreflightTargets } from "./migration-import-preflight";
-import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
+import type { WorkspaceProfileImportReview } from "./workspace-profile-import";
+import { exportableWorkspaceProfile } from "./workspace-profile-export";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmWorkspacePreferenceUndo, prepareWorkspaceNote, prepareWorkspacePreferenceUndo, type WorkspacePreferenceUndo } from "./workspace-activation";
 import type { WorkspacePreferences } from "./workspace-profile-update";
-import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
+import type { LocalSkillFileReview } from "./skill-file-review";
 import type { MigrationTitleSearch } from "./migration-search";
 import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
 import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
-import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
 import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
 import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review";
 import type { ReviewedDescriptionDraft } from "./workflow-description-review";
-import { exactSearchRecord } from "./exact-search-record";
 import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 
@@ -990,6 +988,7 @@ export function App() {
   const [skillFileReview, setSkillFileReview] = useState<LocalSkillFileReview>();
   const [skillFileStatus, setSkillFileStatus] = useState("");
   const skillFileRevisionRef = useRef(0);
+  const skillFileToolsRef = useRef<typeof import("./skill-file-review") | null>(null);
   const [skillCandidateBusy, setSkillCandidateBusy] = useState(false);
   const [skillCandidateStatus, setSkillCandidateStatus] = useState("");
   const [browserUrl, setBrowserUrl] = useState("");
@@ -2754,6 +2753,8 @@ export function App() {
         const history = await invoke<unknown>("backend_session", { sessionId });
         if (sessionIdRef.current !== sessionId || !history || typeof history !== "object" ||
             (history as { session_id?: unknown }).session_id !== sessionId) return;
+        const { reviewQueuedRetryHistory } = await import("./queue-retry-review");
+        if (sessionIdRef.current !== sessionId || runningRef.current) return;
         const reviewed = reviewQueuedRetryHistory(item.content, history);
         const observation = reviewed.assistantAfterLastExactUser
           ? "The local conversation contains the exact queued text followed by an assistant response."
@@ -3308,6 +3309,7 @@ export function App() {
     try {
       const next = [...workspaceProfiles, item];
       persistWorkspaceProfiles(localStorage, next);
+      ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfiles(next);
       setWorkspaceProfileName("");
       setWorkspaceProfileNotice(`Saved “${name}” on this device; local persistence confirmed.`);
@@ -3323,16 +3325,22 @@ export function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
     setWorkspaceProfileNotice(`Exported “${item.name}” without provider, account, path or team identifiers.`);
   }
-  function reviewWorkspaceProfile() {
+  async function reviewWorkspaceProfile() {
+    const revision = ++workspaceProfileImportRevisionRef.current;
     try {
+      const { reviewWorkspaceProfileImport } = await import("./workspace-profile-import");
+      if (revision !== workspaceProfileImportRevisionRef.current) return;
       const review = reviewWorkspaceProfileImport(workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       setWorkspaceProfileImportReview(review);
       setWorkspaceProfileNotice(`Review the preferences for “${review.profile.name}”, then confirm import. Nothing has been added yet.`);
-    } catch (error) { setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be reviewed."); }
+    } catch (error) { if (revision === workspaceProfileImportRevisionRef.current) { setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be reviewed."); } }
   }
-  function importWorkspaceProfile() {
+  async function importWorkspaceProfile() {
+    const revision = ++workspaceProfileImportRevisionRef.current;
     try {
       if (!workspaceProfileImportReview) throw new Error("Review the profile before importing.");
+      const { confirmWorkspaceProfileImport } = await import("./workspace-profile-import");
+      if (revision !== workspaceProfileImportRevisionRef.current) return;
       const portable = confirmWorkspaceProfileImport(workspaceProfileImportReview, workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       // Keep the new profile and its actions immediately after the import
@@ -3346,12 +3354,13 @@ export function App() {
       setWorkspaceProfileImportReview(undefined);
       setWorkspaceProfileImportOpen(false);
       setWorkspaceProfileNotice(`Imported “${portable.name}” and confirmed local persistence. Provider, account, paths and team references were not imported.`);
-    } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
+    } catch (error) { if (revision === workspaceProfileImportRevisionRef.current) setWorkspaceProfileNotice(error instanceof Error ? error.message : "The profile could not be imported."); }
   }
   function deleteWorkspaceProfile(item: WorkspaceProfile) {
     try {
       const next = workspaceProfiles.filter((saved) => saved.id !== item.id);
       persistWorkspaceProfiles(localStorage, next);
+      ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfiles(next);
       setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`);
     } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "Profile persistence is unconfirmed."); }
@@ -3366,6 +3375,7 @@ export function App() {
     if (file.size > 64 * 1024) { setWorkspaceProfileNotice("Choose a profile JSON file up to 64 KB."); return; }
     try {
       const contents = await file.text();
+      const { reviewWorkspaceProfileImport } = await import("./workspace-profile-import");
       if (revision !== workspaceProfileImportRevisionRef.current) return;
       const review = reviewWorkspaceProfileImport(contents, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       setWorkspaceProfileImport(contents);
@@ -3742,6 +3752,7 @@ export function App() {
     setNoteSaveNotice("Reading the exact saved note for an editable Studio copy…");
     try {
       const result = await invoke<{ content: string }>("backend_brain_note", { path });
+      const { prepareStudioBrainCopy } = await import("./studio-brain-copy");
       if (noteRevision !== noteRequestRevision.current) { setNoteSaveNotice("The selected note changed while loading. Nothing was copied to Studio; try again."); return; }
       const copy = prepareStudioBrainCopy(path, result?.content);
       if (!window.confirm("Open this exact saved Brain note as an editable Studio copy? This replaces any current unsaved Studio draft. The source note and unsaved Brain editor changes remain unchanged.")) {
@@ -5558,16 +5569,20 @@ export function App() {
       if (file.name !== "SKILL.md") throw new Error("Choose a file named SKILL.md.");
       if (file.size > 20_000) throw new Error("SKILL.md must be 20 KB or smaller.");
       const raw = await file.text();
-      const reviewed = reviewLocalSkillFile(raw);
-      if (revision === skillFileRevisionRef.current) setSkillFileReview(reviewed);
+      const tools = await import("./skill-file-review");
+      const reviewed = tools.reviewLocalSkillFile(raw);
+      if (revision === skillFileRevisionRef.current) {
+        skillFileToolsRef.current = tools;
+        setSkillFileReview(reviewed);
+      }
     } catch (error) {
       if (revision === skillFileRevisionRef.current) setSkillFileStatus(error instanceof Error ? error.message : "SKILL.md could not be read.");
     }
   }
   function useReviewedSkillFile() {
-    if (!skillFileReview) return;
+    if (!skillFileReview || !skillFileToolsRef.current) return;
     try {
-      const checked = confirmLocalSkillFile(skillFileReview, skillFileReview.exactSource);
+      const checked = skillFileToolsRef.current.confirmLocalSkillFile(skillFileReview, skillFileReview.exactSource);
       if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with the reviewed local file? No skill will be created or enabled by this step.")) return;
       setSkillDraftName(checked.name);
       setSkillDraftDescription(checked.description);
@@ -5960,6 +5975,7 @@ export function App() {
     if (result.entity === "workflow") {
       try {
         const response = await invoke<{ workflows: WorkflowItem[] }>("backend_workflows");
+        const { exactSearchRecord } = await import("./exact-search-record");
         const workflow = exactSearchRecord<WorkflowItem>(response?.workflows, result.reference, "workflow");
         if (typeof workflow.name !== "string" || !workflow.name.trim() || !workflow.definition || !Array.isArray(workflow.definition.nodes) || workflow.definition.nodes.length < 1 || workflow.definition.nodes.length > 100) throw new Error("The saved workflow could not be verified.");
         if ((workflowName.trim() || workflowNodes.length) && !window.confirm("Load this current saved workflow? This replaces the unsaved workflow editor; no workflow will run.")) return;
@@ -5972,6 +5988,7 @@ export function App() {
     if (result.entity === "workforce" || result.entity === "agent") {
       try {
         const teams = await refreshWorkforce();
+        const { exactSearchRecord } = await import("./exact-search-record");
         const team = exactSearchRecord<Workforce>(teams, result.reference, "Workforce team");
         if (!window.confirm(`Load “${team.name}” into the Workforce editor? This replaces its current unsaved contents. No specialist will run.`)) return;
         navigateTo("Agents", "Workforce"); setMissionTab("Team");
@@ -8479,7 +8496,7 @@ export function App() {
                       <label>Choose exported profile JSON<input aria-label="Choose exported profile JSON" type="file" accept=".json,application/json" onChange={(event) => void loadWorkspaceProfileFile(event)} /></label>
                       <label>Profile JSON<textarea aria-label="Workspace profile JSON" rows={7} maxLength={65536} value={workspaceProfileImport} onChange={(event) => { ++workspaceProfileImportRevisionRef.current; setWorkspaceProfileImport(event.target.value); setWorkspaceProfileImportReview(undefined); }} placeholder="Choose an exported file or paste its contents" /></label>
                       <button type="button" disabled={!workspaceProfileImport.trim() || workspaceProfiles.length >= 12} onClick={reviewWorkspaceProfile}>Review profile preferences</button>
-                      {workspaceProfileImportReview && workspaceProfileImportReview.exactSource === workspaceProfileImport && <section className="candidate" aria-label="Review portable profile preferences"><h4>Profile to import: {workspaceProfileImportReview.profile.name}</h4><p className="muted">Only these local preferences will be added. Provider, account, model, paths, Workforce, workflow, budgets and approvals are excluded. Import does not apply the profile or start a task.</p><dl><div><dt>Theme and accent</dt><dd>{workspaceProfileImportReview.profile.appearance.theme} · {workspaceProfileImportReview.profile.appearance.accent}</dd></div><div><dt>Density and font</dt><dd>{workspaceProfileImportReview.profile.appearance.density} · {workspaceProfileImportReview.profile.appearance.fontSize}px</dd></div><div><dt>Layout widths</dt><dd>Sidebar {workspaceProfileImportReview.profile.appearance.sidebarWidth}px · Mission Control {workspaceProfileImportReview.profile.appearance.contextWidth}px</dd></div><div><dt>Layout options</dt><dd>{workspaceProfileImportReview.profile.sidebarCollapsed ? "Sidebar collapsed" : "Sidebar expanded"} · {workspaceProfileImportReview.profile.appearance.contextVisible ? "Mission Control visible" : "Mission Control hidden"} · {workspaceProfileImportReview.profile.appearance.reducedMotion ? "Reduced motion" : "Standard motion"}</dd></div><div><dt>Communication and reasoning</dt><dd>{workspaceProfileImportReview.profile.communication} · {workspaceProfileImportReview.profile.reasoning}</dd></div></dl><button type="button" disabled={workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Confirm import of reviewed profile</button><button type="button" onClick={() => { setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice("Profile import review cancelled. No profile was added."); }}>Cancel import</button></section>}
+                      {workspaceProfileImportReview && workspaceProfileImportReview.exactSource === workspaceProfileImport && <section className="candidate" aria-label="Review portable profile preferences"><h4>Profile to import: {workspaceProfileImportReview.profile.name}</h4><p className="muted">Only these local preferences will be added. Provider, account, model, paths, Workforce, workflow, budgets and approvals are excluded. Import does not apply the profile or start a task.</p><dl><div><dt>Theme and accent</dt><dd>{workspaceProfileImportReview.profile.appearance.theme} · {workspaceProfileImportReview.profile.appearance.accent}</dd></div><div><dt>Density and font</dt><dd>{workspaceProfileImportReview.profile.appearance.density} · {workspaceProfileImportReview.profile.appearance.fontSize}px</dd></div><div><dt>Layout widths</dt><dd>Sidebar {workspaceProfileImportReview.profile.appearance.sidebarWidth}px · Mission Control {workspaceProfileImportReview.profile.appearance.contextWidth}px</dd></div><div><dt>Layout options</dt><dd>{workspaceProfileImportReview.profile.sidebarCollapsed ? "Sidebar collapsed" : "Sidebar expanded"} · {workspaceProfileImportReview.profile.appearance.contextVisible ? "Mission Control visible" : "Mission Control hidden"} · {workspaceProfileImportReview.profile.appearance.reducedMotion ? "Reduced motion" : "Standard motion"}</dd></div><div><dt>Communication and reasoning</dt><dd>{workspaceProfileImportReview.profile.communication} · {workspaceProfileImportReview.profile.reasoning}</dd></div></dl><button type="button" disabled={workspaceProfiles.length >= 12} onClick={importWorkspaceProfile}>Confirm import of reviewed profile</button><button type="button" onClick={() => { ++workspaceProfileImportRevisionRef.current; setWorkspaceProfileImportReview(undefined); setWorkspaceProfileNotice("Profile import review cancelled. No profile was added."); }}>Cancel import</button></section>}
                     </>}
                   </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
@@ -8505,6 +8522,7 @@ export function App() {
                         communication: profile.communication === "concise" || profile.communication === "detailed" ? profile.communication : "balanced",
                         reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard",
                       }} onSaved={() => {
+                        ++workspaceProfileImportRevisionRef.current;
                         setWorkspaceProfiles(loadWorkspaceProfiles());
                         setWorkspaceProfileNotice("Updated the saved workspace profile on this device.");
                       }} />

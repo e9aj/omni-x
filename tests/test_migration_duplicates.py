@@ -7,7 +7,7 @@ import urllib.request
 import pytest
 
 from omnix.brain import MarkdownVault
-from omnix.conversation_migration import inspect_conversation, inspect_export
+from omnix.conversation_migration import _conversation_source_note, inspect_conversation, inspect_export
 from omnix.document_intelligence import DocumentExtractor
 from omnix.migration_duplicates import find_exact_conversation_notes
 
@@ -63,6 +63,26 @@ def test_duplicate_check_refuses_over_limit_and_never_follows_links(tmp_path):
         (vault.root / f"{index}.md").write_text("fixture", encoding="utf-8")
     with pytest.raises(ValueError, match="more than 200"):
         find_exact_conversation_notes(extractor, vault, "conversations.json", ident, digest, "")
+
+
+def test_moved_export_body_matches_are_separate_and_never_modify_notes(tmp_path):
+    extractor, ident, digest, content = fixture_source(tmp_path / "workspace")
+    export = tmp_path / "workspace" / "conversations.json"
+    (export.parent / "renamed.json").write_bytes(export.read_bytes())
+    vault = MarkdownVault(tmp_path / "vault")
+    body = content.removesuffix(_conversation_source_note("conversations.json", digest))
+    vault.create("imports/old.md", content)
+    vault.create("imports/other-source.md", body + _conversation_source_note("elsewhere.json", "b" * 64))
+    vault.create("imports/edited.md", body + "edited" + _conversation_source_note("elsewhere.json", digest))
+    vault.create("imports/malformed.md", body + '\n\n---\nSource export: `"elsewhere.json"`\nSource SHA-256: `bad`\n')
+    vault.create("imports/exact.md", inspect_conversation(extractor, "renamed.json", ident, digest)["content"])
+    vault.create("imports/nested/old.md", content)
+    result = find_exact_conversation_notes(extractor, vault, "renamed.json", ident, digest, "imports")
+    assert result["matches"] == ["imports/exact.md"]
+    assert result["body_matches"] == ["imports/old.md", "imports/other-source.md"]
+    assert result["checked"] == 5 and result["complete"]
+    assert body not in json.dumps(result)
+    assert vault.read("imports/old.md") == content
 
 
 def test_duplicate_endpoint_requires_auth_and_exact_fields(monkeypatch, tmp_path):

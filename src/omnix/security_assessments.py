@@ -782,10 +782,29 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
     due_order = {"overdue": 0, "due_today": 1, "upcoming": 2, "unscheduled": 3}
     items = []
+    accepted_reviews = []
     for finding in findings:
         if not isinstance(finding, dict) or finding.get("state") not in FINDING_STATES or finding.get("severity") not in SEVERITIES or not isinstance(finding.get("id"), str):
             raise ValueError("remediation worklist finding is invalid")
-        if finding["state"] in {"fixed", "accepted"}:
+        if finding["state"] == "accepted":
+            acceptance = finding.get("risk_acceptance")
+            if acceptance is not None and not isinstance(acceptance, dict):
+                raise ValueError("accepted risk review record is invalid")
+            due = acceptance.get("review_due_date") if acceptance else None
+            if due is None:
+                timing = "missing"
+            else:
+                if not isinstance(due, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+                    raise ValueError("accepted risk review date is invalid")
+                try:
+                    parsed = date.fromisoformat(due)
+                except ValueError as exc:
+                    raise ValueError("accepted risk review date is invalid") from exc
+                timing = "overdue" if parsed < today else "due_today" if parsed == today else "upcoming"
+            accepted_reviews.append({"finding_id": finding["id"], "severity": finding["severity"],
+                                     "review_due_date": due, "timing": timing})
+            continue
+        if finding["state"] == "fixed":
             continue
         remediation = finding.get("remediation")
         if remediation is not None and not isinstance(remediation, dict):
@@ -805,8 +824,14 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
                       "state": finding["state"], "due_date": due, "timing": timing})
     items.sort(key=lambda item: (due_order[item["timing"]], item["due_date"] or "9999-12-31",
                                  severity_order[item["severity"]], item["finding_id"]))
+    accepted_order = {"missing": 0, "overdue": 1, "due_today": 2, "upcoming": 3}
+    accepted_reviews.sort(key=lambda item: (accepted_order[item["timing"]], item["review_due_date"] or "",
+                                            severity_order[item["severity"]], item["finding_id"]))
     return {"assessment_id": assessment["id"], "as_of_utc": today.isoformat(),
             "provenance": "saved_assessor_records_not_independently_verified",
             "unresolved_count": len(items), "overdue_count": sum(item["timing"] == "overdue" for item in items),
             "critical_or_high_count": sum(item["severity"] in {"critical", "high"} for item in items),
-            "items": items}
+            "items": items,
+            "accepted_review_count": len(accepted_reviews),
+            "accepted_reviews_due_count": sum(item["timing"] in {"missing", "overdue", "due_today"} for item in accepted_reviews),
+            "accepted_reviews": accepted_reviews}

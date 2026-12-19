@@ -1121,7 +1121,12 @@ class TaskService:
                                              "Automatic continuation could not be queued under current runtime policy; review settings and resume the goal.")
             except Exception as exc:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
-                db.finish_running_job(job_id, state, error=str(exc))
+                settled = db.finish_running_job(job_id, state, error=str(exc))
+                if settled and not row.get("parent_job_id"):
+                    for child_id in db.pause_exhausted_goal_after_job(job_id):
+                        child_cancel = self._cancel.get(child_id)
+                        if child_cancel:
+                            child_cancel.set()
                 if state == "failed" and row.get("parent_job_id"):
                     try:
                         policy = json.loads(row.get("policy_json") or "{}")

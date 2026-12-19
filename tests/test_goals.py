@@ -381,6 +381,79 @@ def test_goal_retry_waits_for_all_specialists_to_settle(tmp_path):
         store.db.close()
 
 
+def test_goal_third_failed_run_durably_pauses_real_worker(tmp_path):
+    store = Store(tmp_path / "goal-worker-retry-stop.sqlite")
+    attempts = []
+
+    def failing_executor(prompt, _session):
+        attempts.append(prompt)
+        raise RuntimeError("private synthetic failure detail")
+
+    service = TaskService(Settings(), store=store, executor=failing_executor)
+    try:
+        goal = service.create_goal("Bounded local worker recovery", ["Check the fixture"],
+                                   request_limit=8, token_limit=4000)
+        ids = []
+        for index in range(3):
+            task_id = service.goal_action(goal["id"], "start")["task_id"]
+            ids.append(task_id)
+            assert wait_for(store, task_id)["state"] == "failed"
+            deadline = time.monotonic() + 3
+            current = store.get_goal(goal["id"])
+            expected = "paused" if index == 2 else "active"
+            while time.monotonic() < deadline and current["state"] != expected:
+                time.sleep(0.01)
+                current = store.get_goal(goal["id"])
+            assert current["state"] == expected
+        assert len(set(ids)) == 3 and len(attempts) == 3
+        assert current["steps"][0]["job_id"] == ids[-1]
+        assert current["steps"][0]["prior_job_ids"] == ids[:-1]
+        assert current["steps"][0]["attempts"] == 3
+        assert [item["kind"] for item in current["history"]].count("goal_retry_limit_reached") == 1
+        assert all("private synthetic failure detail" not in item["detail"] for item in current["history"])
+        with pytest.raises(ValueError, match="retry limit reached"):
+            service.goal_action(goal["id"], "resume")
+        assert store.get_goal(goal["id"])["state"] == "paused"
+        reopened = Store(store.path)
+        try:
+            assert reopened.get_goal(goal["id"])["state"] == "paused"
+        finally:
+            reopened.db.close()
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_exhausted_goal_stops_only_its_owned_specialists(tmp_path):
+    store = Store(tmp_path / "goal-owned-specialist-stop.sqlite")
+    try:
+        goal = store.create_goal("Local owned task tree", ["Check the result"])
+        store.set_goal_state(goal["id"], "active")
+        for _ in range(2):
+            root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+            assert store.claim_job(root)
+            assert store.finish_running_job(root, "failed", error="synthetic failure")
+            store.reset_goal_step(goal["id"], 0)
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        owned_child = store.create_job("Owned synthetic specialist", parent_job_id=root)
+        unrelated = store.create_job("Unrelated queued task")
+        current_step = store.get_goal(goal["id"])["steps"][0]
+        forged = store.create_job("Unbound synthetic task", policy={"goal_id": goal["id"], "goal_step_id": current_step["id"]})
+        assert store.claim_job(forged) is False
+        assert store.finish_running_job(root, "failed", error="synthetic failure")
+        assert store.pause_exhausted_goal_after_job(unrelated) == []
+        assert store.pause_exhausted_goal_after_job(forged) == []
+        assert store.pause_exhausted_goal_after_job(root) == [owned_child]
+        assert store.job(owned_child)["state"] == "cancelled"
+        assert store.job(unrelated)["state"] == "queued"
+        assert store.get_goal(goal["id"])["state"] == "paused"
+        assert store.pause_exhausted_goal_after_job(root) == []
+        assert [item["kind"] for item in store.goal_history(goal["id"])].count("goal_retry_limit_reached") == 1
+    finally:
+        store.db.close()
+
+
 def test_goal_queued_checkpoint_recovers_after_service_restart_without_duplicate_job(tmp_path):
     path = tmp_path / "goal-restart.sqlite"
     first_store = Store(path)

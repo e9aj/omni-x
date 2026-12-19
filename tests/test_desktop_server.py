@@ -1310,6 +1310,16 @@ def test_numbered_chatgpt_zip_shards_preview_select_and_create_only_over_api(mon
         with urllib.request.urlopen(preview_request, timeout=2) as response:
             refreshed = json.loads(response.read())
         assert refreshed["source_sha256"] != preview["source_sha256"]
+        reviewed = {}
+        for item in selected:
+            review_url = (f"{base}/v1/brain/import/conversations/full?path=sharded.zip"
+                          f"&conversation_id={item['id']}&source_sha256={refreshed['source_sha256']}")
+            with urllib.request.urlopen(urllib.request.Request(review_url, headers=headers), timeout=2) as response:
+                full = json.loads(response.read())
+            assert full["conversation_id"] == item["id"] and full["source_sha256"] == refreshed["source_sha256"]
+            assert "Private analysis" not in full["content"]
+            reviewed[item["id"]] = full["content"]
+        assert not vault.exists() or not list(vault.rglob("*.md"))
         body = json.dumps({"path": "sharded.zip", "source_sha256": refreshed["source_sha256"], "selections": selections}).encode()
         request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
@@ -1319,6 +1329,7 @@ def test_numbered_chatgpt_zip_shards_preview_select_and_create_only_over_api(mon
         assert sorted(path.relative_to(vault).as_posix() for path in vault.rglob("*.md")) == ["imports/first.md", "imports/last.md"]
         for index, path in [(0, "first.md"), (3, "last.md")]:
             note = (vault / "imports" / path).read_text(encoding="utf-8")
+            assert note == reviewed[f"synthetic-{index}@{index}"]
             assert f"Visible question {index}" in note and f"Visible answer {index}" in note
             assert "Private analysis" not in note and refreshed["source_sha256"] in note
         with pytest.raises(urllib.error.HTTPError) as duplicate:

@@ -681,6 +681,9 @@ class Store:
             raise ValueError("finding state transition is not permitted")
         now = time.time()
         with self.db:
+            assessment = self.db.execute("SELECT state FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            if not assessment or assessment["state"] in {"draft", "closed"}:
+                raise ValueError("finding transitions require an open authorised assessment")
             if state == "fixed":
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
@@ -1040,6 +1043,59 @@ class Store:
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {step_index + 1} ready for explicit retry", now))
         return self.get_goal(ident)
+
+    @_locked
+    def pause_exhausted_goal_after_job(self, job_id: str) -> list[str]:
+        """Stop an exact goal task tree after its third failed/cancelled attempt.
+
+        Only the current bound root milestone can trigger this transition.
+        Child cancellations and the pause are one durable SQLite transaction;
+        the caller signals in-memory child cancellation events afterwards.
+        """
+        cancelled: list[str] = []
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            job = self.db.execute("SELECT state,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not job or job["state"] not in {"failed", "cancelled"}:
+                return cancelled
+            try:
+                policy = json.loads(job["policy_json"] or "{}")
+            except (TypeError, ValueError):
+                return cancelled
+            if not isinstance(policy, dict):
+                return cancelled
+            goal_id, step_id = policy.get("goal_id"), policy.get("goal_step_id")
+            if not isinstance(goal_id, str) or not isinstance(step_id, str):
+                return cancelled
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone()
+            if not row or row["state"] != "active":
+                return cancelled
+            try:
+                steps = json.loads(row["steps_json"])
+                index = int(row["current_step"])
+                step = steps[index] if 0 <= index < len(steps) else None
+                attempts = step.get("attempts") if isinstance(step, dict) else None
+                exact = (step and step.get("id") == step_id and step.get("job_id") == job_id
+                         and step.get("state") == "running" and isinstance(attempts, int)
+                         and not isinstance(attempts, bool) and attempts >= 3)
+            except (TypeError, ValueError, KeyError):
+                exact = False
+            if not exact:
+                return cancelled
+            cancelled = [item["id"] for item in self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')",
+                (job_id,)).fetchall()]
+            now = time.time()
+            for child_id in cancelled:
+                self.db.execute("UPDATE jobs SET state='cancelled',result=NULL,error='goal retry limit reached',finished=?,updated=? "
+                                "WHERE id=? AND state IN ('queued','running')", (now, now, child_id))
+                self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='goal retry limit reached',updated=? "
+                                "WHERE child_job_id=?", (now, child_id))
+            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_limit_reached',?,?)",
+                            (goal_id, f"Milestone {index + 1} reached its attempt limit; goal paused for owner review", now))
+        return cancelled
 
     @_locked
     def goal_history(self, ident: str, limit: int = 100) -> list[dict]:

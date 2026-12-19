@@ -7,6 +7,7 @@ import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { screenCropPixels } from "./screen-crop";
+import { requireScreenOcrResult } from "./screen-ocr";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { renderReviewedScreenText } from "./screen-review";
 
@@ -319,7 +320,7 @@ type WorkflowRun = { id: string; state: string; error?: string | null; result?: 
 type NavigationItem = { label: string; section: string; icon: string };
 type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
-type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
+type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming" }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   { label: "Workspace", items: [
     { label: "Chat", section: "Chat", icon: "chat" },
@@ -1148,22 +1149,21 @@ export function App() {
   async function reviewScreenshotTextLocally() {
     const blob = clipboardImageBlobRef.current;
     if (!blob || blob.size > 700_000 || !status.connected || screenOcrBusy) return;
-    if (screenOcrText.trim() && !window.confirm("Replace your reviewed screenshot text with a fresh local OCR result? Unsaved edits will be lost.")) return;
+    if (screenOcrText.trim() && !window.confirm("Replace your reviewed screenshot text if local OCR succeeds? Your edits will remain if OCR fails.")) return;
     const revision = ++screenOcrRevisionRef.current;
     setScreenOcrBusy(true);
-    setScreenOcrText("");
+    setClipboardImageStatus("Reading visible text locally. Existing reviewed text is retained until OCR succeeds.");
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let binary = "";
       for (let index = 0; index < bytes.length; index += 16_384) binary += String.fromCharCode(...bytes.subarray(index, index + 16_384));
-      const result = await invoke<{ text: string; characters: number; truncated: boolean }>("backend_screen_clipboard_ocr", { data: btoa(binary) });
-      if (!result || typeof result.text !== "string" || result.text.length > 20_000 || !Number.isSafeInteger(result.characters) || typeof result.truncated !== "boolean") throw new Error("Local OCR returned an invalid response.");
+      const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
       setScreenOcrText(result.text);
       setScreenNoteSavedPath("");
       setClipboardImageStatus(result.text ? `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview truncated at 20,000" : ""}. Review before adding text to Chat.` : "Local OCR found no text in the reviewed screenshot.");
     } catch (error) {
-      if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}`);
+      if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}. Existing reviewed text was retained.`);
     } finally { if (revision === screenOcrRevisionRef.current) setScreenOcrBusy(false); }
   }
 
@@ -2779,9 +2779,8 @@ export function App() {
     } catch (error) { setMigrationItems([]); setMigrationSourceHash(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationConfirming(false); setMigrationStatus(String(error)); }
     finally { setMigrationBusy(false); }
   }
-  async function inspectFullConversation() {
-    if (!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash) return;
-    const conversationId = migrationSelection;
+  async function inspectFullConversation(conversationId = migrationSelection) {
+    if (!status.connected || migrationBusy || !conversationId || !migrationSourceHash || !migrationItems.some((item) => item.id === conversationId)) return;
     const sourceSha256 = migrationSourceHash;
     setMigrationBusy(true);
     setMigrationFullReview(undefined);
@@ -4445,6 +4444,9 @@ export function App() {
                     <p>{securityWorklist.data.unresolved_count} unresolved · {securityWorklist.data.overdue_count} overdue · {securityWorklist.data.critical_or_high_count} critical or high</p>
                     <p className="muted">As of {securityWorklist.data.as_of_utc} UTC. Derived from saved assessor records; findings and remediation are not independently verified.</p>
                     {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
+                    <h5>Accepted risks needing review</h5>
+                    <p>{securityWorklist.data.accepted_reviews_due_count} due or missing a date · {securityWorklist.data.accepted_review_count} accepted risks</p>
+                    {securityWorklist.data.accepted_reviews.length === 0 ? <p>No accepted risks.</p> : <ol>{securityWorklist.data.accepted_reviews.map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.timing.replace("_", " ")}{entry.review_due_date ? ` · review by ${entry.review_due_date}` : " · review date missing"} <button type="button" onClick={() => document.getElementById(`security-finding-${entry.finding_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>View finding</button></li>)}</ol>}
                   </section>}
                   {securityReportPreview?.assessmentId === selectedSecurityAssessment.id && securityReportPreview.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Security report preview">
                     <h4>Report preview</h4>
@@ -4478,9 +4480,9 @@ export function App() {
                     <small>Use a team or ticket reference; do not enter names, email addresses, credentials or raw logs. A verification note is required before a finding can be marked fixed.</small>
                     <button type="submit" disabled={securityBusy || !status.connected}>Save remediation record</button>
                   </form>}
-                  {finding.state === "open" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
-                  {finding.state === "triaged" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button>}
-                  {(["triaged", "remediation_approved"].includes(finding.state)) && <form className="council-form" key={`risk-${finding.id}-${finding.updated}`} aria-label={`Accept risk for ${finding.title}`} onSubmit={(event) => void acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
+                  {finding.state === "open" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Mark reviewed</button>}
+                  {finding.state === "triaged" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "remediation_approved")}>Approve remediation</button>}
+                  {(["triaged", "remediation_approved"].includes(finding.state)) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`risk-${finding.id}-${finding.updated}`} aria-label={`Accept risk for ${finding.title}`} onSubmit={(event) => void acceptSecurityFindingRisk(event, selectedSecurityAssessment, finding)}>
                     <strong>Owner risk decision</strong>
                     <label>Reason for accepting this risk<textarea name="rationale" aria-label={`Risk acceptance rationale for ${finding.title}`} minLength={20} maxLength={500} rows={3} required /></label>
                     <label>Review again by<input name="review_due_date" aria-label={`Risk acceptance review date for ${finding.title}`} type="date" min={new Date().toISOString().slice(0, 10)} max={new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10)} required /></label>
@@ -4488,8 +4490,8 @@ export function App() {
                     <button type="submit" disabled={securityBusy || !status.connected}>Record owner risk acceptance</button>
                   </form>}
                   {finding.state === "accepted" && <p role="note">{finding.risk_acceptance ? `Owner-attested risk: ${finding.risk_acceptance.rationale} · review by ${finding.risk_acceptance.review_due_date}` : "Legacy accepted state has no recorded rationale or review date; reopen and review it."}</p>}
-                  {finding.state === "remediation_approved" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
-                  {(finding.state === "fixed" || finding.state === "accepted") && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
+                  {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
+                  {(finding.state === "fixed" || finding.state === "accepted") && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
                 </article>)}</section>
                 <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {entry.detail}</li>)}</ol></details>
               </>}
@@ -5046,7 +5048,7 @@ export function App() {
                 <label>Choose one conversation<select aria-label="Conversation to import" disabled={migrationBusy} value={migrationSelection} onChange={(event) => { setMigrationSelection(event.target.value); setMigrationFullReview(undefined); setMigrationConfirming(false); }}>{migrationItems.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.message_count} messages</option>)}</select></label>
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.includes(migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p><textarea className="document-preview" aria-label="Full selected conversation note review" readOnly rows={14} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button></div>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.import_truncated && <p role="alert">This conversation exceeds the local import limit. Its Brain note will stop at 100 messages or 100,000 characters and include a truncation marker.</p>}
                 <label>New Brain note path<input aria-label="Imported conversation note path" maxLength={400} value={migrationDestination} onChange={(event) => { setMigrationDestination(event.target.value); setMigrationConfirming(false); }} placeholder="imports/conversation.md" /></label>
@@ -5062,7 +5064,7 @@ export function App() {
                 {migrationBatchFolder.trim() && plannedBatchConversations().length === 0 && migrationBatchSelected.length > 0 && <p role="alert">Use a relative folder containing only letters, digits, underscores, hyphens and forward slashes.</p>}
                 <div className="migration-batch-list" role="group" aria-label="Select conversations for a local batch import">{migrationItems.map((item) => {
                   const checked = migrationBatchSelected.includes(item.id);
-                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}</>}</div>;
+                  return <div className="migration-batch-item" key={item.id}><label><input type="checkbox" aria-label={`Select conversation ${item.title}`} checked={checked} disabled={migrationBusy || (!checked && migrationBatchSelected.length >= 10)} onChange={(event) => { setMigrationBatchSelected((items) => event.target.checked ? [...items, item.id] : items.filter((id) => id !== item.id)); if (!event.target.checked && migrationFullReview?.conversation_id === item.id) setMigrationFullReview(undefined); setMigrationBatchConfirming(false); }} /> {item.title} · {item.message_count} messages</label>{checked && <><textarea className="document-preview" aria-label={`Preview selected conversation ${item.title}`} readOnly value={item.preview} />{item.preview_truncated && <small>Preview shows only the first 400 characters; the import may include more.</small>}{item.import_truncated && <small role="alert">Import will stop at 100 messages or 100,000 characters and mark the Brain note as truncated.</small>}<button type="button" disabled={!status.connected || migrationBusy || !migrationSourceHash} onClick={() => void inspectFullConversation(item.id)}>Review full note text for this selection</button>{migrationFullReview?.conversation_id === item.id && migrationFullReview.source_sha256 === migrationSourceHash && <div className="candidate"><p className="muted">Exact bounded note text and source footer from the inspected export. No note, task or provider request was made.</p><textarea className="document-preview" aria-label={`Full note review for ${item.title}`} readOnly rows={12} value={migrationFullReview.content} /><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear this full review</button></div>}</>}</div>;
                 })}</div>
                 <p className="muted">{migrationBatchSelected.length} of 10 selected. Previews contain only bounded user and assistant text; the full selected content is copied under the existing import limits.</p>
                 {!migrationBatchConfirming && <button type="button" disabled={!status.connected || migrationBusy || plannedBatchConversations().length < 1 || plannedBatchConversations().length > 10} onClick={() => void importSelectedConversationBatch()}>Review selected destinations</button>}
@@ -5463,7 +5465,7 @@ export function App() {
                 <button type="button" onClick={() => void cropReviewedScreenshot()}>{screenCropBusy ? "Cropping…" : "Crop image locally"}</button>
               </fieldset>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
-              <button type="button" disabled={screenCropBusy || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>Add reviewed screenshot text to Chat draft</button>
+              <button type="button" disabled={screenOcrBusy || screenCropBusy || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>Add reviewed screenshot text to Chat draft</button>
               <button type="button" disabled={screenNoteSaving || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {clipboardImageUrl && <img className="clipboard-image-preview" src={clipboardImageUrl} alt="Reviewed clipboard screenshot; not sent to a provider" />}

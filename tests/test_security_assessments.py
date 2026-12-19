@@ -515,6 +515,10 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     assert accepted["state"] == "accepted"
     assert accepted["risk_acceptance"]["review_due_date"] == due
     assert accepted["risk_acceptance"]["rationale"] == decision["rationale"]
+    review = remediation_worklist(store.security_assessment(assessment["id"]), as_of=date.fromisoformat(due))
+    assert review["accepted_reviews"] == [{"finding_id": finding["id"], "severity": "medium", "review_due_date": due, "timing": "due_today"}]
+    assert review["accepted_reviews_due_count"] == 1
+    assert decision["rationale"] not in json.dumps(review)
     assert "Owner-attested risk rationale" in report_markdown(store.security_assessment(assessment["id"]))
     due_report = report_markdown(store.security_assessment(assessment["id"]), as_of=date.fromisoformat(due))
     assert f"Accepted-risk reviews due as of {due} UTC: 1" in due_report
@@ -528,6 +532,9 @@ def test_risk_acceptance_requires_reviewed_current_finding_and_records_revisit(t
     reopened = store.transition_security_finding(assessment["id"], finding["id"], "triaged", "accepted")
     assert reopened["risk_acceptance"] is None
     assert any(event["kind"] == "finding_risk_accepted" for event in store.security_assessment(assessment["id"])["events"])
+    store.transition_security_assessment(assessment["id"], "closed", "authorised")
+    with pytest.raises(ValueError, match="open authorised assessment"):
+        store.transition_security_finding(assessment["id"], finding["id"], "remediation_approved", "triaged")
     store.db.close()
 
 
@@ -550,6 +557,8 @@ def test_remediation_worklist_is_bounded_ordered_and_omits_free_text():
     assert worklist["unresolved_count"] == 4 and worklist["overdue_count"] == 1
     assert worklist["critical_or_high_count"] == 2
     assert worklist["provenance"] == "saved_assessor_records_not_independently_verified"
+    assert worklist["accepted_reviews"] == [{"finding_id": "accepted", "severity": "critical", "review_due_date": None, "timing": "missing"}]
+    assert worklist["accepted_review_count"] == 1 and worklist["accepted_reviews_due_count"] == 1
     assert all(word not in json.dumps(worklist) for word in ("private", "owner", "plan", "note"))
     with pytest.raises(ValueError, match="date is invalid"):
         remediation_worklist({"id": "fixture", "findings": [finding("bad", "high", "open", "2026-02-30")]})
@@ -749,6 +758,10 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
             "review_due_date": (date.today() + timedelta(days=30)).isoformat(),
             "expected_updated": remediation["updated"]}).read())["finding"]
         assert accepted["state"] == "accepted" and accepted["risk_acceptance"]["rationale"].startswith("Owner accepts")
+        accepted_worklist = json.loads(call("GET", worklist_path).read())
+        assert accepted_worklist["unresolved_count"] == 0 and accepted_worklist["accepted_review_count"] == 1
+        assert accepted_worklist["accepted_reviews"][0]["finding_id"] == finding["id"]
+        assert "Owner accepts" not in json.dumps(accepted_worklist)
         report = json.loads(call("GET", f"/v1/security/assessments/{item['id']}/report").read())["markdown"]
         assert finding["state"] == "triaged" and "did not run scanners" in report and "Fix fixture" in report
         assert "Owner-attested risk rationale" in report
@@ -803,6 +816,13 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         with pytest.raises(urllib.error.HTTPError) as disabled_method:
             call("POST", f"/v1/security/assessments/{item['id']}/passive-http-review", {"target": "http://127.0.0.1:8080"})
         assert disabled_method.value.code == 400
+        closed = json.loads(call("POST", f"/v1/security/assessments/{item['id']}/state", {"state": "closed", "expected_state": "authorised"}).read())["assessment"]
+        assert closed["state"] == "closed"
+        with pytest.raises(urllib.error.HTTPError) as closed_transition:
+            call("POST", f"/v1/security/assessments/{item['id']}/findings/{finding['id']}/state", {"state": "triaged", "expected_state": "accepted"})
+        assert closed_transition.value.code == 400
+        after_close = json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]
+        assert after_close["findings"][0]["state"] == "accepted"
         assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     finally:
         server.shutdown(); server.server_close(); thread.join(5); store.db.close()

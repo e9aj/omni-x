@@ -649,6 +649,34 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   }
 }
 
+function Invoke-ExactFocusedDesktopButton([string]$name) {
+  # A long reviewed profile can leave a UIA button's pointer rectangle stale
+  # after ScrollIntoView. Use the exact button's native keyboard focus instead
+  # of sending a click to an unverified coordinate. Never repeat an ambiguous
+  # confirmation: the following caller must inspect the saved postcondition.
+  Refresh-DesktopWindow
+  $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
+  try { $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button)
+  if (-not $button.Current.IsEnabled -or -not $button.Current.IsKeyboardFocusable -or $button.Current.IsOffscreen) {
+    throw "Packaged confirmation button is not available for exact keyboard focus: $name"
+  }
+  Assert-DesktopForeground "focus confirmation: $name"
+  $button.SetFocus()
+  Start-Sleep -Milliseconds 80
+  $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+  if (-not $focused -or $focused.Current.Name -cne $name -or
+      $focused.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or
+      -not $focused.Current.HasKeyboardFocus -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $WindowHandle) {
+    throw "Packaged confirmation did not own exact button and foreground focus: $name"
+  }
+  Send-DesktopKeys(' ')
+  $script:LastDesktopButtonActivation = 'exact-focused-keyboard'
+}
+
 function Find-DesktopNamedElement([string]$name, [int]$attempts = 100) {
   $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -1083,7 +1111,7 @@ function Test-DesktopSettingsPersistence {
   Invoke-DesktopButton 'Review profile preferences' -ForcePointer
   [void](Find-DesktopTextContaining "Profile to import: $portableName")
   if (Find-DesktopControl "Apply workspace profile: $portableName" ([System.Windows.Automation.ControlType]::Button) -Optional) { throw 'Portable profile was added before explicit import confirmation' }
-  Invoke-DesktopButton 'Confirm import of reviewed profile' -ForcePointer
+  Invoke-ExactFocusedDesktopButton 'Confirm import of reviewed profile'
   # Separate a failed confirmation from an imported card that UI Automation
   # cannot expose. This exact success status is required before Apply.
   [void](Find-DesktopTextContaining "Imported “$portableName”" -attempts 100)

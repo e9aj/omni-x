@@ -1372,6 +1372,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: ./scripts/summarise_lpac_code_integrity.ps1 -StartUtc $env:OMNIX_LPAC_TRACE_START -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
+      - name: Summarise existing LPAC AppLocker block events
+        if: always() && env.OMNIX_LPAC_TRACE_START != ''
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          ./scripts/test_lpac_applocker_summary.ps1
+          ./scripts/summarise_lpac_applocker.ps1 -StartUtc $env:OMNIX_LPAC_TRACE_START -PidFile (Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt')
       - name: Summarise bounded LPAC Code Integrity ETW trace
         if: always() && env.OMNIX_LPAC_CI_TRACE_ACTIVE == '1'
         shell: pwsh

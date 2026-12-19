@@ -451,6 +451,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce/learning":
             self._json(200, self.server.tasks.store.workforce_learning_overview())
+        elif urlsplit(self.path).path == "/v1/workforce/learning/proposals/inbox":
+            try:
+                query = parse_qs(urlsplit(self.path).query)
+                if set(query) - {"before"} or len(query.get("before", [])) > 1:
+                    raise ValueError("improvement inbox cursor is invalid")
+                before = query.get("before", [None])[0]
+                if before is not None and not re.fullmatch(r"[0-9a-f-]{36}", before):
+                    raise ValueError("improvement inbox cursor is invalid")
+                self._json(200, self.server.tasks.store.workforce_improvement_inbox_page(before))
+            except ValueError as exc:
+                self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
             if len(parts) != 7 or parts[6] != "history" or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):

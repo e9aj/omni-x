@@ -37,6 +37,7 @@ import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecove
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
+import { parseImprovementInboxPage, type ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
 import { goalPrerequisiteReceiptMatches, goalPrerequisiteTargets } from "./goal-prerequisite-review";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
@@ -881,6 +882,9 @@ export function App() {
   const [workforceProposalHistory, setWorkforceProposalHistory] = useState<Record<string, WorkforceProposalHistory>>({});
   const [workforceProposalHistoryBusy, setWorkforceProposalHistoryBusy] = useState<string>();
   const [workforceProposalHistoryError, setWorkforceProposalHistoryError] = useState<Record<string, string>>({});
+  const [improvementInbox, setImprovementInbox] = useState<ImprovementInboxPage | null>(null);
+  const [improvementInboxBusy, setImprovementInboxBusy] = useState(false);
+  const [improvementInboxNotice, setImprovementInboxNotice] = useState("");
   const [workforceRejectionReasons, setWorkforceRejectionReasons] = useState<Record<string, string>>({});
   const [workforceHistory, setWorkforceHistory] = useState<WorkforceHistory>();
   const [workforceVersionSelected, setWorkforceVersionSelected] = useState<string>();
@@ -4727,7 +4731,26 @@ export function App() {
       setWorkforceLearningStatus(`${result.created.length} new evidence-backed proposal${result.created.length === 1 ? "" : "s"} generated. No team changed.`);
     } catch (error) { setWorkforceLearningStatus("Workforce analysis failed."); setModelsError(String(error)); }
   }
-  async function decideWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number], decision: "approved" | "rejected" | "refresh" | "withdraw") {
+  async function loadImprovementInbox(before?: string) {
+    if (!status.connected || improvementInboxBusy) return;
+    const current = improvementInbox;
+    if (before && (!current || current.older_cursor !== before || current.proposals.at(-1)?.id !== before)) return;
+    setImprovementInboxBusy(true); setImprovementInboxNotice("");
+    try {
+      const result = await invoke<unknown>("backend_workforce_proposal_inbox", { before: before ?? null });
+      const tail = before ? current?.proposals.at(-1) : undefined;
+      const page = parseImprovementInboxPage(result, tail ? { id: tail.id, created: tail.created } : undefined);
+      if (before && current) {
+        const ids = new Set(current.proposals.map((item) => item.id));
+        if (page.proposals.some((item) => ids.has(item.id))) throw new Error("Proposal page repeated an earlier card.");
+        setImprovementInbox({ ...page, proposals: [...current.proposals, ...page.proposals] });
+      } else setImprovementInbox(page);
+      setImprovementInboxNotice("Saved actionable proposals loaded. Each decision rechecks exact evidence and the current team revision.");
+    } catch {
+      setImprovementInboxNotice("Proposal inbox could not be verified. Reload its first page before deciding.");
+    } finally { setImprovementInboxBusy(false); }
+  }
+  async function decideWorkforceImprovement(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "state" | "evidence_sha256">, decision: "approved" | "rejected" | "refresh" | "withdraw") {
     const reasonCategory = decision === "rejected" ? workforceRejectionReasons[proposal.id] : undefined;
     if (decision === "rejected" && !["unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"].includes(reasonCategory ?? "")) {
       setWorkforceLearningStatus("Choose a fixed reason before rejecting this proposal. No instruction changed."); return;
@@ -4736,6 +4759,8 @@ export function App() {
       const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: proposal.evidence_sha256, reasonCategory });
       if (result?.proposal?.id !== proposal.id || result.proposal.state !== (decision === "refresh" ? "pending" : decision === "withdraw" ? "rejected" : decision)) throw new Error("Proposal review result did not match the selected proposal.");
       setWorkforceProposalHistory((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
+      setImprovementInbox(null);
+      setImprovementInboxNotice("A proposal changed. Reload the actionable inbox for a fresh saved view.");
       await refreshWorkforceLearning();
       if (decision === "rejected") setWorkforceRejectionReasons((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
       if (decision === "withdraw") setWorkforceLearningStatus("Approval withdrawn. The proposal can no longer be staged or applied; saved evidence and decisions remain available.");
@@ -4759,7 +4784,7 @@ export function App() {
       setWorkforceProposalHistoryError((items) => ({ ...items, [proposalId]: "Saved proposal history could not be loaded or verified." }));
     } finally { setWorkforceProposalHistoryBusy(undefined); }
   }
-  function stageWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number]) {
+  function stageWorkforceImprovement(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "agent_role" | "agent_id" | "workforce_id" | "source_revision" | "proposed_instruction" | "evidence_current">) {
     if (proposal.evidence_current !== true) { setModelsError("The proposal evidence changed. Refresh it and approve the new evidence before staging an instruction."); return; }
     const team = workforce.find((item) => item.id === proposal.workforce_id && item.revision === proposal.source_revision);
     if (!team) { setModelsError("Load the current Workforce teams. This proposal can only be applied to its exact source revision."); return; }
@@ -7207,6 +7232,26 @@ export function App() {
                     </>}
                   </details>
                 </article>)}
+                <section aria-label="Actionable improvement inbox">
+                  <h4>All pending and approved proposals</h4>
+                  <p className="muted">The recent dashboard shows at most 100 cards and keeps active applied revisions visible. Load older actionable proposals here in saved creation order. Pages contain aggregate outcome evidence, not task prompts or results. Loading a page does not approve or apply an instruction.</p>
+                  <button type="button" disabled={!status.connected || improvementInboxBusy} onClick={() => void loadImprovementInbox()}>{improvementInboxBusy ? "Loading proposals…" : improvementInbox ? "Reload actionable proposals" : "Load actionable proposals"}</button>
+                  {improvementInboxNotice && <p role="status">{improvementInboxNotice}</p>}
+                  {improvementInbox && <>
+                    <p>{improvementInbox.proposals.length} actionable proposal{improvementInbox.proposals.length === 1 ? "" : "s"} loaded{improvementInbox.older_cursor ? "; older pages remain" : "; all available pages loaded"}.</p>
+                    {improvementInbox.proposals.filter((proposal) => !workforceLearning?.improvement_proposals.some((recent) => recent.id === proposal.id)).map((proposal) => <article className="candidate" key={proposal.id}>
+                      <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
+                      <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · owner rating {proposal.evidence.average_user_rating ?? "unavailable"}/5 across {proposal.evidence.rating_count} review{proposal.evidence.rating_count === 1 ? "" : "s"}</span>
+                      <pre>{proposal.proposed_instruction}</pre>
+                      <small>{proposal.evidence.comparison_note} This saved baseline is observational and does not prove the proposed instruction will improve outcomes.</small>
+                      {!proposal.evidence_current && <p role="alert">Outcome evidence or the exact team revision changed. Refresh the saved evidence for a new owner review, or withdraw an old approval.</p>}
+                      <button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "refresh")}>Refresh saved outcome evidence</button>
+                      {proposal.state === "pending" && <div><button type="button" disabled={!status.connected || !proposal.evidence_current} onClick={() => void decideWorkforceImprovement(proposal, "approved")}>Approve for review</button><label>Why reject this proposal?<select value={workforceRejectionReasons[proposal.id] ?? ""} onChange={(event) => setWorkforceRejectionReasons((items) => ({ ...items, [proposal.id]: event.target.value }))}><option value="">Choose a reason</option><option value="unsafe_instruction">Unsafe instruction</option><option value="insufficient_evidence">Insufficient evidence</option><option value="wrong_role">Wrong specialist role</option><option value="not_useful">Not useful</option></select></label><button type="button" disabled={!status.connected || !workforceRejectionReasons[proposal.id]} onClick={() => void decideWorkforceImprovement(proposal, "rejected")}>Reject with reason</button></div>}
+                      {proposal.state === "approved" && <div><button type="button" disabled={!status.connected || !proposal.evidence_current} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "withdraw")}>Withdraw approval</button></div>}
+                    </article>)}
+                    {improvementInbox.older_cursor && <button type="button" disabled={!status.connected || improvementInboxBusy} onClick={() => void loadImprovementInbox(improvementInbox.older_cursor!)}>Load older actionable proposals</button>}
+                  </>}
+                </section>
                 {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
               </section>
               {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">

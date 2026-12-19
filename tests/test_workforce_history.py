@@ -149,6 +149,101 @@ def test_authenticated_workforce_history_compare_and_restore_is_cas_protected(mo
         store.db.close()
 
 
+def test_improvement_inbox_reaches_older_approved_proposal_after_crowding(tmp_path: Path):
+    store = Store(tmp_path / "improvement-inbox.sqlite3")
+    try:
+        team_id = store.save_workforce("Measured local team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        parent = store.create_job("synthetic parent")
+        for state in ("failed", "failed", "completed"):
+            child = store.create_job("private exact task", parent_job_id=parent,
+                policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                        "workforce_name": team["name"], "workforce_revision": team["revision"]},
+                delegation_role="Reviewer")
+            assert store.finish_job(child, state, result="private result" if state == "completed" else None,
+                                    error="private failure" if state == "failed" else None)
+        proposal_id = store.generate_workforce_improvement_proposals()[0]
+        approved = approve_current_improvement(store, proposal_id)
+        with store.db:
+            for index in range(125):
+                store.db.execute("""INSERT INTO workforce_improvement_proposals
+                    (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,
+                     evidence_json,state,created,updated)
+                    VALUES (?,?,?,?,?,'retry_pressure','Review only',?,'pending',?,?)""",
+                    (str(uuid.uuid4()), team_id, str(uuid.uuid4()), team["revision"], "Reviewer",
+                     json.dumps(approved["evidence"]), approved["created"] + index + 1,
+                     approved["created"] + index + 1))
+        assert proposal_id not in {item["id"] for item in store.workforce_learning_overview()["improvement_proposals"]}
+        seen, cursor = [], None
+        while True:
+            page = store.workforce_improvement_inbox_page(cursor)
+            assert len(page["proposals"]) <= page["page_limit"] == 20
+            seen.extend(page["proposals"])
+            if page["older_cursor"] is None:
+                break
+            assert page["older_cursor"] == page["proposals"][-1]["id"]
+            cursor = page["older_cursor"]
+        assert len(seen) == len({item["id"] for item in seen}) == 126
+        older = next(item for item in seen if item["id"] == proposal_id)
+        assert older["state"] == "approved" and older["evidence_current"] is True
+        assert older["evidence_sha256"] == approved["evidence_sha256"]
+        assert "private" not in json.dumps(seen)
+        with pytest.raises(ValueError, match="cursor"):
+            store.workforce_improvement_inbox_page(str(uuid.uuid4()))
+        with pytest.raises(ValueError, match="limit"):
+            store.workforce_improvement_inbox_page(limit=100)
+        withdrawn = store.decide_workforce_improvement_proposal(proposal_id, "withdraw", older["evidence_sha256"])
+        assert withdrawn["state"] == "rejected"
+        assert proposal_id not in {item["id"] for item in store.workforce_improvement_inbox_page(cursor)["proposals"]}
+        assert next(item for item in store.workforce() if item["id"] == team_id)["revision"] == team["revision"]
+    finally:
+        store.db.close()
+
+
+def test_improvement_inbox_api_requires_auth_and_exact_cursor(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "improvement-inbox-fixture-token")
+    store = Store(tmp_path / "improvement-inbox-api.sqlite3")
+    service = TaskService(Settings(), store=store)
+    team_id = store.save_workforce("Local team", [{"role": "Reviewer", "prompt": "Original instruction"}], "")
+    team = next(item for item in store.workforce() if item["id"] == team_id)
+    with store.db:
+        for index in range(21):
+            store.db.execute("""INSERT INTO workforce_improvement_proposals
+                (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,
+                 evidence_json,state,created,updated)
+                VALUES (?,?,?,?,?,'retry_pressure','Review only','{}','pending',?,?)""",
+                (str(uuid.uuid4()), team_id, str(uuid.uuid4()), team["revision"], "Reviewer", float(index), float(index)))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.tasks = service
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/workforce/learning/proposals/inbox"
+    headers = {"Authorization": "Bearer improvement-inbox-fixture-token", "Origin": "tauri://localhost"}
+    try:
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=3)
+        assert denied.value.code == 401
+        denied.value.close()
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as response:
+            first = json.load(response)
+        assert len(first["proposals"]) == 20 and first["older_cursor"]
+        with urllib.request.urlopen(urllib.request.Request(f"{url}?before={first['older_cursor']}", headers=headers), timeout=3) as response:
+            second = json.load(response)
+        assert len(second["proposals"]) == 1 and second["older_cursor"] is None
+        for bad in ("invalid", "0", str(uuid.uuid4())):
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(urllib.request.Request(f"{url}?before={bad}", headers=headers), timeout=3)
+            assert invalid.value.code == 409
+            invalid.value.close()
+        assert store.jobs(10) == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        service.close()
+        store.db.close()
+
+
 def test_proposal_application_is_bound_to_source_team_revision_and_agent(tmp_path: Path):
     store = Store(tmp_path / "proposal-history.sqlite3")
     service = TaskService(Settings(), store=store)

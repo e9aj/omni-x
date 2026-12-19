@@ -1952,6 +1952,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_proposal_inbox(before: Option<String>) state {
+        if before.as_ref().is_some_and(|value| value.len() != 36 ||
+            !value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')) {
+            return Err("invalid improvement inbox cursor".into());
+        }
+        let suffix = before.map(|value| format!("?before={value}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/inbox{suffix}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goals() state request(&state, "GET", "/v1/goals", None)
 }
 
@@ -2986,6 +2997,7 @@ fn main() {
             backend_workforce_learning_analyze,
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
+            backend_workforce_proposal_inbox,
             backend_goals,
             backend_goal_evidence_bindings,
             backend_goal_execution_preview,

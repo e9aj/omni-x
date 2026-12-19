@@ -3449,6 +3449,47 @@ class Store:
         return created
 
     @_locked
+    def workforce_improvement_inbox_page(self, before_id: str | None = None, limit: int = 20) -> dict:
+        """Page every still-actionable proposal by stable creation order.
+
+        Decision and application paths recheck exact evidence and Workforce
+        revisions. This read-only inbox never grants approval or changes a team.
+        """
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 20:
+            raise ValueError("improvement inbox page limit is invalid")
+        if before_id is not None and (not isinstance(before_id, str)
+                                      or not re.fullmatch(r"[0-9a-f-]{36}", before_id)):
+            raise ValueError("improvement inbox cursor is invalid")
+        cursor = None
+        if before_id is not None:
+            cursor = self.db.execute(
+                "SELECT created,id FROM workforce_improvement_proposals WHERE id=?", (before_id,)
+            ).fetchone()
+            if not cursor:
+                raise ValueError("improvement inbox cursor is no longer available; reload the first page")
+        rows = self.db.execute(
+            """SELECT * FROM workforce_improvement_proposals
+               WHERE state IN ('pending','approved')
+                 AND (? IS NULL OR created < ? OR (created = ? AND id < ?))
+               ORDER BY created DESC,id DESC LIMIT ?""",
+            (before_id, cursor["created"] if cursor else None,
+             cursor["created"] if cursor else None, before_id, limit + 1)
+        ).fetchall()
+        has_more = len(rows) > limit
+        selected = rows[:limit]
+        proposals = []
+        for row in selected:
+            proposal = dict(row)
+            proposal["evidence"] = json.loads(proposal.pop("evidence_json"))
+            proposal["evidence_sha256"] = self._improvement_evidence_sha256(proposal["evidence"])
+            proposal["evidence_current"] = self._current_improvement_evidence(proposal) == proposal["evidence"]
+            proposals.append(proposal)
+        return {"proposals": proposals,
+                "older_cursor": selected[-1]["id"] if has_more else None,
+                "page_limit": limit,
+                "disclosure": "Saved aggregate outcomes only. Current evidence is remeasured for this page; decisions and Workforce edits require separate fresh checks."}
+
+    @_locked
     def decide_workforce_improvement_proposal(self, ident: str, decision: str,
                                               expected_evidence_sha256: str | None = None,
                                               reason_category: str | None = None) -> dict:

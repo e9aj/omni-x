@@ -3007,7 +3007,12 @@ Write-Host 'Packaged workflow UI journey passed: deterministic text step, safe s
 # Natural-language workflow creation stays draft-only until the owner reviews,
 # simulates and saves it. Each line is an independent agent instruction.
 Set-DesktopValue 'Workflow instructions' "Review the synthetic project brief`nDraft a concise status update"
-Invoke-DesktopButton 'Create workflow draft'
+Invoke-DesktopButton 'Review workflow draft'
+[void](Find-DesktopTextContaining 'Exact local instruction draft · 2 sequential steps')
+[void](Find-DesktopTextContaining 'Review the synthetic project brief')
+[void](Find-DesktopTextContaining 'Draft a concise status update')
+[void](Find-DesktopTextContaining 'No workflow has been saved or run')
+Invoke-DesktopButton 'Use reviewed steps in editor'
 Confirm-DesktopDialog 'OK'
 $instructionOne = Find-DesktopControlAfterRefresh 'Agent instruction for step-1' ([System.Windows.Automation.ControlType]::Edit)
   $instructionOneValue = $instructionOne.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value

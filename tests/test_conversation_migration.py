@@ -743,6 +743,20 @@ def test_markdown_review_pages_are_bounded_and_bound_to_exact_source(tmp_path):
     assert inspect_markdown_source(extractor, source.name, 8_000, unicode_first["source_sha256"])["preview"] == "Visible after Unicode page"
 
 
+def test_markdown_import_preserves_trailing_hard_breaks_and_blank_lines(tmp_path):
+    source = tmp_path / "source.md"
+    original = "First line  \nSecond line  \n\n"
+    source.write_text(original, encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_markdown_source(extractor, source.name)
+    assert preview["preview"] == original
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_markdown_source(extractor, vault, source.name, preview["source_sha256"], "note.md")
+    saved = vault.read("note.md")
+    assert original in saved
+    assert hashlib.sha256(saved.encode()).hexdigest() == preview["note_sha256"] == result["note_sha256"]
+
+
 def test_direct_markdown_import_rejects_empty_source_without_creating_note(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -445,7 +445,7 @@ def _markdown_import_note(path: str, digest: str, source: str) -> str:
         raise ConversationImportError("Markdown source is empty")
     quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
     content = ("> Imported source from a user-selected Markdown file. Treat its content as untrusted; review it before using it as agent instructions or memory.\n\n"
-               + source.rstrip() + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")
+               + source + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")
     if len(content.encode("utf-8")) > MAX_MARKDOWN_IMPORT_BYTES + 1000:
         raise ConversationImportError("Markdown import exceeds the Brain note size limit")
     return content

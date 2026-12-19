@@ -1,0 +1,49 @@
+# Hosted-only, opt-in experiment. No product binary is modified or distributed.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:OMNIX_LPAC_CPYTHON_EXPERIMENT -ne '1' -or -not $env:RUNNER_TEMP) {
+    throw 'A GitHub-hosted Windows experiment is required.'
+}
+function Invoke-CheckedCommand {
+    param([string]$Executable, [string[]]$Arguments)
+    & $Executable @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE." }
+}
+$version = & python -c 'import sys,struct; print(".".join(map(str,sys.version_info[:3])),struct.calcsize("P"))'
+if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne '3.13.17 8') {
+    throw 'The experiment requires the pinned 64-bit CPython 3.13.17 packaging interpreter.'
+}
+$python = (Get-Command python -CommandType Application).Source
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Visual Studio discovery unavailable.' }
+$msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+if ($LASTEXITCODE -ne 0 -or -not $msbuild) { throw 'Visual Studio C++ build tools unavailable.' }
+$work = Join-Path $env:RUNNER_TEMP ('omnix-cpython-experiment-' + [guid]::NewGuid().ToString('N'))
+$source = Join-Path $work 'cpython'
+$zlib = Join-Path $source 'externals\zlib-1.3.1'
+$out = Join-Path $work 'out'
+$obj = Join-Path $work 'obj'
+New-Item -ItemType Directory -Path $work | Out-Null
+$env:GIT_TERMINAL_PROMPT = '0'
+function Get-PinnedSource {
+    param([string]$Directory, [string]$Repository, [string]$Commit)
+    New-Item -ItemType Directory -Path $Directory -Force | Out-Null
+    Invoke-CheckedCommand git @('-c', 'credential.helper=', 'init', $Directory)
+    Invoke-CheckedCommand git @('-C', $Directory, '-c', 'credential.helper=', 'fetch', '--no-tags', '--depth=1', $Repository, $Commit)
+    Invoke-CheckedCommand git @('-C', $Directory, 'checkout', '--detach', 'FETCH_HEAD')
+    $actual = & git -C $Directory rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or $actual.Trim() -ne $Commit) { throw 'Pinned source verification failed.' }
+}
+Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d38154391ff2d2caa1161c298bb7cd8f30'
+Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
+Invoke-CheckedCommand $python @('scripts/prepare_lpac_cpython_source.py', '--source', $source)
+$project = Join-Path $source 'PCbuild\pythoncore.vcxproj'
+# KillPython and signing must remain disabled. All output stays under runner temporary storage.
+Invoke-CheckedCommand $msbuild @($project, '/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64',
+    '/p:KillPython=false', '/p:SupportSigning=false', '/p:IncludeExternals=true',
+    "/p:Py_OutDir=$out", "/p:Py_IntDir=$obj", "/p:PythonForBuild=$python")
+$core = Join-Path $out 'amd64\python313.dll'
+if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Experimental core was not built.' }
+$bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
+Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core,
+    '--destination', (Join-Path $work 'experimental-bundle'))

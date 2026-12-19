@@ -2495,10 +2495,39 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 if (-not $secondMarkdownPageVisible) { throw 'Markdown review did not show the exact second page through the packaged UI' }
 Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
 Write-FocusCheckpoint 'after-markdown-destination-edit'
-# Click the exact verified foreground control once. A semantic InvokePattern
-# may acknowledge this WebView button without dispatching its React handler;
-# a write action must not be retried when delivery is uncertain.
-Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
+# Review the complete-file boundary separately from the bounded page preview.
+# The exact destination must still be absent before the single create action.
+Invoke-DesktopButton 'Review Markdown import' -ForcePointer
+$markdownConfirmationGroup = Find-DesktopNamedElement 'Confirm complete Markdown import' 30
+$markdownConfirmationParts = [System.Collections.Generic.List[string]]::new()
+$markdownConfirmationNodes = $markdownConfirmationGroup.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+  [System.Windows.Automation.Condition]::TrueCondition)
+foreach ($node in $markdownConfirmationNodes) {
+  if ($node.Current.ControlType.ProgrammaticName -in @('ControlType.Text', 'ControlType.Document') -and $node.Current.Name) {
+    $markdownConfirmationParts.Add($node.Current.Name)
+  }
+}
+$markdownConfirmation = [string]::Join(' ', $markdownConfirmationParts)
+$markdownConfirmedBytes = if ($markdownConfirmation -match 'Complete note:\s*([\d,.\s]+)\s+bytes') {
+  [long]($Matches[1] -replace '[^\d]', '')
+} else { -1 }
+if ($markdownConfirmation -notmatch [regex]::Escape($markdownSourceName) -or
+    $markdownConfirmation -notmatch [regex]::Escape($markdownDestination) -or
+    $markdownConfirmation -notmatch [regex]::Escape($markdownHash) -or
+    $markdownConfirmedBytes -ne [long]$markdownPreview.note_bytes -or
+    $markdownConfirmation -notmatch 'including any pages not viewed') {
+  throw 'Packaged Markdown complete-file confirmation did not expose exact source, destination, hash, size and unviewed-page disclosure'
+}
+try {
+  Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3 | Out-Null
+  throw 'Markdown import created a Brain note before complete-file confirmation'
+} catch {
+  if ($_.Exception.Message -eq 'Markdown import created a Brain note before complete-file confirmation' -or
+      -not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }
+}
+# This is the one create action. Never retry an uncertain delivery; require the
+# exact saved note and source provenance through authenticated readback below.
+Invoke-DesktopButton 'Confirm complete-file import' -ForcePointer
 Write-FocusCheckpoint 'after-markdown-write-invoke'
 $markdownStatus = Find-DesktopTextContaining "Imported and read back the exact source-bound note at $markdownDestination" 100
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }

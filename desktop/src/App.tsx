@@ -1,4 +1,5 @@
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
+import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { requireWorkforceOutcomeReview, type WorkforceOutcomeReview } from "./workforce-outcome-review";
@@ -125,6 +126,7 @@ const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction")
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
+const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -930,7 +932,7 @@ export function App() {
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
-  const [skillRevisionSource, setSkillRevisionSource] = useState<{ name: string; sha256: string }>();
+  const [skillRevisionSource, setSkillRevisionSource] = useState<SkillRevisionSnapshot>();
   const [skillCandidateSource, setSkillCandidateSource] = useState<{ workforce_id: string; agent_id: string; revision: string; outcome_sha256: string }>();
   const [skillWorkflowSource, setSkillWorkflowSource] = useState<{ workflow_id: string; sha256: string; outcome_sha256: string }>();
   const [skillDraftSourceNotice, setSkillDraftSourceNotice] = useState("");
@@ -5283,7 +5285,7 @@ export function App() {
       setModelsError("This skill is not a single-file local draft. Review its package separately."); return;
     }
     if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) && !window.confirm("Replace the unsaved skill form with this exact local revision source?")) return;
-    setSkillRevisionSource({ name: review.name, sha256: review.sha256 });
+    setSkillRevisionSource({ name: review.name, sha256: review.sha256, description: match[2], instructions: match[3].trim() });
     setSkillCandidateSource(undefined);
     setSkillWorkflowSource(undefined);
     setSkillDraftName(`${review.name.slice(0, 61).replace(/-+$/, "")}-v2`);
@@ -7875,6 +7877,7 @@ export function App() {
                 <label>Skill name (lowercase, digits and hyphens)<input maxLength={64} value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} /></label>
                 <label>Description<input maxLength={200} value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} /></label>
                 <label>Instructions<textarea rows={6} maxLength={15000} value={skillDraftInstructions} onChange={(event) => setSkillDraftInstructions(event.target.value)} /></label>
+                {skillRevisionSource && <FeatureLoadBoundary feature="Skill revision comparison"><Suspense fallback={<p role="status">Loading revision comparison…</p>}><SkillRevisionComparison source={skillRevisionSource} name={skillDraftName} description={skillDraftDescription} instructions={skillDraftInstructions} /></Suspense></FeatureLoadBoundary>}
                 <button type="submit" disabled={!status.connected || skillDraftSaving || !skillDraftName.trim() || !skillDraftDescription.trim() || !skillDraftInstructions.trim()}>{skillDraftSaving ? "Waiting for approval…" : "Request draft creation"}</button>
                 {skillRevisionSource && <button type="button" onClick={() => { setSkillRevisionSource(undefined); setSkillDraftSourceNotice(""); }}>Clear revision source</button>}
                 {skillCandidateSource && <button type="button" onClick={() => {

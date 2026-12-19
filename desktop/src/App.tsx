@@ -29,6 +29,7 @@ import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-dra
 import { queuedNoteDraft, verifyQueuedNoteAttachment, type QueuedNoteAttachment } from "./queued-note-attachment";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
+import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
@@ -3876,6 +3877,8 @@ export function App() {
     let writeStarted = false;
     try {
       const reviewedSelections = reviewedMigrationImports(planned, migrationBatchSelected, migrationBatchReviewed, migrationSourceHash);
+      await requireMissingMigrationDestinations(reviewedSelections.map((item) => item.destination),
+        (path) => invoke<unknown>("backend_brain_note", { path }));
       const pending = reviewedSelections.map((item) => ({ path: item.destination, conversation_id: item.conversation_id,
         source_sha256: migrationSourceHash, content_sha256: item.reviewed_sha256 }));
       try { journalMigrationNotes(pending); }
@@ -3927,6 +3930,7 @@ export function App() {
     let writeStarted = false;
     try {
       if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. No import was attempted.");
+      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       const pending = { path: destination, conversation_id: migrationSingleReviewed.conversation_id,
         source_sha256: migrationSingleReviewed.source_sha256, content_sha256: migrationSingleReviewed.content_sha256 };
       try { journalMigrationNotes([pending]); }

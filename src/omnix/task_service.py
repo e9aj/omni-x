@@ -612,7 +612,7 @@ class TaskService:
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action is invalid")
+        raise ValueError("goal action must be supported. Verified acceptance requires exact result binding")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

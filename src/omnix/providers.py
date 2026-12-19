@@ -183,16 +183,24 @@ class ModelClient:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
-        if self.provider.name == "nemotron-local" and (settings.model != NVIDIA_NEMOTRON_MODEL or
-                settings.base_url not in {"", self.provider.base_url}):
-            raise ProviderError("Local Nemotron requires the reviewed model and fixed loopback endpoint")
+        self.local_nemotron_endpoint = None
+        if self.provider.name == "nemotron-local":
+            from .nemotron_endpoint import validate_nemotron_endpoint
+            if settings.model != NVIDIA_NEMOTRON_MODEL:
+                raise ProviderError("Local Nemotron requires the reviewed model")
+            try:
+                self.local_nemotron_endpoint = validate_nemotron_endpoint(settings.base_url or settings.nemotron_local_endpoint or self.provider.base_url)
+                if settings.nemotron_local_endpoint and settings.nemotron_local_endpoint != self.local_nemotron_endpoint:
+                    raise ValueError("local Nemotron endpoint settings disagree")
+            except ValueError as exc:
+                raise ProviderError(str(exc)) from None
         if self.provider.name == "nvidia" and settings.model != NVIDIA_NEMOTRON_MODEL:
             raise ProviderError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
         self.plan_account_id = plan_account_id
         # Provider credentials must not follow a user-supplied endpoint to a
         # different origin. OmniRoute is an explicitly configured gateway with
         # its own credential; direct providers use their canonical origin.
-        if settings.base_url and self.provider.name != "omniroute" and self.provider.kind != "anthropic":
+        if settings.base_url and self.provider.name not in {"omniroute", "nemotron-local"} and self.provider.kind != "anthropic":
             configured = urlparse(_validate_http_url(settings.base_url))
             canonical = urlparse(self.provider.base_url)
             if (configured.scheme.lower(), configured.hostname, configured.port) != (canonical.scheme.lower(), canonical.hostname, canonical.port):
@@ -214,6 +222,21 @@ class ModelClient:
         if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
             raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
 
+    def _require_local_nemotron_transport(self, url: str, headers: dict[str, str], body=None) -> None:
+        if self.provider.name != "nemotron-local":
+            return
+        self._require_inference_admission()
+        expected = self.local_nemotron_endpoint + ("/models" if body is None else "/chat/completions")
+        if (url != expected or headers or (body is not None and
+                (not isinstance(body, dict) or body.get("model") != NVIDIA_NEMOTRON_MODEL or
+                 any(key in body for key in ("tools", "tool_choice", "functions", "function_call"))))):
+            raise ProviderError("Local Nemotron transport requires its approved loopback endpoint without credentials")
+
+    def _base_url(self) -> str:
+        if self.provider.name == "nemotron-local":
+            return self.local_nemotron_endpoint
+        return self.settings.base_url or self.provider.base_url
+
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
@@ -226,7 +249,7 @@ class ModelClient:
                           **account)
         if self.provider.kind == "anthropic":
             return self._anthropic(messages, tools or [], parameters)
-        url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions"
+        url = self._base_url().rstrip("/") + "/chat/completions"
         if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages}
@@ -260,7 +283,9 @@ class ModelClient:
             return self._anthropic_stream(messages, tools or [], parameters, on_delta, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Task cancelled")
-        url = _validate_http_url((self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions")
+        url = self._base_url().rstrip("/") + "/chat/completions"
+        if self.provider.name != "nemotron-local":
+            url = _validate_http_url(url)
         if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
@@ -268,6 +293,7 @@ class ModelClient:
             body.update({"tools": tools, "tool_choice": "auto"})
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         self._require_inference_admission()
+        self._require_local_nemotron_transport(url, self._auth_headers(), body)
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._auth_headers()}, method="POST")
         chunks: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
@@ -339,12 +365,14 @@ class ModelClient:
         return {"model": model, "choices": [{"message": {"role": "assistant", "content": "".join(chunks), "tool_calls": [calls[i] for i in sorted(calls)]}}], "usage": usage}
 
     def list_models(self) -> list[dict[str, Any]]:
+        if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
+            raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
         if self.provider.kind == "chatgpt":
             from .chatgpt_plan import list_models
             return list_models(self.plan_account_id) if self.plan_account_id is not None else list_models()
         if self.provider.kind == "anthropic":
             return []
-        url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/models"
+        url = self._base_url().rstrip("/") + "/models"
         response = self._request_json(url, self._auth_headers())
         models = response.get("data", [])
         if self.provider.name in {"nvidia", "nemotron-local"}:
@@ -498,7 +526,9 @@ class ModelClient:
         return self._request_json(url, headers, body)
 
     def _request_json(self, url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> dict[str, Any]:
-        url = _validate_http_url(url)
+        self._require_local_nemotron_transport(url, headers, body)
+        if self.provider.name != "nemotron-local":
+            url = _validate_http_url(url)
         # A NVIDIA completion may have been accepted even when the connection
         # times out or its gateway returns an error. Replaying it can duplicate
         # a metered inference, so leave the outcome for owner review.

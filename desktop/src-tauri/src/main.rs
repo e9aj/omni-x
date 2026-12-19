@@ -1376,6 +1376,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_set_nemotron_local_endpoint(endpoint: String) state {
+        if endpoint.len() > 80 || !endpoint.starts_with("http://") {
+            return Err("local Nemotron endpoint is invalid".into());
+        }
+        request(&state, "POST", "/v1/provider/nemotron-local/endpoint", Some(json!({"endpoint": endpoint})))
+    }
+}
+
+blocking_backend_command! {
     backend_provider_credentials() state {
         request(&state, "GET", "/v1/provider/credentials", None)
     }
@@ -3272,6 +3281,7 @@ fn main() {
             backend_models,
             backend_set_model,
             backend_set_provider,
+            backend_set_nemotron_local_endpoint,
             backend_provider_credentials,
             backend_provider_credential_action,
             backend_set_mode,

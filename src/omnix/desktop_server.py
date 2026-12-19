@@ -222,10 +222,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/v1/approvals":
             self._json(200, {"approvals": self.server.approvals.list()})
         elif self.path == "/v1/settings":
+            from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid})
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -796,7 +797,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("Strict Free mode blocks NVIDIA NIM because zero-cost eligibility is not verified")
                         settings.provider = provider
                         settings.model = "nvidia/nemotron-3-ultra-550b-a55b"
-                        settings.base_url = ""
+                        settings.base_url = settings.nemotron_local_endpoint if provider == "nemotron-local" else ""
                     elif provider == "chatgpt":
                         if settings.mode == "FREE":
                             raise ValueError("Strict Free mode blocks ChatGPT plan use. Change mode explicitly before selecting it.")
@@ -842,6 +843,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime,
                                  "model": settings.model, "provider": settings.provider,
                                  "mode": settings.mode, "allow_paid": settings.allow_paid})
+            elif self.path == "/v1/provider/nemotron-local/endpoint":
+                from .nemotron_endpoint import validate_nemotron_endpoint
+                body = self._body()
+                if set(body) != {"endpoint"}:
+                    raise ValueError("local Nemotron endpoint request is invalid")
+                endpoint = validate_nemotron_endpoint(body["endpoint"])
+                settings = load_settings()
+                if settings.provider != "nemotron-local" or settings.mode == "FREE":
+                    raise ValueError("select local Nemotron outside Strict Free before saving its endpoint")
+                settings.nemotron_local_endpoint = endpoint
+                settings.base_url = endpoint
+                save_settings(settings)
+                self._json(200, {"endpoint": endpoint, "saved": True, "connected": False})
             elif self.path == "/v1/provider/credentials":
                 body = self._body()
                 from .providers import PROVIDERS

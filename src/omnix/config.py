@@ -40,6 +40,7 @@ class Settings:
     provider: str = "openai"
     model: str = "gpt-4o-mini"
     base_url: str = ""
+    nemotron_local_endpoint: str = ""
     mode: str = "SMART"
     max_steps: int = 8
     tool_policy: str = "ask"
@@ -61,6 +62,21 @@ def config_path() -> Path:
     return data_dir() / "config.json"
 
 
+def _validate_local_nemotron_settings(settings: Settings) -> None:
+    from .nemotron_endpoint import validate_nemotron_endpoint
+    if not isinstance(settings.nemotron_local_endpoint, str):
+        raise ValueError("local Nemotron endpoint setting is invalid")
+    if settings.nemotron_local_endpoint:
+        validate_nemotron_endpoint(settings.nemotron_local_endpoint)
+    if settings.provider == "nemotron-local":
+        if settings.base_url:
+            validate_nemotron_endpoint(settings.base_url)
+        if settings.base_url and settings.nemotron_local_endpoint and settings.base_url != settings.nemotron_local_endpoint:
+            raise ValueError("local Nemotron endpoint settings disagree")
+        settings.nemotron_local_endpoint = settings.nemotron_local_endpoint or settings.base_url
+        settings.base_url = settings.nemotron_local_endpoint
+
+
 def load_settings() -> Settings:
     path = config_path()
     if not path.exists():
@@ -69,6 +85,7 @@ def load_settings() -> Settings:
         raw = json.loads(path.read_text(encoding="utf-8"))
         values = {k: raw[k] for k in asdict(Settings()) if k in raw}
         settings = Settings(**values)
+        _validate_local_nemotron_settings(settings)
         if settings.runtime != "omnix":
             settings.runtime = "omnix"
         return settings
@@ -77,6 +94,7 @@ def load_settings() -> Settings:
 
 
 def save_settings(settings: Settings) -> None:
+    _validate_local_nemotron_settings(settings)
     path = config_path()
     path.write_text(json.dumps(asdict(settings), indent=2) + "\n", encoding="utf-8")
     if os.name != "nt":

@@ -29,6 +29,7 @@ class Router:
         self.model_health_provider = model_health_provider or (lambda: {})
         self.reserve_attempt = None
         self.reserve_tokens = None
+        self.reserve_budget = None
         self.record_budget_usage = None
         self.route_guard = None
         self.routes = self._routes()
@@ -98,7 +99,7 @@ class Router:
                 route.provider == "openrouter"
                 and (route.model == "openrouter/free" or route.model.lower().endswith(":free"))
             )
-            if self.reserve_attempt is not None:
+            if self.reserve_attempt is not None or self.reserve_budget is not None:
                 verified_free = (route.provider == 'omniroute' and (route.model in self.settings.free_models or ':free' in route.model.lower() or route.model.lower().endswith('-free'))) or openrouter_free_model
                 if not verified_free:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
@@ -128,16 +129,22 @@ class Router:
             if provider.name not in {"omniroute", "chatgpt"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue
-            if self.reserve_attempt is not None and not self.reserve_attempt():
-                raise ProviderError("Shared provider request budget exhausted or unavailable")
-            if self.reserve_tokens is not None:
+            estimated_reservation = None
+            if self.reserve_tokens is not None or self.reserve_budget is not None:
                 output_limit = (parameters or {}).get('max_tokens')
                 if isinstance(output_limit, bool) or not isinstance(output_limit, int) or not 1 <= output_limit <= 8192:
                     raise ProviderError('Shared token allowance requires a bounded output limit')
                 # UTF-8 payload bytes conservatively estimate input units; this
                 # is an admission allowance, not a provider tokenizer guarantee.
                 payload_bytes = len(json.dumps({'model': route.model, 'provider': route.provider, 'stream': on_delta is not None, 'messages': messages, 'tools': tools or [], 'parameters': parameters}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-                if not self.reserve_tokens(payload_bytes + output_limit):
+                estimated_reservation = payload_bytes + output_limit
+            if self.reserve_budget is not None:
+                if not self.reserve_budget(estimated_reservation):
+                    raise ProviderError('Shared provider request or estimated token allowance exhausted or unavailable')
+            else:
+                if self.reserve_attempt is not None and not self.reserve_attempt():
+                    raise ProviderError("Shared provider request budget exhausted or unavailable")
+                if self.reserve_tokens is not None and not self.reserve_tokens(estimated_reservation):
                     raise ProviderError('Shared estimated token allowance exhausted or unavailable')
             started = time.perf_counter()
             emitted = False

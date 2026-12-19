@@ -1,9 +1,80 @@
 from omnix.config import Settings
 from omnix.providers import ProviderError
 from omnix.routing import Router, Route
+from omnix.store import Store
 import pytest
 import threading
 from types import SimpleNamespace
+
+
+def test_shared_inference_admission_does_not_spend_request_on_token_rejection(monkeypatch, tmp_path):
+    calls = []
+
+    class FakeClient:
+        def __init__(self, _settings):
+            pass
+
+        def complete(self, *_args):
+            calls.append('provider-called')
+            return {"choices": [{"message": {"content": "synthetic result"}}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2}}
+
+    monkeypatch.setattr("omnix.routing.ModelClient", FakeClient)
+    store = Store(tmp_path / 'router-admission.sqlite')
+    try:
+        store.create_request_budget('shared', 2)
+        store.create_token_budget('shared', 500)
+        router = Router(Settings(provider='omniroute', model='fixture-free', mode='FREE', free_models=['fixture-free']))
+        router.reserve_budget = lambda amount: store.reserve_inference_budget('shared', amount)
+        router.record_budget_usage = lambda usage: store.record_token_usage('shared', usage)
+        messages = [{"role": "user", "content": "synthetic request"}]
+        with pytest.raises(ProviderError, match="bounded output limit"):
+            router.complete(messages)
+        assert store.request_budget('shared')['used'] == 0
+        assert store.token_budget('shared')['reserved'] == 0
+        router.complete(messages, parameters={"max_tokens": 64})
+        assert calls == ['provider-called']
+        assert store.request_budget('shared')['used'] == 1
+        reserved = store.token_budget('shared')['reserved']
+        assert reserved > 64
+        assert store.reserve_token_budget('shared', 500 - reserved)
+        with pytest.raises(ProviderError, match="request or estimated token allowance"):
+            router.complete(messages, parameters={"max_tokens": 64})
+        assert calls == ['provider-called']
+        assert store.request_budget('shared')['used'] == 1
+        assert store.token_budget('shared')['reserved'] == 500
+        assert store.token_budget('shared')['reported'] == 5
+    finally:
+        store.db.close()
+
+
+def test_shared_inference_admission_keeps_uncertain_provider_failure_charged(monkeypatch, tmp_path):
+    calls = []
+
+    class FailingClient:
+        def __init__(self, _settings):
+            pass
+
+        def complete(self, *_args):
+            calls.append('provider-called')
+            raise ProviderError('synthetic provider failure')
+
+    monkeypatch.setattr("omnix.routing.ModelClient", FailingClient)
+    store = Store(tmp_path / 'uncertain-admission.sqlite')
+    try:
+        store.create_request_budget('shared', 2)
+        store.create_token_budget('shared', 500)
+        router = Router(Settings(provider='omniroute', model='fixture-free', mode='FREE', free_models=['fixture-free']))
+        router.reserve_budget = lambda amount: store.reserve_inference_budget('shared', amount)
+        router.record_budget_usage = lambda usage: store.record_token_usage('shared', usage)
+        with pytest.raises(ProviderError, match='synthetic provider failure'):
+            router.complete([{"role": "user", "content": "synthetic request"}], parameters={"max_tokens": 64})
+        assert calls == ['provider-called']
+        assert store.request_budget('shared')['used'] == 1
+        assert store.token_budget('shared')['reserved'] > 64
+        assert store.token_budget('shared')['unreported'] == 1
+    finally:
+        store.db.close()
 
 
 def test_revoked_route_guard_blocks_before_credentials_or_provider(monkeypatch):

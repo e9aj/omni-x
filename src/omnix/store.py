@@ -1963,6 +1963,28 @@ class Store:
             return cursor.rowcount == 1
 
     @_locked
+    def reserve_inference_budget(self, ident: str, estimated_tokens: int) -> bool:
+        """Admit one provider call only when both shared allowances fit.
+
+        No counter changes on a rejected admission. Once admitted, an
+        uncertain dispatched failure keeps both reservations charged.
+        """
+        if (not isinstance(ident, str) or not ident or len(ident) > 128
+                or isinstance(estimated_tokens, bool) or not isinstance(estimated_tokens, int)
+                or estimated_tokens < 1):
+            raise ValueError('invalid shared inference reservation')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            request = self.db.execute('SELECT limit_count,used FROM request_budgets WHERE id=?', (ident,)).fetchone()
+            token = self.db.execute('SELECT limit_count,reserved FROM token_budgets WHERE id=?', (ident,)).fetchone()
+            if (not request or not token or request['used'] >= request['limit_count']
+                    or estimated_tokens > token['limit_count'] - token['reserved']):
+                return False
+            self.db.execute('UPDATE request_budgets SET used=used+1 WHERE id=?', (ident,))
+            self.db.execute('UPDATE token_budgets SET reserved=reserved+? WHERE id=?', (estimated_tokens, ident))
+        return True
+
+    @_locked
     def request_budget(self, ident: str) -> dict | None:
         row = self.db.execute('SELECT id,limit_count,used,created FROM request_budgets WHERE id=?', (ident,)).fetchone()
         return dict(row) if row else None

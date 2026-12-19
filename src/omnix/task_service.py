@@ -1252,13 +1252,11 @@ class TaskService:
             if not row.get("parent_job_id") or policy.get("external_allowed") is not True or policy.get("specialist_tools") != []:
                 raise RuntimeError("external specialist policy is invalid")
             budget_id = policy.get("request_budget_id")
-            if not isinstance(budget_id, str) or not self.store.reserve_request_budget(budget_id):
-                raise RuntimeError("shared request allowance exhausted")
             # The remote runtime does not promise token or spending limits.
             # Reserve a conservative admission unit; this is not a billing cap.
             estimated = len(row["prompt"].encode("utf-8")) + 256
-            if not self.store.reserve_token_budget(budget_id, estimated):
-                raise RuntimeError("shared estimated token allowance exhausted")
+            if not isinstance(budget_id, str) or not self.store.reserve_inference_budget(budget_id, estimated):
+                raise RuntimeError("shared request or estimated token allowance exhausted")
             # External runtimes do not provide trustworthy aggregate usage;
             # record it as unavailable before dispatch, never as zero usage.
             self.store.record_token_usage(budget_id, {})

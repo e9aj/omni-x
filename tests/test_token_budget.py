@@ -4,6 +4,30 @@ import sqlite3
 from omnix.store import Store
 
 
+def test_inference_admission_reserves_request_and_tokens_together_across_connections(tmp_path):
+    path = tmp_path / 'shared-admission.sqlite'
+    first, second = Store(path), Store(path)
+    try:
+        first.create_request_budget('shared', 3)
+        first.create_token_budget('shared', 70)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            admitted = list(pool.map(lambda i: (first if i % 2 else second).reserve_inference_budget('shared', 10), range(40)))
+        assert sum(admitted) == 3
+        assert second.request_budget('shared')['used'] == 3
+        assert second.token_budget('shared')['reserved'] == 30
+
+        first.create_request_budget('token-limited', 5)
+        first.create_token_budget('token-limited', 100)
+        assert first.reserve_inference_budget('token-limited', 90)
+        assert not second.reserve_inference_budget('token-limited', 20)
+        assert second.request_budget('token-limited')['used'] == 1
+        assert second.token_budget('token-limited')['reserved'] == 90
+        assert not first.reserve_inference_budget('missing', 10)
+    finally:
+        first.db.close()
+        second.db.close()
+
+
 def test_token_reservations_atomic_across_connections(tmp_path):
     path = tmp_path / 'state.sqlite'
     first = Store(path)

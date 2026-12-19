@@ -669,3 +669,7 @@ Release remains blocked. Exact `43bdc71` CI and Security passed and Windows Desk
 ### 19 December 2026 — readiness remains blocked
 
 The 9c9791c packaged Windows run failed the foreground and actual LPAC worker gates. Cold accessible input took 7,530 ms. A disposable manifest comparison narrowed the loader investigation. The signed product runtime is unchanged. The targeted dependency comparison and additional startup measurement require hosted validation. Restricted execution remains disabled and no release is approved. The full local Python suite passed at 384a858 after correcting a Goal rejection diagnostic. No live migration or deployment was performed.
+
+### 19 December 2026 — exact-head evidence
+
+At 8b66d3a, Security passed and the full local Python suite passed with 1,206 passed and 55 skipped. Hosted CI and Windows Desktop were still running at review. The previous Windows failure remains a release blocker. The source-built CPython experiment is disposable and does not establish production isolation or signing readiness.

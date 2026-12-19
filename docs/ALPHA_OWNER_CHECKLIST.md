@@ -36,3 +36,11 @@ This is a controlled development checklist, not approval to publish or bypass Wi
 ## Hosted foreground limitation at exact `8c95711`
 
 The installer passed Brain Save, selective conversation import, profile import/export and Markdown source import on the hosted runner. Later navigation failed because Windows `SearchHost` kept foreground. The runner cannot prove the remaining keyboard/pointer journeys in that state. On an authorised interactive Windows test device, use only synthetic local data and record the exact source SHA, installer hash, app HWND/process, foreground owner and each control's actual readback. Continue from the imported Markdown note through Chat/Brain navigation, a second note, Goal Mode, queue, Guardian, Diagnostics and every sidebar route. This supplementary device evidence must not be described as a green hosted Windows workflow or a release waiver. The hosted run also measured 34,556 ms cold accessible input; repeat cold and warm timings on the owner device without changing WebView2 or Windows security settings, and report the hardware and WebView2 version.
+
+## Additional checks for the next verified candidate
+
+- [ ] Confirm the exact installer uses the unchanged signed Python runtime. Record the package signature and source SHA-256 evidence.
+- [ ] Record the three paired fresh-profile and same-profile startup samples. Keep OS-cold conditions separate and retain every sample.
+- [ ] Verify actual packaged provider and Guardian protocol checks and independent filesystem, network, process and credential denials before enabling restricted execution.
+- [ ] Exercise the reviewed Goal dependency, Workforce outcome, Guardian remediation, Screen excerpt, Migration saved-note and meeting reconciliation journeys using synthetic local data.
+- [ ] Keep the candidate blocked if any exact-head CI, Security or Windows acceptance gate fails or remains incomplete. The experimental runtime is not a release candidate.

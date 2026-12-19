@@ -133,6 +133,7 @@ const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
+const MigrationRecoveryComparison = lazy(() => import("./MigrationRecoveryComparison"));
 const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
@@ -7545,6 +7546,11 @@ export function App() {
                 <h4>Existing note at {migrationRecoveryReview.note.path}</h4>
                 <p>Keeping this note releases only the recovery lock. The note stays unchanged and future imports cannot overwrite it.</p>
                 <textarea className="document-preview" aria-label="Exact existing Brain note" readOnly value={migrationRecoveryReview.content} />
+                <Suspense fallback={<p role="status">Loading recovery comparison…</p>}><MigrationRecoveryComparison
+                  note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
+                  sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
+                  conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
+                /></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
               </section>}

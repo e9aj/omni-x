@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
-import { parseStudioMatrixMarkdown, renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
+import type { StudioMatrixCriterion } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
@@ -3581,6 +3581,8 @@ export function App() {
         setNoteSaveNotice("The selected note changed while loading. The current matrix was kept.");
         return;
       }
+      const { parseStudioMatrixMarkdown } = await import("./studio-matrix");
+      if (noteRevision !== noteRequestRevision.current) { setNoteSaveNotice("The selected note changed while loading. The current matrix was kept."); return; }
       const matrix = parseStudioMatrixMarkdown(result?.content);
       if (!window.confirm("Resume this exact saved decision matrix in Studio? This replaces the current unsaved matrix controls. The saved Brain note and any unsaved Brain editor changes remain unchanged.")) {
         setNoteSaveNotice("Matrix load cancelled. Existing drafts were kept.");
@@ -3598,9 +3600,6 @@ export function App() {
       setNoteSaveNotice(`Could not reopen this note as an unchanged Studio matrix: ${String(error)}. Existing drafts were kept.`);
     } finally { matrixLoadLockRef.current = false; setMatrixLoading(false); }
   }
-  function matrixDocument() {
-    return renderStudioMatrixMarkdown({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
-  }
   function editMatrixOption(index: number, value: string) {
     setMatrixOptions((items) => items.map((item, position) => position === index ? value : item));
   }
@@ -3614,10 +3613,11 @@ export function App() {
   async function saveMatrixArtefact() {
     const path = matrixPath.trim();
     if (!status.connected || matrixSaving || matrixLoading || !path || path === matrixSavedPath) return;
-    let content: string;
-    try { content = matrixDocument(); }
-    catch (error) { setMatrixStatus(String(error)); return; }
+    const matrix = { title: matrixTitle, options: matrixOptions, criteria: matrixCriteria };
     setMatrixSaving(true);
+    let content: string;
+    try { const { renderStudioMatrixMarkdown } = await import("./studio-matrix"); content = renderStudioMatrixMarkdown(matrix); }
+    catch (error) { setMatrixStatus(String(error)); setMatrixSaving(false); return; }
     setMatrixStatus("Creating and verifying the local decision matrix note…");
     try {
       const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
@@ -7583,7 +7583,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <StudioLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></StudioLoadBoundary>
+          <StudioLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></StudioLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

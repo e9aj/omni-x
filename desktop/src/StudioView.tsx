@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import SafeMarkdown from "./SafeMarkdown";
-import type { StudioMatrixCriterion } from "./studio-matrix";
+import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrixCriterion } from "./studio-matrix";
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 
 export type StudioViewProps = {
@@ -38,15 +38,13 @@ export type StudioViewProps = {
   matrixCriteria: StudioMatrixCriterion[];
   setMatrixCriteria: Dispatch<SetStateAction<StudioMatrixCriterion[]>>;
   editMatrixCriterion: (index: number, changes: Partial<StudioMatrixCriterion>) => void;
-  validateStudioMatrix: typeof import("./studio-matrix").validateStudioMatrix;
-  scoreStudioMatrix: typeof import("./studio-matrix").scoreStudioMatrix;
   matrixLoading: boolean;
   matrixSavedPath: string;
   saveMatrixArtefact: () => void | Promise<void>;
   matrixStatus: string;
 };
 
-export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
+export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>

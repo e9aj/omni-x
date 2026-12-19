@@ -1012,6 +1012,7 @@ jobs:
           # definition. This is a warm relaunch of the same installed package;
           # do not clear caches or change security software between samples.
           $warmInput = $null
+          $warmInputReadyMs = -1
           $warmInputDeadlineMs = 45000
           try {
             $warmCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X')
@@ -1027,7 +1028,8 @@ jobs:
               Start-Sleep -Milliseconds 100
             }
             if ($warmInput) {
-              Write-Host "Warm chat input readiness (ms): $($warmLaunchTimer.ElapsedMilliseconds) (process relaunch to exact visible window and accessible enabled input)"
+              $warmInputReadyMs = $warmLaunchTimer.ElapsedMilliseconds
+              Write-Host "Warm chat input readiness (ms): $warmInputReadyMs (process relaunch to exact visible window and accessible enabled input)"
             } else {
               Write-Host "Warm chat input readiness unavailable after $($warmLaunchTimer.ElapsedMilliseconds) ms"
             }
@@ -1046,6 +1048,13 @@ jobs:
             }
           }
           Write-Host "Warm WebView process start offsets from desktop process (ms): $((@($warmWebviewStartOffsets | Sort-Object)) -join ',') (observed after accessible input, no path or command line logged)"
+          if ($null -ne $inputReadyMs -and $null -ne $builtMs -and $null -ne $spawnedMs) {
+            try {
+              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets
+            } catch {
+              Write-Host 'WebView phase summary unavailable; the normal accessible-input results above remain authoritative'
+            }
+          }
           $persistedNote = Invoke-RestMethod -Uri "$base/v1/brain/note?path=smoke%2Fnote.md" -Headers $headers -TimeoutSec 10
           if ($persistedNote.content -ne 'OMNI-X isolated smoke note') { throw 'Brain note did not persist across relaunch' }
           $persistedCanvas = Invoke-RestMethod -Uri "$base/v1/brain/canvas" -Headers $headers -TimeoutSec 10

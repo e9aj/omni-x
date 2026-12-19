@@ -43,6 +43,10 @@ public static class OmnixUiNativeWindow {
     public uint type;
     public InputUnion value;
   }
+  [StructLayout(LayoutKind.Sequential)] private struct Point { public int x, y; }
+  [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+  [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
@@ -83,8 +87,20 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachInput);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, Input[] inputs, int size);
+  public static bool ClickVerifiedWindow(IntPtr expected) {
+    Point point;
+    if (expected == IntPtr.Zero || !GetCursorPos(out point)) return false;
+    IntPtr hit = WindowFromPoint(point);
+    // GA_ROOT accepts the WebView child while rejecting a shell window or
+    // overlay covering the same screen coordinates. Check immediately before
+    // submitting the paired input events.
+    if (hit == IntPtr.Zero || GetAncestor(hit, 2) != expected || GetForegroundWindow() != expected) return false;
+    var inputs = new Input[2];
+    inputs[0].type = 0; inputs[0].value.mouse.flags = 0x0002;
+    inputs[1].type = 0; inputs[1].value.mouse.flags = 0x0004;
+    return SendInput(2, inputs, Marshal.SizeOf(typeof(Input))) == 2;
+  }
   public static bool TryActivateWithAttachedInput(IntPtr target) {
     IntPtr foreground = GetForegroundWindow();
     if (foreground == target) return true;
@@ -656,8 +672,7 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
     if (-not $hitsButton) { throw 'Packaged profile toggle centre is occluded; no pointer input was sent' }
   }
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }
-  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   $script:LastDesktopButtonActivation = 'pointer'
   Start-Sleep -Milliseconds 150
   if ($expectedControl -or $expectedHeading) {
@@ -1338,8 +1353,7 @@ function Invoke-ProviderHubShortcut {
   $y = [int][Math]::Round($bounds.Top + ($bounds.Height * 0.126))
   if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw 'Could not position pointer for Provider Hub shortcut' }
   Write-Host "Provider Hub shortcut pointer fallback: screen_x=$x screen_y=$y window=$([int]$bounds.Left),$([int]$bounds.Top),$([int]$bounds.Width),$([int]$bounds.Height)"
-  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   Start-Sleep -Milliseconds 250
   Refresh-DesktopWindow
   # Prefer the form's own scroll item action if the anchor fallback missed the
@@ -1466,8 +1480,7 @@ function Set-DesktopValue([string]$name, [string]$value, $type = [System.Windows
       $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
       $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
       if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for workflow action: $name" }
-      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
       Start-Sleep -Milliseconds 175
       # A mouse click opens the select. HOME then walks a known, bounded option
       # list, and the selected value must be read back before proceeding.
@@ -1564,8 +1577,7 @@ function Set-DesktopComboSelection([string]$name, [string]$value) {
       if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
         throw "Could not position pointer over select control: $name"
       }
-      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
       Start-Sleep -Milliseconds 100
       Assert-DesktopForeground "keyboard selection: $name"
       if ($choice -ge 0 -and $name -ne 'Filter Brain notes by project') {
@@ -1636,8 +1648,7 @@ function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) {
     throw "Could not position pointer over packaged desktop edit: $name"
   }
-  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   Start-Sleep -Milliseconds 120
   Refresh-DesktopWindow
   $element = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
@@ -1690,8 +1701,7 @@ function Set-DesktopPasswordInput([string]$name, [string]$syntheticValue) {
   Assert-DesktopForeground "password control: $name"
   $point = Assert-DesktopPointerBounds $element "password: $name"
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer over packaged password control: $name" }
-  [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-  [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   $element.SetFocus()
   Start-Sleep -Milliseconds 80
   Assert-DesktopForeground "typing password control: $name"
@@ -1779,8 +1789,7 @@ function Invoke-DesktopScopedButton([string]$nearText, [string]$buttonName, [swi
         $x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
         $y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
         if (-not [OmnixUiNativeWindow]::SetCursorPos($x, $y)) { throw "Could not position pointer for scoped button: $buttonName" }
-        [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-        [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
       } else {
         $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
       }
@@ -1943,8 +1952,7 @@ function Upload-DesktopFile([string]$controlName, [string]$path) {
     $bounds = $control.Current.BoundingRectangle
     if ($bounds.Width -le 0 -or $bounds.Height -le 0 -or $control.Current.IsOffscreen) { throw "File picker control is not visible: $controlName" }
     [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
-    [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   }
   $root = [System.Windows.Automation.AutomationElement]::RootElement
   $dialog = $null
@@ -2025,8 +2033,7 @@ if (-not $focusReady) { throw 'Brain editor did not obtain keyboard focus for th
 $editorBounds = $editor.Current.BoundingRectangle
 if ($editorBounds.IsEmpty -or $editorBounds.Width -lt 20 -or $editorBounds.Height -lt 20) { throw 'Brain editor is not visibly available for keyboard input' }
 if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($editorBounds.Left + [Math]::Min(40, $editorBounds.Width / 2)), [int]($editorBounds.Top + [Math]::Min(30, $editorBounds.Height / 2)))) { throw 'Could not position pointer in the Brain editor' }
-[OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-[OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
 Start-Sleep -Milliseconds 150
 $editor = Find-DesktopControl 'Note content' ([System.Windows.Automation.ControlType]::Edit)
 $editor.SetFocus()
@@ -3044,8 +3051,7 @@ if ($LearningTaskId) {
     $targetBounds = $proposalTarget.Current.BoundingRectangle
     if ($targetBounds.Width -le 0 -or $targetBounds.Height -le 0) { throw 'Saved Workforce role selector has no visible bounds' }
     if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($targetBounds.Left + ($targetBounds.Width / 2)), [int]($targetBounds.Top + ($targetBounds.Height / 2)))) { throw 'Could not position pointer on the saved Workforce role selector' }
-    [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
     $proposalTarget.SetFocus()
     Start-Sleep -Milliseconds 100
     Send-DesktopKeys('{HOME}')
@@ -4061,8 +4067,7 @@ if ($SkipChatGPT) {
       if (-not [OmnixUiNativeWindow]::SetCursorPos([int]($stopBounds.Left + ($stopBounds.Width / 2)), [int]($stopBounds.Top + ($stopBounds.Height / 2)))) {
         throw 'Could not position pointer over the active local speech stop control'
       }
-      [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-      [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
       for ($attempt = 0; $attempt -lt 20; $attempt++) {
         Refresh-DesktopWindow
         $stopSpeechControl = Find-DesktopNamedElement 'Stop local speech' 1

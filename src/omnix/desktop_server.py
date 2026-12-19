@@ -18,7 +18,8 @@ from typing import Any
 
 from . import __version__
 from .config import Settings, config_path, data_dir, load_settings, save_settings, workspace_dir
-from .runtime import AgentRuntime, writing_style_instruction
+from .runtime_factory import create_agent_runtime as AgentRuntime
+from .writing_style import writing_style_instruction
 from .brain import MarkdownVault
 from .task_service import TaskService
 from .store import Store

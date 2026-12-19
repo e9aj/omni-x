@@ -17,7 +17,7 @@ from typing import Callable
 
 from .config import Settings
 from .scheduling import parse_schedule
-from .runtime import AgentRuntime
+from .runtime_factory import create_agent_runtime as AgentRuntime
 from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key, _goal_dispatch_checkpoint
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .tools import call_with_optional_deadline

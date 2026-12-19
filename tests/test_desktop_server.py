@@ -1593,7 +1593,7 @@ def test_legacy_hermes_setting_migrates_to_native_runtime(monkeypatch, tmp_path)
     save_settings(Settings(runtime="hermes", provider="omniroute", model="auto/best-free",
                             base_url="http://127.0.0.1:20128/v1", mode="FREE",
                             allow_paid=False, max_cost_usd=0.0))
-    monkeypatch.setattr("omnix.desktop_server.AgentRuntime.run", lambda self, prompt, session_id=None: ("native desktop result", session_id or "native-session"))
+    monkeypatch.setattr("omnix.runtime.AgentRuntime.run", lambda self, prompt, session_id=None: ("native desktop result", session_id or "native-session"))
     server = DesktopServer(("127.0.0.1", 0), Handler)
     # Keep first-write SQLite initialisation outside the two-second request
     # deadline. The request still creates and persists its own new session.

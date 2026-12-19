@@ -7,7 +7,6 @@ import re
 from .integrations import IntegrationRegistry
 
 
-_EVENTS = ("installed", "enabled", "disabled", "revoked", "configured", "configuration-cleared")
 _PAGE_SIZE = 25
 
 
@@ -24,20 +23,21 @@ def integration_history(registry: IntegrationRegistry, name: str, before: str | 
     if before is not None and (not isinstance(before, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", before)
                                or int(before) > 2**63 - 1):
         raise ValueError("integration history cursor is invalid")
-    placeholders = ",".join("?" for _ in _EVENTS)
-    parameters: list = [name, *_EVENTS]
-    cursor_clause = ""
-    if before is not None:
-        cursor_clause = " AND id < ?"
-        parameters.append(int(before))
-    parameters.append(_PAGE_SIZE + 1)
     # Store owns the connection and its shared lock. Never return detail, which
     # may contain arbitrary integration or provider text.
     with registry.store._lock:
-        rows = registry.store.db.execute(
-            f"SELECT id,event,created FROM integration_events WHERE name=? AND event IN ({placeholders})"
-            f"{cursor_clause} ORDER BY id DESC LIMIT ?", parameters,
-        ).fetchall()
+        if before is None:
+            rows = registry.store.db.execute(
+                "SELECT id,event,created FROM integration_events WHERE name=? "
+                "AND event IN ('installed','enabled','disabled','revoked','configured','configuration-cleared') "
+                "ORDER BY id DESC LIMIT ?", (name, _PAGE_SIZE + 1),
+            ).fetchall()
+        else:
+            rows = registry.store.db.execute(
+                "SELECT id,event,created FROM integration_events WHERE name=? "
+                "AND event IN ('installed','enabled','disabled','revoked','configured','configuration-cleared') "
+                "AND id < ? ORDER BY id DESC LIMIT ?", (name, int(before), _PAGE_SIZE + 1),
+            ).fetchall()
     page = rows[:_PAGE_SIZE]
     if any(not isinstance(row["created"], (int, float)) or not math.isfinite(row["created"]) for row in page):
         raise ValueError("integration history contains an invalid timestamp")

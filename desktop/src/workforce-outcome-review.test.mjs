@@ -35,7 +35,7 @@ assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candid
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, status: "no_historical_candidate" } }, null, id));
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate,
   matched: { ...candidate.matched, matched_per_side: 2 } } }, null, id));
-const appliedMonitor = { status: "observational", revision: hash,
+const appliedMonitor = { status: "observational", revision: hash, source_revision: "c".repeat(64),
   provenance: "exact_applied_definition_matched_observations_no_execution", matched: candidate.matched };
 assert.equal(requireReview({ ...review, applied_revision: hash, applied_monitor: appliedMonitor }, hash, id).applied_monitor.revision, hash);
 assert.throws(() => requireReview({ ...review, applied_revision: hash, applied_monitor: null }, hash, id));

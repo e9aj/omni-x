@@ -1,7 +1,33 @@
+import { useState } from "react";
 import type { AppliedMonitor } from "./workforce-applied-monitor";
+import { renderWorkforceMonitorReport } from "./workforce-monitor-report";
 
-export function WorkforceAppliedMonitor({ monitor }: { monitor: NonNullable<AppliedMonitor> }) {
+export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonNullable<AppliedMonitor>; proposalId: string }) {
   const m = monitor.matched;
+  const [preview, setPreview] = useState<{ at: string; text: string }>();
+  const [notice, setNotice] = useState("");
+  let current = false;
+  if (preview) {
+    try { current = renderWorkforceMonitorReport(proposalId, monitor, preview.at) === preview.text; } catch { /* Review changed. */ }
+  }
+  function prepare() {
+    try {
+      const at = new Date().toISOString();
+      setPreview({ at, text: renderWorkforceMonitorReport(proposalId, monitor, at) });
+      setNotice("Review the exact local report before downloading.");
+    } catch { setPreview(undefined); setNotice("A verified matched comparison is required."); }
+  }
+  function download() {
+    if (!preview || !current) { setNotice("The comparison changed. Preview the report again."); return; }
+    let url: string | undefined;
+    try {
+      url = URL.createObjectURL(new Blob([preview.text], { type: "application/json;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url; link.download = `omnix-workforce-${proposalId}.json`; link.click();
+      setNotice("Local report download requested.");
+    } catch { setNotice("The local report could not be downloaded. The preview remains available."); }
+    finally { if (url) { const objectUrl = url; window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000); } }
+  }
   const show = (value: number | null, suffix = "") => value === null ? "unavailable" : `${value}${suffix}`;
   return <section aria-label="Matched applied revision monitoring">
     <h5>Matched applied revision monitoring</h5>
@@ -19,6 +45,16 @@ export function WorkforceAppliedMonitor({ monitor }: { monitor: NonNullable<Appl
         </tbody></table>
       </> : <p>At least three matched tasks per side are required for a comparison.</p>}
       <p className="muted">Task difficulty remains uncontrolled. These observations do not establish causation and do not trigger a rollback or change permissions.</p>
+      {m.status === "matched" && <>
+        <button type="button" onClick={prepare}>Preview metadata-only monitoring report</button>
+        {preview && <section aria-label="Monitoring report preview">
+          {!current && <p role="alert">The comparison changed. Prepare a new preview.</p>}
+          <label>Exact local JSON report<textarea readOnly rows={12} value={preview.text} /></label>
+          <button type="button" disabled={!current} onClick={download}>Download reviewed report</button>
+          <button type="button" onClick={() => setPreview(undefined)}>Discard report preview</button>
+        </section>}
+        <p role="status">{notice}</p>
+      </>}
     </>}
   </section>;
 }

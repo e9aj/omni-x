@@ -1,6 +1,6 @@
 export type MonitorMetrics = { settled_tasks: number; failed_tasks: number; rating_count: number; average_user_rating: number | null;
   duration_samples: number; average_duration_seconds: number | null; provider_reported_token_samples: number; average_provider_reported_tokens: number | null };
-export type AppliedMonitor = { status: "unverifiable" | "observational"; revision: string | null;
+export type AppliedMonitor = { status: "unverifiable" | "observational"; revision: string | null; source_revision: string | null;
   provenance: "exact_applied_definition_matched_observations_no_execution";
   matched: { status: "unavailable" | "insufficient" | "matched"; matched_per_side: number; baseline_excluded: number;
     candidate_excluded: number; baseline: MonitorMetrics | null; candidate: MonitorMetrics | null; sample_sha256: string | null;
@@ -18,9 +18,10 @@ export function requireAppliedMonitor(value: unknown, appliedRevision: string | 
   if (!value || typeof value !== "object" || !hash(appliedRevision)) throw new Error("Applied monitor is invalid.");
   const review = value as AppliedMonitor;
   if (review.provenance !== "exact_applied_definition_matched_observations_no_execution") throw new Error("Applied monitor is invalid.");
-  if (review.status === "unverifiable" && review.revision === null && review.matched === null) return review;
+  if (review.status === "unverifiable" && review.revision === null && review.source_revision === null && review.matched === null) return review;
   const m = review.matched;
-  if (review.status !== "observational" || review.revision !== appliedRevision || !m ||
+  if (review.status !== "observational" || review.revision !== appliedRevision || !hash(review.source_revision) ||
+      review.source_revision === review.revision || !m ||
       !["unavailable", "insufficient", "matched"].includes(m.status) || !count(m.matched_per_side, 100) ||
       !count(m.baseline_excluded, 500) || !count(m.candidate_excluded, 100)) throw new Error("Applied monitor is invalid.");
   if (m.status === "matched") {

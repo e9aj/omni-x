@@ -12,7 +12,7 @@ def applied_monitor_comparison(db, proposal: dict, baseline_current: bool) -> di
     """Check the applied definition and compare recorded outcomes without running it."""
     if proposal.get("state") not in {"applied", "rolled_back"}:
         return None
-    result = {"status": "unverifiable", "revision": None, "matched": None,
+    result = {"status": "unverifiable", "revision": None, "source_revision": None, "matched": None,
               "provenance": "exact_applied_definition_matched_observations_no_execution"}
     source_revision, applied_revision = proposal.get("source_revision"), proposal.get("applied_revision")
     if (not baseline_current or not isinstance(source_revision, str) or not isinstance(applied_revision, str)
@@ -40,6 +40,6 @@ def applied_monitor_comparison(db, proposal: dict, baseline_current: bool) -> di
             return result
     except (ValueError, TypeError, KeyError):
         return result
-    result.update(status="observational", revision=applied_revision,
+    result.update(status="observational", revision=applied_revision, source_revision=source_revision,
                   matched=matched_candidate_comparison(db, proposal, applied_revision))
     return result

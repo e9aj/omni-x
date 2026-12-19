@@ -941,6 +941,32 @@ function Assert-ThreeColumnChatLayout {
 }
 
 if (-not $WorkspaceProfileName) { $WorkspaceProfileName = 'OMNI-X workspace fixture ' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
+function Open-DesktopProfileImport {
+  # The toggle is not idempotent. Re-click only when the current accessible
+  # state still proves it closed; an acknowledged pointer event is not proof
+  # that WebView2 dispatched the React handler.
+  Refresh-DesktopWindow
+  if (-not (Test-DesktopControlPresent 'Theme' ([System.Windows.Automation.ControlType]::ComboBox))) {
+    throw 'Packaged profile import requires the current Appearance settings panel'
+  }
+  for ($delivery = 0; $delivery -lt 2; $delivery++) {
+    Refresh-DesktopWindow
+    if (Test-DesktopControlPresent 'Workspace profile JSON' ([System.Windows.Automation.ControlType]::Edit)) { return }
+    $closed = Test-DesktopControlPresent 'Import from JSON' ([System.Windows.Automation.ControlType]::Button)
+    if (-not $closed) { break }
+    Invoke-DesktopButton 'Import from JSON' -ForcePointer
+    for ($observe = 0; $observe -lt 50; $observe++) {
+      Refresh-DesktopWindow
+      if (Test-DesktopControlPresent 'Workspace profile JSON' ([System.Windows.Automation.ControlType]::Edit)) { return }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+  Refresh-DesktopWindow
+  $closed = Test-DesktopControlPresent 'Import from JSON' ([System.Windows.Automation.ControlType]::Button)
+  $opened = Test-DesktopControlPresent 'Close profile import' ([System.Windows.Automation.ControlType]::Button)
+  $foreground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
+  throw "Packaged profile import editor unavailable: closed=$closed toggle_open=$opened exact_foreground=$foreground"
+}
 function Test-DesktopSettingsPersistence {
   $fixtureProfileName = 'OMNI-X packaged UI fixture'
   # Each packaged run may reuse the same WebView2 profile and localStorage.
@@ -1105,7 +1131,7 @@ function Test-DesktopSettingsPersistence {
   $runtimeBeforeProfile = Invoke-RestMethod -Uri "$Base/v1/settings" -Headers $Headers -TimeoutSec 5
   # WebView2 exposes InvokePattern for this toggle on some builds but does not
   # dispatch the event. Use one pointer activation and assert the editor below.
-  Invoke-DesktopButton 'Import from JSON' -ForcePointer
+  Open-DesktopProfileImport
   # The packaged workflow exercises Settings twice in one WebView profile
   # (ChatGPT-only and general journeys); unique fixture names keep the second
   # import distinct while retaining the duplicate-name rejection behavior.
@@ -1158,7 +1184,7 @@ function Test-DesktopSettingsPersistence {
   }
   # A successful import closes its reviewed editor. Reopen the actual
   # import control before testing that unsupported credential fields fail.
-  Invoke-DesktopButton 'Import from JSON' -ForcePointer
+  Open-DesktopProfileImport
   Set-DesktopValue 'Workspace profile JSON' ($unsafePortable | ConvertTo-Json -Depth 6 -Compress)
   Invoke-DesktopButton 'Review profile preferences' -ForcePointer
   if (-not (Find-DesktopTextContaining 'unsupported fields')) { throw 'Portable workspace importer accepted a credential-shaped unsupported field' }
@@ -2412,7 +2438,7 @@ Write-FocusCheckpoint 'after-markdown-destination-edit'
 # a write action must not be retried when delivery is uncertain.
 Invoke-DesktopButton 'Import Markdown into Brain' -ForcePointer
 Write-FocusCheckpoint 'after-markdown-write-invoke'
-$markdownStatus = Find-DesktopTextContaining 'Imported as projects/ui-markdown-'
+$markdownStatus = Find-DesktopTextContaining "Imported and read back the exact source-bound note at $markdownDestination" 100
 if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3
 if ($markdownNote.content -notmatch 'content as untrusted' -or $markdownNote.content -notmatch [regex]::Escape($markdownHash) -or $markdownNote.content -notmatch 'Synthetic Obsidian import' -or $markdownNote.content -notmatch [regex]::Escape($markdownPageMarker)) { throw 'Imported Markdown note did not preserve its untrusted label, exact source provenance, and full content' }

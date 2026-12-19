@@ -935,3 +935,9 @@ Fifty-nine focused routing and Council checks passed. The policy follows the pub
 Exact 61303e2 passed Security and failed Windows Desktop. The staged VC runtime loaded, while the Python DLL still returned access denied. Removing the embedded manifest from a diagnostic copy allowed loading; the original packaged provider and Guardian failed. The fixed native access test is not proof of actual worker isolation. The first accessible input was 7,373 ms on this hosted run. A source-built comparison is being prepared.
 
 Gateway catalogue discovery now uses the existing pinned, bounded HTTP transport and rejects redirects before credentials can be forwarded. Invalid endpoints fail before credential access. Synthetic loopback and routing tests passed, and the focused Bandit scan reported no medium or high findings. Exact 66ae819 passed 1,637 Python tests with 47 skipped, 29 Rust tests with one ignored, and Clippy.
+
+### 19 December 2026 - deferred backend services
+
+Desktop startup now defers Brain vault and public-page service imports until first use. The public-page service remains synchronised and is cleared on shutdown when created. Five alternating source-import samples measured median import time of 607.8 ms before and 559.2 ms after, and median process time of 687.0 ms and 624.2 ms. The machine was under concurrent test load. This source-only comparison excludes service initialisation, WebView2 and OS-cold startup. Repeat with scripts/benchmark_backend_import.py.
+
+Gateway rejection messages retain specific Strict Free and paid-use reasons. Goal JSON scalar and structured comparisons preserve decimal precision. Voice capture rejects invalid durations and creates new WAV files exclusively. Focused tests passed. The packaged Windows isolation and three-second startup targets remain unverified.

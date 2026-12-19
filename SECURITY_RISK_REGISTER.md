@@ -501,3 +501,9 @@ High - A provider's free account tier previously allowed inference without evide
 High - Exact 61303e2 confirmed the staged VC runtime loads, while the Python DLL is denied in LPAC. The diagnostic manifest-removed copy loaded. Actual packaged workers still fail, and the cause of activation-context denial remains unresolved. Restricted execution stays disabled pending actual worker boundary proof.
 
 Medium - Catalogue discovery could follow redirects with an authorization header. The existing pinned transport now denies redirects, bounds response size and validates the endpoint before credential access. Synthetic redirect and invalid-endpoint tests passed. No credentials or external endpoints were used in validation.
+
+### 19 December 2026 - worker isolation and startup follow-up
+
+High risk remains open for production worker isolation. The protected packaged worker protocol matrix and source-core ABI checks are diagnostic only. Both execution gates remain disabled until actual worker boundary tests pass on Windows. No additional capabilities or filesystem permissions were granted.
+
+Optional backend services now initialise on first use. Voice recording uses exclusive file creation to protect existing data. The source-import timing comparison does not establish packaged cold-start performance. Hosted exact-head validation remains necessary.

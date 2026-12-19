@@ -18,7 +18,7 @@ export type PortableWorkspaceProfile = {
 
 export type WorkspaceProfileImportReview = { exactSource: string; profile: PortableWorkspaceProfile };
 
-export { exportableWorkspaceProfile } from "./workspace-profile-export";
+export { exportableWorkspaceProfile } from "./workspace-profile-export.ts";
 
 export function parsePortableWorkspaceProfile(raw: string): PortableWorkspaceProfile {
   if (new TextEncoder().encode(raw).byteLength > 64 * 1024) throw new Error("Profile JSON must be 64 KB or smaller.");

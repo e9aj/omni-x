@@ -20,17 +20,20 @@ from . import __version__
 from .config import Settings, config_path, data_dir, load_settings, save_settings, workspace_dir
 from .runtime_factory import create_agent_runtime as AgentRuntime
 from .writing_style import writing_style_instruction
-from .brain import MarkdownVault
 from .task_service import TaskService
 from .store import Store
 from .ephemeral_sessions import EphemeralSessions
-from .public_page import PublicPageSources
+
+
+def _markdown_vault(root: Path):
+    from .brain import MarkdownVault
+    return MarkdownVault(root)
 
 
 def _queued_brain_note_reference(path: str) -> dict:
     if not isinstance(path, str) or not path or len(path) > 400:
         raise ValueError("queued Brain note path is invalid")
-    vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+    vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
     try:
         content = vault.read(path)
     except (ValueError, FileNotFoundError, UnicodeError) as exc:
@@ -288,11 +291,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"reachable": discovery.reachable, "error": discovery.error, "latency_ms": discovery.latency_ms,
                              "provider": settings.provider, "selected": settings.model, "mode": settings.mode, "models": models})
         elif self.path == "/v1/brain/notes":
-            self._json(200, {"notes": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_notes()})
+            self._json(200, {"notes": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_notes()})
         elif self.path == "/v1/brain/graph":
-            self._json(200, MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).graph())
+            self._json(200, _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).graph())
         elif self.path == "/v1/brain/attachments":
-            self._json(200, {"attachments": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_attachments()})
+            self._json(200, {"attachments": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_attachments()})
         elif self.path == "/v1/brain/canvas":
             self._json(200, self._store().canvas())
         elif self.path == "/v1/memory/suggestions":
@@ -307,10 +310,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"memory": item}) if item else self._json(404, {"error": "memory not found"})
         elif urlsplit(self.path).path == "/v1/brain/history":
             relative = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
-            self._json(200, {"history": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).history(relative)})
+            self._json(200, {"history": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).history(relative)})
         elif urlsplit(self.path).path == "/v1/brain/history/version":
             query = parse_qs(urlsplit(self.path).query)
-            vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+            vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
             self._json(200, {"content": vault.read_history(query.get("path", [""])[0], query.get("version", [""])[0])})
         elif urlsplit(self.path).path == "/v1/brain/document":
             from .document_intelligence import DocumentExtractor
@@ -365,11 +368,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(exc)[:300]})
         elif urlsplit(self.path).path == "/v1/brain/search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
-            self._json(200, {"results": MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).search(query)})
+            self._json(200, {"results": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).search(query)})
         elif urlsplit(self.path).path == "/v1/brain/universal-search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             try:
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 stored = self._store().search_records(query)
                 from .semantic_index import search_current_notes
                 notes = search_current_notes(vault, query)
@@ -385,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
         elif urlsplit(self.path).path == "/v1/brain/semantic-search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
-            vault = MarkdownVault(root)
+            vault = _markdown_vault(root)
             try:
                 from .semantic_index import search_current_notes
                 self._json(200, search_current_notes(vault, query))
@@ -394,7 +397,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/v1/brain/note"):
             query = parse_qs(urlsplit(self.path).query)
             relative = query.get("path", [""])[0]
-            vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+            vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
             if urlsplit(self.path).path == "/v1/brain/note/inspect":
                 self._json(200, vault.inspect(relative))
             elif urlsplit(self.path).path == "/v1/brain/note/backlinks":
@@ -730,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = inspect_recoverable_notes(body["archive"], body["passphrase"], body["notes"])
                 elif action == "restore" and set(body) == common | {"note_path", "note_sha256", "destination", "confirmed"} and body["confirmed"] is True:
                     def vault_factory():
-                        return MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                        return _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                     result = recover_note(vault_factory, body["archive"], body["passphrase"],
                                           body["note_path"], body["note_sha256"], body["destination"])
                 else:
@@ -955,15 +958,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("provider credential action is invalid")
             elif self.path == "/v1/brain/notes":
                 body = self._body()
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(body.get("path", ""), body.get("content", ""))})
             elif self.path == "/v1/brain/notes/create":
                 body = self._body()
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.create(body.get("path", ""), body.get("content", ""))})
             elif self.path == "/v1/brain/attachments":
                 body = self._body()
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.save_attachment(body.get("path", ""), body.get("data", ""))})
             elif self.path == "/v1/screen/clipboard/ocr":
                 from .document_intelligence import review_clipboard_png
@@ -977,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 if set(body) != {"path", "conversation_id", "source_sha256", "destination", "reviewed_sha256"}:
                     raise ValueError("conversation import request is invalid")
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body["path"], body["conversation_id"],
                                              body["source_sha256"], body["destination"], body["reviewed_sha256"])
                 self._json(201, result)
@@ -988,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
                 required = {"path", "conversation_id", "source_sha256", "start", "end", "note_sha256", "destination"}
                 if set(body) not in (required, required | {"ranges"}):
                     raise ValueError("conversation excerpt import request is invalid")
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation_excerpt(DocumentExtractor(workspace_dir()), vault, body["path"],
                     body["conversation_id"], body["source_sha256"], body["start"], body["end"],
                     body["note_sha256"], body["destination"], body.get("ranges"))
@@ -999,7 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 if set(body) != {"path", "conversation_id", "source_sha256", "folder"}:
                     raise ValueError("conversation duplicate review request is invalid")
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, find_exact_conversation_notes(DocumentExtractor(workspace_dir()), vault,
                     body["path"], body["conversation_id"], body["source_sha256"], body["folder"]))
             elif self.path == "/v1/brain/import/conversations/locate-reviewed":
@@ -1040,7 +1043,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 if set(body) != {"path", "source_sha256", "selections"}:
                     raise ValueError("conversation batch request is invalid")
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_conversation_batch(DocumentExtractor(workspace_dir()), vault, body["path"],
                                                    body["source_sha256"], body["selections"])
                 self._json(200, result)
@@ -1058,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     if set(body) not in (required | {"destination", "note_sha256"}, required | {"destination", "note_sha256", "pages"}):
                         raise ValueError("Markdown selection request is invalid")
-                    vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                    vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                     result = import_markdown_selection(DocumentExtractor(workspace_dir()), vault, body["path"],
                         body["source_sha256"], body["first_page"], body["last_page"], body["note_sha256"], body["destination"], body.get("pages"))
                     self._json(201, result)
@@ -1068,7 +1071,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 if set(body) != {"path", "source_sha256", "destination"}:
                     raise ValueError("Markdown import request is invalid")
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_markdown_source(DocumentExtractor(workspace_dir()), vault, body["path"], body["source_sha256"], body["destination"])
                 self._json(201, result)
             elif self.path == "/v1/voice/transcribe":
@@ -1198,7 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not messages:
                     raise ValueError("session has no messages")
                 content = "# Conversation note\n\n" + "\n\n".join(f"## {item['role'].title()}\n{item['content']}" for item in messages)
-                vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 self._json(200, {"path": vault.write(relative, content)})
             elif self.path == "/v1/workflows/from-task/preview":
                 body = self._body()
@@ -2263,7 +2266,6 @@ class DesktopServer(ThreadingHTTPServer):
         self.approvals = ApprovalManager()
         self.browser_lock = threading.Lock()
         self.browser_requests: dict[str, threading.Event] = {}
-        self.public_sources = PublicPageSources()
         def current_task_settings() -> Settings:
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
@@ -2273,6 +2275,11 @@ class DesktopServer(ThreadingHTTPServer):
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
                                  cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline),
                                  settings_provider=current_task_settings)
+
+    @_lazy_desktop_service
+    def public_sources(self):
+        from .public_page import PublicPageSources
+        return PublicPageSources()
 
     @_lazy_desktop_service
     def chatgpt_oauth(self):
@@ -2306,7 +2313,8 @@ class DesktopServer(ThreadingHTTPServer):
                 cancel.set()
         self.state.chat_finished.wait(timeout=20)
         self.state.ephemeral_sessions.close()
-        self.public_sources.clear()
+        if "public_sources" in self.__dict__:
+            self.public_sources.clear()
         self.tasks.close()
         super().server_close()
 

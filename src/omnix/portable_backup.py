@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import stat
+import time
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -62,7 +63,17 @@ def _snapshot(database: Path) -> bytes:
         page_size = source.execute("PRAGMA page_size").fetchone()[0]
         if pages * page_size > MAX_DB:
             raise ValueError("database snapshot exceeds export limit")
-        source.backup(target)
+        started = time.monotonic()
+
+        def bound_backup(_status: int, _remaining: int, total: int) -> None:
+            # A writer can grow or repeatedly reset the source after the
+            # initial page-count check. Bound the live backup itself as well.
+            if total * page_size > MAX_DB:
+                raise ValueError("database snapshot exceeds export limit")
+            if time.monotonic() - started > 30:
+                raise TimeoutError("database snapshot exceeded its time limit")
+
+        source.backup(target, pages=256, progress=bound_backup, sleep=0.05)
         if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("database integrity check failed")
         content = target.serialize()

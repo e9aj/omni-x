@@ -579,7 +579,7 @@ class LpacWorker:
                 directory.rmdir()
             except OSError:
                 failures.append("staged worker directory could not be removed")
-        if self._runtime_stage_root is not None:
+        if getattr(self, "_runtime_stage_root", None) is not None:
             try:
                 self._runtime_stage_root.rmdir()
             except OSError:
@@ -593,7 +593,7 @@ class LpacWorker:
                 failures.append("disposable AppContainer profile could not be removed")
             self._profile_created = False
         if failures:
-            if self._runtime_stage_root is not None:
+            if getattr(self, "_runtime_stage_root", None) is not None:
                 raise ImmutableRuntimeError("cleanup")
             raise LpacUnavailable("; ".join(failures))
 

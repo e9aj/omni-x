@@ -16,6 +16,8 @@ def main() -> int:
     safe = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "CI", "GITHUB_ACTIONS", "OMNIX_RUN_PROVIDER_PROCESS_TESTS"}
     env = {key: value for key, value in os.environ.items() if key.upper() in safe}
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    # Use this checkout even when an editable installation points elsewhere.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     with tempfile.TemporaryDirectory(prefix="omnix-pytest-launch-") as temporary:
         root = Path(temporary)
         for name, directory in {

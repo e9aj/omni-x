@@ -12,6 +12,7 @@ def test_launcher_sanitises_environment_before_starting_pytest(monkeypatch, tmp_
     monkeypatch.setenv("PRIVATE_PROVIDER_TOKEN", "synthetic-secret")
     monkeypatch.setenv("HOME", str(tmp_path / "real-home-placeholder"))
     monkeypatch.setenv("PYTEST_ADDOPTS", "--some-untrusted-plugin")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "untrusted"))
     monkeypatch.setattr(sys, "argv", [str(script), "tests/test_example.py"])
 
     def fake_call(arguments, *, env):
@@ -19,6 +20,7 @@ def test_launcher_sanitises_environment_before_starting_pytest(monkeypatch, tmp_
         assert "PRIVATE_PROVIDER_TOKEN" not in env
         assert "PYTEST_ADDOPTS" not in env
         assert env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
+        assert Path(env["PYTHONPATH"]) == script.parents[1] / "src"
         assert env["HOME"] != str(tmp_path / "real-home-placeholder")
         assert Path(env["OMNIX_DATA_DIR"]).is_relative_to(Path(env["HOME"]))
         return 17

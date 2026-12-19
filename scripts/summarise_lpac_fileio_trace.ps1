@@ -26,24 +26,30 @@ $matchedCompletions = 0
 $matchedStatuses = 0
 $positionalCreates = 0
 $positionalCompletions = 0
-$limit = 200000
-$xpath = '*[System[(EventID=64 or EventID=76 or EventID=100060 or EventID=100073 or Opcode=64 or Opcode=76)]]'
+$workerShapes = @{}
+$limit = 300000
+# WPR can emit Microsoft-Windows-Kernel-File manifest events (12/24) rather
+# than the older NT Kernel Logger MOF events (64/76 or 100060/100073).
+$xpath = "*[System[((Provider[@Name='Microsoft-Windows-Kernel-File']) and (EventID=12 or EventID=24)) or ((Provider[@Name='Windows Kernel Trace']) and (EventID=64 or EventID=76 or EventID=100060 or EventID=100073)) or (EventID=100060 or EventID=100073)]]"
 try {
   # Ask the ETL reader for only create/close events before applying the
   # bounded cap. The unfiltered hosted trace previously hit 200,000 unrelated
   # events, which could hide a later worker load failure.
   Get-WinEvent -Path $TracePath -Oldest -FilterXPath $xpath -MaxEvents $limit -ErrorAction Stop | ForEach-Object {
     $eventsRead++
-    # Microsoft's kernel FileIo manifest uses event IDs 100060/100073 and
-    # opcodes 64/76. Older consumers may expose the opcode as the event ID.
-    $kind = if ($_.Id -in @(64, 100060) -or $_.Opcode -eq 64) { 64 }
-            elseif ($_.Id -in @(76, 100073) -or $_.Opcode -eq 76) { 76 }
+    # The manifest provider uses event IDs 12/24. The older MOF kernel trace
+    # uses 100060/100073 (or the corresponding 64/76 event type values).
+    $modern = $_.ProviderName -eq 'Microsoft-Windows-Kernel-File'
+    $legacy = $_.ProviderName -eq 'Windows Kernel Trace' -or $_.Id -in @(100060, 100073)
+    $kind = if (($modern -and ($_.Id -eq 12)) -or ($legacy -and ($_.Id -in @(64, 100060)))) { 64 }
+            elseif (($modern -and ($_.Id -eq 24)) -or ($legacy -and ($_.Id -in @(76, 100073)))) { 76 }
             else { 0 }
     if (-not $kind) { return }
     if ($kind -eq 64) {
       if (-not $workerPids.Contains([int]$_.ProcessId)) { return }
       $workerEvents++
       $irp = $null; $openPath = $null
+      $xmlDataCount = 0
       # WPR's kernel MOF events on hosted Windows can expose Data without
       # names. The documented FileIo_Create order is IrpPtr at 0 and OpenPath
       # at 6; use only those two fields and never emit the full path.
@@ -53,11 +59,17 @@ try {
         $positionalCreates++
       } else {
         $record = [xml]$_.ToXml()
-        foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
-          if ($field.GetAttribute('Name') -eq 'IrpPtr') { $irp = $field.InnerText }
-          if ($field.GetAttribute('Name') -eq 'OpenPath') { $openPath = $field.InnerText }
+        $data = @($record.SelectNodes("//*[local-name()='Data']"))
+        $xmlDataCount = $data.Count
+        foreach ($field in $data) {
+          if ($field.GetAttribute('Name') -in @('IrpPtr', 'Irp')) { $irp = $field.InnerText }
+          if ($field.GetAttribute('Name') -in @('OpenPath', 'FileName')) { $openPath = $field.InnerText }
         }
+        if (-not $irp -and $data.Count -ge 7) { $irp = $data[0].InnerText; $openPath = $data[6].InnerText }
       }
+      $family = if ($modern) { 'manifest' } else { 'legacy' }
+      $shape = "$family/id=$($_.Id)/properties=$($_.Properties.Count)/xml_data=$xmlDataCount"
+      $workerShapes[$shape] = 1 + [int]$workerShapes[$shape]
       if (-not $irp) { return }
       $workerCreatesWithIrp++
       if ($openPath) { $workerCreatesWithPath++ }
@@ -78,10 +90,12 @@ try {
       $positionalCompletions++
     } else {
       $record = [xml]$_.ToXml()
-      foreach ($field in $record.SelectNodes("//*[local-name()='Data']")) {
-        if ($field.GetAttribute('Name') -eq 'IrpPtr') { $irp = $field.InnerText }
-        if ($field.GetAttribute('Name') -eq 'NtStatus') { $raw = $field.InnerText }
+      $data = @($record.SelectNodes("//*[local-name()='Data']"))
+      foreach ($field in $data) {
+        if ($field.GetAttribute('Name') -in @('IrpPtr', 'Irp')) { $irp = $field.InnerText }
+        if ($field.GetAttribute('Name') -in @('NtStatus', 'Status')) { $raw = $field.InnerText }
       }
+      if (-not $irp -and $data.Count -ge 3) { $irp = $data[0].InnerText; $raw = $data[2].InnerText }
     }
     if (-not $irp) { return }
     $candidate = $pending[$irp]
@@ -105,6 +119,9 @@ try {
 }
 
 Write-Host "LPAC File I/O trace: worker_pids=$($workerPids.Count) filtered_create_close_events=$eventsRead worker_file_events=$workerEvents worker_creates_with_irp=$workerCreatesWithIrp worker_creates_with_path=$workerCreatesWithPath positional_creates=$positionalCreates positional_completions=$positionalCompletions matched_image_completions=$matchedCompletions matched_statuses=$matchedStatuses capped=$($eventsRead -ge $limit) candidate_failure_kinds=$($failures.Count)"
+$workerShapes.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8 | ForEach-Object {
+  Write-Host ('LPAC worker File I/O shape: {0} count={1}' -f $_.Key, $_.Value)
+}
 $failures.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 30 | ForEach-Object {
   Write-Host ('LPAC loader candidate: {0} count={1}' -f $_.Key, $_.Value)
 }

@@ -815,3 +815,11 @@ The fixed synthetic unique-result benchmark (150 runs per invocation, same host 
 ### Local update version review
 
 After signature and artifact verification, the desktop compares the signed version with the installed application version using SemVer precedence. Missing or malformed versions remain incomparable. This warns about older versions without claiming release freshness or permitting installation. Five focused signature/version tests and the frontend build passed. No network, dependency or configuration changes.
+
+### Protected worker staging and reviewed local journeys
+
+The hosted-only LPAC experiment uses a fresh package-specific read/execute runtime DACL, verifies the suspended token against staged objects and ancestor mutation rights, and keeps the production route disabled. It now exercises the full exact worker protocol and a separately packaged instrumented boundary probe. The latter is not the shipping image. Hosted results are pending. Exact bc02a79 trace mapped then unloaded Python with access denied; it did not identify a specific denied file. Local focused LPAC checks passed.
+
+Goal recovery binds settled task-tree and recorded usage evidence; changed descendants invalidate review. AI Migration can search bounded import-eligible visible text locally. Local assistance supports paged review and restoration of dismissed suggestions. Reviewed portable instruction skills and precise queued screenshot regions are available. Signed updates compare the verified version with the installed version. Focused tests and frontend builds passed.
+
+Exact 3e7c344 same-checkout asset comparison reduced initial JS/CSS from 812,513 to 811,855 bytes and gzip from 221,783 to 221,425. Sensitive-text scanning now loads on request with stale-result guards. This is an asset measurement, not an OS-cold startup result.

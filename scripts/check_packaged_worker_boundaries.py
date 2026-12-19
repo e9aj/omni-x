@@ -36,7 +36,7 @@ def _host_environment() -> dict[str, str]:
             "TMP": str(Path(local) / "Temp")}
 
 
-def check_worker_boundaries(bundle: Path) -> None:
+def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) -> None:
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC") != "1"):
@@ -77,7 +77,7 @@ def check_worker_boundaries(bundle: Path) -> None:
                     raise RuntimeError(f"instrumented {label} host positive control failed")
                 connection, _ = listener.accept()
                 connection.close()
-                code, output, error = _run_case(executable, argument, request)
+                code, output, error = _run_case(executable, argument, request, immutable_runtime=immutable_runtime)
                 if code != 0 or len(output) > 4096 or len(error) > 4096:
                     diagnostic = classify_lpac_boot(error, output, code, "exit")
                     raise RuntimeError(f"instrumented {label} LPAC boot unverified: {json.dumps(diagnostic, sort_keys=True)}")
@@ -97,4 +97,4 @@ if __name__ == "__main__":
     selected = os.environ.get("OMNIX_LPAC_ONEDIR")
     if not selected:
         raise SystemExit("OMNIX_LPAC_ONEDIR must name the instrumented onedir build")
-    check_worker_boundaries(Path(selected))
+    check_worker_boundaries(Path(selected), immutable_runtime=os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC") == "1")

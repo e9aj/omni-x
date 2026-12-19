@@ -51,7 +51,8 @@ def protocol_cases(parent_pid: int, parent_created: int):
     ]
 
 
-def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = False) -> tuple[int, bytes, bytes]:
+def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = False,
+              immutable_runtime: bool = False) -> tuple[int, bytes, bytes]:
     import msvcrt
 
     if not callable(request) and (not isinstance(request, bytes) or not request or len(request) > 2048):
@@ -76,7 +77,7 @@ def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = 
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_in, child_out, child_err))
         with LpacWorker(executable, (argument,), ipc_handles=handles, stage_bundle=True,
-                        parent_watch=parent_watch) as worker:
+                        parent_watch=parent_watch, immutable_runtime=immutable_runtime) as worker:
             for fd in (child_in, child_out, child_err):
                 close(fd)
             if callable(request):
@@ -104,7 +105,7 @@ def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = 
             close(fd)
 
 
-def check_packaged_protocol(bundle: Path) -> None:
+def check_packaged_protocol(bundle: Path, *, immutable_runtime: bool = False) -> None:
     if os.name != "nt":
         raise RuntimeError("packaged LPAC protocol checks require Windows")
     from omnix.process_identity import current_windows_creation_time
@@ -114,7 +115,7 @@ def check_packaged_protocol(bundle: Path) -> None:
         raise RuntimeError("packaged onedir backend is unavailable")
     for label, argument, request, expected_code, expected in protocol_cases(os.getpid(), current_windows_creation_time()):
         try:
-            code, output, error = _run_case(executable, argument, request)
+            code, output, error = _run_case(executable, argument, request, immutable_runtime=immutable_runtime)
             if len(output) > 4096 or len(error) > 4096 or code != expected_code:
                 raise ValueError("invalid worker exit or output size")
             if json.loads(output, object_pairs_hook=_unique_response_fields) != expected:
@@ -138,7 +139,8 @@ def check_packaged_protocol(bundle: Path) -> None:
         expected = ({"type": "error", "error": "Provider broker handshake failed"} if forged else
                     {"type": "provider_request", "request_id": request_id})
         try:
-            code, output, error = _run_case(executable, "--provider-broker-worker", request, parent_watch=True)
+            code, output, error = _run_case(executable, "--provider-broker-worker", request,
+                                            parent_watch=True, immutable_runtime=immutable_runtime)
             if (code != int(forged) or len(output) > 4096 or len(error) > 4096
                     or json.loads(output, object_pairs_hook=_unique_response_fields) != expected):
                 raise ValueError("invalid broker handshake response")

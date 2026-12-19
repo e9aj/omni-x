@@ -7,9 +7,11 @@ import uuid
 
 if __package__:
     from .check_packaged_lpac_guardian import check_guardian_worker
+    from .check_packaged_lpac_protocol_boundaries import check_packaged_protocol
     from .check_packaged_lpac_worker import _check_packaged_case
 else:
     from check_packaged_lpac_guardian import check_guardian_worker
+    from check_packaged_lpac_protocol_boundaries import check_packaged_protocol
     from check_packaged_lpac_worker import _check_packaged_case
 from omnix.windows_lpac_worker import ImmutableRuntimeError, LpacWorker
 
@@ -81,6 +83,7 @@ def main() -> None:
         ("native-access", lambda: check_native_access(bundle)),
         ("provider", lambda: _check_packaged_case(bundle, "parent-valid", immutable_runtime=True)),
         ("guardian", lambda: check_guardian_worker(bundle, immutable_runtime=True)),
+        ("protocol", lambda: check_packaged_protocol(bundle, immutable_runtime=True)),
     ):
         try:
             check()

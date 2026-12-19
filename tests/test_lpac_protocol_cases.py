@@ -19,7 +19,8 @@ def test_packaged_response_parser_accepts_fields_and_rejects_duplicates():
         json.loads('{"type":"ok","type":"other"}', object_pairs_hook=_unique_response_fields)
 
 
-def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch):
+@pytest.mark.parametrize("immutable_runtime", [False, True])
+def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch, immutable_runtime):
     from scripts import check_packaged_lpac_protocol_boundaries as protocol
     fds = iter(range(10, 16))
     written, options = [], []
@@ -44,10 +45,12 @@ def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch):
     monkeypatch.setattr(protocol.os, "write", write)
     monkeypatch.setattr(protocol.os, "read", lambda *_: b"")
     result = protocol._run_case(Path("fixture.exe"), "--provider-broker-worker",
-                                lambda handle: str(handle).encode() + b"-request\n", parent_watch=True)
+                                lambda handle: str(handle).encode() + b"-request\n", parent_watch=True,
+                                immutable_runtime=immutable_runtime)
     assert result == (0, b"", b"")
     assert b"".join(written) == b"99-request\n"
     assert options[0]["parent_watch"] is True
+    assert options[0]["immutable_runtime"] is immutable_runtime
 
 
 def test_synthetic_protocol_cases_against_real_unisolated_workers():

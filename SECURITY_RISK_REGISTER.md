@@ -425,3 +425,5 @@ Exact fc58ddd Windows Desktop failed both actual packaged workers. The original 
 ### RISK-080 - Medium, open: temporary screenshot text history
 
 Undo can restore private text removed during review. History is bounded to ten changes per direction, held in window memory, cleared on manual editing or screenshot replacement, and explicitly clearable. It is not persisted or sent to a provider. Existing staged or saved copies remain unchanged. Packaged acceptance remains unverified.
+
+RISK-079 follow-up — High, open. Protected runtime staging is hosted-diagnostic only. Exact bc02a79 mapped and unloaded the Python image with access denied; the file trace did not establish the underlying cause. Actual worker protocol and separately instrumented filesystem, loopback, process and synthetic DPAPI probes must pass under the same policy before production routing can be considered. The existing restricted execution gate remains disabled. No host ACLs are changed by the experiment.

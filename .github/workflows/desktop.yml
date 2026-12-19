@@ -1571,11 +1571,12 @@ jobs:
             ${{ runner.temp }}/omnix-laptop-*.png
           if-no-files-found: warn
       - name: Check synthetic boundaries in separately packaged instrumented workers
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_worker_boundary_diagnostic) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-worker-boundary-diagnostic]'))) }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && (inputs.lpac_worker_boundary_diagnostic || inputs.lpac_immutable_experiment)) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[lpac-worker-boundary-diagnostic]') || contains(github.event.head_commit.message, '[lpac-immutable-experiment]')))) }}
         shell: pwsh
         timeout-minutes: 15
         env:
           OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC: '1'
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: ${{ (inputs.lpac_immutable_experiment || contains(github.event.head_commit.message, '[lpac-immutable-experiment]')) && '1' || '0' }}
         run: |
           # The instrumented executable never enters the product build or installer.
           $root = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path

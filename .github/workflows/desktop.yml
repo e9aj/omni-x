@@ -1411,6 +1411,15 @@ jobs:
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required for WebView comparison' }
           ./scripts/measure_windows_webview_control.ps1 -CompareBuildThreads -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe').Path
+      - name: Measure native WebView environment and controller phases
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && contains(github.event.head_commit.message, '[webview-phase-experiment]') }}
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          ./scripts/test_windows_webview_native_phases.ps1
+          cargo build --manifest-path desktop/src-tauri/Cargo.toml --release --locked --features custom-protocol --example webview_native_phases
+          if ($LASTEXITCODE -ne 0) { throw 'Native WebView phase control build failed' }
+          ./scripts/measure_windows_webview_native_phases.ps1 -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_native_phases.exe').Path
       - name: Start bounded LPAC loader file and registry trace
         if: always()
         shell: pwsh

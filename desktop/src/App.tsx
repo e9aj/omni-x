@@ -5240,6 +5240,22 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
+  async function draftFailedGoalRevision(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const key = `${goal.id}:${step.id}`;
+    const proposal = goalRecoveryReview;
+    const criterion = goal.acceptance_criteria.find((item) => step.criterion_ids.includes(item.id))?.text;
+    if (goalBusy || goal.state !== "paused" || !proposal || !step.job_id || !criterion) return;
+    try {
+      const { goalRecoveryRevision } = await import("./goal-recovery-revision");
+      const draft = goalRecoveryRevision(proposal, { goalId: goal.id, stepId: step.id,
+        jobId: step.job_id, index: stepIndex, criterion, replanCount: step.replan_count ?? 0 });
+      if (goalReplanDraft[key]?.trim() && !window.confirm("Replace the unsaved criterion draft with this recovery suggestion?")) return;
+      setGoalReplanDraft((items) => ({ ...items, [key]: draft }));
+      setGoalReplanNotice((items) => ({ ...items, [key]: "Recovery draft prepared locally. Edit and save it separately. No task was queued." }));
+    } catch (error) {
+      setGoalReplanNotice((items) => ({ ...items, [key]: String(error) }));
+    }
+  }
   async function draftRejectedGoalRevision(goal: GoalItem, step: GoalStep, stepIndex: number) {
     const key = `${goal.id}:${step.id}`;
     if (goalBusy || goal.state !== "paused" || step.state !== "rejected" || !step.job_id) return;
@@ -7890,6 +7906,8 @@ export function App() {
                           <small>Task snapshot SHA-256 {goalRecoveryReview.task_reconciliation.sha256}</small>
                           <p className="muted">{goalRecoveryReview.next_step}</p>
                           <p><strong>Proposed recovery plan</strong> · {goalRecoveryReview.recovery_plan}</p>
+                          {goal.state === "paused" && goalRecoveryReview.attempts < 3 && (item.replan_count ?? 0) < 3 &&
+                            <button type="button" disabled={!status.connected || goalBusy} onClick={() => void draftFailedGoalRevision(goal, item, index)}>Draft revised criterion from recovery</button>}
                           {item.recovery_review?.proposal_sha256 === goalRecoveryReview.proposal_sha256 && <p role="status">This exact plan and allowance have already been reviewed. Resume separately to retry.</p>}
                           {goalRecoveryReview.retry_available && item.recovery_review?.proposal_sha256 !== goalRecoveryReview.proposal_sha256 && <label>What you checked before allowing another attempt<textarea rows={3} maxLength={1000} value={goalRecoveryNote} onChange={(event) => setGoalRecoveryNote(event.target.value)} placeholder="Record the task state and any known or uncertain side effects" /></label>}
                           {goalRecoveryReview.retry_available && item.recovery_review?.proposal_sha256 !== goalRecoveryReview.proposal_sha256 && <button type="button" disabled={!status.connected || goalBusy || goalRecoveryNote.trim().length < 20} onClick={() => void reviewGoalRecovery(goal, item, index)}>Save recovery review without retrying</button>}

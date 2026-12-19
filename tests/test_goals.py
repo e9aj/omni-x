@@ -151,6 +151,45 @@ def test_goal_execution_preview_api_is_authenticated_and_does_not_dispatch(monke
         server.server_close()
 
 
+@pytest.mark.parametrize("damage", ["changed_result", "legacy_binding"])
+def test_goal_preview_flags_prior_evidence_that_blocks_continuation(tmp_path, damage):
+    store = Store(tmp_path / "goal-preview-prior-evidence.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    try:
+        goal = store.create_goal("Review two local results", ["Check first result", "Check second result"])
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(first, "completed", result="First saved synthetic result")
+        store.advance_goal_after_completed_job(first)
+        accept_saved(store, goal["id"], 0, "Owner checked first result", goal["steps"][0]["criterion_ids"])
+        store.set_goal_state(goal["id"], "paused")
+        clean = service.goal_execution_preview(goal["id"])
+        assert clean["next_action"] == "review_and_resume"
+        assert clean["prior_evidence_issue"] is None
+
+        if damage == "changed_result":
+            with store.db:
+                store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed synthetic result", first))
+            expected = "changed_or_missing"
+        else:
+            saved_steps = json.loads(store.db.execute(
+                "SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()["steps_json"])
+            saved_steps[0].pop("result_binding")
+            with store.db:
+                store.db.execute("UPDATE goals SET steps_json=? WHERE id=?",
+                                 (json.dumps(saved_steps), goal["id"]))
+            expected = "legacy_owner_evidence"
+        blocked = service.goal_execution_preview(goal["id"])
+        assert blocked["next_action"] == "review_checkpoint"
+        assert blocked["prior_evidence_issue"] == {"step_index": 0, "status": expected}
+        assert store.get_goal(goal["id"])["state"] == "paused"
+        assert store.get_goal(goal["id"])["steps"][1]["job_id"] is None
+        assert len(store.jobs(10)) == 1
+    finally:
+        service.close()
+        store.db.close()
+
+
 @pytest.mark.parametrize("previous_state", ["draft", "paused"])
 def test_failed_goal_activation_restores_owner_state_and_does_not_replay(tmp_path, previous_state):
     store = Store(tmp_path / "goal-unqueued-activation.sqlite")

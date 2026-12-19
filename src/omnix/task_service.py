@@ -426,6 +426,15 @@ class TaskService:
                              "specialist_count": len(team["tasks"]),
                              "requested_tools": sorted({tool for member in team["tasks"]
                                                       for tool in member.get("allowed_tools") or []})}
+        prior_evidence_issue = None
+        if isinstance(index, int) and index > 0:
+            for binding in self.store.goal_evidence_bindings(goal_id)[:index]:
+                if binding["status"] != "current":
+                    prior_evidence_issue = {"step_index": binding["step_index"],
+                                            "status": binding["status"]}
+                    break
+        if prior_evidence_issue and goal["state"] not in {"completed", "cancelled"}:
+            next_action = "review_checkpoint"
         settings = self.settings_provider()
         if not isinstance(settings, Settings):
             raise RuntimeError("Current task policy is unavailable")
@@ -438,6 +447,7 @@ class TaskService:
                 "token_allowance": {"limit": token.get("limit_count"), "reserved": token.get("reserved"),
                                     "reported": token.get("reported"), "unreported": token.get("unreported")},
                 "workforce": workforce,
+                "prior_evidence_issue": prior_evidence_issue,
                 "runtime_mode": settings.mode,
                 "paid_use_enabled_now": bool(goal.get("paid_authorized") and settings.allow_paid is True
                                              and settings.mode != "FREE"),

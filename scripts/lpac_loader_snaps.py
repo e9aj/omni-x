@@ -39,6 +39,28 @@ _OPERATIONS = (
 )
 
 
+class LoaderDiagnosticUnavailable(RuntimeError):
+    """A fixed, non-sensitive diagnostic failure category."""
+
+
+@contextmanager
+def diagnostic_stage(name: str):
+    """Report only a known stage and exception category, never exception text."""
+    allowed = {"selection", "imports", "image_flag", "control", "capture_finish", "evidence"}
+    if name not in allowed:
+        raise ValueError("unknown diagnostic stage")
+    try:
+        yield
+    except LoaderDiagnosticUnavailable:
+        raise
+    except Exception as exc:
+        category = ("timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else
+                    "access_denied" if isinstance(exc, PermissionError) else
+                    "os_error" if isinstance(exc, OSError) else
+                    "invalid_state" if isinstance(exc, (ValueError, RuntimeError)) else "unexpected")
+        raise LoaderDiagnosticUnavailable(f"{name}:{category}") from None
+
+
 def classify_operation(text: str) -> str:
     """Return a fixed loader stage label without retaining debugger text."""
     lowered = text[:8192].lower()
@@ -318,9 +340,10 @@ def verify_capture_control() -> dict[str, object]:
 def run_hosted_diagnostic(bundle: Path) -> None:
     # These are the existing actual packaged checks, with only a pre-resume
     # debugger attach injected. They retain their exact response assertions.
-    import check_packaged_lpac_worker as provider
-    import check_packaged_lpac_guardian as guardian
-    from omnix.windows_lpac_worker import LpacWorker
+    with diagnostic_stage("imports"):
+        import check_packaged_lpac_worker as provider
+        import check_packaged_lpac_guardian as guardian
+        from omnix.windows_lpac_worker import LpacWorker
 
     capture = LoaderCapture()
 
@@ -331,9 +354,10 @@ def run_hosted_diagnostic(bundle: Path) -> None:
     provider.LpacWorker = worker_factory
     guardian.LpacWorker = worker_factory
     failures = 0
-    with temporary_image_loader_snaps():
+    with diagnostic_stage("image_flag"), temporary_image_loader_snaps():
         # The hosted-only gate must succeed before the control is started.
-        control = verify_capture_control()
+        with diagnostic_stage("control"):
+            control = verify_capture_control()
         for name, check in (("provider", provider.check_packaged_worker),
                             ("guardian", guardian.check_guardian_worker)):
             try:
@@ -344,19 +368,25 @@ def run_hosted_diagnostic(bundle: Path) -> None:
             else:
                 print(f"LPAC loader diagnostic {name}: exact packaged response passed")
     import json
-    summary = capture.finish()
+    with diagnostic_stage("capture_finish"):
+        summary = capture.finish()
     print("LPAC loader diagnostic summary: " + json.dumps({**summary, "control": control}, sort_keys=True))
     if (not control["passed"] or summary["worker_count"] != 2 or not summary["capture_complete"]
             or failures and not summary["statuses"]):
-        raise RuntimeError("hosted loader diagnostic did not identify a bounded loader status")
+        raise LoaderDiagnosticUnavailable("evidence:missing_loader_status")
 
 
 if __name__ == "__main__":
     try:
-        selected = os.environ.get("OMNIX_LPAC_ONEDIR")
-        if not selected:
-            raise RuntimeError("missing packaged onedir selection")
-        run_hosted_diagnostic(Path(selected).resolve(strict=True))
-    except BaseException:
+        with diagnostic_stage("selection"):
+            selected = os.environ.get("OMNIX_LPAC_ONEDIR")
+            if not selected:
+                raise RuntimeError("missing packaged onedir selection")
+            bundle = Path(selected).resolve(strict=True)
+        run_hosted_diagnostic(bundle)
+    except LoaderDiagnosticUnavailable as exc:
+        print(f"LPAC loader diagnostic unavailable ({exc}); no raw trace was emitted.", file=sys.stderr)
+        raise SystemExit(1) from None
+    except Exception:
         print("LPAC loader diagnostic unavailable; no raw trace was emitted.", file=sys.stderr)
         raise SystemExit(1) from None

@@ -11,6 +11,8 @@ from scripts.lpac_loader_snaps import (
     classify_loader_stage,
     classify_snap,
     debug_string_bytes,
+    diagnostic_stage,
+    LoaderDiagnosticUnavailable,
     temporary_image_loader_snaps,
 )
 
@@ -170,4 +172,14 @@ def test_entry_point_hides_unexpected_failure_details(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert stopped.value.code == 1
     assert captured.out == ""
-    assert captured.err == "LPAC loader diagnostic unavailable; no raw trace was emitted.\n"
+    assert captured.err == "LPAC loader diagnostic unavailable (selection:invalid_state); no raw trace was emitted.\n"
+
+
+def test_diagnostic_stage_exposes_only_fixed_categories():
+    with pytest.raises(LoaderDiagnosticUnavailable, match="control:access_denied") as error:
+        with diagnostic_stage("control"):
+            raise PermissionError("private path or credential")
+    assert "private" not in str(error.value)
+    with pytest.raises(ValueError, match="unknown diagnostic stage"):
+        with diagnostic_stage("private stage"):
+            pass

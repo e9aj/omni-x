@@ -1,0 +1,34 @@
+"""Read-only coverage of the exact inspected conversation export."""
+from __future__ import annotations
+
+import re
+
+from .conversation_migration import (
+    MAX_LISTED_CONVERSATIONS, ConversationImportError, _conversations, _load_export,
+    _parse_conversation,
+)
+
+
+def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise ConversationImportError("export preview is invalid; inspect the file again")
+    payload, digest = _load_export(extractor, path)
+    if digest != expected_sha256:
+        raise ConversationImportError("export changed since preview; inspect it again")
+    rows = _conversations(payload)
+    pages = []
+    supported = truncated = 0
+    for offset in range(0, len(rows), MAX_LISTED_CONVERSATIONS):
+        page_supported = page_truncated = 0
+        page = rows[offset:offset + MAX_LISTED_CONVERSATIONS]
+        for index, row in enumerate(page, offset):
+            parsed = _parse_conversation(row, index)
+            if parsed:
+                page_supported += 1
+                page_truncated += int(parsed.import_truncated)
+        supported += page_supported
+        truncated += page_truncated
+        pages.append({"offset": offset, "rows": len(page), "supported": page_supported,
+                      "truncated": page_truncated})
+    return {"source_sha256": digest, "rows": len(rows), "supported": supported,
+            "skipped": len(rows) - supported, "truncated": truncated, "pages": pages}

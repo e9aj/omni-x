@@ -1793,6 +1793,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_conversation_coverage(path: String, source_sha256: String) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+            return Err("conversation coverage request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/coverage", Some(json!({
+            "path": path, "source_sha256": source_sha256
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_search_conversations(path: String, source_sha256: String, query: String, offset: usize) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
@@ -3437,6 +3449,7 @@ fn main() {
             backend_brain_from_session,
             backend_brain_document,
             backend_brain_import_conversations,
+            backend_brain_conversation_coverage,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
             backend_brain_find_conversation_duplicates,

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { extractMeetingMinutes, previewMeetingMinutesReconciliation, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
 import { MeetingFollowUpReview } from "./MeetingFollowUpReview";
+import { MeetingMinutesBrainRestore } from "./MeetingMinutesBrainRestore";
 
 export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Meeting minutes");
@@ -41,6 +42,13 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     setItems((existing) => existing.map((item, position) => position === index ? { ...item, ...patch } : item));
     setPreview(undefined); setReconciliation(undefined); setNotice("");
   }
+  function restore(title: string, restored: MinuteItem[]): boolean {
+    if (source && !window.confirm("Replace the current unsaved minutes review with the saved snapshot? Existing Brain notes remain unchanged.")) return false;
+    setTitle(title); setSource(transcript); setItems(restored.map((item) => ({ ...item, reviewed: false })));
+    setOmitted(0); setPreview(undefined); setReconciliation(undefined);
+    setNotice("Saved minutes restored. Check each item against the current transcript before including it.");
+    return true;
+  }
   function prepare() {
     try { setPreview(renderReviewedMeetingMinutes(title, items, source, transcript)); setNotice("Review the exact minutes draft below."); }
     catch (error) { setPreview(undefined); setNotice(String(error)); }
@@ -57,6 +65,7 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     <h3>Prepare reviewed meeting minutes</h3>
     <p>Find explicit Decision, Action and Open question lines or bullets under their headings. No inference or provider request is used.</p>
     <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start a fresh extraction" : "Extract local minutes items"}</button>
+    <MeetingMinutesBrainRestore transcript={transcript} onRestore={restore} />
     {source && !current && <p role="alert">The transcript changed. Review the effect on existing edits before reconciling, or start a fresh extraction.
       {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={previewReconciliation}>Preview reconciliation</button></p>}
     {reconciliation && reconciliation.previous === source && reconciliation.current === transcript && !current &&

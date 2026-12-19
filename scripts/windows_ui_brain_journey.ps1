@@ -598,6 +598,23 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   }
   $point = Assert-DesktopPointerBounds $button "button: $name"
   Assert-DesktopForeground "button activation: $name"
+  if ($name -eq 'Import from JSON') {
+    # The second packaged journey has repeatedly observed the toggle still
+    # closed after a foreground-safe click. Check whether its UIA centre is
+    # really inside this exact button before sending another pointer event.
+    # A fixed role/boolean is logged; no window text or profile JSON is read.
+    $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
+      [System.Windows.Point]::new($point.X, $point.Y))
+    $hitsButton = $false
+    $hitRole = if ($hit) { $hit.Current.ControlType.ProgrammaticName } else { 'unavailable' }
+    for ($ancestor = 0; $hit -and $ancestor -lt 16; $ancestor++) {
+      if ([System.Windows.Automation.Automation]::Compare($hit, $button)) { $hitsButton = $true; break }
+      if ([System.Windows.Automation.Automation]::Compare($hit, $window)) { break }
+      $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+    }
+    Write-Host "Packaged profile toggle hit test: exact_button=$hitsButton hit_role=$hitRole"
+    if (-not $hitsButton) { throw 'Packaged profile toggle centre is occluded; no pointer input was sent' }
+  }
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }
   [OmnixUiNativeWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   [OmnixUiNativeWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)

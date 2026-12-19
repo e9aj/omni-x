@@ -1,6 +1,7 @@
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { GoalJsonChecks } from "./GoalJsonChecks";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
@@ -7231,6 +7232,12 @@ export function App() {
                               {goalJsonCheck.status === "matched" && <button type="button" onClick={() => stageGoalJsonCheckEvidence(goal, item, index)}>Copy check summary to evidence draft</button>}
                             </>}
                           </fieldset>
+                          {item.job_id && <GoalJsonChecks key={`${goal.id}:${item.id}:${item.job_id}:${goalResultReview.digest}`}
+                            binding={{ goalId: goal.id, stepId: item.id, jobId: item.job_id, digest: goalResultReview.digest }}
+                            onDraft={(text) => {
+                              if (goalEvidence[reviewKey]?.trim() && !window.confirm("Replace the current unsaved evidence note with the matched checks?")) return;
+                              setGoalEvidence((values) => ({ ...values, [reviewKey]: text }));
+                            }} />}
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
                           <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
                           <button type="button" onClick={() => { setGoalResultReview(null); setGoalResultExcerpt(""); }}>Clear loaded result from this window</button>

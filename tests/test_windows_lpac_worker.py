@@ -11,7 +11,52 @@ from pathlib import Path
 
 import pytest
 
-from omnix.windows_lpac_worker import LpacUnavailable, LpacWorker
+from omnix.windows_lpac_worker import (
+    LpacUnavailable, LpacWorker, _ACTIVE_PROCESS_LIMIT, _KILL_ON_JOB_CLOSE,
+    _verify_job_limits, _verify_no_capabilities,
+)
+from omnix.process_isolation import _ExtendedLimitInformation
+
+
+@pytest.mark.parametrize("size,count,success,accepted", [
+    (8, 0, True, True), (8, 1, True, False), (8, 0, False, False),
+    (0, 0, True, False), (65537, 0, True, False),
+])
+def test_lpac_capabilities_are_read_back_before_resume(size, count, success, accepted):
+    class Advapi:
+        def GetTokenInformation(self, _token, info, buffer, _length, returned):
+            assert info == 30
+            ctypes.cast(returned, ctypes.POINTER(wintypes.DWORD)).contents.value = size
+            if buffer is None:
+                return False
+            ctypes.c_uint32.from_buffer(buffer).value = count
+            return success
+    if accepted:
+        _verify_no_capabilities(Advapi(), 1)
+    else:
+        with pytest.raises(LpacUnavailable, match="capabilit"):
+            _verify_no_capabilities(Advapi(), 1)
+
+
+@pytest.mark.parametrize("flags,limit,success,accepted", [
+    (_KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT, 1, True, True),
+    (_KILL_ON_JOB_CLOSE, 1, True, False),
+    (_KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT, 2, True, False),
+    (_KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT | 0x800, 1, True, False),
+    (_KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT, 1, False, False),
+])
+def test_lpac_job_limits_are_read_back_before_resume(flags, limit, success, accepted):
+    class Kernel:
+        def QueryInformationJobObject(self, _job, info, buffer, length, _returned):
+            assert info == 9 and length == ctypes.sizeof(_ExtendedLimitInformation)
+            limits = ctypes.cast(buffer, ctypes.POINTER(_ExtendedLimitInformation)).contents.BasicLimitInformation
+            limits.LimitFlags, limits.ActiveProcessLimit = flags, limit
+            return success
+    if accepted:
+        _verify_job_limits(Kernel(), 1)
+    else:
+        with pytest.raises(LpacUnavailable, match="Job Object limits"):
+            _verify_job_limits(Kernel(), 1)
 
 
 @pytest.mark.parametrize("final_wait,raises", [(0, False), (0x102, True)])

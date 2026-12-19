@@ -13,7 +13,7 @@ import os
 import stat
 import subprocess
 import uuid
-from ctypes import POINTER, Structure, byref, c_size_t, c_void_p, create_string_buffer, create_unicode_buffer, sizeof
+from ctypes import POINTER, Structure, byref, c_size_t, c_uint32, c_void_p, create_string_buffer, create_unicode_buffer, sizeof
 from ctypes import wintypes
 from pathlib import Path
 from typing import Callable
@@ -150,6 +150,8 @@ def _native():
     bind(kernel, "CreateJobObjectW", c_void_p, c_void_p, wintypes.LPCWSTR)
     bind(kernel, "SetInformationJobObject", wintypes.BOOL, c_void_p, wintypes.DWORD,
          c_void_p, wintypes.DWORD)
+    bind(kernel, "QueryInformationJobObject", wintypes.BOOL, c_void_p, wintypes.DWORD,
+         c_void_p, wintypes.DWORD, POINTER(wintypes.DWORD))
     bind(kernel, "AssignProcessToJobObject", wintypes.BOOL, c_void_p, c_void_p)
     bind(kernel, "IsProcessInJob", wintypes.BOOL, c_void_p, c_void_p, POINTER(wintypes.BOOL))
     bind(kernel, "ResumeThread", wintypes.DWORD, c_void_p)
@@ -164,6 +166,29 @@ def _native():
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise LpacUnavailable(message)
+
+
+def _verify_no_capabilities(advapi, token) -> None:
+    """Reject any capability SID, including disabled entries, before resuming."""
+    size = wintypes.DWORD()
+    advapi.GetTokenInformation(token, 30, None, 0, byref(size))  # TokenCapabilities
+    _require(4 <= size.value <= 65536, "worker capability information is unavailable")
+    buffer = create_string_buffer(size.value)
+    _require(bool(advapi.GetTokenInformation(token, 30, buffer, len(buffer), byref(size))),
+             "worker capability information could not be read")
+    # TOKEN_GROUPS starts with the DWORD GroupCount on both architectures.
+    _require(c_uint32.from_buffer(buffer).value == 0, "worker has unexpected capabilities")
+
+
+def _verify_job_limits(kernel, job) -> None:
+    """Read back the exact limits before permitting the suspended worker to run."""
+    limits = _ExtendedLimitInformation()
+    returned = wintypes.DWORD()
+    _require(bool(kernel.QueryInformationJobObject(job, 9, byref(limits), sizeof(limits), byref(returned))),
+             "worker Job Object limits could not be read")
+    basic = limits.BasicLimitInformation
+    _require(basic.LimitFlags == (_KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT) and basic.ActiveProcessLimit == 1,
+             "worker Job Object limits differ from the required policy")
 
 
 def _verified_lpac_token(kernel, advapi, process: int, expected_sid: int) -> None:
@@ -191,6 +216,7 @@ def _verified_lpac_token(kernel, advapi, process: int, expected_sid: int) -> Non
         actual_sid = c_void_p.from_buffer(sid_buffer).value
         _require(bool(actual_sid) and bool(advapi.EqualSid(actual_sid, expected_sid)),
                  "worker AppContainer SID differs from its owned profile")
+        _verify_no_capabilities(advapi, token)
 
         _require(bool(advapi.DuplicateToken(token, 2, byref(duplicate))),
                  "worker token could not be checked")
@@ -437,6 +463,7 @@ class LpacWorker:
             _require(bool(kernel.SetInformationJobObject(self._job, 9, byref(limits), sizeof(limits)))
                      and bool(kernel.AssignProcessToJobObject(self._job, self._process.hProcess)),
                      "LPAC worker could not be placed in its one-process Job Object")
+            _verify_job_limits(kernel, self._job)
             in_job = wintypes.BOOL()
             _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
                      and bool(in_job.value), "LPAC worker Job Object membership is unverified")

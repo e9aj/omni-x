@@ -4,9 +4,11 @@ import { validateStudioMatrix, scoreStudioMatrix, type StudioMatrixCriterion } f
 import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable } from "./studio-matrix-recovery";
 import { StudioMatrixScenario } from "./StudioMatrixScenario";
+import { StudioChecklist } from "./StudioChecklist";
 
 export type StudioViewProps = {
   studioSaving: boolean;
+  stageLocalDraft: (content: string, title: string) => void;
   newStudioDraft: () => void | Promise<void>;
   studioSavedPath: string;
   status: { connected: boolean };
@@ -51,7 +53,7 @@ export type StudioViewProps = {
   matrixStatus: string;
 };
 
-export default function StudioView({ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
+export default function StudioView({ stageLocalDraft, studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }: StudioViewProps) {
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>
@@ -71,6 +73,7 @@ export default function StudioView({ studioSaving, newStudioDraft, studioSavedPa
             {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
             <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioDestinationAvailable(studioPath, studioUnconfirmed) || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
             {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
+            <StudioChecklist disabled={studioSaving || matrixSaving} onStage={stageLocalDraft} />
             <section className="studio-matrix" aria-label="Decision matrix artefact">
               <p className="eyebrow">Interactive local artefact</p>
               <h3>Decision matrix</h3>

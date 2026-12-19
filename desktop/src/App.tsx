@@ -4358,8 +4358,8 @@ export function App() {
     setModelsError(undefined);
     navigateTo("Tasks", "Task Queue");
   }
-  function stageReviewedMeetingDraft(content: string, title = "Meeting action register") {
-    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed meeting draft?")) return;
+  function stageReviewedLocalDraft(content: string, title = "Meeting action register") {
+    if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with this reviewed local draft?")) return;
     setStudioTitle(title);
     setStudioPath("");
     setStudioContent(content);
@@ -4368,7 +4368,7 @@ export function App() {
     setStudioSourceProvenance("");
     setStudioSavedSnapshot("");
     setStudioSavedPath("");
-    setStudioStatus("Reviewed meeting content staged as an unsaved Studio draft. Choose a new Brain note path before saving.");
+    setStudioStatus("Reviewed content staged as an unsaved Studio draft. Choose a new Brain note path before saving.");
     navigateTo("Studio", "Studio");
   }
   function prepareMeetingActionTask(action: string, index: number) {
@@ -6833,10 +6833,10 @@ export function App() {
               <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={() => prepareMeetingPrompt("follow-up")}>Draft follow-up email</button>
             </section>
             <Suspense fallback={<p role="status">Loading local minutes review…</p>}>
-              <MeetingMinutesReview transcript={voiceText} onStage={stageReviewedMeetingDraft} />
+              <MeetingMinutesReview transcript={voiceText} onStage={stageReviewedLocalDraft} />
             </Suspense>
             <Suspense fallback={<p role="status">Loading local action review…</p>}>
-              <MeetingActionRegister transcript={voiceText} onTask={prepareReviewedMeetingActionDraft} onStudio={stageReviewedMeetingDraft} />
+              <MeetingActionRegister transcript={voiceText} onTask={prepareReviewedMeetingActionDraft} onStudio={stageReviewedLocalDraft} />
             </Suspense>
             <section className="candidate voice-action-tasks" aria-label="Prepare meeting actions as task drafts">
               <h3>Prepare reviewed actions as tasks</h3>
@@ -7681,7 +7681,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} /></Suspense></FeatureLoadBoundary>
+          <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} stageLocalDraft={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

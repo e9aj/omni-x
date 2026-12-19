@@ -952,6 +952,9 @@ def test_assessment_crud_state_machine_and_redacted_report_are_local(tmp_path):
     active = store.transition_security_assessment(authorised["id"], "active", "authorised")
     finding = store.add_security_finding(active["id"], validate_finding(finding_payload(), active))
     reviewed = transition_finding(store, active["id"], finding["id"], "triaged", "open")
+    with pytest.raises(ValueError, match="remediation owner and plan"):
+        transition_finding(store, active["id"], finding["id"], "remediation_approved", "triaged")
+    store.record_security_remediation(active["id"], finding["id"], {"owner": "Security team", "due_date": "2027-01-15", "plan": "Update the fixture dependency", "verification_note": "", "expected_updated": reviewed["updated"]})
     approved = transition_finding(store, active["id"], finding["id"], "remediation_approved", "triaged")
     with pytest.raises(ValueError, match="verification note"):
         transition_finding(store, active["id"], finding["id"], "fixed", "remediation_approved")
@@ -1096,17 +1099,47 @@ def test_finding_transition_cannot_approve_newer_remediation_from_stale_view(tmp
     store.db.close()
 
 
+def test_approved_remediation_requires_explicit_withdrawal_before_plan_change(tmp_path):
+    store = Store(tmp_path / "remediation-approval.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], finding_payload())
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    finding = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": None, "plan": "Repair the local fixture",
+        "verification_note": "", "expected_updated": finding["updated"],
+    })
+    finding = transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
+    before = store.security_assessment(assessment["id"])
+    with pytest.raises(ValueError, match="withdraw remediation approval"):
+        store.record_security_remediation(assessment["id"], finding["id"], {
+            "owner": "Another team", "due_date": None, "plan": "Different fixture repair",
+            "verification_note": "", "expected_updated": finding["updated"],
+        })
+    assert store.security_assessment(assessment["id"]) == before
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "remediation_approved")
+    assert finding["remediation"]["verification_current"] is False
+    finding = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Another team", "due_date": None, "plan": "Different fixture repair",
+        "verification_note": "", "expected_updated": finding["updated"],
+    })
+    finding = transition_finding(store, assessment["id"], finding["id"], "remediation_approved", "triaged")
+    assert finding["remediation"]["plan"] == "Different fixture repair"
+    with pytest.raises(ValueError, match="verification note"):
+        transition_finding(store, assessment["id"], finding["id"], "fixed", "remediation_approved")
+    store.db.close()
+
+
 def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     store = Store(tmp_path / "guardian-report.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))
     overdue = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic high finding", severity="high"), assessment))
-    transition_finding(store, assessment["id"], overdue["id"], "triaged", "open")
-    approved = transition_finding(store, assessment["id"], overdue["id"], "remediation_approved", "triaged")
-    store.record_security_remediation(assessment["id"], overdue["id"], {
+    overdue = transition_finding(store, assessment["id"], overdue["id"], "triaged", "open")
+    overdue = store.record_security_remediation(assessment["id"], overdue["id"], {
         "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
-        "verification_note": "", "expected_updated": approved["updated"],
+        "verification_note": "", "expected_updated": overdue["updated"],
     })
+    transition_finding(store, assessment["id"], overdue["id"], "remediation_approved", "triaged")
     accepted = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic accepted finding", severity="low"), assessment))
     accepted = transition_finding(store, assessment["id"], accepted["id"], "triaged", "open")
@@ -1117,7 +1150,11 @@ def test_guardian_report_links_saved_findings_to_overdue_owner_plans(tmp_path):
     })
     fixed = store.add_security_finding(assessment["id"], validate_finding(
         finding_payload(title="Synthetic fixed finding", severity="medium"), assessment))
-    transition_finding(store, assessment["id"], fixed["id"], "triaged", "open")
+    fixed = transition_finding(store, assessment["id"], fixed["id"], "triaged", "open")
+    fixed = store.record_security_remediation(assessment["id"], fixed["id"], {
+        "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",
+        "verification_note": "", "expected_updated": fixed["updated"],
+    })
     approved_fixed = transition_finding(store, assessment["id"], fixed["id"], "remediation_approved", "triaged")
     store.record_security_remediation(assessment["id"], fixed["id"], {
         "owner": "Fixture team", "due_date": "2026-12-01", "plan": "Update the fixture",

@@ -1014,6 +1014,10 @@ class Store:
             if count >= 20:
                 raise ValueError("finding reached its 20 remediation update limit")
             prior = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+            if finding["state"] == "remediation_approved":
+                if prior is None or any(json.loads(prior["detail"]).get(key) != clean[key]
+                                        for key in ("owner", "due_date", "plan")):
+                    raise ValueError("withdraw remediation approval before changing its owner, due date or plan")
             due_changed = prior is not None and json.loads(prior["detail"]).get("due_date") != clean["due_date"]
             if due_changed and len(clean["due_change_reason"]) < 20:
                 raise ValueError("changing a remediation due date requires an owner reason of at least 20 characters")
@@ -1031,7 +1035,7 @@ class Store:
                                     expected_state: str, expected_updated: float,
                                     reopen_cause: str | None = None, reopen_reason: str | None = None) -> dict:
         allowed = {"open": {"triaged"}, "triaged": {"remediation_approved"},
-                   "remediation_approved": {"fixed"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
+                   "remediation_approved": {"triaged", "fixed"}, "fixed": {"triaged"}, "accepted": {"triaged"}}
         if not isinstance(state, str) or not isinstance(expected_state, str) or state not in allowed.get(expected_state, set()):
             raise ValueError("finding state transition is not permitted")
         reopening = state == "triaged" and expected_state in {"fixed", "accepted"}
@@ -1052,6 +1056,10 @@ class Store:
             if not finding or finding["state"] != expected_state or finding["updated"] != expected_updated:
                 raise ValueError("finding changed or was removed; reload before applying this transition")
             now = max(now, math.nextafter(finding["updated"], math.inf))
+            if state == "remediation_approved":
+                prior = self.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                if prior is None or not all(json.loads(prior["detail"]).get(key) for key in ("owner", "plan")):
+                    raise ValueError("record a current remediation owner and plan before approval")
             if state == "fixed":
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()

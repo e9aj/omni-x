@@ -1595,8 +1595,11 @@ class Handler(BaseHTTPRequestHandler):
                                          "execution": "read_only_saved_report_comparison_no_scanner_or_target_contact"})
                         return
                     if preview:
+                        from .guardian_report_preflight import report_import_status
+                        import_status = report_import_status(self._store().security_report_assessment(assessment_id), parsed)
                         self._json(200, {"preview": {"target": parsed["target"], "sha256": parsed["sha256"],
                                                      "results_seen": parsed["results_seen"], "findings_imported": len(parsed["findings"]),
+                                                     "import_status": import_status,
                                                      "provenance": "unverified_external_report_no_scanner_execution"},
                                          "execution": "read_only_report_parse_no_scanner_or_target_contact"})
                         return
@@ -1631,8 +1634,11 @@ class Handler(BaseHTTPRequestHandler):
                                          "execution": "read_only_saved_report_comparison_no_scanner_or_target_contact"})
                         return
                     if preview:
+                        from .guardian_report_preflight import report_import_status
+                        import_status = report_import_status(self._store().security_report_assessment(assessment_id), parsed)
                         self._json(200, {"preview": {"target": parsed["target"], "sha256": parsed["sha256"],
                                                      "results_seen": parsed["results_seen"], "findings_imported": len(parsed["findings"]),
+                                                     "import_status": import_status,
                                                      "provenance": "unverified_external_report_no_scanner_execution"},
                                          "execution": "read_only_report_parse_no_scanner_or_target_contact"})
                         return

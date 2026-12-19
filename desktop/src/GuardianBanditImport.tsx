@@ -46,10 +46,16 @@ export function GuardianBanditImport({ assessment, connected, onImported }: {
     finally { setBusy(false); }
   }
   async function save() {
-    if (!authorised || !preview || preview.target !== target || busy) return;
+    if (!authorised || !preview || preview.target !== target || preview.import_status !== "available" || busy) return;
     setBusy(true); setNotice("");
     try {
       const encoded = await encodeReport(file.current?.files?.[0]);
+      const fresh = requireBanditPreview(await invoke("backend_security_workspace", { action: "bandit_preview",
+        assessmentId: assessment.id, findingId: null, payload: { target, bandit_base64: encoded } }), target);
+      if (fresh.import_status !== "available" || fresh.sha256 !== preview.sha256 ||
+          fresh.results_seen !== preview.results_seen || fresh.findings_imported !== preview.findings_imported) {
+        setNotice("The report or saved import history changed. Preview it again before importing."); return;
+      }
       const result = await invoke<{ sha256: string; results_seen: number; findings_imported: number; provenance: string }>("backend_security_workspace", {
         action: "bandit_import", assessmentId: assessment.id, findingId: null,
         payload: { target, bandit_base64: encoded, expected_sha256: preview.sha256 },
@@ -72,8 +78,9 @@ export function GuardianBanditImport({ assessment, connected, onImported }: {
     <button type="button" disabled={!authorised || busy || !target} onClick={() => void review()}>Preview Bandit report</button>
     {preview && <section aria-label="Bandit report preview"><p>{preview.target} · {preview.results_seen} result(s) · {preview.findings_imported} new finding(s)</p>
       <p>SHA-256 <code>{preview.sha256}</code></p><p>Reported claims remain unverified. Import creates open findings only.</p>
+      {preview.import_status === "already_imported" && <p role="status">This exact report was already imported into this assessment. Import is unavailable.</p>}
       <button type="button" disabled={!authorised || busy} onClick={() => void compare()}>Compare with last saved Bandit import</button>
-      <button type="button" disabled={!authorised || busy} onClick={() => void save()}>Import this reviewed Bandit report</button>
+      <button type="button" disabled={!authorised || busy || preview.import_status !== "available"} onClick={() => void save()}>Import this reviewed Bandit report</button>
     </section>}
     {comparison && <section aria-label="Saved Bandit comparison"><h5>Read-only comparison</h5>
       <p>{comparison.status === "unchanged" ? "Exact report unchanged" : "Report changed; owner review required"}.</p>

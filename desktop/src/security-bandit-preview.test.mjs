@@ -10,8 +10,14 @@ const { requireBanditPreview, requireBanditComparison } = module.exports;
 const target = "workspace://current", sha256 = "a".repeat(64);
 const preview = requireBanditPreview({
   execution: "read_only_report_parse_no_scanner_or_target_contact",
-  preview: { target, sha256, results_seen: 2, findings_imported: 2, provenance: "unverified_external_report_no_scanner_execution" },
+  preview: { target, sha256, results_seen: 2, findings_imported: 2, import_status: "available", provenance: "unverified_external_report_no_scanner_execution" },
 }, target);
+assert.equal(requireBanditPreview({ execution: "read_only_report_parse_no_scanner_or_target_contact",
+  preview: { ...preview, import_status: "already_imported" } }, target).import_status, "already_imported");
+for (const import_status of [undefined, ["available"], "unknown"]) {
+  assert.throws(() => requireBanditPreview({ execution: "read_only_report_parse_no_scanner_or_target_contact",
+    preview: { ...preview, import_status } }, target), /invalid/);
+}
 const comparison = { target, baseline_sha256: sha256, current_sha256: sha256, baseline_results_seen: 2,
   current_results_seen: 2, status: "unchanged", findings_changed: false, provenance: "unverified_external_report_read_only_comparison" };
 const envelope = (data) => ({ execution: "read_only_saved_report_comparison_no_scanner_or_target_contact", comparison: data });

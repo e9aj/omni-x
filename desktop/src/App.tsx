@@ -6435,7 +6435,7 @@ export function App() {
       });
       const { parseSecuritySarifPreview } = await import("./security-sarif-preview");
       const current = parseSecuritySarifPreview(response, reviewed.target);
-      if (current.sha256 !== reviewed.data.sha256 || current.results_seen !== reviewed.data.results_seen
+      if (current.import_status !== "available" || current.sha256 !== reviewed.data.sha256 || current.results_seen !== reviewed.data.results_seen
           || current.findings_imported !== reviewed.data.findings_imported) {
         setSecuritySarifPreview(null);
         setSecurityNotice("The selected report changed since preview. Review its current metadata before importing."); return;

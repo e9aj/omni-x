@@ -1,0 +1,244 @@
+"""Bounded, passphrase-encrypted SQLite and Brain-note export.
+
+This is an export/verification path, not a live restore. Credential records,
+attachments, history and WebView preferences are deliberately outside scope.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import hashlib
+import json
+import os
+import sqlite3
+import stat
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from .brain import MarkdownVault
+
+MAGIC = b"OMX-EXPORT-1\0"
+MAX_DB = 50_000_000
+MAX_NOTES = 1_000
+MAX_NOTE = 500_000
+MAX_NOTES_TOTAL = 8_000_000
+MAX_TOTAL = 70_000_000
+KDF_N = 1 << 15
+
+
+def _key(passphrase: str, salt: bytes) -> bytes:
+    if not isinstance(passphrase, str) or not 12 <= len(passphrase) <= 1024 or "\x00" in passphrase:
+        raise ValueError("backup passphrase must contain 12–1024 characters")
+    return hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=KDF_N, r=8, p=1,
+                          dklen=32, maxmem=64 * 1024 * 1024)
+
+
+def _snapshot(database: Path) -> bytes:
+    database = database.expanduser()
+    if database.is_symlink() or getattr(database, "is_junction", lambda: False)():
+        raise ValueError("redirected database is unavailable")
+    database = database.resolve(strict=True)
+    if not database.is_file() or database.stat().st_size > MAX_DB:
+        raise ValueError("database is unavailable or exceeds export limit")
+    source = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+    target = sqlite3.connect(":memory:")
+    try:
+        pages = source.execute("PRAGMA page_count").fetchone()[0]
+        page_size = source.execute("PRAGMA page_size").fetchone()[0]
+        if pages * page_size > MAX_DB:
+            raise ValueError("database snapshot exceeds export limit")
+        source.backup(target)
+        if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("database integrity check failed")
+        content = target.serialize()
+        # SQLite backup copies a WAL database's header flags (bytes 18–19)
+        # into the otherwise self-contained in-memory snapshot. SQLite then
+        # tries to find an external WAL when that snapshot is deserialised.
+        # The backup API has already merged committed WAL pages into these
+        # bytes; mark this standalone copy as rollback-mode. Do not VACUUM:
+        # VACUUM may change rowids for tables without an explicit INTEGER PK.
+        # See https://www.sqlite.org/fileformat.html#file_format_version_numbers
+        if content[:16] != b"SQLite format 3\0" or content[18:20] not in (b"\x01\x01", b"\x02\x02"):
+            raise ValueError("database snapshot format is invalid")
+        if content[18:20] == b"\x02\x02":
+            patched = bytearray(content)
+            patched[18:20] = b"\x01\x01"
+            content = bytes(patched)
+        if len(content) > MAX_DB:
+            raise ValueError("database snapshot exceeds export limit")
+        return content
+    finally:
+        target.close()
+        source.close()
+
+
+def _notes(vault_path: Path) -> list[dict[str, str]]:
+    supplied = vault_path.expanduser()
+    if supplied.is_symlink() or getattr(supplied, "is_junction", lambda: False)():
+        raise ValueError("redirected Brain root is unavailable")
+    root = supplied.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Brain root is unavailable")
+    # MarkdownVault's constructor creates its internal directories. Refuse an
+    # incomplete vault here so an export never changes the source tree.
+    if any(not (root / name).is_dir() for name in ("attachments", ".history")):
+        raise ValueError("Brain vault is incomplete")
+    vault = MarkdownVault(root)
+    selected: list[str] = []
+    selected_keys: set[str] = set()
+    for directory, subdirs, files in os.walk(root, followlinks=False):
+        folder = Path(directory)
+        if folder != root and (folder.is_symlink() or getattr(folder, "is_junction", lambda: False)()):
+            raise ValueError("redirected Brain directory is unavailable")
+        for name in subdirs:
+            child = folder / name
+            if child.is_symlink() or getattr(child, "is_junction", lambda: False)():
+                raise ValueError("redirected Brain directory is unavailable")
+        if folder == root:
+            subdirs[:] = [name for name in subdirs if name not in {"attachments", ".history"}]
+        for name in files:
+            path = folder / name
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("redirected Brain file is unavailable")
+            if path.suffix.lower() == ".md":
+                relative = path.relative_to(root).as_posix()
+                if len(relative) > 400 or not stat.S_ISREG(path.lstat().st_mode):
+                    raise ValueError("Brain note path is invalid")
+                if relative.casefold() in selected_keys:
+                    raise ValueError("Brain note path collides on case-insensitive filesystems")
+                selected_keys.add(relative.casefold())
+                selected.append(relative)
+                if len(selected) > MAX_NOTES:
+                    raise ValueError("Brain note count exceeds export limit")
+    result = []
+    total = 0
+    for relative in sorted(selected):
+        content = vault.read(relative)
+        data = content.encode("utf-8")
+        if len(data) > MAX_NOTE:
+            raise ValueError("Brain note exceeds export limit")
+        total += len(data)
+        if total > MAX_NOTES_TOTAL:
+            raise ValueError("Brain note collection exceeds export limit")
+        result.append({"path": relative, "sha256": hashlib.sha256(data).hexdigest(),
+                       "content_b64": base64.b64encode(data).decode("ascii")})
+    return result
+
+
+def _document(database: bytes, notes: list[dict[str, str]]) -> bytes:
+    document = {"format": "omnix-portable-export-v1", "scope": ["sqlite", "brain_markdown_notes"],
+                "excluded": ["credential_store", "brain_attachments", "brain_history", "webview_profiles"],
+                "database_sha256": hashlib.sha256(database).hexdigest(),
+                "database_b64": base64.b64encode(database).decode("ascii"), "notes": notes}
+    payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(payload) > MAX_TOTAL:
+        raise ValueError("export exceeds memory and file size limit")
+    return payload
+
+
+def create_encrypted_export(database: Path, vault: Path, destination: Path, passphrase: str) -> dict[str, int]:
+    """Create one encrypted file, refusing to replace any existing destination."""
+    salt, nonce = os.urandom(16), os.urandom(12)
+    key = _key(passphrase, salt)
+    db = _snapshot(database)
+    notes = _notes(vault)
+    payload = _document(db, notes)
+    header = MAGIC + salt + nonce
+    ciphertext = AESGCM(key).encrypt(nonce, payload, header)
+    destination = destination.expanduser().absolute()
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("encrypted export destination already exists")
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(header + ciphertext)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    return {"notes": len(notes), "database_bytes": len(db), "encrypted_bytes": len(header) + len(ciphertext)}
+
+
+def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
+    """Authenticate and check content in memory; never write a restored file."""
+    source = source.expanduser().resolve(strict=True)
+    if not source.is_file() or source.stat().st_size > MAX_TOTAL + 100 or source.stat().st_size < len(MAGIC) + 44:
+        raise ValueError("encrypted export size is invalid")
+    blob = source.read_bytes()
+    if not blob.startswith(MAGIC):
+        raise ValueError("encrypted export format is invalid")
+    salt, nonce = blob[len(MAGIC):len(MAGIC)+16], blob[len(MAGIC)+16:len(MAGIC)+28]
+    try:
+        plaintext = AESGCM(_key(passphrase, salt)).decrypt(nonce, blob[len(MAGIC)+28:], blob[:len(MAGIC)+28])
+    except InvalidTag:
+        raise ValueError("encrypted export authentication failed") from None
+    try:
+        document = json.loads(plaintext)
+    except (ValueError, UnicodeError):
+        raise ValueError("encrypted export manifest is invalid") from None
+    if not isinstance(document, dict) or \
+            set(document) != {"format", "scope", "excluded", "database_sha256", "database_b64", "notes"} or \
+            document["format"] != "omnix-portable-export-v1" or document["scope"] != ["sqlite", "brain_markdown_notes"] or \
+            document["excluded"] != ["credential_store", "brain_attachments", "brain_history", "webview_profiles"] or \
+            not isinstance(document["database_b64"], str) or \
+            not isinstance(document["database_sha256"], str) or \
+            not isinstance(document["notes"], list) or len(document["notes"]) > MAX_NOTES:
+        raise ValueError("encrypted export manifest is invalid")
+    database = base64.b64decode(document["database_b64"], validate=True)
+    if len(database) > MAX_DB or hashlib.sha256(database).hexdigest() != document["database_sha256"]:
+        raise ValueError("encrypted database digest is invalid")
+    memory = sqlite3.connect(":memory:")
+    try:
+        memory.deserialize(database)
+        if memory.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("encrypted database integrity check failed")
+    finally:
+        memory.close()
+    seen: set[str] = set()
+    note_bytes = 0
+    for note in document["notes"]:
+        if not isinstance(note, dict) or set(note) != {"path", "sha256", "content_b64"}:
+            raise ValueError("encrypted Brain note manifest is invalid")
+        path = note["path"]
+        if not isinstance(path, str) or len(path) > 400 or not path.lower().endswith(".md") or \
+                path.startswith("/") or any(part in {"", ".", ".."} for part in path.split("/")) or \
+                "\\" in path or ":" in path or not isinstance(note["content_b64"], str) or \
+                not isinstance(note["sha256"], str) or path.casefold() in seen:
+            raise ValueError("encrypted Brain note path is invalid")
+        seen.add(path.casefold())
+        content = base64.b64decode(note["content_b64"], validate=True)
+        if len(content) > MAX_NOTE or hashlib.sha256(content).hexdigest() != note["sha256"]:
+            raise ValueError("encrypted Brain note digest is invalid")
+        note_bytes += len(content)
+        if note_bytes > MAX_NOTES_TOTAL:
+            raise ValueError("encrypted Brain note collection exceeds export limit")
+        content.decode("utf-8")
+    return {"notes": len(seen), "database_bytes": len(database), "encrypted_bytes": len(blob)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
+    action = parser.add_subparsers(dest="action", required=True)
+    export = action.add_parser("export", help="encrypt SQLite and Brain Markdown notes only")
+    export.add_argument("--database", type=Path, required=True)
+    export.add_argument("--vault", type=Path, required=True)
+    export.add_argument("--output", type=Path, required=True)
+    verify = action.add_parser("verify", help="authenticate and check an export without restoring")
+    verify.add_argument("--input", type=Path, required=True)
+    args = parser.parse_args()
+    password = getpass.getpass("Export passphrase: ")
+    if args.action == "export":
+        if password != getpass.getpass("Confirm passphrase: "):
+            parser.error("passphrases differ")
+        result = create_encrypted_export(args.database, args.vault, args.output, password)
+    else:
+        result = verify_encrypted_export(args.input, password)
+    print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live restore", **result}, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

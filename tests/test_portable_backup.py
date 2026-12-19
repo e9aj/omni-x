@@ -1,0 +1,160 @@
+"""Synthetic fixtures only: the export path must not touch owner data."""
+import base64
+import json
+import sqlite3
+
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from omnix.brain import MarkdownVault
+from omnix.portable_backup import (
+    MAGIC,
+    _key,
+    create_encrypted_export,
+    verify_encrypted_export,
+)
+
+
+def _fixture(tmp_path):
+    database = tmp_path / "state.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE example (value TEXT NOT NULL)")
+    connection.execute("INSERT INTO example VALUES (?)", ("synthetic conversation",))
+    connection.commit()
+    connection.close()
+    vault = MarkdownVault(tmp_path / "Brain")
+    vault.write("projects/sample.md", "# Synthetic Brain note")
+    (vault.attachments / "excluded.bin").write_bytes(b"synthetic attachment")
+    (tmp_path / "secrets.json").write_text("synthetic credential store", encoding="utf-8")
+    return database, vault.root
+
+
+def _decode(path, password):
+    blob = path.read_bytes()
+    header = blob[:len(MAGIC) + 28]
+    salt, nonce = header[len(MAGIC):len(MAGIC)+16], header[len(MAGIC)+16:]
+    return json.loads(AESGCM(_key(password, salt)).decrypt(nonce, blob[len(header):], header))
+
+
+def test_synthetic_export_is_encrypted_complete_for_stated_scope_and_read_only(tmp_path):
+    database, vault = _fixture(tmp_path)
+    before = sorted((path.relative_to(vault).as_posix(), path.stat().st_mtime_ns)
+                    for path in vault.rglob("*") if path.is_file())
+    output = tmp_path / "portable.omx"
+    result = create_encrypted_export(database, vault, output, "long synthetic passphrase")
+    assert result["notes"] == 1
+    assert verify_encrypted_export(output, "long synthetic passphrase") == result
+    assert sorted((path.relative_to(vault).as_posix(), path.stat().st_mtime_ns)
+                  for path in vault.rglob("*") if path.is_file()) == before
+    encrypted = output.read_bytes()
+    for plaintext in (b"Synthetic Brain note", b"synthetic conversation", b"synthetic credential store"):
+        assert plaintext not in encrypted
+    payload = _decode(output, "long synthetic passphrase")
+    assert payload["scope"] == ["sqlite", "brain_markdown_notes"]
+    assert payload["excluded"] == ["credential_store", "brain_attachments", "brain_history", "webview_profiles"]
+    assert payload["notes"][0]["path"] == "projects/sample.md"
+    assert b"synthetic attachment" not in base64.b64decode(payload["database_b64"])
+    assert b"synthetic credential store" not in base64.b64decode(payload["database_b64"])
+    with pytest.raises(FileExistsError):
+        create_encrypted_export(database, vault, output, "long synthetic passphrase")
+    assert output.read_bytes() == encrypted
+
+
+def test_export_rejects_wrong_passphrase_and_authenticated_tampering(tmp_path):
+    database, vault = _fixture(tmp_path)
+    output = tmp_path / "portable.omx"
+    create_encrypted_export(database, vault, output, "long synthetic passphrase")
+    with pytest.raises(ValueError, match="authentication"):
+        verify_encrypted_export(output, "another long passphrase")
+    blob = bytearray(output.read_bytes())
+    blob[-1] ^= 1
+    output.write_bytes(blob)
+    with pytest.raises(ValueError, match="authentication"):
+        verify_encrypted_export(output, "long synthetic passphrase")
+
+
+def test_export_rejects_redirected_note_and_leaves_no_output(tmp_path):
+    database, vault = _fixture(tmp_path)
+    outside = tmp_path / "outside.md"
+    outside.write_text("synthetic out-of-scope text", encoding="utf-8")
+    try:
+        (vault / "redirect.md").symlink_to(outside)
+    except OSError:
+        pytest.skip("file symlinks unavailable")
+    output = tmp_path / "portable.omx"
+    with pytest.raises(ValueError, match="redirected Brain file"):
+        create_encrypted_export(database, vault, output, "long synthetic passphrase")
+    assert not output.exists()
+
+
+def test_export_rejects_redirected_vault_root(tmp_path):
+    database, vault = _fixture(tmp_path)
+    redirected = tmp_path / "redirected-brain"
+    try:
+        redirected.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    with pytest.raises(ValueError, match="redirected Brain root"):
+        create_encrypted_export(database, redirected, tmp_path / "portable.omx", "long synthetic passphrase")
+
+
+def test_export_rejects_oversized_note_and_invalid_passphrase_before_read(tmp_path, monkeypatch):
+    database, vault = _fixture(tmp_path)
+    output = tmp_path / "portable.omx"
+    with pytest.raises(ValueError, match="passphrase"):
+        create_encrypted_export(database, vault, output, "short")
+    import omnix.portable_backup as portable_backup
+    monkeypatch.setattr(portable_backup, "MAX_NOTE", 8)
+    with pytest.raises(ValueError, match="exceeds export limit"):
+        create_encrypted_export(database, vault, output, "long synthetic passphrase")
+    assert not output.exists()
+
+
+def test_verify_rejects_authenticated_unsafe_note_path(tmp_path):
+    database, vault = _fixture(tmp_path)
+    output = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, output, password)
+    payload = _decode(output, password)
+    payload["notes"][0]["path"] = "../outside.md"
+    original = output.read_bytes()
+    header = original[:len(MAGIC) + 28]
+    salt, nonce = header[len(MAGIC):len(MAGIC)+16], header[len(MAGIC)+16:]
+    output.write_bytes(header + AESGCM(_key(password, salt)).encrypt(
+        nonce, json.dumps(payload).encode("utf-8"), header))
+    with pytest.raises(ValueError, match="note path"):
+        verify_encrypted_export(output, password)
+
+
+def test_verify_enforces_note_collection_limit(tmp_path, monkeypatch):
+    database, vault = _fixture(tmp_path)
+    output = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, output, password)
+    import omnix.portable_backup as portable_backup
+    monkeypatch.setattr(portable_backup, "MAX_NOTES_TOTAL", 8)
+    with pytest.raises(ValueError, match="note collection exceeds"):
+        verify_encrypted_export(output, password)
+
+
+def test_export_snapshots_uncheckpointed_wal_without_plaintext_file(tmp_path):
+    database, vault = _fixture(tmp_path)
+    writer = sqlite3.connect(database)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("INSERT INTO example VALUES ('uncheckpointed synthetic row')")
+        writer.commit()
+        output = tmp_path / "portable.omx"
+        before = {path.name for path in tmp_path.iterdir()}
+        create_encrypted_export(database, vault, output, "long synthetic passphrase")
+        assert {path.name for path in tmp_path.iterdir()} == before | {"portable.omx"}
+        snapshot = base64.b64decode(_decode(output, "long synthetic passphrase")["database_b64"])
+        memory = sqlite3.connect(":memory:")
+        try:
+            memory.deserialize(snapshot)
+            assert memory.execute("SELECT value FROM example ORDER BY rowid DESC LIMIT 1").fetchone()[0] == \
+                "uncheckpointed synthetic row"
+        finally:
+            memory.close()
+    finally:
+        writer.close()

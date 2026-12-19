@@ -114,9 +114,20 @@ def _temporary_image_loader_flag(winreg):
             original = winreg.QueryValueEx(key, "GlobalFlag")
         except FileNotFoundError:
             pass
-        if original is not None and original[1] != winreg.REG_DWORD:
-            raise RuntimeError("existing image debug flag has an unexpected type")
-        if original is not None and original[0] & _SLS:
+        flag = 0
+        if original is not None:
+            if original[1] == winreg.REG_DWORD and type(original[0]) is int:
+                flag = original[0]
+            elif original[1] == winreg.REG_SZ and isinstance(original[0], str):
+                try:
+                    flag = int(original[0], 0)
+                except ValueError:
+                    raise RuntimeError("existing image debug flag is invalid") from None
+            else:
+                raise RuntimeError("existing image debug flag has an unexpected type")
+            if not 0 <= flag <= 0xffffffff:
+                raise RuntimeError("existing image debug flag is invalid")
+        if flag & _SLS:
             raise RuntimeError("loader snaps were already enabled for this image")
         # Never replace an existing image debugger or alter any other IFEO value.
         try:
@@ -125,8 +136,9 @@ def _temporary_image_loader_flag(winreg):
             pass
         else:
             raise RuntimeError("existing image debugger prevents bounded diagnostic")
-        winreg.SetValueEx(key, "GlobalFlag", 0, winreg.REG_DWORD,
-                          (original[0] if original else 0) | _SLS)
+        # GFlags documents the image flag as REG_SZ. Restore the original
+        # representation exactly after the disposable hosted diagnostic.
+        winreg.SetValueEx(key, "GlobalFlag", 0, winreg.REG_SZ, f"0x{flag | _SLS:08x}")
         try:
             yield
         finally:

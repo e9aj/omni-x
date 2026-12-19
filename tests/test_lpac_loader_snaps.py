@@ -38,6 +38,7 @@ class FakeRegistry:
     KEY_WRITE = 2
     KEY_WOW64_64KEY = 4
     REG_DWORD = 4
+    REG_SZ = 1
 
     def __init__(self, values=None):
         self.exists = values is not None
@@ -98,7 +99,7 @@ def test_image_flag_restores_existing_value_even_after_diagnostic_failure():
     fake = FakeRegistry({"GlobalFlag": (0x100, FakeRegistry.REG_DWORD)})
     with pytest.raises(RuntimeError, match="synthetic"):
         with _temporary_image_loader_flag(fake):
-            assert fake.values["GlobalFlag"] == (0x102, FakeRegistry.REG_DWORD)
+            assert fake.values["GlobalFlag"] == ("0x00000102", FakeRegistry.REG_SZ)
             raise RuntimeError("synthetic")
     assert fake.values == {"GlobalFlag": (0x100, FakeRegistry.REG_DWORD)}
     assert fake.exists and not fake.deleted
@@ -107,8 +108,22 @@ def test_image_flag_restores_existing_value_even_after_diagnostic_failure():
 def test_image_flag_removes_only_value_and_key_it_created():
     fake = FakeRegistry()
     with _temporary_image_loader_flag(fake):
-        assert fake.values == {"GlobalFlag": (2, FakeRegistry.REG_DWORD)}
+        assert fake.values == {"GlobalFlag": ("0x00000002", FakeRegistry.REG_SZ)}
     assert not fake.exists and fake.deleted and fake.values == {}
+
+
+def test_existing_string_flag_is_preserved_and_invalid_values_fail_closed():
+    original = {"GlobalFlag": ("0x00000100", FakeRegistry.REG_SZ)}
+    fake = FakeRegistry(original)
+    with _temporary_image_loader_flag(fake):
+        assert fake.values["GlobalFlag"] == ("0x00000102", FakeRegistry.REG_SZ)
+    assert fake.values == original
+    for invalid in ("unrecognised", "0x100000000", "-1"):
+        fake = FakeRegistry({"GlobalFlag": (invalid, FakeRegistry.REG_SZ)})
+        with pytest.raises(RuntimeError):
+            with _temporary_image_loader_flag(fake):
+                pytest.fail("invalid flag accepted")
+        assert fake.values == {"GlobalFlag": (invalid, FakeRegistry.REG_SZ)}
 
 
 def test_existing_image_debugger_prevents_diagnostic_without_change():

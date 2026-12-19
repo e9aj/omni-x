@@ -1,9 +1,6 @@
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { GoalJsonChecks } from "./GoalJsonChecks";
-import { LearningRatingCorrection } from "./LearningRatingCorrection";
-import { WorkforceOutcomeReviewView } from "./WorkforceOutcomeReview";
 import { requireWorkforceOutcomeReview, type WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -128,6 +125,9 @@ const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((mod
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
+const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
+const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection").then((module) => ({ default: module.LearningRatingCorrection })));
+const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -5099,7 +5099,7 @@ export function App() {
         <label>Original saved instruction<textarea readOnly rows={6} value={comparison.source_instruction} /></label>
         <label>Proposed instruction<textarea readOnly rows={8} value={comparison.proposed_instruction} /></label>
         <p className="muted">The comparison checks the saved instruction change. It does not run a trial or establish improved quality.</p>
-        <WorkforceOutcomeReviewView review={comparison.outcome_review} />
+        <FeatureLoadBoundary feature="Workforce outcome review"><Suspense fallback={<p role="status">Loading outcome review…</p>}><WorkforceOutcomeReviewView review={comparison.outcome_review} /></Suspense></FeatureLoadBoundary>
         <button type="button" onClick={() => setWorkforceProposalComparison(null)}>Clear instruction comparison</button>
       </section>}
     </div>;
@@ -7031,11 +7031,11 @@ export function App() {
               {learning.reviews.length === 0 ? <p className="muted">No task evaluations yet.</p> : learning.reviews.slice(0, 20).map((review) => <article className="candidate" key={review.id}>
                 <strong>{review.agent_role} · {review.rating}/5</strong><span>Task {review.task_id.slice(0, 8)} · {review.evidence.duration_seconds == null ? "duration unavailable" : `${Math.round(review.evidence.duration_seconds)} seconds`} · {review.evidence.attempts} attempt{review.evidence.attempts === 1 ? "" : "s"}</span>
                 {review.feedback && <p>{review.feedback}</p>}
-                <LearningRatingCorrection key={`${review.id}:${review.updated}`} review={review} connected={status.connected} onSaved={async () => {
+                <FeatureLoadBoundary key={`${review.id}:${review.updated}`} feature="Learning rating correction"><Suspense fallback={<p role="status">Loading rating correction…</p>}><LearningRatingCorrection review={review} connected={status.connected} onSaved={async () => {
                   await refreshLearning();
                   try { await refreshWorkforceLearning(); }
                   catch { setWorkforceLearningStatus("Rating corrected. Reload Workforce learning to review changed evidence."); }
-                }} />
+                }} /></Suspense></FeatureLoadBoundary>
                 {review.instruction_proposal && <details open={review.state === "pending"}><summary>Instruction proposal · {review.state}</summary><pre>{review.instruction_proposal}</pre>{review.state === "pending" && <div><button type="button" aria-label={`Approve proposal for task ${review.task_id}`} disabled={!status.connected} onClick={() => void decideLearning(review, "approved")}>Approve for manual use</button><button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "rejected")}>Reject</button></div>}{review.state === "approved" && <div><label>Saved Workforce role<select aria-label={`Workforce target for proposal ${review.id}`} value={learningProposalTargets[review.id] ?? ""} onChange={(event) => setLearningProposalTargets((items) => ({ ...items, [review.id]: event.target.value }))}><option value="">Choose {review.agent_role}</option>{review.evidence.workforce ? workforce.flatMap((team) => team.id === review.evidence.workforce?.workforce_id && team.revision === review.evidence.workforce?.workforce_revision ? team.tasks.flatMap((task, index) => task.agent_id === review.evidence.workforce?.agent_id && task.role === review.agent_role ? [<option key={`${team.id}:${index}`} value={`${team.id}:${index}`}>{team.name} · {task.role} · source agent</option>] : []) : []) : []}</select></label><button type="button" disabled={!status.connected || !learningProposalTargets[review.id]} onClick={() => stageApprovedLearningProposal(review)}>Review proposal in Workforce draft</button><small>Nothing is saved automatically. New generated proposals preserve the saved assignment and append a bounded procedure check; older proposals may need fresh manual review. Inspect the draft and use the normal versioned Save control. Permissions, tools and models do not change.</small></div>}<small>Approval records permission for manual use only; this proposal stays untrusted text until you choose a saved role and explicitly save the reviewed draft.</small></details>}
                 <button type="button" disabled={!status.connected} onClick={() => void decideLearning(review, "deleted")}>Delete evaluation</button>
                 {review.rating >= 4 && review.evidence.task_state === "completed" && <button type="button" disabled={!status.connected} onClick={() => void draftLearnedWorkflow(review.task_id)}>Create workflow draft</button>}
@@ -7392,12 +7392,12 @@ export function App() {
                               {goalJsonCheck.status === "matched" && <button type="button" onClick={() => stageGoalJsonCheckEvidence(goal, item, index)}>Copy check summary to evidence draft</button>}
                             </>}
                           </fieldset>
-                          {item.job_id && <GoalJsonChecks key={`${goal.id}:${item.id}:${item.job_id}:${goalResultReview.digest}`}
+                          {item.job_id && <FeatureLoadBoundary key={`${goal.id}:${item.id}:${item.job_id}:${goalResultReview.digest}`} feature="Goal JSON checks"><Suspense fallback={<p role="status">Loading JSON checks…</p>}><GoalJsonChecks
                             binding={{ goalId: goal.id, stepId: item.id, jobId: item.job_id, digest: goalResultReview.digest }}
                             onDraft={(text) => {
                               if (goalEvidence[reviewKey]?.trim() && !window.confirm("Replace the current unsaved evidence note with the matched checks?")) return;
                               setGoalEvidence((values) => ({ ...values, [reviewKey]: text }));
-                            }} />}
+                            }} /></Suspense></FeatureLoadBoundary>}
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
                           <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
                           <button type="button" onClick={() => { setGoalResultReview(null); setGoalResultExcerpt(""); }}>Clear loaded result from this window</button>

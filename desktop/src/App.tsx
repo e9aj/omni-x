@@ -25,7 +25,7 @@ import { parseSecuritySarifComparison, parseSecuritySarifPreview, SecuritySarifP
 import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 import { reviewedSecurityWorklistCsv } from "./security-worklist-export";
-import { requireExactQueuedDraft } from "./queue-draft";
+import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
@@ -729,6 +729,8 @@ export function App() {
   const [queueRefreshStatus, setQueueRefreshStatus] = useState("");
   const [queuedDraftId, setQueuedDraftId] = useState<string>();
   const [queueDraftError, setQueueDraftError] = useState("");
+  const [queueRevisionSaving, setQueueRevisionSaving] = useState(false);
+  const queueRevisionSavingRef = useRef(false);
   const [pendingQueueContinuation, setPendingQueueContinuation] = useState<{ sessionId: string; item: QueuedMessage; provider: string; model: string; mode: string }>();
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
@@ -2349,9 +2351,17 @@ export function App() {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
       });
       if (sessionIdRef.current !== sessionId) return false;
-      if (action === "add" && result.item) setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
-      else if (result.queue) publishQueuedMessages(result.queue);
-      if (action === "add" && result.item) queueReadRevisionRef.current++;
+      if (action === "add") {
+        if (!result.item || typeof result.item.id !== "string" || !result.item.id ||
+            result.item.content !== content || result.item.dispatch_state !== "pending" ||
+            queuedMessages.some((entry) => entry.id === result.item?.id)) {
+          throw new Error("Saved queue acknowledgement was invalid; refresh before retrying.");
+        }
+        setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
+        queueReadRevisionRef.current++;
+        return true;
+      }
+      if (result.queue) publishQueuedMessages(result.queue);
       return action !== "remove" && action !== "complete" || result.removed === true;
     } catch (error) { setModelsError(String(error)); return false; }
   }
@@ -2572,6 +2582,11 @@ export function App() {
     setScreenChatDraftError("");
     if (running) {
       if (temporarySession) { setModelsError("Temporary chats do not retain a message queue."); return; }
+      if (queueRevisionSavingRef.current) return;
+      if (queuedDraftId) {
+        setQueueDraftError("This draft is already saved in the queue. Edit that item or wait for the active response before sending it.");
+        return;
+      }
       if (await changeQueuedMessage("add", undefined, text)) { setPrompt(""); setQueuedDraftId(undefined); }
       return;
     }
@@ -2839,6 +2854,40 @@ export function App() {
         ...items,
         { role: "error", content: String(error) },
       ]);
+    }
+  }
+  async function stopAndQueueRevisedRequest() {
+    if (queueRevisionSavingRef.current || !runningRef.current || !sessionId || temporarySession || !status.connected || sessionLoading) return;
+    const visibleDraft = document.querySelector<HTMLTextAreaElement>('form.composer textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
+    let content: string;
+    try {
+      content = prepareStoppedTaskFollowUp(visibleDraft, queuedDraftId);
+    } catch (error) {
+      setQueueDraftError(error instanceof Error ? error.message : "The revised request could not be queued.");
+      return;
+    }
+    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText)) {
+      setScreenChatDraftError("The reviewed screenshot text or its Chat draft changed. Update or remove the exact staged block before saving this revision.");
+      return;
+    }
+    queueRevisionSavingRef.current = true;
+    setQueueRevisionSaving(true);
+    // This owner action revokes any foreground batch before the new row is
+    // saved. The row remains inert until the owner starts it explicitly.
+    try {
+      stopQueueContinuation();
+      const saved = await changeQueuedMessage("add", undefined, content);
+      if (!saved) {
+        setQueueDraftError("The revised request was not confirmed in the saved queue. Review the queue before stopping or trying again.");
+        return;
+      }
+      setPrompt("");
+      setQueuedDraftId(undefined);
+      setQueueDraftError("");
+      if (runningRef.current) await stop();
+    } finally {
+      queueRevisionSavingRef.current = false;
+      setQueueRevisionSaving(false);
     }
   }
   async function decide(id: string, decision: "approve" | "reject") {
@@ -5927,7 +5976,8 @@ export function App() {
               <div className="composer-footer">
                 <div className="composer-shortcuts"><button type="button" onClick={() => navigateTo("Memory", "Brain")}><Icon name="brain" /><span>Brain</span></button><button type="button" onClick={() => navigateTo("Models", "Models")}><Icon name="models" /><span>{model || "Choose model"}</span></button><label className="mode-control"><span className="sr-only">Execution mode</span><select aria-label="Execution mode" value={routingMode || "FREE"} disabled={!status.connected || running} onChange={(event) => { const next = event.target.value; if (next === "FREE" && provider === "chatgpt") { setModelsError("Strict Free blocks ChatGPT plan inference. Switch providers in Models first."); return; } void invoke<{ mode: string }>("backend_set_mode", { mode: next }).then((result) => { setRoutingMode(result.mode); setModelsError(undefined); }).catch((error) => setModelsError(String(error))); }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label><button type="button" onClick={() => navigateTo("Voice", "Voice")}><Icon name="voice" /><span>Voice</span></button></div>
                 {writingStyleEnabled && learnedWritingStyle && <small className="composer-style-status" role="status">Reviewed writing style included with this request</small>}
-                {running && !temporarySession && <button type="submit" className="queue-submit" disabled={!prompt.trim() || queuedMessages.length >= 50} aria-label="Queue follow-up">Queue follow-up</button>}
+                {running && !temporarySession && <button type="submit" className="queue-submit" disabled={queueRevisionSaving || !prompt.trim() || queuedMessages.length >= 50} aria-label="Queue follow-up">Queue follow-up</button>}
+                {running && !temporarySession && <button type="button" className="queue-submit" disabled={queueRevisionSaving || !prompt.trim() || queuedMessages.length >= 50 || Boolean(queuedDraftId) || !status.connected} onClick={() => void stopAndQueueRevisedRequest()}>{queueRevisionSaving ? "Saving revision…" : "Stop and queue revision"}</button>}
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { confirmWorkspaceUpdate, reviewWorkspaceUpdate } from "./workspace-profile-update.ts";
+import { confirmWorkspaceRename, confirmWorkspaceUpdate, reviewWorkspaceRename, reviewWorkspaceUpdate } from "./workspace-profile-update.ts";
 import { WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence.ts";
 
 const appearance = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296,
@@ -58,4 +58,28 @@ test("failed persistence retains the previous profile snapshot", () => {
   };
   assert.throws(() => confirmWorkspaceUpdate(db, review, current), /not changed/);
   assert.equal(db.getItem(WORKSPACE_PROFILES_KEY), original);
+});
+
+test("reviewed rename changes only the name and preserves private references", () => {
+  const db = storage();
+  const review = reviewWorkspaceRename(db, "one", "  Research  ");
+  assert.deepEqual([review.before, review.after], ["Local", "Research"]);
+  confirmWorkspaceRename(db, review, "  Research  ");
+  assert.deepEqual(JSON.parse(db.getItem(WORKSPACE_PROFILES_KEY)), [
+    { ...saved, name: "Research" }, { ...saved, id: "two", name: "Other" },
+  ]);
+});
+
+test("rename rejects collisions, invalid names and stale reviews", () => {
+  const db = storage();
+  for (const name of ["other", "", "x".repeat(51), "bad\nname"]) assert.throws(() => reviewWorkspaceRename(db, "one", name));
+  assert.throws(() => reviewWorkspaceRename(storage([saved, saved]), "one", "New"));
+  const review = reviewWorkspaceRename(db, "one", "New");
+  const original = db.getItem(WORKSPACE_PROFILES_KEY);
+  assert.throws(() => confirmWorkspaceRename(db, review, "Different"));
+  assert.equal(db.getItem(WORKSPACE_PROFILES_KEY), original);
+  db.setItem(WORKSPACE_PROFILES_KEY, JSON.stringify([saved]));
+  const changed = db.getItem(WORKSPACE_PROFILES_KEY);
+  assert.throws(() => confirmWorkspaceRename(db, review, "New"));
+  assert.equal(db.getItem(WORKSPACE_PROFILES_KEY), changed);
 });

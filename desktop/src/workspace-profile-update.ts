@@ -6,6 +6,28 @@ export type WorkspacePreferences = Omit<PortableWorkspaceProfile, "version" | "n
 type PreferenceChange = { label: string; before: string; after: string };
 export type WorkspaceUpdateReview = { id: string; source: string; before: PortableWorkspaceProfile;
   after: PortableWorkspaceProfile; changes: PreferenceChange[] };
+export type WorkspaceRenameReview = { id: string; source: string; before: string; after: string };
+
+/** Review a local name change without changing any saved routing or references. */
+export function reviewWorkspaceRename(storage: StorageAccess, id: string, proposed: string): WorkspaceRenameReview {
+  const source = storage.getItem(WORKSPACE_PROFILES_KEY);
+  const profiles = storedProfiles(source);
+  const matches = profiles.filter((item) => item.id === id);
+  const after = proposed.trim();
+  if (!id || matches.length !== 1 || source === null || typeof matches[0].name !== "string") throw new Error("The saved profile could not be identified uniquely.");
+  if (!after || after.length > 50 || /[\u0000-\u001f\u007f]/.test(after)) throw new Error("Enter a name up to 50 characters without control characters.");
+  if (profiles.some((item) => item.id !== id && typeof item.name === "string" && item.name.toLocaleLowerCase() === after.toLocaleLowerCase())) throw new Error("A saved profile already uses that name.");
+  const before = matches[0].name;
+  if (before === after) throw new Error("Enter a different name to review.");
+  return { id, source, before, after };
+}
+
+export function confirmWorkspaceRename(storage: StorageAccess, review: WorkspaceRenameReview, proposed: string): void {
+  const fresh = reviewWorkspaceRename(storage, review.id, proposed);
+  if (fresh.source !== review.source || fresh.before !== review.before || fresh.after !== review.after) throw new Error("The name or saved profiles changed after review. Review the rename again.");
+  const profiles = storedProfiles(fresh.source).map((item) => item.id === fresh.id ? { ...item, name: fresh.after } : item);
+  persistWorkspaceProfiles(storage, profiles);
+}
 
 function storedProfiles(source: string | null): Array<Record<string, unknown>> {
   if (source === null) throw new Error("No saved workspace profiles are available. Reload and try again.");

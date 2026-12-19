@@ -3282,6 +3282,7 @@ export function App() {
   function saveWorkspaceProfile() {
     const name = workspaceProfileName.trim();
     if (!name || name.length > 50 || /[\u0000-\u001f\u007f]/.test(name)) { setWorkspaceProfileNotice("Enter a workspace profile name up to 50 characters without control characters."); return; }
+    if (workspaceProfiles.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) { setWorkspaceProfileNotice("A saved profile already uses that name."); return; }
     if (workspaceProfiles.length >= 12) { setWorkspaceProfileNotice("Delete a saved workspace profile before adding another; the local limit is 12."); return; }
     const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const item: WorkspaceProfile = {
@@ -8446,7 +8447,7 @@ export function App() {
                         reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard",
                       }} onSaved={() => {
                         setWorkspaceProfiles(loadWorkspaceProfiles());
-                        setWorkspaceProfileNotice(`Updated preferences for “${item.name}” on this device.`);
+                        setWorkspaceProfileNotice("Updated the saved workspace profile on this device.");
                       }} />
                     </Suspense></FeatureLoadBoundary>
                   </article>)}

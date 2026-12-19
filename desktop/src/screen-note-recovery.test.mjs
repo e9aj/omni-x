@@ -1,0 +1,35 @@
+import { strict as assert } from "node:assert";
+import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+if (!globalThis.crypto) Object.defineProperty(globalThis, "crypto", { value: webcrypto });
+const source = readFileSync(new URL("./screen-note-recovery.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { fingerprintScreenNote, exactScreenNoteReadback, isExplicitMissingScreenNote, screenNoteDestinationAvailable } = module.exports;
+
+const path = "screen/review.md";
+const content = "# Synthetic review\n\nPrivate-looking text λ must not remain in the recovery lock.\n";
+const note = await fingerprintScreenNote(path, content);
+assert.deepEqual(Object.keys(note).sort(), ["note_bytes", "note_sha256", "path"]);
+assert.equal(note.note_bytes, new TextEncoder().encode(content).length);
+assert.equal(note.note_sha256.length, 64);
+assert.equal(JSON.stringify(note).includes("Private-looking"), false);
+assert.equal((await fingerprintScreenNote("screen/unicode.md", "😀".repeat(20_000))).note_bytes, 80_000);
+await assert.rejects(() => fingerprintScreenNote("screen/oversized.md", "a".repeat(100_001)), /No Brain note creation was attempted/);
+assert.equal(await exactScreenNoteReadback(note, { path, content }), true);
+assert.equal(await exactScreenNoteReadback(note, { path, content: content.replace("λ", "x") }), false);
+assert.equal(await exactScreenNoteReadback(note, { path: "screen/other.md", content }), false);
+assert.equal(await exactScreenNoteReadback({ ...note, note_bytes: 0 }, { path, content }), false);
+assert.equal(await exactScreenNoteReadback({ ...note, note_sha256: "bad" }, { path, content }), false);
+assert.equal(screenNoteDestinationAvailable("", [], ""), false);
+assert.equal(screenNoteDestinationAvailable(path, [], ""), true);
+assert.equal(screenNoteDestinationAvailable("SCREEN/REVIEW.MD", [note], ""), false);
+assert.equal(screenNoteDestinationAvailable("screen/other.md", [note], ""), true);
+assert.equal(screenNoteDestinationAvailable("SCREEN/REVIEW.MD", [], path), false);
+assert.equal(screenNoteDestinationAvailable("cafe\u0301.md", [{ ...note, path: "café.md" }], ""), false);
+assert.equal(isExplicitMissingScreenNote(new Error("Brain note not found")), true);
+assert.equal(isExplicitMissingScreenNote(new Error("Network failed")), false);
+console.log("screen note recovery checks passed");

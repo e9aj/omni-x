@@ -55,6 +55,56 @@ def review_failed_goal_recovery(store, goal_id):
     return proposal
 
 
+def test_saved_goal_pages_reach_older_objectives_without_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-goal-page-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        store = server.tasks.store
+        all_ids = []
+        for index in range(125):
+            priority = ("high", "normal", "low")[index % 3]
+            all_ids.append(store.create_goal(f"Review local fixture {index}",
+                                              [f"Check fixture {index}"], priority=priority)["id"])
+        # Equal timestamps exercise the immutable ID tie-breaker within each
+        # priority band without depending on test-machine clock resolution.
+        with store.db:
+            store.db.execute("UPDATE goals SET updated=1234.0")
+        first = store.goal_page()
+        assert len(first["goals"]) == 100 and first["older_cursor"]
+        second = store.goal_page(first["older_cursor"])
+        assert len(second["goals"]) == 25 and second["older_cursor"] is None
+        paged_ids = [item["id"] for page in (first, second) for item in page["goals"]]
+        assert len(paged_ids) == len(set(paged_ids)) == 125
+        assert set(paged_ids) == set(all_ids)
+        assert [item["id"] for item in first["goals"]] == [item["id"] for item in store.goals()]
+        expected = [row["id"] for row in store.db.execute(
+            "SELECT id FROM goals ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,updated DESC,id DESC")]
+        assert paged_ids == expected
+
+        base = f"http://127.0.0.1:{server.server_port}/v1/goals"
+        headers = {"Authorization": "Bearer synthetic-goal-page-token", "Origin": "tauri://localhost"}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(base, timeout=3)
+        assert denied.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=5) as response:
+            initial = json.load(response)
+        assert initial["older_cursor"] == first["older_cursor"]
+        with urllib.request.urlopen(urllib.request.Request(
+                f"{base}/page?after={initial['older_cursor']}", headers=headers), timeout=5) as response:
+            older = json.load(response)
+        assert [item["id"] for item in older["goals"]] == [item["id"] for item in second["goals"]]
+        for suffix in ("?after=bad", "?after=A", f"?after={first['older_cursor']}&extra=1"):
+            with pytest.raises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(urllib.request.Request(f"{base}/page{suffix}", headers=headers), timeout=5)
+            assert invalid.value.code == 400
+        assert store.jobs(10) == []
+    finally:
+        server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
 def test_goal_history_pages_exact_saved_events_without_replaying_work(tmp_path):
     store = Store(tmp_path / "goal-history-pages.sqlite")
     try:

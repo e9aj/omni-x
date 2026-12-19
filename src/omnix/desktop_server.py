@@ -481,7 +481,16 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     self._json(409, {"error": str(exc)})
         elif self.path == "/v1/goals":
-            self._json(200, {"goals": self.server.tasks.store.goals()})
+            self._json(200, self.server.tasks.store.goal_page())
+        elif urlsplit(self.path).path == "/v1/goals/page":
+            cursor_values = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if set(cursor_values) != {"after"} or len(cursor_values["after"]) != 1:
+                self._json(400, {"error": "goal page cursor is invalid"})
+            else:
+                try:
+                    self._json(200, self.server.tasks.store.goal_page(after=cursor_values["after"][0]))
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
         elif self.path.startswith("/v1/goals/"):
             parts = urlsplit(self.path).path.split("/")
             if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "execution-preview", "history"}

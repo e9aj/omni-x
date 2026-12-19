@@ -1973,6 +1973,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goals_page(after: String) state {
+        if after.is_empty() || after.len() > 200 || !after.bytes().all(|byte|
+            byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_') {
+            return Err("invalid goal page cursor".into());
+        }
+        request(&state, "GET", &format!("/v1/goals/page?after={after}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goal_evidence_bindings(id: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid goal identifier".into()); }
         request(&state, "GET", &format!("/v1/goals/{id}/evidence-bindings"), None)
@@ -3027,6 +3037,7 @@ fn main() {
             backend_workforce_proposal_history,
             backend_workforce_proposal_inbox,
             backend_goals,
+            backend_goals_page,
             backend_goal_evidence_bindings,
             backend_goal_execution_preview,
             backend_goal_history_page,

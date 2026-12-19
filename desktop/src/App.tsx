@@ -210,6 +210,24 @@ type TaskItem = {
 };
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalListPage = { goals: GoalItem[]; older_cursor: string | null; page_limit: number };
+function requireGoalListPage(result: GoalListPage): GoalListPage {
+  if (!result || result.page_limit !== 100 || !Array.isArray(result.goals) || result.goals.length > 100 ||
+      !(result.older_cursor === null || (typeof result.older_cursor === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(result.older_cursor))) ||
+      new Set(result.goals.map((item) => item?.id)).size !== result.goals.length ||
+      !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" &&
+        Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 &&
+        Array.isArray(item.history) && item.history.length <= 100 && item.history.every((event) =>
+          event && Number.isSafeInteger(event.id) && typeof event.detail === "string" &&
+          event.detail.length <= 300 && Number.isFinite(event.created)) &&
+        (item.workforce_id == null || typeof item.workforce_id === "string") &&
+        (item.workforce_revision == null || typeof item.workforce_revision === "string") &&
+        ["draft", "active", "paused", "cancelled", "completed"].includes(item.state) &&
+        ["low", "normal", "high"].includes(item.priority) && Number.isFinite(item.updated))) {
+    throw new Error("Saved Goal page is invalid.");
+  }
+  return result;
+}
 type GoalHistoryEvent = GoalItem["history"][number];
 type OlderGoalHistory = { events: GoalHistoryEvent[]; cursor: number | null; notice: string };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; failure_category: "cancelled" | "duplicate_criterion" | "deadline" | "not_recorded_started" | "execution_failed"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
@@ -844,6 +862,39 @@ export function App() {
   const [goalExecutionPreview, setGoalExecutionPreview] = useState<GoalExecutionPreview | null>(null);
   const [goalPreviewBusy, setGoalPreviewBusy] = useState<string | null>(null);
   const [goalPreviewNotice, setGoalPreviewNotice] = useState<{ goalId: string; text: string } | null>(null);
+  const [goalOlderCursor, setGoalOlderCursor] = useState<string | null>(null);
+  const [goalOlderBusy, setGoalOlderBusy] = useState(false);
+  const [goalListNotice, setGoalListNotice] = useState("");
+  const goalPageEpoch = useRef(0);
+  function acceptFirstGoalPage(result: GoalListPage) {
+    const page = requireGoalListPage(result);
+    goalPageEpoch.current += 1;
+    setGoals(page.goals);
+    setGoalOlderCursor(page.older_cursor);
+    setGoalListNotice("");
+  }
+  async function loadOlderGoals() {
+    const cursor = goalOlderCursor;
+    if (!status.connected || !cursor || goalOlderBusy) return;
+    const epoch = goalPageEpoch.current;
+    setGoalOlderBusy(true); setGoalListNotice("");
+    try {
+      const page = requireGoalListPage(await invoke<GoalListPage>("backend_goals_page", { after: cursor }));
+      if (goalPageEpoch.current !== epoch) return;
+      if (page.older_cursor === cursor || (!page.goals.length && page.older_cursor)) throw new Error("Saved Goal page did not advance.");
+      setGoals((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...page.goals.filter((item) => !seen.has(item.id))];
+      });
+      setGoalOlderCursor(page.older_cursor);
+    } catch (error) { setGoalListNotice(`Older saved goals could not be loaded: ${String(error)}`); }
+    finally { setGoalOlderBusy(false); }
+  }
+  async function refreshSavedGoals() {
+    if (!status.connected || goalOlderBusy) return;
+    try { acceptFirstGoalPage(await invoke<GoalListPage>("backend_goals")); }
+    catch (error) { setGoalListNotice(`Saved goals could not be refreshed: ${String(error)}`); }
+  }
   useEffect(() => {
     if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); setGoalRecoveryReview(null); setGoalRecoveryNote(""); }
   }, [section]);
@@ -2204,9 +2255,8 @@ export function App() {
     let current = true;
     const refresh = async () => {
       try {
-        const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
-        if (!Array.isArray(result?.goals) || result.goals.length > 100 || !result.goals.every((item) => item && typeof item.id === "string" && typeof item.objective === "string" && Array.isArray(item.acceptance_criteria) && Array.isArray(item.steps) && item.steps.length <= 10 && Array.isArray(item.history) && item.history.length <= 100 && item.history.every((event) => event && Number.isSafeInteger(event.id) && typeof event.detail === "string" && event.detail.length <= 300 && Number.isFinite(event.created)) && (item.workforce_id == null || typeof item.workforce_id === "string") && (item.workforce_revision == null || typeof item.workforce_revision === "string") && ["draft", "active", "paused", "cancelled", "completed"].includes(item.state))) throw new Error("Goal history is invalid.");
-        if (current) setGoals(result.goals);
+        const result = requireGoalListPage(await invoke<GoalListPage>("backend_goals"));
+        if (current) acceptFirstGoalPage(result);
       } catch (error) { if (current) setModelsError(String(error)); }
     };
     void refresh();
@@ -4337,8 +4387,7 @@ export function App() {
         await invoke("backend_goal_create", { objective, acceptanceCriteria: criteria, priority: goalPriority, requestLimit: goalRequestLimit, tokenLimit: goalTokenLimit, paidAuthorized: goalPaidAuthorized, workforceId, workforceRevision });
       }
       setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding("");
-      const result = await invoke<{ goals: GoalItem[] }>("backend_goals");
-      setGoals(result.goals);
+      acceptFirstGoalPage(await invoke<GoalListPage>("backend_goals"));
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
@@ -4395,8 +4444,8 @@ export function App() {
     setGoalBusy(true);
     try {
       await invoke("backend_goal_action", { id: goal.id, action, evidence: null, acceptedCriteria: null, stepIndex: null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
-      const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
-      setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
+      const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
       if (action === "start" || action === "resume") { setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice(""); }
       setModelsError(undefined);
     } catch (error) {
@@ -4568,8 +4617,8 @@ export function App() {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review.result));
       const resultSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       await invoke("backend_goal_action", { id: goal.id, action: "accept_verified", evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt });
-      const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
-      setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
+      const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
       setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
       setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
@@ -4623,8 +4672,7 @@ export function App() {
     try {
       const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", { id: goal.id, action: "replan", stepIndex, expectedStepId: step.id, expectedJobId: step.job_id ?? null, revisedCriterion: revised });
       if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false) throw new Error("The replan acknowledgement was invalid.");
-      const refreshed = await invoke<{ goals: GoalItem[] }>("backend_goals");
-      setGoals(refreshed.goals);
+      acceptFirstGoalPage(await invoke<GoalListPage>("backend_goals"));
       setGoalReplanDraft((items) => { const next = { ...items }; delete next[key]; return next; });
       setGoalReplanNotice((items) => ({ ...items, [key]: "Revised milestone saved. No task was queued. Resume a paused goal explicitly when ready." }));
     } catch (error) { setGoalReplanNotice((items) => ({ ...items, [key]: `Replan was not confirmed: ${String(error)}` })); }
@@ -7103,6 +7151,9 @@ export function App() {
                 <button type="submit" disabled={!status.connected || goalBusy || goalDraftBusy || !goalObjective.trim() || !goalCriteriaText.trim() || goalCriteriaText.split(/\r?\n/).filter((item) => item.trim()).length > 10}>{goalBusy ? "Saving goal" : goalEditingId ? "Save goal plan" : "Create goal plan"}</button>
                 {goalEditingId && <button type="button" onClick={() => { setGoalEditingId(undefined); setGoalObjective(""); setGoalCriteriaText(""); setGoalPaidAuthorized(false); setGoalWorkforceBinding(""); }}>Cancel plan edit</button>}
               </form>
+              <p className="muted">Showing {goals.length} saved goal{goals.length === 1 ? "" : "s"}{goalOlderCursor ? "; older goals are available" : ""}. Refresh after changing a plan to review the current order.</p>
+              <button type="button" disabled={!status.connected || goalOlderBusy || goalBusy} onClick={() => void refreshSavedGoals()}>Refresh saved goals</button>
+              {goalListNotice && <p role="alert">{goalListNotice}</p>}
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
                 const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
@@ -7222,6 +7273,7 @@ export function App() {
                   {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}
                 </article>;
               })}
+              {goalOlderCursor && <button type="button" disabled={!status.connected || goalOlderBusy || goalBusy} onClick={() => void loadOlderGoals()}>{goalOlderBusy ? "Loading older goals…" : "Show older saved goals"}</button>}
             </section>}
             {status.connected && tasksLoaded && !tasksLoading && !tasksError && (
               <div className="queue-summary" aria-label={section === "Agents" ? "Delegated jobs within 50 recent tasks" : "Recent task overview, up to 50 tasks"}>

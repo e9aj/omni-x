@@ -7,6 +7,8 @@ import time
 import uuid
 import math
 import hashlib
+import base64
+import binascii
 import os
 import re
 from functools import wraps
@@ -1336,9 +1338,55 @@ class Store:
 
     @_locked
     def goals(self, limit: int = 100) -> list[dict]:
-        safe_limit = max(1, min(int(limit), 100))
-        rows = self.db.execute(f"SELECT id FROM goals ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, updated DESC LIMIT {safe_limit}").fetchall()  # nosec B608
-        return [self.get_goal(row["id"]) for row in rows]
+        return self.goal_page(limit=limit)["goals"]
+
+    @_locked
+    def goal_page(self, after: str | None = None, limit: int = 100) -> dict:
+        """Read saved objectives beyond the first 100; never change execution."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("goal page size is invalid")
+        cursor = None
+        if after is not None:
+            if not isinstance(after, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", after):
+                raise ValueError("goal page cursor is invalid")
+            try:
+                decoded = base64.urlsafe_b64decode(after + "=" * (-len(after) % 4)).decode("utf-8")
+                cursor = json.loads(decoded)
+            except (ValueError, UnicodeError, binascii.Error) as exc:
+                raise ValueError("goal page cursor is invalid") from exc
+            if (not isinstance(cursor, list) or len(cursor) != 3
+                    or type(cursor[0]) is not int or cursor[0] not in {0, 1, 2}
+                    or type(cursor[1]) not in {int, float} or not math.isfinite(cursor[1])
+                    or not isinstance(cursor[2], str)):
+                raise ValueError("goal page cursor is invalid")
+            try:
+                if str(uuid.UUID(cursor[2])) != cursor[2]:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError("goal page cursor is invalid") from exc
+            canonical = base64.urlsafe_b64encode(json.dumps(cursor, separators=(",", ":")).encode()).decode().rstrip("=")
+            if canonical != after:
+                raise ValueError("goal page cursor is invalid")
+        if cursor is None:
+            rows = self.db.execute(
+                """SELECT id,updated,CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS rank
+                   FROM goals ORDER BY rank,updated DESC,id DESC LIMIT ?""", (limit + 1,)).fetchall()
+        else:
+            rows = self.db.execute(
+                """WITH ranked AS (SELECT id,updated,
+                      CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS rank FROM goals)
+                   SELECT id,updated,rank FROM ranked
+                   WHERE rank>? OR (rank=? AND (updated<? OR (updated=? AND id<?)))
+                   ORDER BY rank,updated DESC,id DESC LIMIT ?""",
+                (cursor[0], cursor[0], cursor[1], cursor[1], cursor[2], limit + 1)).fetchall()
+        selected = rows[:limit]
+        older_cursor = None
+        if len(rows) > limit:
+            last = selected[-1]
+            payload = [last["rank"], last["updated"], last["id"]]
+            older_cursor = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+        return {"goals": [self.get_goal(row["id"]) for row in selected], "older_cursor": older_cursor,
+                "page_limit": limit}
 
     @_locked
     def active_goal_batch(self, after_id: str = "", limit: int = 100) -> list[dict]:

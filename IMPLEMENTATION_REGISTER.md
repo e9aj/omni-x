@@ -773,3 +773,9 @@ The signed source-runtime integrity check, three paired fresh-profile/warm start
 
 
 Local Python validation at 8b66d3a passed with 1,206 passed and 55 skipped. Security passed at that exact head. The hosted CI and Windows runs were still in progress at review. The disabled provider broker retains the existing cancellable transport, and historical adaptive comparisons require an exactly matching saved definition.
+
+### 19 December 2026 — combined governed journeys and Windows evidence
+
+Exact 8b66d3a passed CI and Security and failed Windows Desktop. The hosted runtime diagnostic confirmed that the original signed Python DLL was denied inside LPAC, while a manifest-removed disposable copy loaded. Removing only Common Controls still failed. The specific denied resource remains unknown. Commit d96535e adds bounded manifest declaration comparisons, and 433be41 reports fixed diagnostic failure categories without raw traces. No product runtime is modified.
+
+Goal Mode supports owner-configured content-only JSON checks and paused-plan archive/restore with checkpoint, dependency and budget guards. Adaptive comparison requires historically equivalent saved definitions. Guardian reviews saved activity against authorised scope, with incomplete and unverified evidence labelled. AI Migration can select the currently viewed Markdown page while retaining source-bound review. These journeys have focused test evidence. The full local Python suite at 7a8fae3 passed 1,241 tests with 55 skipped. Rust tests and Clippy passed there. The frontend build and 150 tests passed at d51b6ae after correcting a stale comparison fixture. Later combined exact-head validation is in progress.

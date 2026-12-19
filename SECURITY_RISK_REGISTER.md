@@ -403,3 +403,7 @@ High — cold input measured 7,530 ms at 9c9791c, exceeding the three-second tar
 High — actual product LPAC boot remains unproven. The opt-in hosted experiment uses pinned source and a separate disposable bundle. It does not replace the signed product runtime or grant a capability. A successful experiment would still require an approved production supply-chain design and actual filesystem, network, process and credential boundary proof. Parent supervision uses a child-local, non-inheritable handle with query-limited and wait rights only. Existing provider routing remains unchanged.
 
 The startup diagnostic now requests command lines only for owned WebView processes. Paired fresh-profile measurements cannot establish OS-cold startup. Strict packaged acceptance and the three-second target remain open.
+
+### 19 December 2026 — actual worker and startup gate
+
+High: exact 8b66d3a Windows Desktop failed both actual LPAC workers and strict foreground ownership during later packaged journeys. A full manifest removal on a disposable copy loaded, and Common Controls-only removal did not. The new bounded comparisons do not establish a production fix. Restricted execution remains disabled. The same run measured 27,632 ms hidden WebView construction, with ten warm accessible-input samples between 1,148 and 1,175 ms. Three-second cold input remains unproven. Paired fresh-profile measurements now run independently of smoke failure on the disposable hosted runner. No ACL, capability or security setting is broadened.

@@ -1607,3 +1607,9 @@ Subsequent batches cover governed Goal dependency removal, encrypted stage verif
 ### 19 December 2026 — hosted experiment checkpoint
 
 The remote 8b66d3a includes one opt-in hosted CPython source-build experiment. The push marker activates it once. Existing signed product runtime checks and strict acceptance gates remain. Local Python, Rust, frontend and focused protocol tests passed at the checkpoints recorded in the implementation register. Hosted execution, actual worker isolation and cold-start target remain unverified.
+
+### 19 December 2026 — governed journeys and diagnostic checkpoint
+
+Exact 8b66d3a CI and Security passed. Windows Desktop failed actual LPAC boot and later foreground-sensitive journeys. The Common Controls-only removal did not resolve the loader failure. Diagnostic comparisons and fixed failure categories are committed without altering the signed product runtime. Exact d96535e Security passed, with CI and Windows still in progress at review. The source experiment is disposable and cannot authorise production execution.
+
+Subsequent commits add content-only Goal verification, paused milestone archive/restore, exact historical adaptive comparisons, Guardian scope coverage review, and direct selection of a viewed Markdown migration page. Focused tests passed. Full Python at 7a8fae3 passed with 1,241 passed and 55 skipped, Rust tests and Clippy passed, and the frontend build and 150 tests passed at d51b6ae. Combined validation remains subject to exact-head results.

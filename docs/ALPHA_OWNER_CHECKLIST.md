@@ -44,3 +44,10 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Verify actual packaged provider and Guardian protocol checks and independent filesystem, network, process and credential denials before enabling restricted execution.
 - [ ] Exercise the reviewed Goal dependency, Workforce outcome, Guardian remediation, Screen excerpt, Migration saved-note and meeting reconciliation journeys using synthetic local data.
 - [ ] Keep the candidate blocked if any exact-head CI, Security or Windows acceptance gate fails or remains incomplete. The experimental runtime is not a release candidate.
+
+### Next candidate checks
+
+- [ ] Record actual packaged provider and Guardian LPAC results, including bounded manifest comparison categories. Require independent filesystem, network, process and credential denials before enabling restricted execution.
+- [ ] Record all three fresh-profile and warm startup pairs, including failed or slow samples. A fresh profile does not establish an OS-cold start.
+- [ ] Review paused Goal milestone archive/restore, configured content-only verification, Guardian scope coverage and viewed-page Markdown selection using synthetic local data.
+- [ ] Require exact-head CI, Security and packaged Windows acceptance. Preserve strict foreground ownership and record any remaining failure.

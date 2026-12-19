@@ -1164,8 +1164,8 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         if event.get("kind") == "closure_acknowledged":
             try:
                 decision = json.loads(event.get("detail", ""))
-            except (TypeError, ValueError):
-                continue
+            except (TypeError, ValueError) as exc:
+                raise ValueError("assessment closure provenance is invalid") from exc
             count_keys = {"total_findings", "unresolved_count", "critical_or_high_unresolved_count",
                           "accepted_reviews_due_count", "fixed_count"}
             if (isinstance(decision, dict)
@@ -1177,17 +1177,33 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                     and isinstance(decision["as_of_utc"], str)
                     and re.fullmatch(r"\d{4}-\d{2}-\d{2}", decision["as_of_utc"])
                     and all(type(decision[key]) is int and 0 <= decision[key] <= 1000 for key in count_keys)):
+                try:
+                    date.fromisoformat(decision["as_of_utc"])
+                except ValueError as exc:
+                    raise ValueError("assessment closure provenance is invalid") from exc
                 closure_decision = decision
+            else:
+                raise ValueError("assessment closure provenance is invalid")
             continue
         if event.get("kind") == "sarif_imported":
             try:
                 imported = json.loads(event.get("detail", "{}"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("SARIF import provenance is invalid") from exc
+            try:
+                target = normalize_target(imported.get("target")) if isinstance(imported, dict) else None
             except (TypeError, ValueError):
-                continue
-            if (isinstance(imported, dict) and isinstance(imported.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", imported["sha256"])
-                    and isinstance(imported.get("target"), str) and imported.get("provenance") == "unverified"
-                    and isinstance(imported.get("findings_imported"), int) and 0 <= imported["findings_imported"] <= 200):
-                sarif_imports.append(imported)
+                target = None
+            if (not isinstance(imported, dict)
+                    or set(imported) != {"sha256", "target", "results_seen", "findings_imported", "provenance"}
+                    or not isinstance(imported["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", imported["sha256"])
+                    or target != imported["target"] or target not in assessment.get("targets", [])
+                    or type(imported["results_seen"]) is not int or not 0 <= imported["results_seen"] <= 500
+                    or type(imported["findings_imported"]) is not int
+                    or not 0 <= imported["findings_imported"] <= min(200, imported["results_seen"])
+                    or imported["provenance"] != "unverified"):
+                raise ValueError("SARIF import provenance is invalid")
+            sarif_imports.append(imported)
             continue
         if event.get("kind") == "dependency_review_completed":
             dependency_reviews.append(_dependency_review_provenance(event))

@@ -730,6 +730,29 @@ def test_report_fails_closed_when_one_provenance_class_exceeds_its_bound(tmp_pat
     store.db.close()
 
 
+@pytest.mark.parametrize("kind,detail", [
+    ("closure_acknowledged", "not json"),
+    ("closure_acknowledged", json.dumps({"as_of_utc": "2027-02-30", "snapshot_sha256": "a" * 64,
+        "owner_acknowledged": True, "provenance": "saved_assessor_records_not_independently_verified",
+        "total_findings": 0, "unresolved_count": 0, "critical_or_high_unresolved_count": 0,
+        "accepted_reviews_due_count": 0, "fixed_count": 0})),
+    ("sarif_imported", "not json"),
+    ("sarif_imported", json.dumps({"sha256": "a" * 64, "target": "https://outside.example",
+        "results_seen": 1, "findings_imported": 1, "provenance": "unverified"})),
+    ("sarif_imported", json.dumps({"sha256": "a" * 64, "target": "http://127.0.0.1:8080",
+        "results_seen": 0, "findings_imported": 1, "provenance": "unverified"})),
+])
+def test_report_rejects_malformed_or_out_of_scope_saved_provenance(tmp_path, kind, detail):
+    store = Store(tmp_path / "invalid-report-provenance.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    with store.db:
+        store.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+                         (assessment["id"], kind, detail, time.time()))
+    with pytest.raises(ValueError, match="provenance is invalid"):
+        report_markdown(store.security_report_assessment(assessment["id"]))
+    store.db.close()
+
+
 def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings(tmp_path):
     source = tmp_path / "fixture.py"
     source.write_text('result = eval(user_input)\napi_key = "synthetic-private-marker"\n', encoding="utf-8")

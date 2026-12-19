@@ -1,0 +1,31 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const sourceCode = readFileSync(new URL("./migration-excerpt.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(sourceCode, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { previewMigrationExcerpt, migrationExcerptMatches } = module.exports;
+const hash = "a".repeat(64);
+const body = "# Synthetic\n\nVisible λ 😀\nprivate synthetic\n```\n~~~";
+const source = { conversation_id: "example@200", source_sha256: hash,
+  content: `${body}\n\n---\nSource export: \`\"private/path.json\"\`\nSource SHA-256: \`${hash}\`\n` };
+const start = body.indexOf("Visible"), end = start + "Visible λ 😀".length;
+const preview = previewMigrationExcerpt(source, start, end);
+assert.equal(preview.title, "Conversation 201 excerpt");
+assert.ok(preview.note.includes("Visible λ 😀"));
+assert.ok(!preview.note.includes("private synthetic"));
+assert.ok(!preview.note.includes("private/path.json"));
+assert.equal(migrationExcerptMatches(preview, source, start, end), true);
+assert.equal(migrationExcerptMatches(preview, { ...source, content: source.content + "changed" }, start, end), false);
+assert.equal(migrationExcerptMatches(preview, { ...source, conversation_id: "other@200" }, start, end), false);
+assert.equal(migrationExcerptMatches(preview, source, start, end - 1), false);
+assert.equal(migrationExcerptMatches({ ...preview, note: "tampered" }, source, start, end), false);
+assert.throws(() => previewMigrationExcerpt(source, 0, source.content.length));
+assert.throws(() => previewMigrationExcerpt(source, end - 1, end));
+assert.throws(() => previewMigrationExcerpt({ ...source, source_sha256: "b".repeat(64) }, start, end));
+assert.throws(() => previewMigrationExcerpt(source, 0, 8_001));
+const fenced = previewMigrationExcerpt(source, 0, body.length);
+assert.ok(fenced.note.includes("````text\n") || fenced.note.includes("~~~~text\n"));
+console.log("migration excerpt review checks passed");

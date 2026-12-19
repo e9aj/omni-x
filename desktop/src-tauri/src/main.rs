@@ -2552,6 +2552,27 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_add_dependency(id: String, source_step_id: String, target_step_id: String,
+        reason: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
+        let valid_id = |v: &str| v.len() == 36 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        if !valid_id(&id) || !valid_id(&source_step_id) || !valid_id(&target_step_id)
+            || source_step_id == target_step_id || !(20..=500).contains(&reason.trim().chars().count()) {
+            return Err("invalid goal dependency review".into());
+        }
+        let body = match (review_sha256, confirmed) {
+            (None, None) => json!({"action": "preview", "source_step_id": source_step_id,
+                "target_step_id": target_step_id, "reason": reason}),
+            (Some(digest), Some(true)) if digest.len() == 64
+                && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                json!({"action": "save", "source_step_id": source_step_id, "target_step_id": target_step_id,
+                    "reason": reason, "review_sha256": digest, "confirmed": true}),
+            _ => return Err("invalid goal dependency confirmation".into()),
+        };
+        request(&state, "POST", &format!("/v1/goals/{id}/dependency-add"), Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_history(id: String) state {
         if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
         request(&state, "GET", &format!("/v1/workforce/{id}/history"), None)
@@ -3575,6 +3596,7 @@ fn main() {
             backend_goal_reorder_future,
             backend_goal_insert_prerequisite,
             backend_goal_remove_dependency,
+            backend_goal_add_dependency,
             backend_workforce_history,
             backend_workforce_preview,
             backend_workforce_save,

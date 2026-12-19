@@ -1653,6 +1653,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("goal result check fields are invalid")
                 self._json(200, {"check": self._store().check_goal_result_json(
                     parts[3], body["step_id"], body["job_id"], body["expected_sha256"], body["pointer"], body["expected_json"])})
+            elif self.path.startswith("/v1/goals/") and self.path.endswith("/dependency-add"):
+                from .goal_dependency_add import goal_dependency_add
+                parts = self.path.split("/")
+                if len(parts) != 5:
+                    raise ValueError("goal dependency route is invalid")
+                self._json(200, goal_dependency_add(self._store(), parts[3], self._body()))
             elif self.path.startswith("/v1/goals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

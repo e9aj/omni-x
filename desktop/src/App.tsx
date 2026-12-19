@@ -125,6 +125,7 @@ const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
 const StudioView = lazy(() => import("./StudioView"));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
+const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
@@ -8101,12 +8102,11 @@ export function App() {
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 <button type="button" onClick={() => void previewReviewedScreenshotRedaction()}>{screenCropBusy ? "Preparing preview…" : "Preview opaque redaction of selected region"}</button>
                 <button type="button" disabled={screenRedactionRegions.length >= 8} onClick={addScreenRedactionRegion}>Add selected region to redaction queue</button>
-                {screenRedactionRegions.length > 0 && <div className="candidate" aria-label="Queued screenshot redactions">
-                  <p>Queued regions are local pixel rectangles. Review the combined preview before applying.</p>
-                  <ol>{screenRedactionRegions.map((region, index) => <li key={index}>
-                    Left {region.left}, top {region.top}, {region.width} × {region.height} pixels
-                    <button type="button" onClick={() => updateScreenRedactionQueue(screenRedactionRegions.filter((_, item) => item !== index))}>Remove region {index + 1}</button>
-                  </li>)}</ol>
+                {screenRedactionRegions.length > 0 && <div className="candidate">
+                  <FeatureLoadBoundary feature="Screenshot redaction queue"><Suspense fallback={<p role="status">Loading region controls…</p>}><ScreenRedactionQueue
+                    regions={screenRedactionRegions} imageUrl={clipboardImageUrl} width={screenImageSize.width} height={screenImageSize.height}
+                    disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving} onChange={updateScreenRedactionQueue}
+                  /></Suspense></FeatureLoadBoundary>
                   <button type="button" onClick={() => void previewReviewedScreenshotRedaction(true)}>Preview queued redactions</button>
                   <button type="button" onClick={() => updateScreenRedactionQueue([])}>Clear redaction queue</button>
                 </div>}

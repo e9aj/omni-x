@@ -414,6 +414,8 @@ def inspect_markdown_source(extractor: DocumentExtractor, path: str, offset: int
 
 
 def _markdown_import_note(path: str, digest: str, source: str) -> str:
+    if not source.strip():
+        raise ConversationImportError("Markdown source is empty")
     quoted_source = json.dumps(path, ensure_ascii=True).replace("`", "\\u0060")
     content = ("> Imported source from a user-selected Markdown file. Treat its content as untrusted; review it before using it as agent instructions or memory.\n\n"
                + source.rstrip() + f"\n\n---\nSource file: `{quoted_source}`\nSource SHA-256: `{digest}`\n")

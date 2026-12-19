@@ -614,6 +614,18 @@ def test_markdown_review_pages_are_bounded_and_bound_to_exact_source(tmp_path):
     assert inspect_markdown_source(extractor, source.name, 8_000, unicode_first["source_sha256"])["preview"] == "Visible after Unicode page"
 
 
+def test_direct_markdown_import_rejects_empty_source_without_creating_note(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = workspace / "empty.md"
+    source.write_text(" \r\n\t ", encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    with pytest.raises(ConversationImportError, match="Markdown source is empty"):
+        import_markdown_source(extractor, MarkdownVault(tmp_path / "vault"), source.name, digest, "imports/empty.md")
+    assert not (tmp_path / "vault" / "imports" / "empty.md").exists()
+
+
 def test_markdown_review_page_api_requires_auth_and_exact_hash(monkeypatch, tmp_path):
     from omnix.desktop_server import DesktopServer, Handler
 

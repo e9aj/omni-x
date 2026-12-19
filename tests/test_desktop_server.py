@@ -1,5 +1,6 @@
 import json
 import base64
+import hashlib
 import os
 import secrets
 import sqlite3
@@ -1235,7 +1236,9 @@ def test_selective_chatgpt_export_import_is_authenticated_and_local(monkeypatch,
             urllib.request.urlopen(urllib.request.Request(stale_url, headers=headers), timeout=2)
         assert stale_review.value.code == 400
         assert not vault.exists() or not list(vault.rglob("*.md"))
-        body = json.dumps({"path": "conversations.json", "conversation_id": selected["id"], "source_sha256": preview["source_sha256"], "destination": "projects/fixture/imported.md"}).encode()
+        body = json.dumps({"path": "conversations.json", "conversation_id": selected["id"], "source_sha256": preview["source_sha256"],
+                           "destination": "projects/fixture/imported.md",
+                           "reviewed_sha256": hashlib.sha256(full_review["content"].encode()).hexdigest()}).encode()
         request = urllib.request.Request(f"{base}/v1/brain/import/conversations", data=body, headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             imported = json.loads(response.read())
@@ -1272,14 +1275,34 @@ def test_reviewed_chatgpt_batch_import_is_authenticated_selective_and_local(monk
         with urllib.request.urlopen(urllib.request.Request(f"{base}/v1/brain/import/conversations?path=conversations.json", headers=headers), timeout=2) as response:
             preview = json.loads(response.read())
         selected = [preview["conversations"][0], preview["conversations"][2]]
+        reviewed = []
+        for item in selected:
+            review_url = (f"{base}/v1/brain/import/conversations/full?path=conversations.json"
+                          f"&conversation_id={item['id']}&source_sha256={preview['source_sha256']}")
+            with urllib.request.urlopen(urllib.request.Request(review_url, headers=headers), timeout=2) as response:
+                reviewed.append(json.loads(response.read()))
         body = json.dumps({"path": "conversations.json", "source_sha256": preview["source_sha256"], "selections": [
-            {"conversation_id": selected[0]["id"], "destination": "imports/conversation-001.md"},
-            {"conversation_id": selected[1]["id"], "destination": "imports/conversation-003.md"},
+            {"conversation_id": item["id"], "destination": destination,
+             "reviewed_sha256": hashlib.sha256(full["content"].encode()).hexdigest()}
+            for item, full, destination in zip(selected, reviewed, ("imports/conversation-001.md", "imports/conversation-003.md"))
         ]}).encode()
         denied = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers={"Content-Type": "application/json"}, method="POST")
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(denied, timeout=2)
         assert error.value.code == 401
+        for selections in (
+            [{key: value for key, value in item.items() if key != "reviewed_sha256"}
+             for item in json.loads(body)["selections"]],
+            [{**item, "reviewed_sha256": "0" * 64} for item in json.loads(body)["selections"]],
+        ):
+            invalid_body = json.dumps({"path": "conversations.json", "source_sha256": preview["source_sha256"],
+                                       "selections": selections}).encode()
+            invalid_request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch",
+                                                     data=invalid_body, headers=headers, method="POST")
+            with pytest.raises(urllib.error.HTTPError) as invalid_review:
+                urllib.request.urlopen(invalid_request, timeout=2)
+            assert invalid_review.value.code == 400
+        assert not vault.exists() or not list(vault.rglob("*.md"))
         request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             imported = json.loads(response.read())
@@ -1337,8 +1360,8 @@ def test_numbered_chatgpt_zip_shards_preview_select_and_create_only_over_api(mon
         assert [item["title"] for item in preview["conversations"]] == [f"Synthetic {i}" for i in range(4)]
         assert all("Private analysis" not in item["preview"] for item in preview["conversations"])
         selected = [preview["conversations"][0], preview["conversations"][3]]
-        selections = [{"conversation_id": selected[0]["id"], "destination": "imports/first.md"},
-                      {"conversation_id": selected[1]["id"], "destination": "imports/last.md"}]
+        selections = [{"conversation_id": selected[0]["id"], "destination": "imports/first.md", "reviewed_sha256": "0" * 64},
+                      {"conversation_id": selected[1]["id"], "destination": "imports/last.md", "reviewed_sha256": "0" * 64}]
         body = json.dumps({"path": "sharded.zip", "source_sha256": preview["source_sha256"], "selections": selections}).encode()
         write_zip(extra=True)
         stale_request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")
@@ -1359,6 +1382,8 @@ def test_numbered_chatgpt_zip_shards_preview_select_and_create_only_over_api(mon
             assert full["conversation_id"] == item["id"] and full["source_sha256"] == refreshed["source_sha256"]
             assert "Private analysis" not in full["content"]
             reviewed[item["id"]] = full["content"]
+        selections = [{**item, "reviewed_sha256": hashlib.sha256(reviewed[item["conversation_id"]].encode()).hexdigest()}
+                      for item in selections]
         assert not vault.exists() or not list(vault.rglob("*.md"))
         body = json.dumps({"path": "sharded.zip", "source_sha256": refreshed["source_sha256"], "selections": selections}).encode()
         request = urllib.request.Request(f"{base}/v1/brain/import/conversations/batch", data=body, headers=headers, method="POST")

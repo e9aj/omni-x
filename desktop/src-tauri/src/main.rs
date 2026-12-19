@@ -1739,14 +1739,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_brain_import_conversation(path: String, conversation_id: String, source_sha256: String, destination: String) state {
+    backend_brain_import_conversation(path: String, conversation_id: String, source_sha256: String, destination: String, reviewed_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
-            destination.trim().is_empty() || destination.len() > 400 {
+            destination.trim().is_empty() || destination.len() > 400 ||
+            reviewed_sha256.len() != 64 || !reviewed_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("conversation import request is invalid".into());
         }
         request(&state, "POST", "/v1/brain/import/conversations", Some(json!({
-            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256, "destination": destination
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
+            "destination": destination, "reviewed_sha256": reviewed_sha256
         })))
     }
 }
@@ -1756,8 +1758,9 @@ blocking_backend_command! {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) ||
             selections.is_empty() || selections.len() > 10 || !selections.iter().all(|item| item.as_object().is_some_and(|fields| {
-                fields.len() == 2 && fields.get("conversation_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 220) &&
-                fields.get("destination").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 400)
+                fields.len() == 3 && fields.get("conversation_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 220) &&
+                fields.get("destination").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty() && value.len() <= 400) &&
+                fields.get("reviewed_sha256").and_then(Value::as_str).is_some_and(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
             })) {
             return Err("conversation batch import request is invalid".into());
         }

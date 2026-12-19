@@ -27,7 +27,7 @@ import { securityAuditSummary } from "./security-audit-summary";
 import { reviewedSecurityWorklistCsv } from "./security-worklist-export";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
 import { queuedNoteDraft, verifyQueuedNoteAttachment, type QueuedNoteAttachment } from "./queued-note-attachment";
-import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
+import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { WorkspaceProfileImportReview, confirmWorkspaceProfileImport, exportableWorkspaceProfile, reviewWorkspaceProfileImport } from "./workspace-profile-import";
 import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
@@ -3775,15 +3775,13 @@ export function App() {
     setMigrationBatchStatus("Importing the reviewed selections from the unchanged export…");
     let writeStarted = false;
     try {
-      const pending = planned.map((item) => {
-        const receipt = migrationBatchReviewed.find((reviewed) => reviewed.conversation_id === item.conversation_id && reviewed.source_sha256 === migrationSourceHash);
-        if (!receipt) throw new Error("The reviewed note receipt is unavailable. No import was attempted.");
-        return { path: item.destination, conversation_id: receipt.conversation_id, source_sha256: receipt.source_sha256, content_sha256: receipt.content_sha256 };
-      });
+      const reviewedSelections = reviewedMigrationImports(planned, migrationBatchSelected, migrationBatchReviewed, migrationSourceHash);
+      const pending = reviewedSelections.map((item) => ({ path: item.destination, conversation_id: item.conversation_id,
+        source_sha256: migrationSourceHash, content_sha256: item.reviewed_sha256 }));
       try { journalMigrationNotes(pending); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
       writeStarted = true;
-      const result = await invoke<{ source_sha256: string; selected_count: number; imported: Array<{ conversation_id: string; path: string; title: string; message_count: number; source_sha256: string; size: number }>; complete: boolean; failed: { conversation_id: string; destination: string; reason: string } | null }>("backend_brain_import_conversation_batch", { path: migrationPath.trim(), sourceSha256: migrationSourceHash, selections: planned.map((item) => ({ conversation_id: item.conversation_id, destination: item.destination })) });
+      const result = await invoke<{ source_sha256: string; selected_count: number; imported: Array<{ conversation_id: string; path: string; title: string; message_count: number; source_sha256: string; size: number }>; complete: boolean; failed: { conversation_id: string; destination: string; reason: string } | null }>("backend_brain_import_conversation_batch", { path: migrationPath.trim(), sourceSha256: migrationSourceHash, selections: reviewedSelections });
       if (!result || result.source_sha256 !== migrationSourceHash || result.selected_count !== planned.length || !Array.isArray(result.imported) || result.imported.length > planned.length || typeof result.complete !== "boolean" || !result.imported.every((item, index) => item.conversation_id === planned[index].conversation_id && item.path === planned[index].destination && item.title === planned[index].title && item.message_count === planned[index].message_count && item.source_sha256 === migrationSourceHash && Number.isInteger(item.size) && item.size > 0 && item.size <= 5_000_000)) throw new Error("Batch import readback was invalid; inspect Brain before retrying.");
       if (result.complete ? (result.imported.length !== planned.length || result.failed !== null) : (result.imported.length >= planned.length || result.failed?.conversation_id !== planned[result.imported.length].conversation_id || result.failed.destination !== planned[result.imported.length].destination || result.failed.reason !== "create_failed")) throw new Error("Batch completion state was invalid; inspect Brain before retrying.");
       for (const entry of result.imported) {
@@ -3834,7 +3832,7 @@ export function App() {
       try { journalMigrationNotes([pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
       writeStarted = true;
-      const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination });
+      const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination, reviewedSha256: migrationSingleReviewed.content_sha256 });
       if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
       if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. Inspect Brain before retrying.");
       await verifyImportedMigrationNote(migrationSingleReviewed, await invoke<{ content: string }>("backend_brain_note", { path: result.path }), result.size);

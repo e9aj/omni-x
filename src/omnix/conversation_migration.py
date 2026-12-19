@@ -310,7 +310,14 @@ def inspect_conversation(extractor: DocumentExtractor, path: str, conversation_i
             "message_count": selected.message_count, "import_truncated": selected.import_truncated}
 
 
-def import_conversation(extractor: DocumentExtractor, vault, path: str, conversation_id: str, expected_sha256: str, destination: str) -> dict:
+def _require_reviewed_content(content: str, reviewed_sha256: str) -> None:
+    if (not isinstance(reviewed_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", reviewed_sha256)
+            or hashlib.sha256(content.encode("utf-8")).hexdigest() != reviewed_sha256):
+        raise ConversationImportError("selected note differs from the exact reviewed content; inspect it again")
+
+
+def import_conversation(extractor: DocumentExtractor, vault, path: str, conversation_id: str, expected_sha256: str,
+                        destination: str, reviewed_sha256: str) -> dict:
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         raise ConversationImportError("export preview is invalid; inspect the file again")
     payload, digest = _load_export(extractor, path)
@@ -323,6 +330,7 @@ def import_conversation(extractor: DocumentExtractor, vault, path: str, conversa
     if selected is None or selected.id != conversation_id:
         raise ConversationImportError("selected conversation is unavailable; inspect the export again")
     content = selected.content + _conversation_source_note(path, digest)
+    _require_reviewed_content(content, reviewed_sha256)
     saved_path = vault.create(destination, content)
     return {"path": saved_path, "title": selected.title, "message_count": selected.message_count, "source_sha256": digest,
             "source_path": path, "size": len(content.encode("utf-8"))}
@@ -340,7 +348,7 @@ def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, ex
         raise ConversationImportError("export preview is invalid; inspect the file again")
     if not isinstance(selections, list) or not 1 <= len(selections) <= 10:
         raise ConversationImportError("select between one and ten conversations")
-    if any(not isinstance(item, dict) or set(item) != {"conversation_id", "destination"}
+    if any(not isinstance(item, dict) or set(item) != {"conversation_id", "destination", "reviewed_sha256"}
            or not isinstance(item["conversation_id"], str) or not isinstance(item["destination"], str)
            or not item["conversation_id"].strip() or len(item["conversation_id"]) > 220
            or not item["destination"].strip() or len(item["destination"]) > 400 for item in selections):
@@ -363,6 +371,7 @@ def import_conversation_batch(extractor: DocumentExtractor, vault, path: str, ex
         if selected is None or selected.id != ident:
             raise ConversationImportError("selected conversation is unavailable; inspect the export again")
         content = selected.content + source_note
+        _require_reviewed_content(content, item["reviewed_sha256"])
         if len(content.encode("utf-8")) > 5_000_000:
             raise ConversationImportError("selected conversation exceeds the Brain note size limit")
         # Use the vault's own path validation before the first write. The

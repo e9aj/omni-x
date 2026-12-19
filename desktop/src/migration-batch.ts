@@ -23,6 +23,8 @@ export type MigrationReviewReceipt = {
   content_sha256: string;
 };
 
+export type ReviewedMigrationImport = { conversation_id: string; destination: string; reviewed_sha256: string };
+
 const sourceHash = /^[a-f0-9]{64}$/;
 const folderPath = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
@@ -114,4 +116,24 @@ export function reviewedMigrationSelectionCount(selected: MigrationBatchItem[], 
   return selected.filter((item) => item.source_sha256 === inspectedSourceHash && receipts.some((receipt) =>
     receipt.conversation_id === item.id && receipt.source_sha256 === inspectedSourceHash && receipt.message_count === item.message_count && receipt.import_truncated === item.import_truncated && sourceHash.test(receipt.content_sha256),
   )).length;
+}
+
+/** Bind each intended create-only destination to the exact full note reviewed in this window. */
+export function reviewedMigrationImports(planned: MigrationBatchPlan[], selected: MigrationBatchItem[],
+                                         receipts: MigrationReviewReceipt[], source: string): ReviewedMigrationImport[] {
+  if (!sourceHash.test(source) || planned.length < 1 || planned.length > 10 ||
+      planned.length !== selected.length || reviewedMigrationSelectionCount(selected, receipts, source) !== planned.length) {
+    throw new Error("Review every selected full note before importing. No create was attempted.");
+  }
+  return planned.map((plan) => {
+    const item = selected.find((entry) => entry.id === plan.conversation_id);
+    const receipt = receipts.find((entry) => entry.conversation_id === plan.conversation_id);
+    if (!item || !receipt || item.message_count !== plan.message_count ||
+        receipt.message_count !== plan.message_count || receipt.source_sha256 !== source ||
+        !sourceHash.test(receipt.content_sha256)) {
+      throw new Error("The reviewed note receipt no longer matches this selection. No create was attempted.");
+    }
+    return { conversation_id: plan.conversation_id, destination: plan.destination,
+      reviewed_sha256: receipt.content_sha256 };
+  });
 }

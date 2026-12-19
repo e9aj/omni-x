@@ -1,4 +1,5 @@
 import hashlib
+import hashlib
 import json
 import threading
 import urllib.error
@@ -8,8 +9,53 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 
 from omnix.brain import MarkdownVault, VaultError
-from omnix.conversation_migration import ConversationImportError, import_conversation, import_conversation_batch, import_markdown_source, inspect_conversation, inspect_export, inspect_markdown_source, search_export_titles
+from omnix.conversation_migration import ConversationImportError, import_conversation as _import_conversation, import_conversation_batch as _import_conversation_batch, import_markdown_source, inspect_conversation, inspect_export, inspect_markdown_source, search_export_titles
 from omnix.document_intelligence import DocumentExtractor
+
+
+def _review_digest(extractor, path, conversation_id, source_sha256):
+    reviewed = inspect_conversation(extractor, path, conversation_id, source_sha256)
+    return hashlib.sha256(reviewed["content"].encode("utf-8")).hexdigest()
+
+
+def import_conversation(extractor, vault, path, conversation_id, source_sha256, destination):
+    return _import_conversation(extractor, vault, path, conversation_id, source_sha256, destination,
+                                _review_digest(extractor, path, conversation_id, source_sha256))
+
+
+def import_conversation_batch(extractor, vault, path, source_sha256, selections):
+    reviewed = [{**item, "reviewed_sha256": _review_digest(extractor, path, item["conversation_id"], source_sha256)}
+                for item in selections]
+    return _import_conversation_batch(extractor, vault, path, source_sha256, reviewed)
+
+
+def test_import_requires_exact_reviewed_content_before_any_note_create(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = export_payload() * 2
+    payload[1] = json.loads(json.dumps(payload[1]))
+    payload[1]["mapping"]["a"]["message"]["content"]["parts"] = ["A different synthetic answer"]
+    (workspace / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(workspace)
+    preview = inspect_export(extractor, "conversations.json")
+    first, second = (item["id"] for item in preview["conversations"])
+    digest = _review_digest(extractor, "conversations.json", first, preview["source_sha256"])
+    vault = MarkdownVault(tmp_path / "vault")
+    with pytest.raises(ConversationImportError, match="exact reviewed content"):
+        _import_conversation(extractor, vault, "conversations.json", first, preview["source_sha256"],
+                             "imports/single.md", "0" * 64)
+    assert not (tmp_path / "vault" / "imports" / "single.md").exists()
+    with pytest.raises(ConversationImportError, match="exact reviewed content"):
+        _import_conversation_batch(extractor, vault, "conversations.json", preview["source_sha256"], [
+            {"conversation_id": first, "destination": "imports/first.md", "reviewed_sha256": digest},
+            {"conversation_id": second, "destination": "imports/second.md", "reviewed_sha256": digest},
+        ])
+    assert not (tmp_path / "vault" / "imports" / "first.md").exists()
+    assert not (tmp_path / "vault" / "imports" / "second.md").exists()
+    with pytest.raises(ConversationImportError, match="batch selection is invalid"):
+        _import_conversation_batch(extractor, vault, "conversations.json", preview["source_sha256"], [
+            {"conversation_id": first, "destination": "imports/first.md"},
+        ])
 
 
 def export_payload():
@@ -257,6 +303,7 @@ def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, t
 
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(tmp_path / "vault"))
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     payload = [json.loads(json.dumps(export_payload()[0])) for _ in range(201)]
@@ -292,6 +339,23 @@ def test_desktop_export_preview_page_is_authenticated_and_bounded(monkeypatch, t
         assert full["message_count"] == page["conversations"][0]["message_count"]
         assert "Review the proposal" in full["content"]
         assert "private chain of thought" not in full["content"]
+        create_url = f"http://127.0.0.1:{server.server_port}/v1/brain/import/conversations"
+        create = {"path": "conversations.json", "conversation_id": full["conversation_id"],
+                  "source_sha256": page["source_sha256"], "destination": "imports/reviewed.md"}
+        def post_create(body):
+            return urllib.request.urlopen(urllib.request.Request(create_url, data=json.dumps(body).encode(),
+                headers={**headers, "Content-Type": "application/json"}), timeout=3)
+        with pytest.raises(urllib.error.HTTPError) as missing_review:
+            post_create(create)
+        assert missing_review.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as wrong_review:
+            post_create({**create, "reviewed_sha256": "0" * 64})
+        assert wrong_review.value.code == 400
+        assert not (tmp_path / "vault" / "imports" / "reviewed.md").exists()
+        with post_create({**create, "reviewed_sha256": hashlib.sha256(full["content"].encode()).hexdigest()}) as response:
+            created = json.loads(response.read())
+        assert created["path"] == create["destination"]
+        assert (tmp_path / "vault" / created["path"]).read_text(encoding="utf-8") == full["content"]
         assert set(searched["matches"][0]) == {"id", "title", "message_count", "import_truncated", "page_offset"}
         with pytest.raises(urllib.error.HTTPError) as extra_field:
             urllib.request.urlopen(urllib.request.Request(search_url,

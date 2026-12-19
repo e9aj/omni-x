@@ -810,8 +810,11 @@ class Handler(BaseHTTPRequestHandler):
                 from .conversation_migration import import_conversation
                 from .document_intelligence import DocumentExtractor
                 body = self._body()
+                if set(body) != {"path", "conversation_id", "source_sha256", "destination", "reviewed_sha256"}:
+                    raise ValueError("conversation import request is invalid")
                 vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
-                result = import_conversation(DocumentExtractor(workspace_dir()), vault, body.get("path"), body.get("conversation_id"), body.get("source_sha256"), body.get("destination"))
+                result = import_conversation(DocumentExtractor(workspace_dir()), vault, body["path"], body["conversation_id"],
+                                             body["source_sha256"], body["destination"], body["reviewed_sha256"])
                 self._json(201, result)
             elif self.path == "/v1/brain/import/conversations/search":
                 from .conversation_migration import search_export_titles

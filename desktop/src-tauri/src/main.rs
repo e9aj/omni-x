@@ -1825,35 +1825,41 @@ blocking_backend_command! {
 
 blocking_backend_command! {
     backend_brain_inspect_markdown_selection(
-        path: String, source_sha256: String, first_page: u32, last_page: u32,
+        path: String, source_sha256: String, first_page: u32, last_page: u32, pages: Option<Vec<u32>>,
     ) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md")
             || source_sha256.len() != 64 || !source_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || first_page == 0 || last_page < first_page || last_page > 625 || last_page - first_page >= 10
+            || first_page == 0 || last_page < first_page || last_page > 625
+            || pages.as_ref().map_or(last_page - first_page >= 10, |p| p.is_empty() || p.len() > 10
+                || p.first() != Some(&first_page) || p.last() != Some(&last_page)
+                || p.windows(2).any(|pair| pair[0] >= pair[1]))
         {
             return Err("Markdown selection request is invalid".into());
         }
         request(&state, "POST", "/v1/brain/import/markdown/selection/inspect", Some(json!({
-            "path": path, "source_sha256": source_sha256, "first_page": first_page, "last_page": last_page
+            "path": path, "source_sha256": source_sha256, "first_page": first_page, "last_page": last_page, "pages": pages
         })))
     }
 }
 
 blocking_backend_command! {
     backend_brain_import_markdown_selection(
-        path: String, source_sha256: String, first_page: u32, last_page: u32,
+        path: String, source_sha256: String, first_page: u32, last_page: u32, pages: Option<Vec<u32>>,
         note_sha256: String, destination: String,
     ) state {
         if path.trim().is_empty() || path.len() > 400 || !path.to_ascii_lowercase().ends_with(".md")
             || source_sha256.len() != 64 || !source_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             || note_sha256.len() != 64 || !note_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || first_page == 0 || last_page < first_page || last_page > 625 || last_page - first_page >= 10
+            || first_page == 0 || last_page < first_page || last_page > 625
+            || pages.as_ref().map_or(last_page - first_page >= 10, |p| p.is_empty() || p.len() > 10
+                || p.first() != Some(&first_page) || p.last() != Some(&last_page)
+                || p.windows(2).any(|pair| pair[0] >= pair[1]))
             || destination.trim().is_empty() || destination.len() > 400
         {
             return Err("Markdown selection import is invalid".into());
         }
         request(&state, "POST", "/v1/brain/import/markdown/selection", Some(json!({
-            "path": path, "source_sha256": source_sha256, "first_page": first_page, "last_page": last_page,
+            "path": path, "source_sha256": source_sha256, "first_page": first_page, "last_page": last_page, "pages": pages,
             "note_sha256": note_sha256, "destination": destination
         })))
     }

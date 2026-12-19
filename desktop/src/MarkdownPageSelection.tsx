@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { parseMarkdownPages } from "./markdown-page-list";
 
 export type SelectedMarkdown = {
   sourcePath: string; source_sha256: string; note_sha256: string; note_bytes: number;
-  characters: number; first_page: number; last_page: number;
+  characters: number; first_page: number; last_page: number; pages?: number[];
 };
 
 type Preview = Omit<SelectedMarkdown, "sourcePath"> & { content: string };
@@ -14,24 +15,31 @@ export function MarkdownPageSelection({ path, sourceSha256, characters, mode, on
 }) {
   const [first, setFirst] = useState("1");
   const [last, setLast] = useState("1");
+  const [individual, setIndividual] = useState(false);
+  const [pageList, setPageList] = useState("1");
   const [preview, setPreview] = useState<Preview>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
-  const pages = Math.ceil(characters / 8_000);
+  const pageCount = Math.ceil(characters / 8_000);
   const a = Number(first), b = Number(last);
-  const valid = Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 1 && b >= a && b <= pages && b - a < 10;
+  const chosen = individual ? parseMarkdownPages(pageList, pageCount) :
+    Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 1 && b >= a && b <= pageCount && b - a < 10
+      ? Array.from({ length: b - a + 1 }, (_, index) => a + index) : undefined;
   function clear() { ++request.current; setPreview(undefined); setNotice(""); setBusy(false); onSelect(undefined); }
   async function inspect() {
-    if (!valid || disabled || busy) return;
+    if (!chosen || disabled || busy) return;
     const current = ++request.current;
+    const firstPage = chosen[0], lastPage = chosen[chosen.length - 1];
+    const pages = individual ? chosen : undefined;
     setBusy(true); setNotice(""); setPreview(undefined); onSelect(undefined);
     try {
       const result = await invoke<Preview>("backend_brain_inspect_markdown_selection", {
-        path, sourceSha256, firstPage: a, lastPage: b,
+        path, sourceSha256, firstPage, lastPage, pages,
       });
-      const expected = Math.min(b * 8_000, characters) - (a - 1) * 8_000;
-      if (!result || result.source_sha256 !== sourceSha256 || result.first_page !== a || result.last_page !== b ||
+      const expected = chosen.reduce((sum, page) => sum + Math.min(8_000, characters - (page - 1) * 8_000), 0);
+      if (!result || result.source_sha256 !== sourceSha256 || result.first_page !== firstPage || result.last_page !== lastPage ||
+          JSON.stringify(result.pages) !== JSON.stringify(pages) ||
           result.characters !== expected || !/^[a-f0-9]{64}$/.test(result.note_sha256) ||
           typeof result.content !== "string" || new TextEncoder().encode(result.content).length !== result.note_bytes ||
           result.note_bytes < 1 || result.note_bytes > 500_000 || !globalThis.crypto?.subtle) throw new Error("invalid");
@@ -48,10 +56,14 @@ export function MarkdownPageSelection({ path, sourceSha256, characters, mode, on
     <h4>Choose import scope</h4>
     <label className="checkbox-row"><input type="checkbox" checked={mode} disabled={disabled} onChange={(event) => { clear(); onMode(event.target.checked); }} /> Import selected pages only</label>
     {mode && <>
-      <p>Pages contain 8,000 source characters each. Choose up to ten consecutive pages of {pages}.</p>
-      <label>First page<input type="number" min={1} max={pages} value={first} disabled={disabled || busy} onChange={(event) => { clear(); setFirst(event.target.value); }} /></label>
-      <label>Last page<input type="number" min={1} max={pages} value={last} disabled={disabled || busy} onChange={(event) => { clear(); setLast(event.target.value); }} /></label>
-      <button type="button" disabled={disabled || busy || !valid} onClick={() => void inspect()}>{busy ? "Inspecting…" : "Preview selected pages"}</button>
+      <p>Pages contain 8,000 source characters each. Select up to ten of {pageCount}.</p>
+      <label className="checkbox-row"><input type="checkbox" checked={individual} disabled={disabled || busy} onChange={(event) => { clear(); setIndividual(event.target.checked); }} /> Choose individual pages</label>
+      {individual ? <label>Page numbers in ascending order<input value={pageList} maxLength={100} placeholder="1, 3, 7" disabled={disabled || busy} onChange={(event) => { clear(); setPageList(event.target.value); }} /></label> : <>
+        <label>First page<input type="number" min={1} max={pageCount} value={first} disabled={disabled || busy} onChange={(event) => { clear(); setFirst(event.target.value); }} /></label>
+        <label>Last page<input type="number" min={1} max={pageCount} value={last} disabled={disabled || busy} onChange={(event) => { clear(); setLast(event.target.value); }} /></label>
+      </>}
+      {individual && !chosen && <p role="alert">Enter up to ten unique page numbers in ascending order, separated by commas.</p>}
+      <button type="button" disabled={disabled || busy || !chosen} onClick={() => void inspect()}>{busy ? "Inspecting…" : "Preview selected pages"}</button>
       {preview && <><label>Exact selected Brain note, including provenance<textarea className="document-preview" readOnly value={preview.content} /></label>
         <button type="button" disabled={disabled} onClick={() => {
           const { content: _content, ...selection } = preview;

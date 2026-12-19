@@ -904,17 +904,17 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 required = {"path", "source_sha256", "first_page", "last_page"}
                 if self.path.endswith("/inspect"):
-                    if set(body) != required:
+                    if set(body) not in (required, required | {"pages"}):
                         raise ValueError("Markdown selection request is invalid")
                     result = inspect_markdown_selection(DocumentExtractor(workspace_dir()), body["path"],
-                        body["source_sha256"], body["first_page"], body["last_page"])
+                        body["source_sha256"], body["first_page"], body["last_page"], body.get("pages"))
                     self._json(200, result)
                 else:
-                    if set(body) != required | {"destination", "note_sha256"}:
+                    if set(body) not in (required | {"destination", "note_sha256"}, required | {"destination", "note_sha256", "pages"}):
                         raise ValueError("Markdown selection request is invalid")
                     vault = MarkdownVault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                     result = import_markdown_selection(DocumentExtractor(workspace_dir()), vault, body["path"],
-                        body["source_sha256"], body["first_page"], body["last_page"], body["note_sha256"], body["destination"])
+                        body["source_sha256"], body["first_page"], body["last_page"], body["note_sha256"], body["destination"], body.get("pages"))
                     self._json(201, result)
             elif self.path == "/v1/brain/import/markdown":
                 from .conversation_migration import import_markdown_source

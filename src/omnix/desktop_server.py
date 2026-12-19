@@ -254,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
                                      "provider": settings.provider, "selected": settings.model,
                                      "mode": settings.mode, "models": []})
                 return
-            if settings.provider == "nvidia":
+            if settings.provider in {"nvidia", "nemotron-local"}:
                 from .providers import ModelClient, ProviderError
                 started = time.perf_counter()
                 try:
@@ -267,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
                         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                             continue
                         model_id = item["id"]
+                        if settings.provider == "nemotron-local" and model_id != "nvidia/nemotron-3-ultra-550b-a55b":
+                            continue
                         # These are NVIDIA-published capabilities for this
                         # exact hosted model. Do not infer capabilities for
                         # other models returned by the account catalogue.
@@ -741,9 +743,9 @@ class Handler(BaseHTTPRequestHandler):
                 if mode is not None:
                     settings.mode = mode
                 if provider is not None and provider != settings.provider:
-                    if provider == "nvidia":
+                    if provider in {"nvidia", "nemotron-local"}:
                         if settings.mode == "FREE":
-                            raise ValueError("Strict Free mode blocks NVIDIA NIM because account pricing and trial eligibility are not verified")
+                            raise ValueError("Strict Free mode blocks NVIDIA NIM because zero-cost eligibility is not verified")
                         settings.provider = provider
                         settings.model = "nvidia/nemotron-3-ultra-550b-a55b"
                         settings.base_url = ""
@@ -779,15 +781,15 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError(str(exc)) from None
                         if model not in allowed_models:
                             raise ValueError("model is not available for the selected ChatGPT account")
-                    elif settings.provider == "nvidia" and model != "nvidia/nemotron-3-ultra-550b-a55b":
+                    elif settings.provider in {"nvidia", "nemotron-local"} and model != "nvidia/nemotron-3-ultra-550b-a55b":
                         raise ValueError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
                     elif settings.mode == "FREE" and model not in settings.free_models and ":free" not in model.lower() and not model.lower().endswith("-free") and not model.lower().startswith("auto/"):
                         raise ValueError("FREE mode only permits a discovered free model")
                     settings.model = model.strip()
                 if settings.mode == "FREE" and settings.provider == "chatgpt":
                     raise ValueError("Strict Free mode blocks ChatGPT plan use; choose another provider before changing mode")
-                if settings.mode == "FREE" and settings.provider == "nvidia":
-                    raise ValueError("Strict Free mode blocks NVIDIA NIM because account pricing and trial eligibility are not verified")
+                if settings.mode == "FREE" and settings.provider in {"nvidia", "nemotron-local"}:
+                    raise ValueError("Strict Free mode blocks NVIDIA NIM because zero-cost eligibility is not verified")
                 save_settings(settings)
                 self._json(200, {"content_preference": settings.content_preference, "runtime": settings.runtime,
                                  "model": settings.model, "provider": settings.provider,

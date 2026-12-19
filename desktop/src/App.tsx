@@ -6614,6 +6614,10 @@ export function App() {
             <div className="settings-grid">
               <label>Provider<select aria-label="Inference provider" value={provider} disabled={!status.connected || modelsLoading} onChange={(event) => {
                 const next = event.target.value;
+                if (next === "nemotron-local") {
+                  if (routingMode === "FREE") { setModelsError("Strict Free blocks unverified local endpoints. Choose Smart or Performance first."); return; }
+                  if (!window.confirm("Use the local Nemotron service at http://127.0.0.1:8000/v1? Confirm you control this service and have reviewed its model, licensing and any forwarding or costs. OMNI-X sends no API key and does not verify the service's identity. Refresh models checks its catalogue. Continue?")) return;
+                }
                 if (next === "nvidia") {
                   if (routingMode === "FREE") { setModelsError("Strict Free mode blocks NVIDIA NIM: the prototype trial has limited, account-specific access and may require paid subscription or credits after the allowance is exhausted. Change mode explicitly; separate paid-use approval is still required."); return; }
                   if (!window.confirm("NVIDIA marks this hosted endpoint as a free prototype for eligible Developer Program users, but access and per-account limits can change. OMNI-X cannot verify account pricing or enforce a spend cap, so hosted Nemotron inference is disabled. You may select the provider to review its read-only model catalogue. Do not send confidential, personal or sensitive data to the trial service; NVIDIA also restricts security testing of its API without written authorisation. Continue?")) return;
@@ -6626,17 +6630,18 @@ export function App() {
                   .then((result) => { setProvider(result.provider); setModel(result.model); setRoutingMode(result.mode); setModelsError(undefined); setModelsRefresh((value) => value + 1); })
                   .catch((error) => setModelsError(String(error)));
               }}>
-                {provider && !["omniroute", "chatgpt", "nvidia"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
-                {["omniroute", "chatgpt", "nvidia"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : "NVIDIA NIM · catalogue only"}</option>)}
+                {provider && !["omniroute", "chatgpt", "nvidia", "nemotron-local"].includes(provider) && <option value={provider} disabled>{provider} · configured outside this screen</option>}
+                {["omniroute", "chatgpt", "nvidia", "nemotron-local"].map((item) => <option key={item} value={item}>{item === "omniroute" ? "OMNI-X local gateway" : item === "chatgpt" ? "ChatGPT plan (Sign in with ChatGPT)" : item === "nemotron-local" ? "Nemotron · local NIM" : "NVIDIA NIM · catalogue only"}</option>)}
               </select></label>
               <label>Routing mode<select aria-label="Routing mode" value={routingMode} disabled={!status.connected} onChange={(event) => {
                 const next = event.target.value;
-                if (next === "FREE" && ["chatgpt", "nvidia"].includes(provider)) { setModelsError("Switch to a provider with verified free eligibility before enabling Strict Free mode."); return; }
+                if (next === "FREE" && ["chatgpt", "nvidia", "nemotron-local"].includes(provider)) { setModelsError("Switch to a provider with verified free eligibility before enabling Strict Free mode."); return; }
                 void invoke<{ mode: string }>("backend_set_mode", { mode: next })
                   .then((result) => { setRoutingMode(result.mode); setModelsError(undefined); })
                   .catch((error) => setModelsError(String(error)));
               }}><option value="FREE">Strict Free</option><option value="SMART">Smart</option><option value="PERFORMANCE">Performance</option></select></label>
             </div>
+            {provider === "nemotron-local" && <p className="muted">Local NIM uses the fixed loopback endpoint <code>http://127.0.0.1:8000/v1</code>. Refresh models to check its catalogue. No API key is sent. Verify the service and its licence before sending data. Tool calling and Strict Free are disabled for this route.</p>}
             {provider === "chatgpt" && <p className="muted">ChatGPT plan inference uses the official Responses API. Eligibility remains unknown until a request succeeds; models are account-scoped. Every request asks for confirmation because app access to credits may be enabled in ChatGPT. No API-billing fallback is used. Strict Free mode blocks this route.</p>}
             {provider === "nvidia" && <p className="muted">NVIDIA lists <code>nvidia/nemotron-3-ultra-550b-a55b</code> on its hosted OpenAI-compatible API as a free prototype endpoint for eligible Developer Program members. Trial access and account limits can change. OMNI-X cannot verify account pricing or enforce a spend cap, so hosted Nemotron inference is disabled even when paid use is configured; model catalogue review remains read-only. Strict Free and tool calling remain blocked. To consider enabling inference later, the owner must verify the account's current terms and pricing and implement an enforceable request admission and spend limit. The downloaded model and self-hosted NIM have separate licence and deployment terms; this hosted selector does not configure a local NIM. Trial terms describe collection of session metrics/logs and use of content for service improvement. Do not send confidential, personal or sensitive data; do not use this trial endpoint for security testing unless NVIDIA has given written authorisation. Review the current <a href="https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b" target="_blank" rel="noreferrer">model page</a> and <a href="https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf" target="_blank" rel="noreferrer">trial terms</a> before connecting.</p>}
             {provider === "nvidia" && <section className="provider-credential-manager" aria-label="NVIDIA NIM credential">
@@ -6680,11 +6685,11 @@ export function App() {
               <article className="candidate" key={item.id}>
                 <strong>{item.display_name || item.id}</strong>
                 <span>
-                  {item.billing_source === "chatgpt-plan" ? "ChatGPT plan · eligibility unknown" : `${item.owned_by} · ${item.free ? "FREE" : "paid/unverified"}`} ·
+                  {provider === "nemotron-local" ? "Local service · cost and identity unverified" : item.billing_source === "chatgpt-plan" ? "ChatGPT plan · eligibility unknown" : `${item.owned_by} · ${item.free ? "FREE" : "paid/unverified"}`} ·
                   context {item.context_length ?? "unknown"}
                 </span>
                 {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Verified capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
-                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (provider === "nvidia" && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
+                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (["nvidia", "nemotron-local"].includes(provider) && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
                   <button
                     disabled={!status.connected}
                       onClick={() => {

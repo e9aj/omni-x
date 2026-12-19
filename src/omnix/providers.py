@@ -29,6 +29,7 @@ PROVIDERS = {
     # NVIDIA's hosted NIM endpoint is OpenAI-compatible, but a free prototype
     # endpoint is not a guarantee of zero-cost or continuing free access.
     "nvidia": Provider("nvidia", "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
+    "nemotron-local": Provider("nemotron-local", "http://127.0.0.1:8000/v1", ""),
     "omniroute": Provider("omniroute", "http://127.0.0.1:20128/v1", "OMNIROUTE_API_KEY", free_eligible=True),
     "openrouter": Provider("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
     "groq": Provider("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", free_eligible=True),
@@ -60,7 +61,7 @@ def supports_tool_calling(provider: str, model: str) -> bool:
     # 3 Ultra request schema documents text, reasoning and SSE without `tools`
     # or `tool_choice`. Keep this route disabled until that endpoint contract
     # and response handling are verified, independently of model capability.
-    if provider == "nvidia":
+    if provider in {"nvidia", "nemotron-local"}:
         return False
     return True
 
@@ -182,6 +183,9 @@ class ModelClient:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
+        if self.provider.name == "nemotron-local" and (settings.model != NVIDIA_NEMOTRON_MODEL or
+                settings.base_url not in {"", self.provider.base_url}):
+            raise ProviderError("Local Nemotron requires the reviewed model and fixed loopback endpoint")
         if self.provider.name == "nvidia" and settings.model != NVIDIA_NEMOTRON_MODEL:
             raise ProviderError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
         self.plan_account_id = plan_account_id
@@ -195,10 +199,10 @@ class ModelClient:
                 raise ProviderError("custom provider endpoint must use the provider's official origin")
         if credential_override is not _CREDENTIAL_UNSET and credential_override is not None and not isinstance(credential_override, str):
             raise ProviderError("Provider credential is invalid")
-        self.api_key = (None if self.provider.kind == "chatgpt" else
+        self.api_key = (None if self.provider.kind == "chatgpt" or self.provider.name == "nemotron-local" else
                         (get_secret(self.provider.key_name) or os.environ.get(self.provider.key_name)
                          if credential_override is _CREDENTIAL_UNSET else credential_override))
-        if not self.api_key and self.provider.name not in {"omniroute", "chatgpt"}:
+        if not self.api_key and self.provider.name not in {"omniroute", "chatgpt", "nemotron-local"}:
             raise ProviderError(f"No credential configured for {self.provider.name}; use 'omnix config set-key {self.provider.key_name}'")
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
@@ -214,7 +218,7 @@ class ModelClient:
         if self.provider.kind == "anthropic":
             return self._anthropic(messages, tools or [], parameters)
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions"
-        if self.provider.name == "nvidia":
+        if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages}
         if tools:
@@ -222,7 +226,7 @@ class ModelClient:
             body["tool_choice"] = "auto"
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         result = self._post(url, body, self._auth_headers())
-        if self.provider.name == "nvidia":
+        if self.provider.name in {"nvidia", "nemotron-local"}:
             _nvidia_reject_tool_response(result)
         return result
 
@@ -247,7 +251,7 @@ class ModelClient:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Task cancelled")
         url = _validate_http_url((self.settings.base_url or self.provider.base_url).rstrip("/") + "/chat/completions")
-        if self.provider.name == "nvidia":
+        if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
         body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
         if tools:
@@ -261,7 +265,7 @@ class ModelClient:
         total = 0
         done = False
         try:
-            opener = urllib.request.build_opener(_NoRedirect)
+            opener = urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if self.provider.name == "nemotron-local" else []), _NoRedirect)
             with opener.open(request, timeout=getattr(self.settings, "provider_request_timeout_seconds", self.settings.request_timeout_seconds)) as response:  # nosec B310
                 while True:
                     if cancel_event is not None and cancel_event.is_set():
@@ -284,14 +288,14 @@ class ModelClient:
                             raise ValueError("invalid event")
                         if part.get("error"):
                             raise ProviderError("Provider reported a streaming error")
-                        if self.provider.name == "nvidia" and ("tool_calls" in part or "function_call" in part):
+                        if self.provider.name in {"nvidia", "nemotron-local"} and ("tool_calls" in part or "function_call" in part):
                             raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
                         model = part.get("model") or model
                         usage = part.get("usage") or usage
                         for choice in part.get("choices") or []:
                             delta = choice.get("delta") or {}
                             message = choice.get("message") or {}
-                            if (self.provider.name == "nvidia" and
+                            if (self.provider.name in {"nvidia", "nemotron-local"} and
                                     ("tool_calls" in delta or "function_call" in delta
                                      or "tool_calls" in message or "function_call" in message
                                      or choice.get("finish_reason") in ("tool_calls", "function_call"))):
@@ -332,7 +336,7 @@ class ModelClient:
         url = (self.settings.base_url or self.provider.base_url).rstrip("/") + "/models"
         response = self._request_json(url, self._auth_headers())
         models = response.get("data", [])
-        if self.provider.name == "nvidia":
+        if self.provider.name in {"nvidia", "nemotron-local"}:
             if "data" not in response or not isinstance(models, list) or len(models) > 200:
                 raise ProviderError("NVIDIA NIM catalogue response is invalid")
             seen: set[str] = set()
@@ -487,11 +491,11 @@ class ModelClient:
         # A NVIDIA completion may have been accepted even when the connection
         # times out or its gateway returns an error. Replaying it can duplicate
         # a metered inference, so leave the outcome for owner review.
-        retry_limit = 0 if self.provider.name == "nvidia" and body is not None else self.settings.retry_limit
+        retry_limit = 0 if self.provider.name in {"nvidia", "nemotron-local"} and body is not None else self.settings.retry_limit
         for attempt in range(retry_limit + 1):
             request = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json", **headers}, method="POST" if body is not None else "GET")
             try:
-                opener = urllib.request.build_opener(_NoRedirect)
+                opener = urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if self.provider.name == "nemotron-local" else []), _NoRedirect)
                 with opener.open(request, timeout=getattr(self.settings, "provider_request_timeout_seconds", self.settings.request_timeout_seconds)) as response:  # nosec B310
                     if self.provider.name == "nvidia" and body is not None and response.status == 202:
                         raise ProviderError("NVIDIA completion is pending; outcome unconfirmed and request was not replayed")

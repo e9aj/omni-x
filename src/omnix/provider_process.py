@@ -90,7 +90,7 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
         if provider is None:
             raise ProviderError("Provider route is invalid")
         try:
-            credential = (None if provider.kind == "chatgpt" else
+            credential = (None if provider.kind == "chatgpt" or provider.name == "nemotron-local" else
                           get_secret(provider.key_name) or os.environ.get(provider.key_name))
         except (OSError, RuntimeError, ValueError) as exc:
             raise ProviderError("Provider credential is unavailable") from exc

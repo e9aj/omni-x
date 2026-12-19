@@ -38,7 +38,7 @@ class Router:
         requested = Route(self.settings.provider, self.settings.model)
         # ChatGPT plan usage is an explicit, account-scoped route. It must not
         # fall through to an API key or a different provider after any failure.
-        if requested.provider in {"chatgpt", "nvidia"}:
+        if requested.provider in {"chatgpt", "nvidia", "nemotron-local"}:
             return [requested]
         candidates = [requested]
         if self.settings.mode == "FREE" and self.settings.provider == "omniroute":
@@ -112,7 +112,7 @@ class Router:
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
                 errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")
                 continue
-            if not chatgpt_plan and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
+            if not chatgpt_plan and route.provider != "nemotron-local" and not provider.free_eligible and not self.settings.allow_paid and not openrouter_free_model:
                 errors.append(f"{route.provider}: paid inference requires allow_paid=true")
                 continue
             if self.settings.mode == "FREE" and route.provider == "openrouter" and not openrouter_free_model:
@@ -133,7 +133,7 @@ class Router:
                 # be verified before a request reaches NVIDIA.
                 errors.append("nvidia: hosted inference is disabled until account pricing and enforceable budget admission are verified")
                 continue
-            if provider.name not in {"omniroute", "chatgpt"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
+            if provider.name not in {"omniroute", "chatgpt", "nemotron-local"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue
             estimated_reservation = None

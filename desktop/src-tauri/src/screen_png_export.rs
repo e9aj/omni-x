@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use std::path::PathBuf;
 
 const MAX_PNG_BYTES: usize = 12_000_000;
@@ -115,6 +116,7 @@ fn choose_png_destination(owner: isize) -> Result<Option<PathBuf>, String> {
     ))))
 }
 
+#[cfg(any(windows, test))]
 fn safe_windows_name(name: &str) -> bool {
     if name.is_empty()
         || name.ends_with([' ', '.'])

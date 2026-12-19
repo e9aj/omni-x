@@ -2,6 +2,7 @@ import json
 import sqlite3
 import threading
 import time
+import uuid
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -353,6 +354,23 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     assert monitored["comparison"]["average_tokens_per_task_delta"] == -10
     assert monitored["comparison"]["baseline_token_tasks"] == monitored["comparison"]["follow_up_token_tasks"] == 3
 
+    # A busy review inbox must not hide the still-applied revision's live
+    # monitoring signal or the owner's rollback entry point.
+    with store.db:
+        for index in range(110):
+            store.db.execute("""INSERT INTO workforce_improvement_proposals
+                (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,
+                 evidence_json,state,created,updated)
+                VALUES (?,?,?,?,?,'retry_pressure','Review only','{}','pending',?,?)""",
+                (str(uuid.uuid4()), team_id, str(uuid.uuid4()), team["revision"], "Reviewer",
+                 time.time() + index + 1, time.time() + index + 1))
+    crowded = store.workforce_learning_overview()
+    assert len(crowded["improvement_proposals"]) == 100
+    still_monitored = next(item for item in crowded["improvement_proposals"] if item["id"] == proposal["id"])
+    assert still_monitored["active_on_current_revision"] is True
+    assert still_monitored["deterioration_signal"] is True
+    assert still_monitored["comparison"]["follow_up_settled_tasks"] == 3
+
     # The owner can restore a saved version after reviewing later outcomes.
     original = next(item for item in history["versions"] if item["revision"] == team["revision"])
     service.restore_workforce(team_id, original["revision"], applied["revision"])
@@ -447,6 +465,27 @@ def test_improvement_never_truncates_a_near_limit_saved_assignment(tmp_path: Pat
         assert next(item for item in store.workforce() if item["id"] == team_id)["tasks"][0]["prompt"] == team["tasks"][0]["prompt"]
     finally:
         service.close()
+        store.db.close()
+
+
+def test_adaptive_dashboard_discloses_when_active_applied_monitoring_exceeds_cap(tmp_path: Path):
+    store = Store(tmp_path / "active-monitor-cap.sqlite3")
+    try:
+        team_id = store.save_workforce("Synthetic team", [{"role": "Reviewer", "prompt": "Review local data"}], "")
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        with store.db:
+            for index in range(101):
+                store.db.execute("""INSERT INTO workforce_improvement_proposals
+                    (id,workforce_id,agent_id,source_revision,agent_role,signal,proposed_instruction,
+                     evidence_json,state,applied_revision,created,updated)
+                    VALUES (?,?,?,?,?,'retry_pressure','Review only','{}','applied',?,?,?)""",
+                    (str(uuid.uuid4()), team_id, str(uuid.uuid4()), team["revision"], "Reviewer",
+                     team["revision"], float(index), float(index)))
+        overview = store.workforce_learning_overview()
+        assert len(overview["improvement_proposals"]) == 100
+        assert all(item["active_on_current_revision"] for item in overview["improvement_proposals"])
+        assert any("cannot show every active revision" in text for text in overview["limitations"])
+    finally:
         store.db.close()
 
 

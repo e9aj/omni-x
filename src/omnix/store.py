@@ -3223,8 +3223,22 @@ class Store:
                     "rating_count": len(ratings), "reviewable_task_ids": []})
             if len(ratings) >= 3 and sum(ratings) / len(ratings) <= 2.5:
                 opportunities.append({**common, "signal": "low_user_ratings", "reviewable_task_ids": []})
-        proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in self.db.execute(
-            "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC LIMIT 100").fetchall()]
+        # An applied revision still needs monitoring and owner rollback even
+        # after newer review cards fill the recent-100 window. The version
+        # join identifies only the exact saved definition currently in use.
+        active_applied_rows = self.db.execute(
+            """SELECT p.* FROM workforce_improvement_proposals p
+               JOIN workforce w ON w.id=p.workforce_id
+               JOIN workforce_versions v ON v.team_id=w.id AND v.revision=p.applied_revision
+                   AND v.name=w.name AND v.definition_json=w.definition_json
+               WHERE p.state='applied' ORDER BY p.updated DESC,p.id DESC LIMIT 101""").fetchall()
+        recent_rows = self.db.execute(
+            "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC,id DESC LIMIT 100").fetchall()
+        selected_rows = list(active_applied_rows[:100])
+        selected_ids = {row["id"] for row in selected_rows}
+        selected_rows.extend(row for row in recent_rows if row["id"] not in selected_ids
+                             and len(selected_rows) < 100)
+        proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in selected_rows]
         exact_followups = self._exact_proposal_followups(proposals)
         current_revisions = {}
         for team_id in {proposal["workforce_id"] for proposal in proposals if proposal["state"] == "applied"}:
@@ -3303,16 +3317,18 @@ class Store:
             comparison["deterioration_reasons"] = reasons
             proposal["comparison"] = comparison
             proposal["deterioration_signal"] = bool(reasons) and proposal["active_on_current_revision"]
+        limitations = ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
+                       "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
+                       "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",
+                       "A token delta requires complete provider-reported usage and one identical provider/model route across both exact revision samples; even then task mix remains uncontrolled.",
+                       "Applied proposal follow-up samples up to 100 latest-created settled tasks for its exact saved revision, independently of the 500-task role dashboard; older follow-up tasks can be omitted when that limit is reached."]
+        if len(active_applied_rows) > 100:
+            limitations.append("More than 100 currently applied improvement proposals exist; this dashboard cannot show every active revision. Review individual Workforce version histories before changing a team.")
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows),
                 "improvement_sampled_settled_tasks": len(discovery_rows),
                 "improvement_sample_limit": 500, "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
-                "improvement_proposals": proposals,
-                "limitations": ["Per-agent outcomes are recorded only for exact saved Workforce revisions. Revision comparisons are observational, not controlled experiments; task mix, provider variance and missing usage can affect the figures.",
-                                "Experience is local to this OMNI-X runtime. It is not isolated by project or workspace, and roles are not identities outside saved Workforce teams.",
-                "Improvement discovery samples the 500 latest settled specialist tasks separately from the live dashboard; older outcomes may be omitted.",
-                "A token delta requires complete provider-reported usage and one identical provider/model route across both exact revision samples; even then task mix remains uncontrolled.",
-                                "Applied proposal follow-up samples up to 100 latest-created settled tasks for its exact saved revision, independently of the 500-task role dashboard; older follow-up tasks can be omitted when that limit is reached."]}
+                "improvement_proposals": proposals, "limitations": limitations}
 
     @_locked
     def generate_workforce_improvement_proposals(self) -> list[dict]:

@@ -110,6 +110,19 @@ def test_nvidia_route_never_falls_back_to_another_provider():
     assert router._routes() == [Route("nvidia", "nvidia/nemotron-3-ultra-550b-a55b")]
 
 
+@pytest.mark.parametrize("mode", ["SMART", "PERFORMANCE"])
+def test_nvidia_hosted_inference_stays_closed_even_with_paid_settings(monkeypatch, mode):
+    monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("disabled route read credentials"))
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("disabled route reached provider"))
+    monkeypatch.setattr("omnix.routing.execute_provider", lambda *_args, **_kwargs: pytest.fail("disabled route reached provider worker"))
+    router = Router(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b",
+                             mode=mode, allow_paid=True, max_cost_usd=100.0))
+    with pytest.raises(ProviderError, match="hosted inference is disabled"):
+        router.complete([{"role": "user", "content": "synthetic"}])
+    with pytest.raises(ProviderError, match="hosted inference is disabled"):
+        router.complete([{"role": "user", "content": "synthetic"}], cancel_event=threading.Event())
+
+
 def test_chatgpt_plan_requires_task_scoped_financial_authorisation_and_has_no_fallback(monkeypatch):
     attempts = []
     class FakeClient:

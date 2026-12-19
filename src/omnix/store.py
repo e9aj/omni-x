@@ -1599,21 +1599,40 @@ class Store:
                                and token["reserved"] < token["limit_count"])
         retry_available = (attempts < 3 and replans < 3 and allowance_available
                            and job["error"] != "goal milestone repeats an accepted criterion")
+        # Only exact local control outcomes are classified. Other executor or
+        # provider errors are untrusted and may contain private data; neither
+        # their text nor a guessed cause belongs in a recovery proposal.
+        failure_category = (
+            "cancelled" if job["state"] == "cancelled" else
+            "duplicate_criterion" if job["error"] == "goal milestone repeats an accepted criterion" else
+            "deadline" if job["error"] == "task deadline exceeded" else
+            "not_recorded_started" if job["started"] is None else
+            "execution_failed"
+        )
         evidence = {"goal_id": ident, "step_index": step_index, "step_id": step["id"],
                     "job_id": job_id, "task_state": job["state"], "attempts": attempts,
                     "replan_count": replans, "retry_available": retry_available,
+                    "failure_category": failure_category,
                     "execution_started": job["started"] is not None,
                     "request_budget": {"limit": request["limit_count"], "used": request["used"]},
                     "token_budget": {"limit": token["limit_count"], "reserved": token["reserved"],
                                      "reported": token["reported"], "unreported": token["unreported"]}}
         digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-        return {**evidence, "proposal_sha256": digest,
-                "next_step": ("Review the saved task and any side effects. If completion or external effects are uncertain, replan or cancel. "
-                              "Only approve another attempt after checking what remains to be done; the existing permissions and budget still apply."
-                              if retry_available else
-                              "The shared allowance is exhausted. Review the saved task, then cancel or create a separately reviewed goal for further work."
-                              if not allowance_available else
-                              "A direct retry is unavailable. Review the saved task, then revise the criterion or cancel the goal.")}
+        guidance = {
+            "cancelled": "Cancellation does not prove the task had no external effects. Check the saved task and any effects before deciding what remains.",
+            "duplicate_criterion": "This milestone repeats accepted work. Revise its criterion or cancel; a direct retry is blocked.",
+            "deadline": "The local task deadline was reached. Check the saved task and any effects; timeout does not prove no provider accepted the request.",
+            "not_recorded_started": "Execution was not recorded as started. Check the saved task before deciding whether work is still needed.",
+            "execution_failed": "Execution failed for an unclassified reason. Inspect the saved task privately and check any effects before deciding what remains.",
+        }[failure_category]
+        next_step = (
+            "The shared allowance is exhausted. Review the saved task, then cancel or create a separately reviewed goal for further work."
+            if not allowance_available else
+            "A direct retry is unavailable. Review the saved task, then revise the criterion or cancel the goal."
+            if not retry_available else
+            "Only approve another attempt after checking what remains; current permissions and budget still apply."
+        )
+        return {**evidence, "proposal_sha256": digest, "next_step": guidance + " " + next_step}
 
     @_locked
     def goal_recovery_proposal(self, ident: str, step_index: int) -> dict:

@@ -901,6 +901,36 @@ def test_failed_goal_recovery_review_survives_restart_without_automatic_retry(tm
         reopened.db.close()
 
 
+@pytest.mark.parametrize("state,error,clear_started,category", [
+    ("cancelled", "private cancellation detail", False, "cancelled"),
+    ("failed", "goal milestone repeats an accepted criterion", False, "duplicate_criterion"),
+    ("failed", "task deadline exceeded", False, "deadline"),
+    ("failed", "private provider failure detail", True, "not_recorded_started"),
+    ("failed", "private provider failure detail", False, "execution_failed"),
+])
+def test_goal_recovery_classifies_only_fixed_local_outcomes_without_error_text(
+        tmp_path, state, error, clear_started, category):
+    store = Store(tmp_path / "goal-recovery-categories.sqlite")
+    try:
+        goal = store.create_goal("Review local result", ["Verify fixture output"])
+        store.set_goal_state(goal["id"], "active")
+        job_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(job_id)
+        assert store.finish_running_job(job_id, state, error=error)
+        if clear_started:
+            store.db.execute("UPDATE jobs SET started=NULL WHERE id=?", (job_id,))
+        proposal = store.goal_recovery_proposal(goal["id"], 0)
+        assert proposal["failure_category"] == category
+        assert error not in json.dumps(proposal)
+        assert proposal["proposal_sha256"]
+        if category == "duplicate_criterion":
+            assert proposal["retry_available"] is False
+        if category == "deadline":
+            assert "timeout does not prove" in proposal["next_step"]
+    finally:
+        store.db.close()
+
+
 @pytest.mark.parametrize("goal_state", ["active", "paused"])
 @pytest.mark.parametrize("allowance", ["requests", "tokens"])
 def test_exhausted_allowance_preserves_exact_failed_milestone_before_retry(tmp_path, goal_state, allowance):
@@ -2402,6 +2432,8 @@ def test_goal_recovery_api_requires_fresh_exact_owner_review_without_dispatch(mo
         with urllib.request.urlopen(urllib.request.Request(proposal_url, headers=headers), timeout=2) as response:
             proposal = json.load(response)["proposal"]
         assert proposal["job_id"] == failed_job
+        assert proposal["failure_category"] == "execution_failed"
+        assert "unclassified reason" in proposal["next_step"]
         assert "private synthetic failure" not in json.dumps(proposal)
         payload = {"action": "review_recovery", "step_index": 0, "expected_step_id": proposal["step_id"],
                    "expected_job_id": failed_job, "proposal_sha256": proposal["proposal_sha256"],

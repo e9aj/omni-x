@@ -126,6 +126,13 @@ class Router:
                 if not known_free:
                     errors.append(f"{route.provider}: model is not verified free by discovery")
                     continue
+            if route.provider == "nvidia":
+                # A trial-labelled endpoint and a configured max_cost_usd do
+                # not provide an enforceable per-request account spend cap.
+                # Keep hosted inference closed until pricing and admission can
+                # be verified before a request reaches NVIDIA.
+                errors.append("nvidia: hosted inference is disabled until account pricing and enforceable budget admission are verified")
+                continue
             if provider.name not in {"omniroute", "chatgpt"} and not (get_secret(provider.key_name) or os.environ.get(provider.key_name)):
                 errors.append(f"{route.provider}: credential unavailable")
                 continue

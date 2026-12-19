@@ -1,4 +1,4 @@
-import { ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -113,6 +113,16 @@ type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
 type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
+const StudioView = lazy(() => import("./StudioView"));
+class StudioLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (this.state.failed) return <section role="alert"><p>Studio could not load. Your workspace draft remains in memory until you close or reload the workspace.</p><button type="button" onClick={() => { if (window.confirm("Reload the workspace? Unsaved drafts will be lost.")) window.location.reload(); }}>Reload workspace</button></section>;
+    return this.props.children;
+  }
+}
+
 const MAX_STUDIO_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
@@ -7527,59 +7537,7 @@ export function App() {
             </div>
           </section>
         ) : section === "Studio" ? (
-          <section className="panel panel-studio" aria-label="Studio artefact editor">
-            <p className="eyebrow">Local artefact workspace</p>
-            <h2>Studio</h2>
-            <p className="muted">Edit a bounded Markdown artefact and inspect a safe live preview. Model output is untrusted and may be inaccurate. Studio makes no provider request and saves nothing until you explicitly create a Brain note. Raw HTML, scripts, links and remote media are never executed in the preview.</p>
-            <div className="studio-actions"><button type="button" disabled={studioSaving} onClick={newStudioDraft}>New draft</button>{studioSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(studioSavedPath); }}>Open saved Brain note</button>}</div>
-            {studioUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only artefact outcomes remain locked in this window, even after replacing the draft. Authenticated readback confirms exact saved text or a fixed missing-note response; no create is retried by this check.</p>{studioUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || studioSaving} onClick={() => void inspectUnconfirmedStudioNote(note)}>Check exact Studio note {note.path}</button>)}</div>}
-            <div className="studio-fields">
-              <label>Artefact title<input aria-label="Studio artefact title" maxLength={100} disabled={studioSaving} value={studioTitle} onChange={(event) => setStudioTitle(event.target.value)} /></label>
-              <label>New Brain note path<input aria-label="Studio Brain note path" maxLength={400} disabled={studioSaving} value={studioPath} onChange={(event) => setStudioPath(event.target.value)} placeholder="studio/my-artefact.md" /></label>
-            </div>
-            <div className="studio-workbench">
-              <label className="studio-editor">Markdown draft<textarea aria-label="Studio Markdown draft" maxLength={MAX_STUDIO_CHARS} disabled={studioSaving} rows={18} value={studioContent} onChange={(event) => setStudioContent(event.target.value)} /></label>
-              <article className="markdown-note-preview studio-preview" aria-label="Studio safe Markdown preview"><h3>Live preview</h3>{studioContent.trim() ? renderSafeMarkdown(studioDocument()) : <p className="muted">Type a draft or choose Edit answer in Studio from a chat response.</p>}</article>
-            </div>
-            <p className="muted">{studioOrigin === "assistant" ? "Source: assistant answer. Verify claims and remove private content before saving." : studioOrigin === "brain" ? `Source: saved Brain note ${studioSourcePath}. The original note and any unsaved Brain editor changes remain unchanged.` : studioOrigin === "screen" ? "Source: owner-reviewed screenshot text. The image stays in Screen Awareness and is not part of this draft. Review private details before saving." : "Source: local editor."} Drafts remain in this window only; closing it discards unsaved work. Brain notes persist locally and are not sent to a provider by this action.</p>
-            {studioOrigin === "brain" && studioPath.trim() === studioSourcePath && <p role="alert">Choose a new Brain note path for this Studio copy. The source note cannot be overwritten here.</p>}
-            <button type="button" className="primary-action" disabled={!status.connected || studioSaving || !studioDestinationAvailable(studioPath, studioUnconfirmed) || studioPath.trim() === studioSourcePath || !studioTitle.trim() || !studioContent.trim() || studioContent.length > MAX_STUDIO_CHARS || studioDocument() === studioSavedSnapshot} onClick={() => void saveStudioArtefact()}>{studioSaving ? "Saving and verifying…" : "Create Brain note"}</button>
-            {studioStatus && <p role="status" aria-live="polite">{studioStatus}</p>}
-            <section className="studio-matrix" aria-label="Decision matrix artefact">
-              <p className="eyebrow">Interactive local artefact</p>
-              <h3>Decision matrix</h3>
-              <p className="muted">Compare options using your own criteria, weights and scores. Totals are arithmetic, not a recommendation or AI confidence. Nothing is sent to a provider. Save a snapshot to a new Brain note only when ready.</p>
-              <div className="studio-fields">
-                <label>Matrix title<input aria-label="Decision matrix title" maxLength={100} disabled={matrixSaving} value={matrixTitle} onChange={(event) => setMatrixTitle(event.target.value)} placeholder="Compare local options" /></label>
-                <label>New Brain note path<input aria-label="Decision matrix Brain note path" maxLength={400} disabled={matrixSaving} value={matrixPath} onChange={(event) => setMatrixPath(event.target.value)} placeholder="studio/decision-matrix.md" /></label>
-              </div>
-              <h4>Options</h4>
-              <div className="matrix-options">
-                {matrixOptions.map((option, index) => <label key={index}>Option {index + 1}<span><input aria-label={`Option ${index + 1} name`} maxLength={80} disabled={matrixSaving} value={option} onChange={(event) => editMatrixOption(index, event.target.value)} />{matrixOptions.length > 2 && <button type="button" disabled={matrixSaving} aria-label={`Remove option ${index + 1}`} onClick={() => removeMatrixOption(index)}>Remove</button>}</span></label>)}
-              </div>
-              <button type="button" disabled={matrixSaving || matrixOptions.length >= 5} onClick={() => { setMatrixOptions((items) => [...items, ""]); setMatrixCriteria((items) => items.map((item) => ({ ...item, scores: [...item.scores, null] }))); }}>Add option</button>
-              <h4>Criteria</h4>
-              {matrixCriteria.map((criterion, index) => <fieldset className="matrix-criterion" key={index} disabled={matrixSaving}>
-                <legend>Criterion {index + 1}</legend>
-                <div className="matrix-criterion-head">
-                  <label>Name<input aria-label={`Criterion ${index + 1} name`} maxLength={100} value={criterion.label} onChange={(event) => editMatrixCriterion(index, { label: event.target.value })} /></label>
-                  <label>Weight (1–5)<select aria-label={`Criterion ${index + 1} weight`} value={criterion.weight} onChange={(event) => editMatrixCriterion(index, { weight: Number(event.target.value) })}>{[1, 2, 3, 4, 5].map((weight) => <option key={weight} value={weight}>{weight}</option>)}</select></label>
-                  {matrixCriteria.length > 1 && <button type="button" aria-label={`Remove criterion ${index + 1}`} onClick={() => setMatrixCriteria((items) => items.filter((_, position) => position !== index))}>Remove criterion</button>}
-                </div>
-                <div className="matrix-scores">{matrixOptions.map((option, optionIndex) => <label key={optionIndex}>{option.trim() || `Option ${optionIndex + 1}`} score (0–5)<select aria-label={`Criterion ${index + 1} option ${optionIndex + 1} score`} value={criterion.scores[optionIndex] ?? ""} onChange={(event) => editMatrixCriterion(index, { scores: criterion.scores.map((score, position) => position === optionIndex ? (event.target.value === "" ? null : Number(event.target.value)) : score) })}><option value="">Not scored</option>{[0, 1, 2, 3, 4, 5].map((score) => <option key={score} value={score}>{score}</option>)}</select></label>)}</div>
-                <label>Optional note<input aria-label={`Criterion ${index + 1} note`} maxLength={400} value={criterion.note} onChange={(event) => editMatrixCriterion(index, { note: event.target.value })} /></label>
-              </fieldset>)}
-              <button type="button" disabled={matrixSaving || matrixCriteria.length >= 12} onClick={() => setMatrixCriteria((items) => [...items, { label: "", weight: 1, scores: matrixOptions.map(() => null), note: "" }])}>Add criterion</button>
-              {(() => {
-                try {
-                  const checked = validateStudioMatrix({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria });
-                  return <div className="candidate matrix-totals" aria-label="Calculated matrix totals"><h4>Weighted totals</h4><p className="muted">Each score is multiplied by its criterion weight. Equal totals remain tied; review the input before drawing a conclusion.</p><ul>{scoreStudioMatrix(checked).map((score) => <li key={score.option}>{score.option}: <strong>{score.weighted}/{score.maximum}</strong></li>)}</ul></div>;
-                } catch (error) { return <p className="muted" role="status">{String(error)}</p>; }
-              })()}
-              <div className="studio-actions"><button type="button" className="primary-action" disabled={!status.connected || matrixSaving || matrixLoading || !matrixPath.trim() || matrixPath.trim() === matrixSavedPath} onClick={() => void saveMatrixArtefact()}>{matrixSaving ? "Saving and verifying…" : "Create matrix Brain note"}</button>{matrixSavedPath && <button type="button" disabled={!status.connected} onClick={() => { navigateTo("Memory", "Brain"); void openNote(matrixSavedPath); }}>Open saved matrix</button>}</div>
-              {matrixStatus && <p role="status" aria-live="polite">{matrixStatus}</p>}
-            </section>
-          </section>
+          <StudioLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, renderSafeMarkdown, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, validateStudioMatrix, scoreStudioMatrix, matrixLoading, matrixSavedPath, saveMatrixArtefact, matrixStatus }} /></Suspense></StudioLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
           <section className="panel panel-browser">
             <p className="eyebrow">Read-only public page</p>

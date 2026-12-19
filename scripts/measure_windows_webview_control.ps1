@@ -148,11 +148,8 @@ try {
     foreach ($sample in $results) {
       Write-Host "Hosted WebView thread comparison: round=$($sample.round); mode=$($sample.mode); $($sample.label); input_ms=$($sample.input); builder_ms=$($sample.builder)"
     }
-    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
-      $inline = @($results | Where-Object { $_.mode -eq 'inline' -and $_.label -eq $label } | ForEach-Object { [long]$_.input } | Sort-Object)
-      $background = @($results | Where-Object { $_.mode -eq 'background' -and $_.label -eq $label } | ForEach-Object { [long]$_.input } | Sort-Object)
-      if ($inline.Count -ne 3 -or $background.Count -ne 3) { throw 'WebView thread comparison is incomplete' }
-      Write-Host "Hosted WebView thread medians: $label; inline_input_ms=$($inline[1]); background_input_ms=$($background[1]); delta_ms=$($background[1] - $inline[1])"
+    foreach ($comparison in (Get-OmnixWebViewThreadComparison -Samples $results)) {
+      Write-Host "Hosted WebView thread medians: $($comparison.label); inline_input_ms=$($comparison.inline); background_input_ms=$($comparison.background); delta_ms=$($comparison.delta)"
     }
     Write-Host 'Both modes use the same static page and builder. Runs alternate order; OS caches and runner load are uncontrolled. This does not establish product cold-input acceptance.'
     return

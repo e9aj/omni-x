@@ -12,6 +12,28 @@ function Read-OmnixWebViewPhaseMarker {
   [pscustomobject]@{ environment_ms = $environment; post_environment_builder_ms = $postEnvironment }
 }
 
+function Get-OmnixWebViewThreadComparison {
+  param([Parameter(Mandatory)][object[]]$Samples)
+  if ($Samples.Count -ne 12) { throw 'WebView thread comparison requires twelve samples' }
+  $indexed = @{}
+  foreach ($sample in $Samples) {
+    if ([string]$sample.round -notmatch '^[1-3]$' -or $sample.mode -notin @('inline', 'background') -or
+        $sample.label -notin @('first-process-fresh-udf', 'second-process-same-udf') -or
+        [string]$sample.input -notmatch '^[0-9]{1,6}$' -or [long]$sample.input -gt 90000 -or
+        [string]$sample.builder -notmatch '^[0-9]{1,6}$' -or [long]$sample.builder -gt 90000) {
+      throw 'WebView thread comparison sample is invalid'
+    }
+    $key = "$($sample.round):$($sample.mode):$($sample.label)"
+    if ($indexed.ContainsKey($key)) { throw 'WebView thread comparison has duplicate samples' }
+    $indexed[$key] = [long]$sample.input
+  }
+  foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+    $inline = @(1..3 | ForEach-Object { $indexed["${_}:inline:$label"] } | Sort-Object)
+    $background = @(1..3 | ForEach-Object { $indexed["${_}:background:$label"] } | Sort-Object)
+    [pscustomobject]@{ label = $label; inline = $inline[1]; background = $background[1]; delta = $background[1] - $inline[1] }
+  }
+}
+
 function Get-OmnixStartupComparison {
   param([Parameter(Mandatory)][object[]]$Product, [Parameter(Mandatory)][object[]]$Control)
 

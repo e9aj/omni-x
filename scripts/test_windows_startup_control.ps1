@@ -44,3 +44,18 @@ foreach ($bad in @(
   if (-not $rejected) { throw 'Invalid startup comparison was accepted' }
 }
 Write-Host 'Startup control comparison synthetic checks passed'
+$threadSamples = @()
+foreach ($round in 1..3) {
+  foreach ($mode in @('inline', 'background')) {
+    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+      $threadSamples += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = 1000 * $round + [int]($mode -eq 'background') * 100; builder = 500 * $round }
+    }
+  }
+}
+$threadComparison = @(Get-OmnixWebViewThreadComparison -Samples $threadSamples)
+if ($threadComparison.Count -ne 2 -or $threadComparison[0].inline -ne 2000 -or $threadComparison[0].delta -ne 100) {
+  throw 'WebView thread comparison median failed'
+}
+$rejected = $false
+try { Get-OmnixWebViewThreadComparison -Samples (@($threadSamples[0..10]) + @($threadSamples[0])) | Out-Null } catch { $rejected = $true }
+if (-not $rejected) { throw 'Duplicate WebView thread comparison sample was accepted' }

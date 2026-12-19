@@ -6,7 +6,7 @@ const source = readFileSync(new URL("./screen-text-comparison.ts", import.meta.u
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", output)(module, module.exports);
-const { compareScreenText, screenComparisonMatches } = module.exports;
+const { compareScreenText, screenComparisonMatches, selectScreenTextChanges, screenTextSelectionMatches } = module.exports;
 
 const review = compareScreenText("Status\r\nOld 😀\r\nStable", "Status\nNew λ\nStable");
 assert.deepEqual(review.changes, [{ kind: "removed", line: 2, text: "Old 😀" }, { kind: "added", line: 2, text: "New λ" }]);
@@ -21,4 +21,17 @@ assert.ok(fenced.report.includes("````text\n"));
 assert.throws(() => compareScreenText("", "new"));
 assert.throws(() => compareScreenText("a".repeat(20_001), "new"));
 assert.throws(() => compareScreenText(Array(201).fill("x").join("\n"), "new"));
+const selection = selectScreenTextChanges(review, [1]);
+assert.ok(selection.report.includes("New λ"));
+assert.ok(!selection.report.includes("Old 😀") && !selection.report.includes("Stable"));
+assert.equal(screenTextSelectionMatches(selection, review, review.baseline, review.current, [1]), true);
+assert.equal(screenTextSelectionMatches(selection, review, review.baseline, "changed", [1]), false);
+assert.equal(screenTextSelectionMatches(selection, review, review.baseline, review.current, [0]), false);
+assert.equal(screenTextSelectionMatches({ ...selection, report: "tampered" }, review, review.baseline, review.current, [1]), false);
+assert.ok(!selectScreenTextChanges({ ...review, changes: [{ kind: "added", line: 1, text: "injected" }] }, [1]).report.includes("injected"));
+assert.throws(() => selectScreenTextChanges(review, []));
+assert.throws(() => selectScreenTextChanges(review, [1, 1]));
+assert.throws(() => selectScreenTextChanges(review, [2]));
+assert.throws(() => selectScreenTextChanges({ ...review, report: "tampered" }, [1]));
+assert.ok(selectScreenTextChanges(fenced, [1]).report.includes(String.fromCharCode(96).repeat(4) + "text"));
 console.log("screen text comparison checks passed");

@@ -164,10 +164,11 @@ class TaskService:
         return ident
 
     def schedule_workflow(self, workflow_id: str, schedule: str) -> str:
-        if not any(item["id"] == workflow_id for item in self.store.workflows()):
-            raise KeyError("workflow not found")
+        definition = self._saved_workflow(workflow_id)
+        policy = self._workflow_execution_policy(workflow_id, definition)
         kind, first, _ = _parse_schedule(schedule)
-        ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first, workflow_id=workflow_id)
+        ident = self.store.create_schedule("workflow:" + workflow_id, schedule, kind, first,
+                                           workflow_id=workflow_id, task_policy=policy)
         self.start(); self._wake.set(); return ident
 
     def _validated_goal_workforce(self, workforce_id: str | None, workforce_revision: str | None) -> dict | None:
@@ -721,7 +722,9 @@ class TaskService:
             kind, next_due, _recurrence = _parse_schedule(row["schedule"])
             if kind == "once" and next_due <= time.time():
                 raise ValueError("this one-time schedule has elapsed; create a new schedule instead")
-            if not row.get("workflow_id"):
+            if row.get("workflow_id"):
+                self._scheduled_workflow_policy(schedule_id, row["workflow_id"])
+            else:
                 self._scheduled_task_policy(schedule_id)
             changed = self.store.set_schedule_enabled(schedule_id, True, next_due)
             state = "enabled"
@@ -1004,11 +1007,37 @@ class TaskService:
     def status(self, job_id: str | None = None) -> dict | list[dict] | None:
         return self.store.job(job_id) if job_id else self.store.jobs()
 
-    def start_workflow(self, workflow_id: str, *, run_id: str | None = None) -> str:
+    def _saved_workflow(self, workflow_id: str) -> dict:
+        definition = next((item for item in self.store.workflows() if item["id"] == workflow_id), None)
+        if not definition:
+            raise KeyError("workflow not found")
+        return definition
+
+    def _workflow_execution_policy(self, workflow_id: str, definition: dict, saved: dict | None = None) -> dict:
+        revision = hashlib.sha256(json.dumps(definition["definition"], sort_keys=True, ensure_ascii=False,
+                                             separators=(",", ":")).encode("utf-8")).hexdigest()
+        if saved is None:
+            policy = _task_policy(self.settings_provider())
+        else:
+            if saved.get("workflow_id") != workflow_id or saved.get("workflow_revision") != revision:
+                raise RuntimeError("Workflow changed; review and start it again")
+            effective = self._job_settings({"policy_json": json.dumps(saved)})
+            policy = _task_policy(effective)
+        return {**policy, "workflow_id": workflow_id, "workflow_revision": revision}
+
+    def _scheduled_workflow_policy(self, schedule_id: str, workflow_id: str) -> dict:
+        saved = self.store.scheduled_task_policy(schedule_id)
+        if saved is None:
+            raise RuntimeError("Schedule settings binding unavailable; create a new schedule")
+        return self._workflow_execution_policy(workflow_id, self._saved_workflow(workflow_id), saved)
+
+    def start_workflow(self, workflow_id: str, *, run_id: str | None = None, execution_policy: dict | None = None) -> str:
+        definition = self._saved_workflow(workflow_id)
+        policy = self._workflow_execution_policy(workflow_id, definition, execution_policy)
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = threading.Event()
         self._workflow_cancel[run_id] = cancel
-        self._pool.submit(self._run_workflow_background, workflow_id, run_id, cancel)
+        self._pool.submit(self._run_workflow_background, workflow_id, run_id, cancel, policy)
         self._wake.set()
         return run_id
 
@@ -1022,9 +1051,9 @@ class TaskService:
         self.store.finish_workflow_run(run_id, "cancelled", error="cancelled by user")
         self._wake.set()
 
-    def _run_workflow_background(self, workflow_id: str, run_id: str, cancel: threading.Event) -> None:
+    def _run_workflow_background(self, workflow_id: str, run_id: str, cancel: threading.Event, policy: dict) -> None:
         try:
-            self.run_workflow(workflow_id, cancel=cancel, run_id=run_id)
+            self.run_workflow(workflow_id, cancel=cancel, run_id=run_id, execution_policy=policy)
         except Exception:
             pass
         finally:
@@ -1271,18 +1300,18 @@ class TaskService:
             "limitations": ["A simulation validates the current editor configuration only. It does not predict provider output, token usage, live costs or external-runtime behaviour."],
         }
 
-    def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None) -> dict:
-        definitions = {item["id"]: item for item in self.store.workflows()}
-        definition = definitions.get(workflow_id)
-        if not definition:
-            raise KeyError("workflow not found")
+    def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None,
+                     execution_policy: dict | None = None) -> dict:
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = cancel or threading.Event()
         stop = _WorkflowStop(cancel)
+        policy_row = None
         def agent(payload: dict, event: threading.Event) -> str:
             runtime_store = Store(self.store.path)
             try:
-                runtime = AgentRuntime(self.settings, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, event, deadline), cancel_event=event)
+                effective = self._job_settings(policy_row)
+                runtime = AgentRuntime(effective, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, event, deadline), cancel_event=event)
+                install_runtime_guards(runtime, effective, lambda: self._job_settings(policy_row))
                 result, _ = runtime.run(str(payload.get("prompt", "")), None)
                 return result
             finally:
@@ -1297,12 +1326,16 @@ class TaskService:
                 raise ValueError("external agent step requires connection_id, model and prompt")
             if event.is_set():
                 raise WorkflowError("workflow cancelled")
+            self._job_settings(policy_row)
             return delegate_chat(self.store, payload["connection_id"], payload["model"], payload["prompt"], load_settings,
                                  lambda action: self._approve(action, event))
         runner = WorkflowRunner(agent=agent, integration=None, external_agent=external_agent,
                                 approve=lambda payload: self._approve(str(payload.get("action", "workflow approval")), stop),
                                 audit=lambda event, detail: self.store.event("workflow:" + run_id, event, detail))
         try:
+            definition = self._saved_workflow(workflow_id)
+            policy = self._workflow_execution_policy(workflow_id, definition, execution_policy)
+            policy_row = {"policy_json": json.dumps(policy)}
             steps = self._workflow_steps(definition["definition"])
             result = runner.run(steps, cancel=stop)
             if not self.store.finish_workflow_run(run_id, "completed", result):
@@ -1369,13 +1402,18 @@ class TaskService:
                     # a fixed duration and one-shot schedules do not recur.
                     next_run = (now + recurrence) if recurrence else (parsed_next if kind == "cron" else None)
                     if row.get("workflow_id"):
+                        policy = self._scheduled_workflow_policy(row["id"], row["workflow_id"])
                         # The schedule advance and workflow-run receipt are
                         # committed together. Startup marks interrupted runs
                         # failed for review instead of replaying uncertain
                         # side effects.
                         run_id = self.store.claim_workflow_schedule(row["id"], row["workflow_id"], now, next_run)
                         if run_id:
-                            self.start_workflow(row["workflow_id"], run_id=run_id)
+                            try:
+                                self.start_workflow(row["workflow_id"], run_id=run_id, execution_policy=policy)
+                            except Exception as exc:
+                                self.store.finish_workflow_run(run_id, "failed", error=str(exc))
+                                raise
                     else:
                         policy = self._scheduled_task_policy(row["id"])
                         # Schedule advancement and insertion of the durable

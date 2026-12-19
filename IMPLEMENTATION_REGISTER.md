@@ -909,3 +909,13 @@ Models now displays a restricted view of saved OmniRoute probe evidence. The lis
 ### 19 December 2026 - Strict Free catalogue selection
 
 Explicit desktop selection refreshes and saves the configured gateway's advertised free-model list. Routing and Council require membership in that list for Strict Free. Smart mode blocks unverified OmniRoute models unless paid use is explicitly enabled. Discovery rejects incomplete, conflicting and non-finite pricing and does not infer zero cost from a model name. Focused validation passed 113 tests with one skipped.
+
+### 19 December 2026 - execution policy, workspace and search journeys
+
+Exact cb14949 passed the isolated Python suite with 1,615 passed and 47 skipped. Exact ebd27f3 passed 1,619 with 47 skipped; Bandit scanned 24,931 lines without medium or high findings. Search now returns distinct conversations and redacted excerpts around matches. Workspace profile rename and activation have reviewed local changes and guarded preference undo. Studio supports reviewed score scenarios on unsaved controls. Focused frontend tests, typechecking and builds passed for their respective commits.
+
+Queued tasks and schedules now bind routing and permission ceilings at creation. Workflow runs and schedules also bind the saved definition and recheck permissions before each action. Focused execution-policy and workflow tests passed. Legacy unbound tasks and schedules require requeueing or recreation. Provider compatibility review uses local evidence and enforces Discovery Only.
+
+Exact 41d317c passed CI and Security and failed Windows Desktop. Both actual packaged workers failed. The dependency probe used the Windows profile path instead of the staged runtime path, so its missing VC runtime result is inconclusive. Exact 61303e2 corrects that hosted-only diagnostic; its results are pending at this checkpoint.
+
+The 41d317c hosted first accessible input took 8,201 ms, with 7,249 ms in the hidden builder and 62 ms of UI-thread CPU. Warm input took 1,234 ms. Ten subsequent launches ranged from 1,141 to 4,841 ms, with median 2,594.5 ms and p90 4,242 ms. OS caches and runner load were uncontrolled. The three-second cold target remains unverified.

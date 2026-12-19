@@ -483,3 +483,11 @@ The hosted dependency discriminator and WebView control page markers are diagnos
 ### 19 December 2026 - gateway pricing admission
 
 Gateway metadata remains a claim made by the configured gateway. A free catalogue entry does not independently establish account billing or upstream identity. Strict Free now requires saved catalogue membership and rejects ambiguous pricing during refresh. Existing saved lists may predate this check, so owners should explicitly refresh selection. No new provider access or spending was performed.
+
+### 19 December 2026 - worker and execution authority follow-up
+
+High - Production LPAC worker isolation remains unverified. Exact 41d317c passed the native access fixture but both packaged workers failed. The staged dependency probe used an incorrect path. The corrected hosted-only diagnostic in 61303e2 is pending. Restricted execution remains disabled until actual worker filesystem, network, process and credential boundaries pass.
+
+High - Queued and scheduled execution could retain stale settings or acquire later permissions. The new task policy binding limits routing, free catalogue and permissions at creation and rechecks current settings at dispatch. Unbound legacy work fails closed. Workflow policy now also binds the saved definition and uses live action guards. Focused regression tests passed. Existing data is retained; unbound schedules need recreation.
+
+Medium - Hosted startup varies substantially. The measured 41d317c initial launch spent 7,249 ms in the hidden builder. The available observations do not establish a cause or a cold-start improvement. No benchmark conditions or acceptance gates were relaxed.

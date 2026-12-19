@@ -23,36 +23,57 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Visual Studio discovery unavailable.' }
 $msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
 if ($LASTEXITCODE -ne 0 -or -not $msbuild) { throw 'Visual Studio C++ build tools unavailable.' }
-$work = Join-Path $env:RUNNER_TEMP ('omnix-cpython-experiment-' + [guid]::NewGuid().ToString('N'))
+$workId = [guid]::NewGuid().ToString('N')
+$work = Join-Path $env:RUNNER_TEMP ('omnix-cpython-experiment-' + $workId)
 $source = Join-Path $work 'cpython'
 $zlib = Join-Path $source 'externals\zlib-1.3.1'
 $out = Join-Path $work 'out'
 $obj = Join-Path $work 'obj'
-New-Item -ItemType Directory -Path $work | Out-Null
-$env:GIT_TERMINAL_PROMPT = '0'
-function Get-PinnedSource {
-    param([string]$Directory, [string]$Repository, [string]$Commit)
-    New-Item -ItemType Directory -Path $Directory -Force | Out-Null
-    Invoke-CheckedCommand git @('-c', 'credential.helper=', 'init', $Directory)
-    Invoke-CheckedCommand git @('-C', $Directory, '-c', 'credential.helper=', 'fetch', '--no-tags', '--depth=1', $Repository, $Commit)
-    Invoke-CheckedCommand git @('-C', $Directory, 'checkout', '--detach', 'FETCH_HEAD')
-    $actual = & git -C $Directory rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $actual.Trim() -ne $Commit) { throw 'Pinned source verification failed.' }
+$created = $false
+$experimentFailed = $false
+try {
+    Invoke-CheckedCommand $python @('-I', 'scripts/cleanup_lpac_cpython_experiment.py', '--action', 'create',
+        '--root', $work, '--id', $workId)
+    $created = $true
+    $env:GIT_TERMINAL_PROMPT = '0'
+    function Get-PinnedSource {
+        param([string]$Directory, [string]$Repository, [string]$Commit)
+        New-Item -ItemType Directory -Path $Directory -Force | Out-Null
+        Invoke-CheckedCommand git @('-c', 'credential.helper=', 'init', $Directory)
+        Invoke-CheckedCommand git @('-C', $Directory, '-c', 'credential.helper=', 'fetch', '--no-tags', '--depth=1', $Repository, $Commit)
+        Invoke-CheckedCommand git @('-C', $Directory, 'checkout', '--detach', 'FETCH_HEAD')
+        $actual = & git -C $Directory rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $actual.Trim() -ne $Commit) { throw 'Pinned source verification failed.' }
+    }
+    Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d38154391ff2d2caa1161c298bb7cd8f30'
+    Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
+    Invoke-CheckedCommand $python @('scripts/prepare_lpac_cpython_source.py', '--source', $source)
+    $project = Join-Path $source 'PCbuild\pythoncore.vcxproj'
+    # CPython's pcbuild.proj builds _freeze_module first to generate getpath.h
+    # and the other frozen headers required by pythoncore. Keep that ordering.
+    # KillPython and signing must remain disabled. All output stays under runner temporary storage.
+    $common = @('/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64',
+        '/p:KillPython=false', '/p:SupportSigning=false', '/p:IncludeExternals=true',
+        "/p:Py_OutDir=$out", "/p:Py_IntDir=$obj", "/p:PythonForBuild=$python")
+    Invoke-CheckedCommand $msbuild (@((Join-Path $source 'PCbuild\_freeze_module.vcxproj')) + $common)
+    Invoke-CheckedCommand $msbuild (@($project) + $common)
+    $core = Join-Path $out 'amd64\python313.dll'
+    if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Experimental core was not built.' }
+    $bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
+    Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core,
+        '--destination', (Join-Path $work 'experimental-bundle'))
+} catch {
+    $experimentFailed = $true
+    throw
+} finally {
+    if ($created) {
+        & $python -I scripts/cleanup_lpac_cpython_experiment.py --action remove --root $work --id $workId
+        if ($LASTEXITCODE -ne 0) {
+            if ($experimentFailed) {
+                Write-Warning 'Disposable experiment cleanup was unverified.'
+            } else {
+                throw 'Disposable experiment cleanup was unverified.'
+            }
+        }
+    }
 }
-Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d38154391ff2d2caa1161c298bb7cd8f30'
-Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
-Invoke-CheckedCommand $python @('scripts/prepare_lpac_cpython_source.py', '--source', $source)
-$project = Join-Path $source 'PCbuild\pythoncore.vcxproj'
-# CPython's pcbuild.proj builds _freeze_module first to generate getpath.h
-# and the other frozen headers required by pythoncore. Keep that ordering.
-# KillPython and signing must remain disabled. All output stays under runner temporary storage.
-$common = @('/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64',
-    '/p:KillPython=false', '/p:SupportSigning=false', '/p:IncludeExternals=true',
-    "/p:Py_OutDir=$out", "/p:Py_IntDir=$obj", "/p:PythonForBuild=$python")
-Invoke-CheckedCommand $msbuild (@((Join-Path $source 'PCbuild\_freeze_module.vcxproj')) + $common)
-Invoke-CheckedCommand $msbuild (@($project) + $common)
-$core = Join-Path $out 'amd64\python313.dll'
-if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Experimental core was not built.' }
-$bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
-Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core,
-    '--destination', (Join-Path $work 'experimental-bundle'))

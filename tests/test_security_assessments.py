@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnix.desktop_server import Handler
-from omnix.security_assessments import assessment_closure_review, compare_saved_python_review, compare_saved_requirements_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
+from omnix.security_assessments import assessment_closure_review, compare_saved_python_directory_review, compare_saved_python_review, compare_saved_requirements_review, import_sarif_base64, remediation_worklist, report_markdown, review_passive_https_headers, review_python_directory, review_python_source, review_python_secret_candidates, review_python_secret_directory, review_python_requirements, validate_create, validate_finding, validate_remediation, validate_risk_acceptance, validate_risk_review
 from omnix.store import Store
 
 
@@ -482,6 +482,46 @@ def test_identical_guardian_review_is_idempotent_without_resolving_old_findings(
     store.db.commit()
     with pytest.raises(ValueError, match="authorised current-workspace review"):
         store.record_security_source_review(assessment["id"], first_review)
+
+
+@pytest.mark.parametrize("kind,source", [
+    ("source", "result = eval(user_input)\n"),
+    ("secret", 'api_key = "synthetic-candidate-value"\n'),
+])
+def test_saved_directory_review_recheck_is_read_only_and_requires_complete_coverage(tmp_path, kind, source):
+    directory = tmp_path / "fixture"
+    directory.mkdir()
+    file = directory / "sample.py"
+    file.write_text(source, encoding="utf-8")
+    store = Store(tmp_path / "guardian-directory-recheck.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=[f"{kind}_review"])))
+    review = review_python_directory(tmp_path, "fixture", secret_candidates=kind == "secret")
+    saved = store.record_security_source_review(assessment["id"], review)
+    before = (saved["updated"], [item["id"] for item in saved["findings"]], len(saved["events"]))
+    current = store.security_report_assessment(assessment["id"])
+    same = compare_saved_python_directory_review(tmp_path, current, "fixture", kind)
+    assert same["status"] == "unchanged"
+    assert same["baseline_files_scanned"] == same["current_files_scanned"] == 1
+    assert same["finding_states_changed"] is False
+    file.write_text(source + "# changed local fixture\n", encoding="utf-8")
+    changed = compare_saved_python_directory_review(tmp_path, current, "fixture", kind)
+    assert changed["status"] == "changed_requires_owner_review"
+    assert changed["baseline_sha256"] != changed["current_sha256"]
+    (directory / "oversized.py").write_text("#" * 512_100, encoding="utf-8")
+    partial = compare_saved_python_directory_review(tmp_path, current, "fixture", kind)
+    assert partial["status"] == "partial_requires_owner_review"
+    assert partial["current_skipped_files"] == 1
+    after = store.security_assessment(assessment["id"])
+    assert (after["updated"], [item["id"] for item in after["findings"]], len(after["events"])) == before
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "sample.py").write_text(source, encoding="utf-8")
+    with pytest.raises(ValueError, match="saved review"):
+        compare_saved_python_directory_review(tmp_path, current, "other", kind)
+    with pytest.raises(ValueError, match="authorisation"):
+        compare_saved_python_directory_review(tmp_path, current | {"authorization_expires": time.time() - 1}, "fixture", kind)
+    store.db.close()
 
 
 def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_path):
@@ -1492,6 +1532,17 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert tree["execution"] == "bounded_read_only_local_python_workspace_review_no_code_or_network_execution"
         assert tree["review"]["files_scanned"] == 1 and tree["review"]["skipped_files"] == 0 and tree["review"]["traversal_truncated"] is False and tree["finding_count"] == 2
         assert "tree-private-marker" not in json.dumps(tree)
+        directory_compare_path = f"/v1/security/assessments/{local_item['id']}/review-compare-workspace"
+        with pytest.raises(urllib.error.HTTPError) as private_directory_compare:
+            call("POST", directory_compare_path, {"directory": "src", "kind": "source"}, authorised=False)
+        assert private_directory_compare.value.code == 401
+        directory_same = json.loads(call("POST", directory_compare_path, {"directory": "src", "kind": "source"}).read())
+        assert directory_same["comparison"]["status"] == "unchanged"
+        assert directory_same["comparison"]["baseline_files_scanned"] == 1
+        assert directory_same["execution"] == "bounded_read_only_local_python_directory_comparison_no_code_or_network_execution"
+        with pytest.raises(urllib.error.HTTPError) as wrong_directory_method:
+            call("POST", directory_compare_path, {"directory": "src", "kind": "secret"})
+        assert wrong_directory_method.value.code == 400
         local_report = json.loads(call("GET", f"/v1/security/assessments/{local_item['id']}/report").read())["markdown"]
         assert "bounded, read-only Python pattern review" in local_report and "1 files scanned" in local_report
         dependency_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["dependency_review"])
@@ -1571,6 +1622,9 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         assert secret_tree["review"]["files_scanned"] == 1 and secret_tree["finding_count"] == 1
         assert secret_tree["execution"] == "bounded_read_only_local_python_secret_candidate_workspace_review_no_code_or_network_execution"
         assert "tree-private-marker" not in json.dumps(secret_tree)
+        secret_directory_compare = json.loads(call("POST", f"/v1/security/assessments/{secret_item['id']}/review-compare-workspace", {"directory": "src", "kind": "secret"}).read())
+        assert secret_directory_compare["comparison"]["status"] == "unchanged"
+        assert "tree-private-marker" not in json.dumps(secret_directory_compare)
         secret_report = json.loads(call("GET", f"/v1/security/assessments/{secret_item['id']}/report").read())["markdown"]
         assert "tree-private-marker" not in secret_report
         import_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])

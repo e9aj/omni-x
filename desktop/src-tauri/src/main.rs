@@ -1833,6 +1833,12 @@ blocking_backend_command! {
                     && fields.get("path").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 400)
                     && fields.get("kind").and_then(Value::as_str).is_some_and(|kind| matches!(kind, "source" | "secret"))))
                 => ("POST", format!("/v1/security/assessments/{}/review-compare", assessment_id.as_deref().unwrap_or_default()), payload),
+            "review_compare_workspace" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none()
+                && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
+                    fields.len() == 2
+                    && fields.get("directory").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 360)
+                    && fields.get("kind").and_then(Value::as_str).is_some_and(|kind| matches!(kind, "source" | "secret"))))
+                => ("POST", format!("/v1/security/assessments/{}/review-compare-workspace", assessment_id.as_deref().unwrap_or_default()), payload),
             "secret_review" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("path").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 400))) => ("POST", format!("/v1/security/assessments/{}/secret-review", assessment_id.as_deref().unwrap_or_default()), payload),
             "secret_review_workspace" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields| fields.len() == 1 && fields.get("directory").and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty() && path.len() <= 360))) => ("POST", format!("/v1/security/assessments/{}/secret-review-workspace", assessment_id.as_deref().unwrap_or_default()), payload),
             "source_review_workspace"
@@ -1961,9 +1967,8 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>, proposal_sha256: Option<String>, owner_note: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept" | "accept_verified" | "reject" | "modify" | "replan" | "review_recovery") { return Err("invalid goal action".into()); }
-        let body = if action == "accept" { json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?}) }
-        else if action == "accept_verified" {
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept_verified" | "reject" | "modify" | "replan" | "review_recovery") { return Err("invalid goal action".into()); }
+        let body = if action == "accept_verified" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
             let job_id = expected_job_id.ok_or("expected task identifier is required")?;
             let digest = result_sha256.ok_or("task result digest is required")?;

@@ -1135,6 +1135,19 @@ class Handler(BaseHTTPRequestHandler):
                     comparison = compare_saved_python_review(self.server.tasks.workspace, assessment, body["path"], body["kind"])
                     self._json(200, {"comparison": comparison,
                                      "execution": "bounded_read_only_local_python_comparison_no_code_or_network_execution"})
+                elif len(parts) == 6 and parts[5] == "review-compare-workspace":
+                    body = self._body()
+                    if not isinstance(body, dict) or set(body) != {"directory", "kind"}:
+                        raise ValueError("directory comparison requires one workspace-relative directory and review kind")
+                    assessment = self._store().security_report_assessment(assessment_id)
+                    if not assessment:
+                        self._json(404, {"error": "security assessment not found"})
+                        return
+                    from .security_assessments import compare_saved_python_directory_review
+                    comparison = compare_saved_python_directory_review(
+                        self.server.tasks.workspace, assessment, body["directory"], body["kind"])
+                    self._json(200, {"comparison": comparison,
+                                     "execution": "bounded_read_only_local_python_directory_comparison_no_code_or_network_execution"})
                 elif len(parts) == 6 and parts[5] == "source-review":
                     body = self._body()
                     if set(body) != {"path"}:
@@ -1322,10 +1335,6 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                         raise ValueError("goal modification fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"], workforce_id=body["workforce_id"], workforce_revision=body["workforce_revision"])
-                elif action == "accept":
-                    if set(body) != {"action", "evidence", "accepted_criteria", "step_index"}:
-                        raise ValueError("goal evidence fields are invalid")
-                    result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"], step_index=body["step_index"])
                 elif action == "accept_verified":
                     if set(body) != {"action", "evidence", "accepted_criteria", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}:
                         raise ValueError("goal result binding fields are invalid")

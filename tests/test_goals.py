@@ -24,6 +24,27 @@ def wait_for(store, job_id, states=("completed", "failed", "cancelled")):
     raise AssertionError("synthetic goal task did not settle")
 
 
+def accepted_result_binding(store, goal_id, step_index):
+    """Bind synthetic owner review to the exact persisted milestone result."""
+    step = store.get_goal(goal_id)["steps"][step_index]
+    result = store.job(step["job_id"])["result"]
+    assert isinstance(result, str) and len(result) >= 8
+    return {"expected_step_id": step["id"], "expected_job_id": step["job_id"],
+            "result_sha256": hashlib.sha256(result.encode("utf-8")).hexdigest(),
+            "result_excerpt": result[:500]}
+
+
+def accept_current(service, goal_id, evidence, accepted_criteria, *, step_index):
+    return service.goal_action(goal_id, "accept_verified", evidence, accepted_criteria,
+                               step_index=step_index,
+                               **accepted_result_binding(service.store, goal_id, step_index))
+
+
+def accept_saved(store, goal_id, step_index, evidence, accepted_criteria):
+    return store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria,
+                                  **accepted_result_binding(store, goal_id, step_index))
+
+
 def review_failed_goal_recovery(store, goal_id):
     """Synthetic owner reviews the exact settled checkpoint before a retry."""
     goal = store.get_goal(goal_id)
@@ -207,8 +228,8 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
         with pytest.raises(ValueError, match="acceptance evidence"):
             store.accept_goal_step(goal["id"], 0, "", [current["acceptance_criteria"][0]["id"]])
         with pytest.raises(ValueError, match="every criterion"):
-            store.accept_goal_step(goal["id"], 0, "Incomplete evidence", [])
-        first_review = service.goal_action(goal["id"], "accept", "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]], step_index=0)
+            accept_saved(store, goal["id"], 0, "Incomplete evidence", [])
+        first_review = accept_current(service, goal["id"], "Checked the three source links in the result.", [current["acceptance_criteria"][0]["id"]], step_index=0)
         assert first_review["continued"] is True and first_review["goal"]["state"] == "active"
         second_id = first_review["task_id"]
         assert second_id and second_id != first_id
@@ -219,7 +240,7 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
         assert current["steps"][1]["state"] == "completed"
-        final = service.goal_action(goal["id"], "accept", "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]], step_index=1)
+        final = accept_current(service, goal["id"], "Compared the summary against the cited source excerpts.", [current["acceptance_criteria"][1]["id"]], step_index=1)
         assert final["goal"]["state"] == "completed" and final["task_id"] is None
         assert all(step["state"] == "accepted" and step["evidence"] for step in final["goal"]["steps"])
         history = store.goal_history(goal["id"])
@@ -249,7 +270,7 @@ def test_exhausted_goal_allowance_pauses_next_milestone_without_a_doomed_job(tmp
         assert store.finish_running_job(first, "completed", result="Synthetic first result")
         store.advance_goal_after_completed_job(first)
         before = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
-        reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first local result.",
+        reviewed = accept_current(service, goal["id"], "Owner checked the first local result.",
                                        goal["steps"][0]["criterion_ids"], step_index=0)
         assert reviewed["continuation_blocked"] is True and reviewed["task_id"] is None
         stopped = store.get_goal(goal["id"])
@@ -301,9 +322,8 @@ def test_fully_reserved_goal_token_allowance_pauses_before_creating_first_job(tm
         store.db.close()
 
 
-@pytest.mark.parametrize("accept_action", ["accept", "accept_verified"])
-def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milestone(tmp_path, accept_action):
-    store = Store(tmp_path / f"goal-specialist-evidence-{accept_action}.sqlite")
+def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milestone(tmp_path):
+    store = Store(tmp_path / "goal-specialist-evidence.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda *_args: "Synthetic second milestone result")
     try:
         goal = service.create_goal("Review a local two-stage result", ["Check the first result", "Check the second result"],
@@ -321,12 +341,11 @@ def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milest
         assert store.advance_goal_after_completed_job(root)["steps"][0]["state"] == "completed"
         current = store.get_goal(goal["id"])
         criteria = current["steps"][0]["criterion_ids"]
-        bound = ({"expected_step_id": current["steps"][0]["id"], "expected_job_id": root,
-                  "result_sha256": hashlib.sha256(result.encode()).hexdigest(), "result_excerpt": "checked evidence"}
-                 if accept_action == "accept_verified" else {})
+        bound = {"expected_step_id": current["steps"][0]["id"], "expected_job_id": root,
+                 "result_sha256": hashlib.sha256(result.encode()).hexdigest(), "result_excerpt": "checked evidence"}
         budgets = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
         with pytest.raises(ValueError, match="specialist tasks must settle"):
-            service.goal_action(goal["id"], accept_action, "Owner checked the local first result.", criteria,
+            service.goal_action(goal["id"], "accept_verified", "Owner checked the local first result.", criteria,
                                 step_index=0, **bound)
         blocked = store.get_goal(goal["id"])
         assert blocked["current_step"] == 0 and blocked["steps"][0]["state"] == "completed"
@@ -335,7 +354,7 @@ def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milest
         assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == budgets
 
         assert store.finish_running_job(grandchild, "completed", result="Synthetic nested result")
-        accepted = service.goal_action(goal["id"], accept_action, "Owner checked the local first result.", criteria,
+        accepted = service.goal_action(goal["id"], "accept_verified", "Owner checked the local first result.", criteria,
                                        step_index=0, **bound)
         assert accepted["goal"]["steps"][0]["state"] == "accepted"
         assert accepted["continued"] is True and accepted["task_id"]
@@ -378,7 +397,7 @@ def test_stopping_goal_cancels_specialists_after_root_completion(tmp_path, stop_
         assert not store.finish_running_job(grandchild, "completed", result="late result")
 
         if stop_action == "pause":
-            reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first result after stopping specialists.",
+            reviewed = accept_current(service, goal["id"], "Owner checked the first result after stopping specialists.",
                                            stopped["steps"][0]["criterion_ids"], step_index=0)
             assert reviewed["goal"]["state"] == "paused" and reviewed["task_id"] is None
             assert reviewed["goal"]["steps"][1]["job_id"] is None
@@ -444,6 +463,39 @@ def test_exact_result_excerpt_binds_owner_evidence_and_detects_later_change(tmp_
         store.db.close()
 
 
+def test_historical_unbound_goal_evidence_remains_readable_without_becoming_verified(tmp_path):
+    path = tmp_path / "historical-goal-evidence.sqlite"
+    store = Store(path)
+    try:
+        goal = store.create_goal("Review a local legacy fixture", ["Check the saved result"])
+        store.set_goal_state(goal["id"], "active")
+        task_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(task_id, "completed", result="Synthetic historical task result")
+        store.advance_goal_after_completed_job(task_id)
+        accepted = accept_saved(store, goal["id"], 0, "Owner checked the historical result.",
+                                goal["steps"][0]["criterion_ids"])
+        assert accepted["state"] == "completed"
+        # A pre-upgrade row had owner evidence but no result digest. Preserve
+        # that history instead of fabricating a binding or rerunning its job.
+        steps = json.loads(store.db.execute("SELECT steps_json FROM goals WHERE id=?",
+                                           (goal["id"],)).fetchone()[0])
+        del steps[0]["result_binding"]
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        store.db.commit()
+    finally:
+        store.db.close()
+
+    reopened = Store(path)
+    try:
+        historical = reopened.get_goal(goal["id"])
+        assert historical["state"] == "completed"
+        assert historical["steps"][0]["evidence"] == "Owner checked the historical result."
+        assert reopened.goal_evidence_bindings(goal["id"])[0]["status"] == "legacy_owner_evidence"
+        assert reopened.job(task_id)["state"] == "completed"
+    finally:
+        reopened.db.close()
+
+
 def test_owner_rejects_completed_result_then_revises_without_automatic_retry(tmp_path):
     store = Store(tmp_path / "goal-rejected-result.sqlite")
     prompts = []
@@ -501,7 +553,7 @@ def test_owner_rejects_completed_result_then_revises_without_automatic_retry(tmp
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
         assert current["steps"][0]["state"] == "completed"
-        accepted = service.goal_action(goal["id"], "accept", "Owner checked the revised local citation.",
+        accepted = accept_current(service, goal["id"], "Owner checked the revised local citation.",
                                        current["steps"][0]["criterion_ids"], step_index=0)
         final_id = accepted["task_id"]
         assert final_id and final_id not in {first_id, resumed["task_id"]}
@@ -512,7 +564,7 @@ def test_owner_rejects_completed_result_then_revises_without_automatic_retry(tmp
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
         assert current["steps"][1]["state"] == "completed"
-        completed = service.goal_action(goal["id"], "accept", "Owner checked the final local summary.",
+        completed = accept_current(service, goal["id"], "Owner checked the final local summary.",
                                         current["steps"][1]["criterion_ids"], step_index=1)
         assert completed["goal"]["state"] == "completed" and len(prompts) == 3
         assert completed["goal"]["steps"][0]["prior_job_ids"] == [first_id]
@@ -1141,8 +1193,8 @@ def test_goal_startup_reconciles_success_before_next_milestone_was_queued(tmp_pa
     first_id = store.queue_goal_step(goal["id"], 0, {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "ask", "request_budget_id": goal["id"]})
     assert store.finish_job(first_id, "completed", result="Synthetic completed result")
     assert store.advance_goal_after_completed_job(first_id)["current_step"] == 0
-    accepted = store.accept_goal_step(goal["id"], 0, "Owner verified the synthetic result.",
-                                      goal["steps"][0]["criterion_ids"])
+    accepted = accept_saved(store, goal["id"], 0, "Owner verified the synthetic result.",
+                            goal["steps"][0]["criterion_ids"])
     assert accepted["current_step"] == 1 and accepted["steps"][1]["job_id"] is None
     store.db.close()
 
@@ -1214,7 +1266,7 @@ def test_goal_continuation_policy_failure_is_visible_and_resumes_explicitly(tmp_
             time.sleep(0.01)
             current = store.get_goal(goal["id"])
         assert current["current_step"] == 0 and current["steps"][1]["job_id"] is None
-        accepted = service.goal_action(goal["id"], "accept", "Owner checked the first synthetic result.",
+        accepted = accept_current(service, goal["id"], "Owner checked the first synthetic result.",
                                        current["steps"][0]["criterion_ids"], step_index=0)
         assert accepted["continuation_blocked"] is True and accepted["continued"] is False
         current = store.get_goal(goal["id"])
@@ -1286,7 +1338,7 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
     assert current["steps"][1]["job_id"] is None and not second_started.is_set()
     paused = service.goal_action(goal["id"], "pause")["goal"]
     assert paused["state"] == "paused"
-    reviewed = service.goal_action(goal["id"], "accept", "Verified the first result while paused.",
+    reviewed = accept_current(service, goal["id"], "Verified the first result while paused.",
         [current["acceptance_criteria"][0]["id"]], step_index=0)["goal"]
     assert reviewed["state"] == "paused" and reviewed["steps"][0]["state"] == "accepted"
     release_second.set()
@@ -1316,7 +1368,7 @@ def test_accepting_completed_milestone_does_not_resume_paused_goal_after_restart
             time.sleep(0.01)
             finished = recovered.get_goal(goal["id"])
         assert finished["steps"][1]["state"] == "completed"
-        second_review = resumed_service.goal_action(goal["id"], "accept", "Verified the resumed second result.",
+        second_review = accept_current(resumed_service, goal["id"], "Verified the resumed second result.",
             [finished["acceptance_criteria"][1]["id"]], step_index=1)["goal"]
         assert second_review["state"] == "completed"
     finally:
@@ -1370,8 +1422,8 @@ def test_goal_stop_atomically_cancels_continuation_queued_after_stale_read(tmp_p
     assert store.finish_job(first_id, "completed", result="Synthetic success")
     advanced = store.advance_goal_after_completed_job(first_id)
     assert advanced["current_step"] == 0 and advanced["steps"][1]["state"] == "pending"
-    accepted = store.accept_goal_step(goal["id"], 0, "Owner verified synthetic success.",
-                                      advanced["steps"][0]["criterion_ids"])
+    accepted = accept_saved(store, goal["id"], 0, "Owner verified synthetic success.",
+                            advanced["steps"][0]["criterion_ids"])
     assert accepted["current_step"] == 1 and accepted["steps"][1]["job_id"] is None
 
     stale_read_done = threading.Event()
@@ -1625,7 +1677,7 @@ def test_legacy_duplicate_goal_milestone_pauses_before_dispatch_until_owner_repl
         assert store.finish_running_job(first_id, "completed", result="Synthetic first result")
         assert store.advance_goal_after_completed_job(first_id)["steps"][0]["state"] == "completed"
         budget_before = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
-        reviewed = service.goal_action(goal["id"], "accept", "Owner checked the first synthetic result.",
+        reviewed = accept_current(service, goal["id"], "Owner checked the first synthetic result.",
                                        goal["steps"][0]["criterion_ids"], step_index=0)
         second_id = reviewed["task_id"]
         assert second_id and second_id != first_id
@@ -1736,7 +1788,12 @@ def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journ
             started = json.loads(response.read())
         wait_for(server.tasks.store, started["task_id"])
         goal = server.tasks.store.get_goal(goal["id"])
-        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "accept", "step_index": 0, "evidence": "Verified the synthetic task result.", "accepted_criteria": goal["steps"][0]["criterion_ids"]}).encode(), headers=headers, method="POST")
+        review = {"action": "accept_verified", "step_index": 0,
+                  "evidence": "Verified the synthetic task result.",
+                  "accepted_criteria": goal["steps"][0]["criterion_ids"],
+                  **accepted_result_binding(server.tasks.store, goal["id"], 0)}
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps(review).encode(),
+                                         headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             final = json.loads(response.read())
         assert final["goal"]["state"] == "completed"
@@ -1802,7 +1859,7 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
             time.sleep(0.01)
             current_goal = store.get_goal(goal["id"])
         assert current_goal["steps"][1]["job_id"] is None
-        first_review = service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
+        first_review = accept_current(service, goal["id"], "Owner checked the local fixture result.",
             current_goal["steps"][0]["criterion_ids"], step_index=0)
         final_task = first_review["task_id"]
         assert final_task and wait_for(store, final_task)["state"] == "completed"
@@ -1814,7 +1871,7 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
                 break
             time.sleep(0.01)
         assert current_goal["steps"][1]["state"] == "completed"
-        service.goal_action(goal["id"], "accept", "Owner checked the local fixture result.",
+        accept_current(service, goal["id"], "Owner checked the local fixture result.",
                             current_goal["steps"][1]["criterion_ids"], step_index=1)
         assert store.get_goal(goal["id"])["state"] == "completed"
         assert len(seen_prompts) == 3
@@ -1867,15 +1924,15 @@ def test_owner_reorders_only_untouched_future_milestones_and_restart_keeps_order
         assert reopened.claim_job(current_job)
         assert reopened.finish_running_job(current_job, "completed", result="Synthetic initial evidence")
         reopened.advance_goal_after_completed_job(current_job)
-        current = reopened.accept_goal_step(goal["id"], 0, "Owner checked the initial local source.",
-                                            current["steps"][0]["criterion_ids"])
+        current = accept_saved(reopened, goal["id"], 0, "Owner checked the initial local source.",
+                               current["steps"][0]["criterion_ids"])
         second = reopened.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
         assert "Prepare the draft" in reopened.job(second)["prompt"]
         assert reopened.claim_job(second)
         assert reopened.finish_running_job(second, "completed", result="Synthetic draft evidence")
         reopened.advance_goal_after_completed_job(second)
-        current = reopened.accept_goal_step(goal["id"], 1, "Owner checked the prepared local draft.",
-                                            current["steps"][1]["criterion_ids"])
+        current = accept_saved(reopened, goal["id"], 1, "Owner checked the prepared local draft.",
+                               current["steps"][1]["criterion_ids"])
         third = reopened.queue_goal_step(goal["id"], 2, {"request_budget_id": goal["id"]})
         assert "Check the required facts" in reopened.job(third)["prompt"]
         assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] == current_job
@@ -2126,6 +2183,22 @@ def test_exact_result_binding_api_is_authenticated_and_field_strict(monkeypatch,
                    "expected_job_id": task_id, "result_sha256": hashlib.sha256(result.encode()).hexdigest(),
                    "result_excerpt": "three checked rows", "evidence": "Owner checked the saved row count.",
                    "accepted_criteria": step["criterion_ids"]}
+        legacy_payload = {"action": "accept", "step_index": 0,
+                          "evidence": payload["evidence"],
+                          "accepted_criteria": payload["accepted_criteria"]}
+        with pytest.raises(urllib.error.HTTPError) as legacy_api:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(legacy_payload).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert legacy_api.value.code == 400
+        legacy_api.value.close()
+        with pytest.raises(ValueError, match="goal action must be"):
+            server.tasks.goal_action(goal["id"], "accept", payload["evidence"],
+                                     payload["accepted_criteria"], step_index=0)
+        with pytest.raises(ValueError, match="exact result binding"):
+            store.accept_goal_step(goal["id"], 0, payload["evidence"],
+                                   payload["accepted_criteria"])
+        assert store.get_goal(goal["id"])["steps"][0]["state"] == "completed"
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "not_accepted"
         with pytest.raises(urllib.error.HTTPError) as bad_fields:
             urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"extra": True}).encode(),
                                                      headers=headers, method="POST"), timeout=2)

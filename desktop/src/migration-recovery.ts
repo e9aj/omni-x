@@ -1,5 +1,33 @@
 const sourceDigest = /^[a-f0-9]{64}$/;
 
+export type UnconfirmedMigrationNote = {
+  path: string;
+  conversation_id: string;
+  source_sha256: string;
+  content_sha256: string;
+};
+
+/** An uncertain create locks its exact destination, including after a source change. */
+export function migrationDestinationsAvailable(paths: string[], uncertain: UnconfirmedMigrationNote[]): boolean {
+  return paths.every((path) => !!path && !uncertain.some((note) => note.path === path));
+}
+
+/** An authenticated read may settle an uncertain create without reissuing a write. */
+export async function verifyUnconfirmedMigrationNote(note: UnconfirmedMigrationNote, value: unknown): Promise<number> {
+  if (!note.path || !sourceDigest.test(note.source_sha256) || !sourceDigest.test(note.content_sha256) ||
+      !value || typeof value !== "object" || Array.isArray(value)) throw new Error("The exact Brain note could not be verified.");
+  const readback = value as Record<string, unknown>;
+  if (readback.path !== note.path || typeof readback.content !== "string" || !readback.content || readback.content.length > 500_000) {
+    throw new Error("The exact Brain note could not be verified.");
+  }
+  const bytes = new TextEncoder().encode(readback.content);
+  if (bytes.length < 1 || bytes.length > 5_000_000 || !globalThis.crypto?.subtle) throw new Error("The exact Brain note could not be verified.");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (actual !== note.content_sha256) throw new Error("The Brain note differs from the exact reviewed text.");
+  return bytes.length;
+}
+
 /** A failed page read suspends review actions without discarding in-window receipts. */
 export function migrationReviewAllowed(sourceSha256: string, sourceVerified: boolean, receiptSha256: string): boolean {
   return sourceVerified && sourceDigest.test(sourceSha256) && receiptSha256 === sourceSha256;

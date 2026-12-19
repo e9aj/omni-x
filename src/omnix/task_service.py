@@ -422,17 +422,14 @@ class TaskService:
                     event.set()
             self._wake.set()
             return {"goal": updated}
-        if action in {"accept", "accept_verified"}:
+        if action == "accept_verified":
             if isinstance(step_index, bool) or not isinstance(step_index, int):
                 raise ValueError("milestone index is required for evidence review")
-            if action == "accept_verified":
-                if any(value is None for value in (expected_step_id, expected_job_id, result_sha256, result_excerpt)):
-                    raise ValueError("exact result binding is required for verified acceptance")
-                goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [],
-                    expected_step_id=expected_step_id, expected_job_id=expected_job_id,
-                    result_sha256=result_sha256, result_excerpt=result_excerpt)
-            else:
-                goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [])
+            if any(value is None for value in (expected_step_id, expected_job_id, result_sha256, result_excerpt)):
+                raise ValueError("exact result binding is required for verified acceptance")
+            goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [],
+                expected_step_id=expected_step_id, expected_job_id=expected_job_id,
+                result_sha256=result_sha256, result_excerpt=result_excerpt)
             try:
                 task_id = self._queue_goal_cursor_if_ready(goal)
             except Exception:
@@ -458,7 +455,7 @@ class TaskService:
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept, accept_verified, reject, replan, reorder_future or review_recovery")
+        raise ValueError("goal action must be start, resume, pause, cancel, accept_verified, reject, replan, reorder_future or review_recovery")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

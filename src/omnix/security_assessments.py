@@ -671,6 +671,67 @@ def compare_saved_python_review(root, assessment: dict, relative_path: object, k
             "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
 
 
+def compare_saved_python_directory_review(root, assessment: dict, relative_directory: object, kind: object) -> dict:
+    """Recheck the last saved bounded directory review without changing findings."""
+    if not isinstance(kind, str) or kind not in {"source", "secret"} or not isinstance(assessment, dict):
+        raise ValueError("directory review comparison kind is invalid")
+    method = "source_review" if kind == "source" else "secret_review"
+    if (assessment.get("engagement") != "internal" or assessment.get("targets") != ["workspace://current"]
+            or method not in assessment.get("methods", []) or assessment.get("state") not in {"authorised", "active"}
+            or isinstance(assessment.get("authorization_expires"), bool)
+            or not isinstance(assessment.get("authorization_expires"), (int, float))
+            or not math.isfinite(assessment["authorization_expires"])
+            or assessment["authorization_expires"] <= time.time()):
+        raise ValueError("current internal workspace authorisation is required for directory comparison")
+    current = review_python_directory(root, relative_directory, secret_candidates=kind == "secret")
+    path_digest = hashlib.sha256(current["path"].encode("utf-8")).hexdigest()
+    event_kind = "source_review_completed" if kind == "source" else "secret_review_completed"
+    events = assessment.get("report_events", assessment.get("events", []))
+    if not isinstance(events, list) or len(events) > 1000:
+        raise ValueError("saved directory review history is invalid")
+    baseline = None
+    for event in reversed(events):
+        if not isinstance(event, dict) or event.get("kind") != event_kind:
+            continue
+        try:
+            candidate = json.loads(event.get("detail", ""))
+        except (TypeError, ValueError):
+            continue
+        if (not isinstance(candidate, dict) or candidate.get("rule_set") != current["rule_set"]
+                or (candidate.get("path_sha256") != path_digest if "path_sha256" in candidate
+                    else candidate.get("path") != current["path"])):
+            continue
+        if (not isinstance(candidate.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", candidate["sha256"])
+                or any(isinstance(candidate.get(key), bool) or not isinstance(candidate.get(key), int)
+                       or not 0 <= candidate[key] <= limit for key, limit in
+                       (("finding_count", 50), ("files_scanned", 100), ("skipped_files", 100000)))
+                or candidate["files_scanned"] == 0 or not isinstance(candidate.get("traversal_truncated"), bool)):
+            raise ValueError("saved directory review evidence is invalid")
+        baseline = candidate
+        break
+    if baseline is None:
+        raise ValueError("a saved review of this exact directory and rule set is unavailable")
+    changed = (current["sha256"] != baseline["sha256"]
+               or len(current["findings"]) != baseline["finding_count"]
+               or current["files_scanned"] != baseline["files_scanned"]
+               or current["skipped_files"] != baseline["skipped_files"]
+               or current["traversal_truncated"] != baseline["traversal_truncated"])
+    partial = (current["skipped_files"] > 0 or current["traversal_truncated"]
+               or baseline["skipped_files"] > 0 or baseline["traversal_truncated"])
+    return {"path": current["path"], "rule_set": current["rule_set"],
+            "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
+            "baseline_candidate_count": baseline["finding_count"],
+            "current_candidate_count": len(current["findings"]),
+            "baseline_files_scanned": baseline["files_scanned"], "current_files_scanned": current["files_scanned"],
+            "baseline_skipped_files": baseline["skipped_files"], "current_skipped_files": current["skipped_files"],
+            "baseline_traversal_truncated": baseline["traversal_truncated"],
+            "current_traversal_truncated": current["traversal_truncated"],
+            "status": "partial_requires_owner_review" if partial else
+                      "changed_requires_owner_review" if changed else "unchanged",
+            "finding_states_changed": False,
+            "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
+
+
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         info = path.lstat()

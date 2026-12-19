@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/security-review-compare.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { parseSecurityReviewComparison } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 const comparison = {
   path: 'src/fixture.py', rule_set: 'omnix-python-secret-candidates-v1',
@@ -30,4 +30,28 @@ test('rejects spoofed outcome, wrong scope and unexpected raw content', () => {
     { ...response, comparison: { ...comparison, source: 'synthetic-private-marker' } },
     { ...response, comparison: { ...comparison, finding_states_changed: true } },
   ]) assert.throws(() => parseSecurityReviewComparison(invalid, 'src/fixture.py', 'secret'), /invalid/);
+});
+
+const directoryComparison = {
+  ...comparison, path: 'src/**/*.py', rule_set: 'omnix-python-patterns-v2',
+  baseline_files_scanned: 2, current_files_scanned: 2,
+  baseline_skipped_files: 0, current_skipped_files: 0,
+  baseline_traversal_truncated: false, current_traversal_truncated: false,
+};
+const directoryResponse = { comparison: directoryComparison, execution: 'bounded_read_only_local_python_directory_comparison_no_code_or_network_execution' };
+
+test('accepts an exact complete directory comparison and marks partial coverage', () => {
+  assert.deepEqual(parseSecurityDirectoryReviewComparison(directoryResponse, 'src', 'source'), directoryComparison);
+  const partial = { ...directoryComparison, current_skipped_files: 1, status: 'partial_requires_owner_review' };
+  assert.deepEqual(parseSecurityDirectoryReviewComparison({ ...directoryResponse, comparison: partial }, 'src', 'source'), partial);
+});
+
+test('rejects misleading directory coverage and unrecognised fields', () => {
+  for (const invalid of [
+    { ...directoryComparison, current_skipped_files: 1 },
+    { ...directoryComparison, path: 'other/**/*.py' },
+    { ...directoryComparison, baseline_files_scanned: 0 },
+    { ...directoryComparison, current_traversal_truncated: true },
+    { ...directoryComparison, source: 'private-marker' },
+  ]) assert.throws(() => parseSecurityDirectoryReviewComparison({ ...directoryResponse, comparison: invalid }, 'src', 'source'), /invalid/);
 });

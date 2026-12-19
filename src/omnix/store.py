@@ -1404,8 +1404,7 @@ class Store:
             raise ValueError("acceptance evidence must contain 1 to 2000 characters and no credential")
         if not isinstance(accepted_criteria, list) or len(accepted_criteria) > 10 or any(not isinstance(item, str) for item in accepted_criteria):
             raise ValueError("accepted criteria are invalid")
-        bound = expected_step_id is not None or expected_job_id is not None or result_sha256 is not None or result_excerpt is not None
-        if bound and (not isinstance(expected_step_id, str) or len(expected_step_id) != 36
+        if (not isinstance(expected_step_id, str) or len(expected_step_id) != 36
                       or not isinstance(expected_job_id, str) or len(expected_job_id) != 36
                       or not isinstance(result_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", result_sha256)
                       or not isinstance(result_excerpt, str) or not 8 <= len(result_excerpt) <= 500
@@ -1435,20 +1434,18 @@ class Store:
                 (step["job_id"],)).fetchone()
             if active:
                 raise ValueError("specialist tasks must settle before owner evidence review")
-            binding = None
-            if bound:
-                if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
-                    raise ValueError("goal milestone changed; reload before accepting evidence")
-                digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
-                if digest != result_sha256:
-                    raise ValueError("completed task result changed; review it again")
-                position = job["result"].find(result_excerpt)
-                if position < 0:
-                    raise ValueError("cited excerpt is not present in the completed task result")
-                binding = {"method": "exact_result_excerpt", "job_id": expected_job_id,
-                           "result_sha256": digest,
-                           "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
-                           "excerpt_start": position, "excerpt_length": len(result_excerpt)}
+            if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
+                raise ValueError("goal milestone changed; reload before accepting evidence")
+            digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
+            if digest != result_sha256:
+                raise ValueError("completed task result changed; review it again")
+            position = job["result"].find(result_excerpt)
+            if position < 0:
+                raise ValueError("cited excerpt is not present in the completed task result")
+            binding = {"method": "exact_result_excerpt", "job_id": expected_job_id,
+                       "result_sha256": digest,
+                       "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
+                       "excerpt_start": position, "excerpt_length": len(result_excerpt)}
             allowed = set(step["criterion_ids"])
             accepted = set(accepted_criteria)
             if not accepted or accepted != allowed:
@@ -1457,8 +1454,7 @@ class Store:
             if accepted & already:
                 raise ValueError("an acceptance criterion was already accepted")
             step.update({"state": "accepted", "evidence": evidence.strip(), "accepted_criteria": sorted(accepted), "accepted_at": time.time()})
-            if binding is not None:
-                step["result_binding"] = binding
+            step["result_binding"] = binding
             covered = already | accepted
             finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)
             all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)

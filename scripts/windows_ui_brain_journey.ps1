@@ -613,6 +613,44 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
       $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
     }
     Write-Host "Packaged profile toggle hit test: exact_button=$hitsButton hit_role=$hitRole"
+    if (-not $hitsButton) {
+      # UIA ScrollIntoView can place a logically visible control beneath the
+      # sticky workspace header. Only in that measured top strip, scroll the
+      # exact OMNI-X container by one bounded increment and recheck the exact
+      # button. No pointer event is sent until FromPoint confirms its ancestry.
+      $relativeY = [int]($point.Y - $window.Current.BoundingRectangle.Top)
+      $nearHeader = $relativeY -ge 0 -and $relativeY -lt 120
+      Write-Host "Packaged profile toggle occlusion: near_header=$nearHeader hit_role=$hitRole"
+      if ($nearHeader) {
+        $candidate = $button
+        for ($level = 0; $candidate -and $level -lt 16; $level++) {
+          try {
+            $scroll = $candidate.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+            if ($scroll.Current.VerticallyScrollable) {
+              Assert-DesktopForeground 'profile toggle scroll recovery'
+              $scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,
+                [System.Windows.Automation.ScrollAmount]::SmallIncrement)
+              Start-Sleep -Milliseconds 100
+              Refresh-DesktopWindow
+              $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
+              $point = Assert-DesktopPointerBounds $button "button: $name"
+              $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
+                [System.Windows.Point]::new($point.X, $point.Y))
+              $hitsButton = $false
+              $hitRole = if ($hit) { $hit.Current.ControlType.ProgrammaticName } else { 'unavailable' }
+              for ($ancestor = 0; $hit -and $ancestor -lt 16; $ancestor++) {
+                if ([System.Windows.Automation.Automation]::Compare($hit, $button)) { $hitsButton = $true; break }
+                if ([System.Windows.Automation.Automation]::Compare($hit, $window)) { break }
+                $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+              }
+              Write-Host "Packaged profile toggle after bounded scroll: exact_button=$hitsButton hit_role=$hitRole"
+              break
+            }
+          } catch { }
+          $candidate = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($candidate)
+        }
+      }
+    }
     if (-not $hitsButton) { throw 'Packaged profile toggle centre is occluded; no pointer input was sent' }
   }
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }

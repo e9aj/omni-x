@@ -95,11 +95,7 @@ def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) ->
     return compare_revision_rows(db, baseline, candidate)
 
 
-def compare_revision_rows(db, baseline, candidate):
-    """Compare already bounded, exact-revision cohorts without executing work."""
-    result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
-              "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
-              "sample_sha256": None, "review_sha256": None}
+def _matched_rows(db, baseline, candidate):
     left, right = _groups(db, baseline), _groups(db, candidate)
     matched_left, matched_right, review_rows = [], [], []
     for key in left:
@@ -108,6 +104,15 @@ def compare_revision_rows(db, baseline, candidate):
         matched_right.extend(right.get(key, [])[:count])
         if count:
             review_rows.append([key, left[key][:count], right[key][:count]])
+    return matched_left, matched_right, review_rows
+
+
+def compare_revision_rows(db, baseline, candidate):
+    """Compare already bounded, exact-revision cohorts without executing work."""
+    result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
+              "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
+              "sample_sha256": None, "review_sha256": None}
+    matched_left, matched_right, review_rows = _matched_rows(db, baseline, candidate)
     count = len(matched_left)
     result.update(status="insufficient" if count < 3 else "matched", matched_per_side=count,
                   baseline_excluded=len(baseline) - count, candidate_excluded=len(candidate) - count)

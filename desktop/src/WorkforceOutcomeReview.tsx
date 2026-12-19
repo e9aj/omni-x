@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { requireOutcomePage, type CandidateComparison, type OutcomeCohort, type OutcomePage, type WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { WorkforceAppliedMonitor, WorkforceRestoredMonitor } from "./WorkforceAppliedMonitor";
+import { WorkforceMatchedEvidence } from "./WorkforceMatchedEvidence";
 
 function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateComparison }) {
   const explanations: Record<Exclude<CandidateComparison["status"], "observational">, string> = {
@@ -79,7 +80,17 @@ export function WorkforceOutcomeReviewView({ review }: { review: WorkforceOutcom
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
     <HistoricalCandidateReview comparison={review.candidate_comparison} />
     {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} proposalId={review.proposal_id} />}
+    {review.applied_monitor?.status === "observational" && review.applied_monitor.matched?.status === "matched" &&
+      review.applied_monitor.source_revision && review.applied_monitor.revision && <WorkforceMatchedEvidence
+        key={`applied:${review.proposal_id}:${review.applied_monitor.matched.review_sha256}`}
+        proposalId={review.proposal_id} comparison="applied" leftRevision={review.applied_monitor.source_revision}
+        rightRevision={review.applied_monitor.revision} matched={review.applied_monitor.matched} />}
     {review.restored_monitor && <WorkforceRestoredMonitor monitor={review.restored_monitor} />}
+    {review.restored_monitor?.status === "observational" && review.restored_monitor.matched?.status === "matched" &&
+      review.restored_monitor.applied_revision && review.restored_monitor.restored_revision && <WorkforceMatchedEvidence
+        key={`restored:${review.proposal_id}:${review.restored_monitor.matched.review_sha256}`}
+        proposalId={review.proposal_id} comparison="restored" leftRevision={review.restored_monitor.applied_revision}
+        rightRevision={review.restored_monitor.restored_revision} matched={review.restored_monitor.matched} />}
     <OutcomeCohortView key={`${review.proposal_id}:baseline:${review.baseline?.review_sha256}`} title="Saved baseline cohort" cohort="baseline" sample={review.baseline} review={review} />
     <OutcomeCohortView key={`${review.proposal_id}:follow_up:${review.follow_up?.review_sha256}`} title="Applied revision follow-up" cohort="follow_up" sample={review.follow_up} review={review} />
   </div>;

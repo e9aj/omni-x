@@ -3,7 +3,7 @@ export type MonitorMetrics = { settled_tasks: number; failed_tasks: number; rati
 export type AppliedMonitor = { status: "unverifiable" | "observational"; revision: string | null; source_revision: string | null;
   provenance: "exact_applied_definition_matched_observations_no_execution";
   matched: { status: "unavailable" | "insufficient" | "matched"; matched_per_side: number; baseline_excluded: number;
-    candidate_excluded: number; baseline: MonitorMetrics | null; candidate: MonitorMetrics | null; sample_sha256: string | null;
+    candidate_excluded: number; baseline: MonitorMetrics | null; candidate: MonitorMetrics | null; sample_sha256: string | null; review_sha256?: string | null;
     deltas: { failure_rate: number | null; owner_rating: number | null; duration_seconds: number | null; provider_tokens: number | null } | null } | null };
 
 export function requireAppliedMonitor(value: unknown, appliedRevision: string | null): AppliedMonitor | null {

@@ -2298,6 +2298,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_matched_page(id: String, comparison: String, offset: u32, sha256: String) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            || !matches!(comparison.as_str(), "applied" | "restored") || offset >= 100
+            || !offset.is_multiple_of(10) || sha256.len() != 64
+            || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err("invalid matched evidence page".into());
+        }
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/{id}/matched-page?comparison={comparison}&offset={offset}&sha256={sha256}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_outcome_page(id: String, cohort: String, offset: u32, sha256: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
             || !matches!(cohort.as_str(), "baseline" | "follow_up") || offset >= 500 || !offset.is_multiple_of(20)
@@ -3576,6 +3588,7 @@ fn main() {
             backend_workforce_proposal_comparison,
             backend_workforce_monitor_decision,
             backend_workforce_outcome_page,
+            backend_workforce_matched_page,
             backend_workforce_proposal_inbox,
             backend_goals,
             backend_goals_page,

@@ -1,0 +1,24 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./workforce-matched-evidence.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { requireMatchedPage } = module.exports;
+const hash = "a".repeat(64), id = "b".repeat(36);
+const expected = { proposalId: id, comparison: "applied", leftRevision: hash, rightRevision: "c".repeat(64),
+  matched: { matched_per_side: 3, review_sha256: hash, sample_sha256: hash }, offset: 0 };
+const observation = (c) => ({ id: c.repeat(36), failed: false, duration: 1, rating: null, tokens: 12 });
+const page = { proposal_id: id, comparison: "applied", left_revision: hash, right_revision: expected.rightRevision,
+  review_sha256: hash, sample_sha256: hash, pair_count: 3, offset: 0, next_offset: null,
+  provenance: "exact_matched_observation_metadata_no_task_content",
+  pairs: ["d", "f", "1"].map((c, i) => ({ scope_sha256: hash, left: observation(c), right: observation(String(i + 4)) })) };
+assert.equal(requireMatchedPage(page, expected), page);
+for (const changed of [{ review_sha256: "e".repeat(64) }, { right_revision: hash }, { offset: 10 },
+  { next_offset: 10 }, { pairs: page.pairs.slice(1) }, { comparison: "restored" },
+  { pairs: [page.pairs[0], page.pairs[0], page.pairs[2]] },
+  { pairs: [{ ...page.pairs[0], left: { ...page.pairs[0].left, tokens: -1 } }, ...page.pairs.slice(1)] }]) {
+  assert.throws(() => requireMatchedPage({ ...page, ...changed }, expected));
+}

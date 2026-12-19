@@ -436,11 +436,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision", "matched-page"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if parts[6] == "matched-page":
+                        if (set(query) != {"comparison", "offset", "sha256"} or any(len(v) != 1 for v in query.values())
+                                or not re.fullmatch(r"[0-9]{1,2}", query["offset"][0])):
+                            raise ValueError("matched evidence page parameters are invalid")
+                        from .workforce_matched_review import matched_review_page
+                        self._json(200, matched_review_page(self._store(), parts[5], query["comparison"][0],
+                                                            int(query["offset"][0]), query["sha256"][0]))
+                        return
                     if parts[6] == "monitor-decision":
                         if query:
                             raise ValueError("monitoring decision does not accept parameters")

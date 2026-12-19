@@ -1,0 +1,40 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { requireMatchedPage, type Matched, type Observation, type Page } from "./workforce-matched-evidence";
+
+export function WorkforceMatchedEvidence({ proposalId, comparison, leftRevision, rightRevision, matched }: {
+  proposalId: string; comparison: "applied" | "restored"; leftRevision: string; rightRevision: string; matched: Matched;
+}) {
+  const [page, setPage] = useState<Page>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!matched.review_sha256 || !/^[a-f0-9]{64}$/.test(matched.review_sha256)) return null;
+  async function load(offset: number) {
+    if (busy || !matched.review_sha256) return;
+    setBusy(true); setError("");
+    try {
+      const value = await invoke<unknown>("backend_workforce_matched_page", {
+        id: proposalId, comparison, offset, sha256: matched.review_sha256,
+      });
+      setPage(requireMatchedPage(value, { proposalId, comparison, leftRevision, rightRevision, matched, offset }));
+    } catch { setPage(undefined); setError("Matched evidence changed or is unavailable. Reload the proposal comparison."); }
+    finally { setBusy(false); }
+  }
+  const label = (o: Observation) => <><code>{o.id}</code> · {o.failed ? "failed" : "completed"} ·
+    {" "}{o.duration ?? "unavailable"} s · rating {o.rating ?? "unavailable"} · provider tokens {o.tokens}</>;
+  return <section aria-label={`Matched ${comparison} evidence`}>
+    <h5>Inspect matched {comparison} evidence</h5>
+    <p className="muted">Only recorded metadata is shown. Rows share a provider/model and specialist scope. Pairing within a scope follows recorded order and does not establish equivalent task difficulty.</p>
+    {!page && <button type="button" disabled={busy} onClick={() => void load(0)}>Load matched observations</button>}
+    {page && <>
+      <p role="status">Showing {page.offset + 1}–{page.offset + page.pairs.length} of {page.pair_count} matched pairs.</p>
+      <ol start={page.offset + 1}>{page.pairs.map(pair => <li key={pair.left.id}>
+        <small>Scope SHA-256 <code>{pair.scope_sha256}</code></small>
+        <div>Earlier revision · {label(pair.left)}</div><div>Later revision · {label(pair.right)}</div>
+      </li>)}</ol>
+      <button type="button" disabled={busy || page.offset === 0} onClick={() => void load(page.offset - 10)}>Previous pairs</button>
+      <button type="button" disabled={busy || page.next_offset === null} onClick={() => page.next_offset !== null && void load(page.next_offset)}>Next pairs</button>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

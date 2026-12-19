@@ -1134,6 +1134,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"assessment": self._store().renew_security_authorization(
                         assessment_id, self._body()),
                         "execution": "owner_attested_scope_unchanged_no_scanner_or_target_contact"})
+                elif len(parts) == 6 and parts[5] == "draft-authorization":
+                    self._json(200, {"assessment": self._store().authorise_draft_security_assessment(
+                        assessment_id, self._body()),
+                        "execution": "owner_attested_draft_scope_unchanged_no_scanner_or_target_contact"})
                 elif len(parts) == 6 and parts[5] == "findings":
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:

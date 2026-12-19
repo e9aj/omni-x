@@ -1,6 +1,7 @@
 /** Safe labels for saved assessment events; never render free-form audit detail. */
 const labels: Record<string, string> = {
   state_changed: "Assessment state changed",
+  draft_authorised: "Owner authorised unchanged draft scope",
   closure_acknowledged: "Closure counts acknowledged",
   finding_recorded: "Finding recorded",
   finding_state_changed: "Finding state changed",

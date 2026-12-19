@@ -254,7 +254,7 @@ def validate_saved_assessment_create(item: object) -> dict:
             "state": state}
 
 
-def validate_authorization_renewal(body: object) -> dict:
+def validate_authorization_renewal(body: object, *, draft: bool = False) -> dict:
     """Require fresh owner attestation to extend one exact saved scope."""
     fields = {"expected_updated", "expected_state", "expected_engagement", "expected_targets",
               "expected_methods", "authorization_note", "authorization_expires", "owner_acknowledged"}
@@ -264,7 +264,8 @@ def validate_authorization_renewal(body: object) -> dict:
     if isinstance(revision, bool) or not isinstance(revision, (int, float)) or not math.isfinite(revision) or revision <= 0:
         raise ValueError("authorisation renewal revision is invalid")
     state, engagement = body["expected_state"], body["expected_engagement"]
-    if (not isinstance(state, str) or state not in {"authorised", "active", "paused"}
+    allowed_states = {"draft"} if draft else {"authorised", "active", "paused"}
+    if (not isinstance(state, str) or state not in allowed_states
             or not isinstance(engagement, str) or engagement not in {"internal", "authorised_test"}):
         raise ValueError("authorisation renewal scope is invalid")
     targets, methods = body["expected_targets"], body["expected_methods"]
@@ -1109,6 +1110,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     sarif_imports = []
     closure_decision = None
     authorisation_renewals = 0
+    draft_attestations = 0
     if "report_events" in assessment:
         if assessment.get("report_events_truncated") or not isinstance(assessment["report_events"], list):
             raise ValueError("assessment report provenance exceeds its bounded event limit")
@@ -1118,6 +1120,24 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         if not isinstance(report_events, list) or len(report_events) >= 100:
             raise ValueError("assessment report requires complete saved provenance")
     for event in report_events:
+        if event.get("kind") == "draft_authorised":
+            try:
+                attestation = json.loads(event.get("detail", ""))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("draft authorisation provenance is invalid") from exc
+            if (not isinstance(attestation, dict)
+                    or set(attestation) != {"new_expiry", "provenance", "scope_unchanged"}
+                    or attestation["provenance"] != "owner_attested_unverified"
+                    or attestation["scope_unchanged"] is not True
+                    or isinstance(attestation["new_expiry"], bool)
+                    or not isinstance(attestation["new_expiry"], (int, float))
+                    or not math.isfinite(attestation["new_expiry"])
+                    or attestation["new_expiry"] <= 0):
+                raise ValueError("draft authorisation provenance is invalid")
+            draft_attestations += 1
+            if draft_attestations > 1:
+                raise ValueError("draft authorisation provenance is duplicated")
+            continue
         if event.get("kind") == "authorization_renewed":
             try:
                 renewal = json.loads(event.get("detail", ""))
@@ -1236,6 +1256,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
              f"- Type: {assessment['engagement']}", f"- Status: {assessment['state']}",
              f"- Created: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(assessment['created']))}",
              f"- Authorisation expiry: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(assessment['authorization_expires'])) if assessment.get('authorization_expires') else 'not recorded'}",
+             f"- Draft authorised later: {'yes' if draft_attestations else 'no'} (owner attested; scope unchanged; permission not independently verified)",
              f"- Owner-attested renewals: {authorisation_renewals} (scope unchanged; permission not independently verified)",
              "", "## Authorised scope", "", *[f"- `{code(target)}`" for target in assessment["targets"]],
              "", "## Permitted methods", "", *[f"- {method}" for method in assessment["methods"]],

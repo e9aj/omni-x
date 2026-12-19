@@ -541,6 +541,7 @@ class Store:
                   "finding_reopened": 20,
                   "passive_http_review_completed": 20, "sarif_imported": 20,
                   "authorization_renewed": 20,
+                  "draft_authorised": 1,
                   "closure_acknowledged": 1}
         evidence = []
         truncated = []
@@ -636,6 +637,43 @@ class Store:
                                  "provenance": "owner_attested_unverified"}, sort_keys=True, separators=(",", ":"))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'authorization_renewed',?,?)",
                             (ident, detail, updated))
+        return self.security_assessment(ident)
+
+    @_locked
+    def authorise_draft_security_assessment(self, ident: str, body: dict) -> dict:
+        """Attach an owner attestation to an unchanged draft without running a review."""
+        from .security_assessments import validate_authorization_renewal
+
+        clean = validate_authorization_renewal(body, draft=True)
+        now = time.time()
+        with self.db:
+            row = self.db.execute(
+                "SELECT state,engagement,targets_json,methods_json,authorization_expires,updated "
+                "FROM security_assessments WHERE id=?", (ident,)
+            ).fetchone()
+            if (not row or row["state"] != "draft" or row["authorization_expires"] is not None
+                    or row["updated"] != clean["expected_updated"]
+                    or row["engagement"] != clean["expected_engagement"]
+                    or json.loads(row["targets_json"]) != clean["expected_targets"]
+                    or json.loads(row["methods_json"]) != clean["expected_methods"]):
+                raise ValueError("draft or exact scope changed; reload before authorising")
+            if not now < clean["authorization_expires"] <= now + 366 * 86400:
+                raise ValueError("draft authorisation expiry must be future and within one year")
+            updated = max(now, math.nextafter(row["updated"], math.inf))
+            cursor = self.db.execute(
+                "UPDATE security_assessments SET state='authorised',authorization_expires=?,updated=? "
+                "WHERE id=? AND state='draft' AND authorization_expires IS NULL AND updated=?",
+                (clean["authorization_expires"], updated, ident, row["updated"]),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("draft changed before authorisation")
+            detail = json.dumps({"new_expiry": clean["authorization_expires"],
+                                 "provenance": "owner_attested_unverified",
+                                 "scope_unchanged": True}, sort_keys=True, separators=(",", ":"))
+            self.db.execute(
+                "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) "
+                "VALUES (?,'draft_authorised',?,?)", (ident, detail, updated),
+            )
         return self.security_assessment(ident)
 
     @_locked

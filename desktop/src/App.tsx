@@ -5280,10 +5280,11 @@ export function App() {
   async function renewSecurityAuthorization(event: FormEvent<HTMLFormElement>, item: SecurityAssessment) {
     event.preventDefault();
     if (!securityRenewalAcknowledged || !securityRenewalNote.trim() || !securityRenewalExpiry) return;
+    const authorisingDraft = item.state === "draft";
     setSecurityBusy(true); setSecurityNotice("");
     try {
       const result = await invoke<{ assessment: SecurityAssessment; execution: string }>("backend_security_workspace", {
-        action: "renew_authorization", assessmentId: item.id, findingId: null, payload: {
+        action: authorisingDraft ? "authorise_draft" : "renew_authorization", assessmentId: item.id, findingId: null, payload: {
           expected_updated: item.updated, expected_state: item.state, expected_engagement: item.engagement,
           expected_targets: item.targets, expected_methods: item.methods,
           authorization_note: securityRenewalNote.trim(), authorization_expires: Date.parse(securityRenewalExpiry) / 1000,
@@ -5291,13 +5292,14 @@ export function App() {
         },
       });
       if (result?.assessment?.id !== item.id || result.assessment.updated <= item.updated
-          || result.execution !== "owner_attested_scope_unchanged_no_scanner_or_target_contact") throw new Error("The authorisation renewal acknowledgement was invalid.");
+          || result.assessment.state !== (authorisingDraft ? "authorised" : item.state)
+          || result.execution !== (authorisingDraft ? "owner_attested_draft_scope_unchanged_no_scanner_or_target_contact" : "owner_attested_scope_unchanged_no_scanner_or_target_contact")) throw new Error("The authorisation acknowledgement was invalid.");
       await refreshSecurityAssessments(item.id);
       setSecurityRenewalNote(""); setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false);
       setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null);
       setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false);
-      setSecurityNotice("Authorisation renewed for the unchanged saved scope. No assessment was started and no target was contacted.");
-    } catch (error) { setSecurityNotice(`Authorisation was not renewed: ${String(error)}`); }
+      setSecurityNotice(authorisingDraft ? "Draft authorised for the unchanged saved scope. No assessment was started and no target was contacted." : "Authorisation renewed for the unchanged saved scope. No assessment was started and no target was contacted.");
+    } catch (error) { setSecurityNotice(`Authorisation was not saved: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
   async function runSecuritySourceReview(item: SecurityAssessment) {
@@ -5987,14 +5989,14 @@ export function App() {
                   <p>Exact allowlist: {selectedSecurityAssessment.targets.join(", ")}</p>
                   <p>Permitted methods: {selectedSecurityAssessment.methods.join(", ")}</p>
                   <p className="muted">No assessment is running in the background. Any local authorisation attestation is not independently verified.</p>
-                  {["authorised", "active", "paused"].includes(selectedSecurityAssessment.state) && <form className="council-form" aria-label="Renew assessment authorisation" onSubmit={(event) => void renewSecurityAuthorization(event, selectedSecurityAssessment)}>
-                    <h4>Renew authorisation for this exact scope</h4>
-                    <p>Current expiry: {selectedSecurityAssessment.authorization_expires ? new Date(selectedSecurityAssessment.authorization_expires * 1000).toLocaleString() : "not recorded"}. The saved targets, methods and assessment state will stay the same.</p>
+                  {selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label={selectedSecurityAssessment.state === "draft" ? "Authorise draft assessment" : "Renew assessment authorisation"} onSubmit={(event) => void renewSecurityAuthorization(event, selectedSecurityAssessment)}>
+                    <h4>{selectedSecurityAssessment.state === "draft" ? "Authorise this saved draft scope" : "Renew authorisation for this exact scope"}</h4>
+                    <p>Current expiry: {selectedSecurityAssessment.authorization_expires ? new Date(selectedSecurityAssessment.authorization_expires * 1000).toLocaleString() : "not recorded"}. The saved targets and methods will stay the same; an approved draft becomes authorised but does not start an assessment.</p>
                     <label>New authorisation reference<input aria-label="Renewal authorisation reference" maxLength={300} required value={securityRenewalNote} onChange={(event) => setSecurityRenewalNote(event.target.value)} /></label>
                     <label>New authorisation expiry<input aria-label="Renewal authorisation expiry" type="datetime-local" required value={securityRenewalExpiry} onChange={(event) => setSecurityRenewalExpiry(event.target.value)} /></label>
                     <label><input type="checkbox" checked={securityRenewalAcknowledged} onChange={(event) => setSecurityRenewalAcknowledged(event.target.checked)} /> I confirm I still own or have permission to assess every saved target using the saved methods</label>
-                    <small>The new expiry must extend the previous expiry and fall within one year. Your reference is checked but not retained. Renewal does not run a scanner, contact a target or resume a paused assessment.</small>
-                    <button type="submit" disabled={!status.connected || securityBusy || !securityRenewalAcknowledged || !securityRenewalNote.trim() || !securityRenewalExpiry}>Renew this exact assessment scope</button>
+                    <small>A renewal must extend the previous expiry; every expiry must be within one year. Your reference is checked but not retained. This action does not run a scanner, contact a target or resume a paused assessment.</small>
+                    <button type="submit" disabled={!status.connected || securityBusy || !securityRenewalAcknowledged || !securityRenewalNote.trim() || !securityRenewalExpiry}>{selectedSecurityAssessment.state === "draft" ? "Authorise unchanged draft" : "Renew this exact assessment scope"}</button>
                   </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("source_review") && selectedSecurityAssessment.state !== "closed" && <>
                     <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text and matched values are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>

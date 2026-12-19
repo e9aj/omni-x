@@ -93,6 +93,42 @@ def test_store_rechecks_normalised_assessment_scope_and_expiry_before_persistenc
     store.db.close()
 
 
+def test_draft_authorisation_requires_exact_scope_fresh_owner_attestation_and_cas(tmp_path):
+    store = Store(tmp_path / "draft-authorisation.sqlite3")
+    draft = store.create_security_assessment(validate_create(assessment_payload(
+        authorization_attested=False, authorization_note="", authorization_expires=None)))
+    body = {"expected_updated": draft["updated"], "expected_state": "draft",
+            "expected_engagement": draft["engagement"], "expected_targets": draft["targets"],
+            "expected_methods": draft["methods"], "authorization_note": "Synthetic owner approval reference",
+            "authorization_expires": time.time() + 86400, "owner_acknowledged": True}
+    for invalid in (body | {"owner_acknowledged": False},
+                    body | {"expected_targets": ["https://outside.example"]},
+                    body | {"expected_methods": ["network_discovery"]},
+                    body | {"expected_updated": draft["updated"] + 1},
+                    body | {"authorization_expires": time.time() - 1},
+                    body | {"authorization_note": "api_key=synthetic-private-marker"}):
+        with pytest.raises(ValueError):
+            store.authorise_draft_security_assessment(draft["id"], invalid)
+    unchanged = store.security_assessment(draft["id"])
+    assert unchanged["state"] == "draft" and unchanged["authorization_expires"] is None
+    assert unchanged["events"] == draft["events"]
+    authorised = store.authorise_draft_security_assessment(draft["id"], body)
+    assert authorised["state"] == "authorised"
+    assert authorised["targets"] == draft["targets"] and authorised["methods"] == draft["methods"]
+    assert authorised["findings"] == []
+    assert authorised["events"][-1]["kind"] == "draft_authorised"
+    assert "Synthetic owner approval reference" not in str(authorised)
+    report_assessment = store.security_report_assessment(draft["id"])
+    assert "Draft authorised later: yes" in report_markdown(report_assessment)
+    forged = dict(report_assessment, report_events=[event | {"detail": "{}"}
+        if event["kind"] == "draft_authorised" else event for event in report_assessment["report_events"]])
+    with pytest.raises(ValueError, match="draft authorisation provenance"):
+        report_markdown(forged)
+    with pytest.raises(ValueError):
+        store.authorise_draft_security_assessment(draft["id"], body)
+    store.db.close()
+
+
 def test_owner_can_renew_exact_assessment_scope_without_resuming_or_erasing_findings(tmp_path):
     store = Store(tmp_path / "assessment-renewal.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))
@@ -1569,6 +1605,31 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         response = call("POST", "/v1/security/assessments", assessment_payload())
         item = json.loads(response.read())["assessment"]
         assert response.status == 201 and item["state"] == "authorised"
+        draft = json.loads(call("POST", "/v1/security/assessments", assessment_payload(
+            authorization_attested=False, authorization_note="", authorization_expires=None)).read())["assessment"]
+        draft_path = f"/v1/security/assessments/{draft['id']}/draft-authorization"
+        draft_body = {"expected_updated": draft["updated"], "expected_state": "draft",
+                      "expected_engagement": draft["engagement"], "expected_targets": draft["targets"],
+                      "expected_methods": draft["methods"],
+                      "authorization_note": "Synthetic draft owner approval",
+                      "authorization_expires": time.time() + 86400, "owner_acknowledged": True}
+        with pytest.raises(urllib.error.HTTPError) as draft_unauthorised:
+            call("POST", draft_path, draft_body, authorised=False)
+        assert draft_unauthorised.value.code == 401
+        draft_unauthorised.value.close()
+        with pytest.raises(urllib.error.HTTPError) as draft_scope_changed:
+            call("POST", draft_path, draft_body | {"expected_methods": ["network_discovery"]})
+        assert draft_scope_changed.value.code == 400
+        draft_scope_changed.value.close()
+        draft_result = json.loads(call("POST", draft_path, draft_body).read())
+        assert draft_result["execution"] == "owner_attested_draft_scope_unchanged_no_scanner_or_target_contact"
+        assert draft_result["assessment"]["state"] == "authorised"
+        assert draft_result["assessment"]["targets"] == draft["targets"]
+        assert draft_result["assessment"]["events"][-1]["kind"] == "draft_authorised"
+        with pytest.raises(urllib.error.HTTPError) as draft_replay:
+            call("POST", draft_path, draft_body)
+        assert draft_replay.value.code == 400
+        draft_replay.value.close()
         renewal_path = f"/v1/security/assessments/{item['id']}/authorization-renewal"
         renewal_body = {"expected_updated": item["updated"], "expected_state": item["state"],
                         "expected_engagement": item["engagement"], "expected_targets": item["targets"],

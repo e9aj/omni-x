@@ -1097,6 +1097,10 @@ class Handler(BaseHTTPRequestHandler):
                         assessment_id, body["state"], body["expected_state"],
                         body.get("closure_snapshot"), body.get("owner_acknowledged", False))
                     self._json(200, {"assessment": assessment})
+                elif len(parts) == 6 and parts[5] == "authorization-renewal":
+                    self._json(200, {"assessment": self._store().renew_security_authorization(
+                        assessment_id, self._body()),
+                        "execution": "owner_attested_scope_unchanged_no_scanner_or_target_contact"})
                 elif len(parts) == 6 and parts[5] == "findings":
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:

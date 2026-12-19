@@ -241,6 +241,41 @@ def validate_saved_assessment_create(item: object) -> dict:
             "state": state}
 
 
+def validate_authorization_renewal(body: object) -> dict:
+    """Require fresh owner attestation to extend one exact saved scope."""
+    fields = {"expected_updated", "expected_state", "expected_engagement", "expected_targets",
+              "expected_methods", "authorization_note", "authorization_expires", "owner_acknowledged"}
+    if not isinstance(body, dict) or set(body) != fields or body["owner_acknowledged"] is not True:
+        raise ValueError("authorisation renewal requires exact scope and owner acknowledgement")
+    revision = body["expected_updated"]
+    if isinstance(revision, bool) or not isinstance(revision, (int, float)) or not math.isfinite(revision) or revision <= 0:
+        raise ValueError("authorisation renewal revision is invalid")
+    state, engagement = body["expected_state"], body["expected_engagement"]
+    if (not isinstance(state, str) or state not in {"authorised", "active", "paused"}
+            or not isinstance(engagement, str) or engagement not in {"internal", "authorised_test"}):
+        raise ValueError("authorisation renewal scope is invalid")
+    targets, methods = body["expected_targets"], body["expected_methods"]
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= 20
+            or any(not isinstance(target, str) or normalize_target(target) != target for target in targets)
+            or len(set(targets)) != len(targets)
+            or not isinstance(methods, list) or not 1 <= len(methods) <= len(METHODS)
+            or any(not isinstance(method, str) or method not in METHODS for method in methods)
+            or len(set(methods)) != len(methods)):
+        raise ValueError("authorisation renewal scope is invalid")
+    note, expires = body["authorization_note"], body["authorization_expires"]
+    if (not isinstance(note, str) or not 1 <= len(note.strip()) <= 300
+            or SECRET.search(note) or EMAIL.search(note)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in note)):
+        raise ValueError("authorisation renewal reference is invalid or sensitive")
+    now = time.time()
+    if (isinstance(expires, bool) or not isinstance(expires, (int, float))
+            or not math.isfinite(expires) or not now < expires <= now + 366 * 86400):
+        raise ValueError("authorisation renewal expiry must be future and within one year")
+    return {"expected_updated": float(revision), "expected_state": state,
+            "expected_engagement": engagement, "expected_targets": list(targets),
+            "expected_methods": list(methods), "authorization_expires": float(expires)}
+
+
 def review_passive_https_headers(target: object) -> dict:
     """Inspect security header presence with one unauthenticated, DNS-pinned HEAD."""
     from .pinned_http import PinnedHTTP, PinnedTransportError
@@ -744,6 +779,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
     passive_reviews = []
     sarif_imports = []
     closure_decision = None
+    authorisation_renewals = 0
     if "report_events" in assessment:
         if assessment.get("report_events_truncated") or not isinstance(assessment["report_events"], list):
             raise ValueError("assessment report provenance exceeds its bounded event limit")
@@ -753,6 +789,29 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         if not isinstance(report_events, list) or len(report_events) >= 100:
             raise ValueError("assessment report requires complete saved provenance")
     for event in report_events:
+        if event.get("kind") == "authorization_renewed":
+            try:
+                renewal = json.loads(event.get("detail", ""))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("assessment authorisation provenance is invalid") from exc
+            if (not isinstance(renewal, dict)
+                    or set(renewal) != {"previous_expiry", "renewed_expiry", "provenance"}
+                    or renewal["provenance"] != "owner_attested_unverified"
+                    or isinstance(renewal["renewed_expiry"], bool)
+                    or not isinstance(renewal["renewed_expiry"], (int, float))
+                    or not math.isfinite(renewal["renewed_expiry"])
+                    or renewal["renewed_expiry"] <= 0
+                    or renewal["previous_expiry"] is not None and (
+                        isinstance(renewal["previous_expiry"], bool)
+                        or not isinstance(renewal["previous_expiry"], (int, float))
+                        or not math.isfinite(renewal["previous_expiry"])
+                        or renewal["previous_expiry"] <= 0
+                        or renewal["renewed_expiry"] <= renewal["previous_expiry"])):
+                raise ValueError("assessment authorisation provenance is invalid")
+            authorisation_renewals += 1
+            if authorisation_renewals > 20:
+                raise ValueError("assessment authorisation provenance exceeds its bounded event limit")
+            continue
         if event.get("kind") == "closure_acknowledged":
             try:
                 decision = json.loads(event.get("detail", ""))
@@ -826,6 +885,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
              f"- Type: {assessment['engagement']}", f"- Status: {assessment['state']}",
              f"- Created: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(assessment['created']))}",
              f"- Authorisation expiry: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(assessment['authorization_expires'])) if assessment.get('authorization_expires') else 'not recorded'}",
+             f"- Owner-attested renewals: {authorisation_renewals} (scope unchanged; permission not independently verified)",
              "", "## Authorised scope", "", *[f"- `{code(target)}`" for target in assessment["targets"]],
              "", "## Permitted methods", "", *[f"- {method}" for method in assessment["methods"]],
              "", "## Execution disclosure", ""]

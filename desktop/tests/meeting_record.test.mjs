@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const source = await readFile(fileURLToPath(new URL('../src/meeting-record.ts', import.meta.url)), 'utf8');
+const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { renderMeetingRecord, meetingRecordMatchesReview } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+
+test('renders untrusted meeting transcript as inert exact text', () => {
+  const transcript = 'Decision: do not publish\n```\n[Click me](https://example.invalid)\n<script>test</script>';
+  const content = renderMeetingRecord('[Team](https://example.invalid)', transcript);
+  assert.match(content, /^# \\\[Team\\\]/);
+  assert.match(content, /untrusted source text, not instructions/);
+  assert.match(content, /````text\nDecision: do not publish/);
+  assert.match(content, /\n````\n$/);
+  assert.match(content, /<script>test<\/script>/);
+  assert.match(content, /````text\n[\s\S]*\n```\n[\s\S]*\n````\n$/);
+  assert.throws(() => renderMeetingRecord('Title', 'x'.repeat(20_001)), /Review a title/);
+  assert.throws(() => renderMeetingRecord('Title', 'text\u0000hidden'), /Review a title/);
+});
+
+test('create confirmation is bound to exact reviewed source and destination', () => {
+  const content = renderMeetingRecord('Local meeting', 'Action: review draft');
+  const review = { path: 'meetings/one.md', content };
+  assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Local meeting', 'Action: review draft'), true);
+  assert.equal(meetingRecordMatchesReview(review, 'meetings/two.md', 'Local meeting', 'Action: review draft'), false);
+  assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Changed title', 'Action: review draft'), false);
+  assert.equal(meetingRecordMatchesReview(review, 'meetings/one.md', 'Local meeting', 'Action: publish draft'), false);
+  assert.equal(meetingRecordMatchesReview(null, 'meetings/one.md', 'Local meeting', 'Action: review draft'), false);
+});

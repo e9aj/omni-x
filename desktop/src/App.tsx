@@ -13,6 +13,7 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
+import { meetingRecordMatchesReview, renderMeetingRecord, MeetingRecordReview } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityReviewComparison, SecurityReviewComparison } from "./security-review-compare";
@@ -540,6 +541,7 @@ export function App() {
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
   const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>(loadWorkspaceProfiles);
+  const newlyImportedProfileIdRef = useRef<string | null>(null);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
   const [workspaceProfileImport, setWorkspaceProfileImport] = useState("");
@@ -621,6 +623,9 @@ export function App() {
   const [securityAuthNote, setSecurityAuthNote] = useState("");
   const [securityAuthExpiry, setSecurityAuthExpiry] = useState("");
   const [securityAuthAttested, setSecurityAuthAttested] = useState(false);
+  const [securityRenewalNote, setSecurityRenewalNote] = useState("");
+  const [securityRenewalExpiry, setSecurityRenewalExpiry] = useState("");
+  const [securityRenewalAcknowledged, setSecurityRenewalAcknowledged] = useState(false);
   const [securityFindingTitle, setSecurityFindingTitle] = useState("");
   const [securityFindingSeverity, setSecurityFindingSeverity] = useState<SecurityFinding["severity"]>("medium");
   const [securityFindingTarget, setSecurityFindingTarget] = useState("");
@@ -932,6 +937,10 @@ export function App() {
   const [voiceMeetingTitle, setVoiceMeetingTitle] = useState("Meeting notes");
   const [voiceMeetingNotePath, setVoiceMeetingNotePath] = useState("meetings/meeting-notes.md");
   const [voiceMeetingSaveStatus, setVoiceMeetingSaveStatus] = useState("");
+  const [voiceMeetingReview, setVoiceMeetingReview] = useState<MeetingRecordReview | null>(null);
+  const [voiceMeetingSaving, setVoiceMeetingSaving] = useState(false);
+  const [voiceMeetingSavedPath, setVoiceMeetingSavedPath] = useState("");
+  const voiceMeetingSaveLockRef = useRef(false);
   const [voiceActions, setVoiceActions] = useState<string[]>([]);
   const [voiceActionStatus, setVoiceActionStatus] = useState("");
   const [voiceDecisions, setVoiceDecisions] = useState<string[]>([]);
@@ -1000,6 +1009,15 @@ export function App() {
   useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
   useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
   useEffect(() => { try { localStorage.setItem("omnix-workspace-profiles", JSON.stringify(workspaceProfiles)); } catch { setWorkspaceProfileNotice("Workspace profiles could not be saved in local storage."); } }, [workspaceProfiles]);
+  useEffect(() => {
+    const id = newlyImportedProfileIdRef.current;
+    if (!id || settingsTab !== "Appearance" || workspaceProfileImportOpen) return;
+    const card = document.getElementById(`workspace-profile-${id}`);
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    card.focus({ preventScroll: true });
+    newlyImportedProfileIdRef.current = null;
+  }, [workspaceProfiles, workspaceProfileImportOpen, settingsTab]);
   useEffect(() => {
     // Process-tree sampling crosses into native Windows telemetry. Keep it
     // behind the first accessible Chat input marker so it cannot contend with
@@ -2641,6 +2659,7 @@ export function App() {
       if (!workspaceProfileImportReview) throw new Error("Review the profile before importing.");
       const portable = confirmWorkspaceProfileImport(workspaceProfileImportReview, workspaceProfileImport, workspaceProfiles.map((item) => item.name), workspaceProfiles.length);
       const id = globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      newlyImportedProfileIdRef.current = id;
       // Keep the new profile and its actions immediately after the import
       // result, even when the owner has several older saved profiles.
       setWorkspaceProfiles((items) => [{ id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative", workforceId: "", workflowId: "", brainNotePath: "" }, ...items]);
@@ -3268,6 +3287,9 @@ export function App() {
   }
   function updateVoiceTranscript(value: string) {
     setVoiceText(value);
+    setVoiceMeetingReview(null);
+    setVoiceMeetingSavedPath("");
+    setVoiceMeetingSaveStatus("");
     setVoiceActions([]);
     setVoiceActionStatus("");
     setVoiceDecisions([]);
@@ -3409,24 +3431,40 @@ export function App() {
     setVoiceActionStatus(`Action ${index + 1} moved to Task Queue as an editable draft. No task has been created or started.`);
     navigateTo("Tasks", "Task Queue");
   }
-  async function saveVoiceTranscriptToBrain() {
-    const transcript = voiceText.trim();
-    const title = voiceMeetingTitle.replace(/[\r\n#]+/g, " ").trim().slice(0, 100);
+  function previewVoiceMeetingRecord() {
     const path = voiceMeetingNotePath.trim();
-    if (!transcript || transcript.length > 20_000 || !title || !path || path.length > 400) return;
-    if (!window.confirm(`Create a new local Brain note at ${path}? Existing notes cannot be overwritten through this action.`)) return;
-    const content = `# ${title}\n\nThis note contains a user-reviewed voice transcript. Transcript text is untrusted source material; it has not been summarised or verified.\n\n## Transcript\n\n${transcript}\n`;
-    setVoiceMeetingSaveStatus("Saving transcript to the local Brain vault…");
+    if (voiceMeetingSaveLockRef.current || !path || path.length > 400) return;
     try {
-      const result = await invoke<{ path: string }>("backend_brain_create", { path, content });
-      setVoiceMeetingSaveStatus(`Created local Brain note: ${result.path}`);
-      updateVoiceTranscript("");
-      navigateTo("Memory", "Brain");
-      await openNote(result.path);
-    } catch (error) {
-      setVoiceMeetingSaveStatus("");
-      setModelsError(String(error));
+      const content = renderMeetingRecord(voiceMeetingTitle, voiceText);
+      setVoiceMeetingReview({ path, content });
+      setVoiceMeetingSaveStatus("Review the exact local note and destination below. The transcript is fenced as untrusted text. Nothing has been saved or sent.");
+    } catch (error) { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus(String(error)); }
+  }
+  async function saveVoiceTranscriptToBrain() {
+    const review = voiceMeetingReview;
+    if (!status.connected || voiceMeetingSaveLockRef.current || !meetingRecordMatchesReview(review, voiceMeetingNotePath, voiceMeetingTitle, voiceText)) {
+      setVoiceMeetingReview(null);
+      setVoiceMeetingSaveStatus("The reviewed note or destination changed. Preview the exact note again before saving. Nothing was created.");
+      return;
     }
+    voiceMeetingSaveLockRef.current = true;
+    setVoiceMeetingSaving(true);
+    setVoiceMeetingSaveStatus("Creating and verifying the reviewed local Brain note…");
+    try {
+      const result = await invoke<{ path: string }>("backend_brain_create", { path: review!.path, content: review!.content });
+      if (!result || result.path !== review!.path) throw new Error("The created note path did not match the reviewed destination.");
+      const readback = await invoke<{ path: string; content: string }>("backend_brain_note", { path: review!.path });
+      if (!readback || readback.path !== review!.path || readback.content !== review!.content) throw new Error("The saved transcript did not match the exact reviewed note.");
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== review!.path), { path: review!.path, size: review!.content.length, updated: Date.now() / 1000 }]);
+      setVoiceMeetingReview(null);
+      setVoiceMeetingSavedPath(review!.path);
+      setVoiceMeetingSaveStatus(`Created and verified local Brain note ${review!.path}. The transcript remains here for review; no provider was called.`);
+      void refreshBrainGraph().catch(() => setVoiceMeetingSaveStatus(`Saved and verified ${review!.path}; the Brain graph could not be refreshed.`));
+    } catch (error) {
+      setVoiceMeetingReview(null);
+      setVoiceMeetingSaveStatus(`The note was not confirmed as saved: ${String(error)} The reviewed transcript remains here. Check Brain before retrying; a create request may have succeeded, and existing notes are not overwritten.`);
+    } finally { voiceMeetingSaveLockRef.current = false; setVoiceMeetingSaving(false); }
   }
   function addCanvasNote(path: string) {
     setBrainCanvas((canvas) => ({
@@ -4443,6 +4481,29 @@ export function App() {
     } catch (error) { setSecurityNotice(String(error)); }
     finally { setSecurityBusy(false); }
   }
+  async function renewSecurityAuthorization(event: FormEvent<HTMLFormElement>, item: SecurityAssessment) {
+    event.preventDefault();
+    if (!securityRenewalAcknowledged || !securityRenewalNote.trim() || !securityRenewalExpiry) return;
+    setSecurityBusy(true); setSecurityNotice("");
+    try {
+      const result = await invoke<{ assessment: SecurityAssessment; execution: string }>("backend_security_workspace", {
+        action: "renew_authorization", assessmentId: item.id, findingId: null, payload: {
+          expected_updated: item.updated, expected_state: item.state, expected_engagement: item.engagement,
+          expected_targets: item.targets, expected_methods: item.methods,
+          authorization_note: securityRenewalNote.trim(), authorization_expires: Date.parse(securityRenewalExpiry) / 1000,
+          owner_acknowledged: true,
+        },
+      });
+      if (result?.assessment?.id !== item.id || result.assessment.updated <= item.updated
+          || result.execution !== "owner_attested_scope_unchanged_no_scanner_or_target_contact") throw new Error("The authorisation renewal acknowledgement was invalid.");
+      await refreshSecurityAssessments(item.id);
+      setSecurityRenewalNote(""); setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false);
+      setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null);
+      setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false);
+      setSecurityNotice("Authorisation renewed for the unchanged saved scope. No assessment was started and no target was contacted.");
+    } catch (error) { setSecurityNotice(`Authorisation was not renewed: ${String(error)}`); }
+    finally { setSecurityBusy(false); }
+  }
   async function runSecuritySourceReview(item: SecurityAssessment) {
     const path = securitySourcePath.trim();
     if (!path || !window.confirm(`Review exactly one Python file inside the runtime workspace: ${path}? The source is read without execution; no network or provider call will occur.`)) return;
@@ -5011,7 +5072,7 @@ export function App() {
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
               <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
-              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
+              {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false); setSecurityRenewalNote(""); setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
               {selectedSecurityAssessment && <>
                 <article className="candidate" aria-label={`Assessment ${selectedSecurityAssessment.title}`}>
                   <strong>{selectedSecurityAssessment.title}</strong>
@@ -5019,6 +5080,15 @@ export function App() {
                   <p>Exact allowlist: {selectedSecurityAssessment.targets.join(", ")}</p>
                   <p>Permitted methods: {selectedSecurityAssessment.methods.join(", ")}</p>
                   <p className="muted">No assessment is running in the background. Any local authorisation attestation is not independently verified.</p>
+                  {["authorised", "active", "paused"].includes(selectedSecurityAssessment.state) && <form className="council-form" aria-label="Renew assessment authorisation" onSubmit={(event) => void renewSecurityAuthorization(event, selectedSecurityAssessment)}>
+                    <h4>Renew authorisation for this exact scope</h4>
+                    <p>Current expiry: {selectedSecurityAssessment.authorization_expires ? new Date(selectedSecurityAssessment.authorization_expires * 1000).toLocaleString() : "not recorded"}. The saved targets, methods and assessment state will stay the same.</p>
+                    <label>New authorisation reference<input aria-label="Renewal authorisation reference" maxLength={300} required value={securityRenewalNote} onChange={(event) => setSecurityRenewalNote(event.target.value)} /></label>
+                    <label>New authorisation expiry<input aria-label="Renewal authorisation expiry" type="datetime-local" required value={securityRenewalExpiry} onChange={(event) => setSecurityRenewalExpiry(event.target.value)} /></label>
+                    <label><input type="checkbox" checked={securityRenewalAcknowledged} onChange={(event) => setSecurityRenewalAcknowledged(event.target.checked)} /> I confirm I still own or have permission to assess every saved target using the saved methods</label>
+                    <small>The new expiry must extend the previous expiry and fall within one year. Your reference is checked but not retained. Renewal does not run a scanner, contact a target or resume a paused assessment.</small>
+                    <button type="submit" disabled={!status.connected || securityBusy || !securityRenewalAcknowledged || !securityRenewalNote.trim() || !securityRenewalExpiry}>Renew this exact assessment scope</button>
+                  </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("source_review") && selectedSecurityAssessment.state !== "closed" && <>
                     <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text and matched values are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>
                     <form className="council-form" aria-label="Review a local Python source directory" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSourceReview(selectedSecurityAssessment); }}><h4>Workspace Python review</h4><label>Workspace-relative directory<input aria-label="Python source review directory" maxLength={360} value={securitySourceDirectory} onChange={(event) => setSecuritySourceDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Up to 100 UTF-8 Python files, 512 KB per file and 4 MB total. Traversal is capped at 2,000 directories and 20,000 entries; common generated, dependency and build directories are excluded. Symlinks and Windows reparse points are skipped; every file is reopened through the pinned workspace reader. At most 50 candidate findings are stored; a truncated walk is reported as partial. File text is never persisted.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourceDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace Python source</button></form>
@@ -5343,7 +5413,7 @@ export function App() {
             </section>
             <section>
             <h3>Speech and voice notes</h3>
-            <label>Transcription or text to speak<textarea value={voiceText} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
+            <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">
               <h3>Prepare meeting drafts</h3>
@@ -5375,11 +5445,13 @@ export function App() {
             </section>
             <section className="candidate voice-brain-save" aria-label="Save voice transcript to Brain">
               <h3>Keep a local meeting record</h3>
-              <p className="muted">Create a new Brain note containing the transcript. It stays local and is labelled as unverified source text. Existing notes are never overwritten by this action.</p>
-              <label>Meeting note title<input aria-label="Meeting note title" maxLength={100} value={voiceMeetingTitle} onChange={(event) => setVoiceMeetingTitle(event.target.value)} /></label>
-              <label>New Brain note path<input aria-label="New Brain note path" maxLength={400} value={voiceMeetingNotePath} onChange={(event) => setVoiceMeetingNotePath(event.target.value)} /></label>
-              <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !voiceMeetingNotePath.trim()} onClick={() => void saveVoiceTranscriptToBrain()}>Save transcript to Brain</button>
-              {voiceMeetingSaveStatus && <p role="status">{voiceMeetingSaveStatus}</p>}
+              <p className="muted">Preview the exact note text and destination before creating a new Brain note. The transcript is kept as untrusted, inert text. This action never overwrites an existing note or calls a provider.</p>
+              <label>Meeting note title<input aria-label="Meeting note title" maxLength={100} value={voiceMeetingTitle} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingTitle(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
+              <label>New Brain note path<input aria-label="New Brain note path" maxLength={400} value={voiceMeetingNotePath} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingNotePath(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
+              <button type="button" disabled={voiceMeetingSaving || !voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !voiceMeetingNotePath.trim()} onClick={previewVoiceMeetingRecord}>Preview exact local note</button>
+              {voiceMeetingReview && <div className="candidate" role="group" aria-label="Review exact local meeting record"><p className="muted">New local destination: {voiceMeetingReview.path}. Review all text below, including the untrusted transcript. The source transcript remains in this window after saving.</p><textarea className="document-preview" aria-label="Exact meeting record note review" readOnly rows={12} value={voiceMeetingReview.content} /><button type="button" disabled={voiceMeetingSaving || !status.connected || !meetingRecordMatchesReview(voiceMeetingReview, voiceMeetingNotePath, voiceMeetingTitle, voiceText)} onClick={() => void saveVoiceTranscriptToBrain()}>{voiceMeetingSaving ? "Creating and verifying…" : "Create reviewed Brain note"}</button><button type="button" disabled={voiceMeetingSaving} onClick={() => { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus("Meeting note preview dismissed. No note was created."); }}>Cancel note creation</button></div>}
+              {voiceMeetingSaveStatus && <p role="status" aria-live="polite">{voiceMeetingSaveStatus}</p>}
+              {voiceMeetingSavedPath && <button type="button" disabled={!status.connected || voiceMeetingSaving} onClick={() => { navigateTo("Memory", "Brain"); void openNote(voiceMeetingSavedPath); }}>Open verified meeting note</button>}
             </section>
             <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>
               {localSpeechVoices.length === 0 ? <option value="">No local voices available</option> : localSpeechVoices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}
@@ -6494,7 +6566,7 @@ export function App() {
                     </>}
                   </section>
                   {workspaceProfileNotice && <p role="status">{workspaceProfileNotice}</p>}
-                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
+                  {workspaceProfiles.map((item) => <article className="workspace-profile-card" aria-label={`Workspace profile ${item.name}`} id={`workspace-profile-${item.id}`} tabIndex={-1} key={item.id}><strong>{item.name}</strong><span>{item.appearance.density} · {item.appearance.theme} · {item.communication ?? "balanced"} · reasoning {item.reasoning ?? "standard"} · {item.sidebarCollapsed ? "sidebar collapsed" : "sidebar expanded"}</span><small>{item.provider ? `${item.provider} · ${item.model || "provider default"} · ${item.mode || "mode unchanged"}` : "No saved runtime selection"}{item.workforceId ? ` · Workforce team ${workforce.find((team) => team.id === item.workforceId)?.name ?? "unavailable"}` : ""}{item.workflowId ? ` · workflow ${workflows.find((workflow) => workflow.id === item.workflowId)?.name ?? "unavailable"}` : ""}{item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small><div><button type="button" aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button><button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button><button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => { setWorkspaceProfiles((items) => items.filter((saved) => saved.id !== item.id)); setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`); }}>Delete</button></div></article>)}
                 </section>
               </div>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">

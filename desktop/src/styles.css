@@ -564,6 +564,7 @@ button:disabled { cursor: not-allowed; }
 .workspace-profile-manager { display: grid; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 .workspace-profile-manager > h3, .workspace-profile-manager > p { margin: 0; }
 .workspace-profile-card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface-1); }
+.workspace-profile-card:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .workspace-profile-card > span { color: var(--text-secondary); font-size: 11px; }
 .workspace-profile-card > div { display: flex; gap: 6px; }
 .workspace-profile-card button { padding: 5px 9px; font-size: 11px; }

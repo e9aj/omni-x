@@ -538,6 +538,7 @@ class Store:
             return None
         limits = {"source_review_completed": 20, "secret_review_completed": 20,
                   "passive_http_review_completed": 20, "sarif_imported": 20,
+                  "authorization_renewed": 20,
                   "closure_acknowledged": 1}
         evidence = []
         truncated = []
@@ -599,6 +600,40 @@ class Store:
                 self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'closure_acknowledged',?,?)",
                                 (ident, detail, now))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'state_changed',?,?)", (ident, f"Assessment state changed to {state}", now))
+        return self.security_assessment(ident)
+
+    @_locked
+    def renew_security_authorization(self, ident: str, body: dict) -> dict:
+        from .security_assessments import validate_authorization_renewal
+
+        clean = validate_authorization_renewal(body)
+        now = time.time()
+        with self.db:
+            row = self.db.execute("SELECT state,engagement,targets_json,methods_json,authorization_expires,updated FROM security_assessments WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"authorised", "active", "paused"}:
+                raise ValueError("authorisation renewal requires an open authorised assessment")
+            if (row["updated"] != clean["expected_updated"] or row["state"] != clean["expected_state"]
+                    or row["engagement"] != clean["expected_engagement"]
+                    or json.loads(row["targets_json"]) != clean["expected_targets"]
+                    or json.loads(row["methods_json"]) != clean["expected_methods"]):
+                raise ValueError("assessment or exact scope changed; reload before renewing authorisation")
+            previous = row["authorization_expires"]
+            if (clean["authorization_expires"] <= now
+                    or clean["authorization_expires"] > now + 366 * 86400
+                    or previous is not None and clean["authorization_expires"] <= previous):
+                raise ValueError("renewed authorisation must extend the current expiry within one year")
+            count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='authorization_renewed'", (ident,)).fetchone()["count"]
+            if count >= 20:
+                raise ValueError("assessment reached its 20 authorisation renewal limit")
+            updated = max(now, math.nextafter(row["updated"], math.inf))
+            cursor = self.db.execute("UPDATE security_assessments SET authorization_expires=?,updated=? WHERE id=? AND state=? AND updated=?",
+                                     (clean["authorization_expires"], updated, ident, row["state"], row["updated"]))
+            if cursor.rowcount != 1:
+                raise ValueError("assessment changed before authorisation renewal")
+            detail = json.dumps({"previous_expiry": previous, "renewed_expiry": clean["authorization_expires"],
+                                 "provenance": "owner_attested_unverified"}, sort_keys=True, separators=(",", ":"))
+            self.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'authorization_renewed',?,?)",
+                            (ident, detail, updated))
         return self.security_assessment(ident)
 
     @_locked
@@ -973,6 +1008,10 @@ class Store:
         value["token_budget"] = self.token_budget(ident)
         value["history"] = self.goal_history(ident)
         for step in value["steps"]:
+            # Retry restoration metadata is internal checkpoint state. The
+            # owner still sees the exact failed job after recovery, not this
+            # intermediate record.
+            step.pop("_retry_restore", None)
             job = self.db.execute("SELECT state,result,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
             step["task_state"] = job["state"] if job else None
             step["result_preview"] = job["result"][:4000] if job and isinstance(job["result"], str) else None
@@ -1011,6 +1050,8 @@ class Store:
             cursor = int(row["current_step"])
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
+                if "_retry_restore" in current and not self._valid_goal_retry_marker_locked(ident, current):
+                    raise ValueError("goal retry checkpoint is invalid; owner review required")
                 request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
                 token = self.db.execute("SELECT limit_count,reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
                 if (not request or not token or request["used"] >= request["limit_count"]
@@ -1100,6 +1141,8 @@ class Store:
                 raise ValueError("goal milestone was already queued")
             if int(step.get("attempts", 0)) >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
+            if "_retry_restore" in step and not self._valid_goal_retry_marker_locked(ident, step):
+                raise ValueError("goal retry checkpoint is invalid; owner review required")
             request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
             token = self.db.execute("SELECT limit_count,reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
             blocked = (not request or not token or request["used"] >= request["limit_count"]
@@ -1114,6 +1157,7 @@ class Store:
                 goal_priority = {"high": 2, "normal": 0, "low": -1}.get(row["priority"], 0)
                 self.db.execute("INSERT INTO jobs(id,schedule_id,parent_job_id,session_id,prompt,state,result,error,attempts,deadline,created,started,finished,updated,policy_json,priority) VALUES (?,NULL,NULL,NULL,?,'queued',NULL,NULL,0,NULL,?,NULL,NULL,?,?,?)",
                                 (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
+                step.pop("_retry_restore", None)
                 step["state"], step["job_id"] = "running", job_id
                 step["attempts"] = int(step.get("attempts", 0)) + 1
                 self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
@@ -1417,6 +1461,16 @@ class Store:
             if isinstance(replan_count, bool) or not isinstance(replan_count, int) or not 0 <= replan_count < 3:
                 raise ValueError("goal recovery state is invalid")
             outcome = "failed" if old["state"] == "failed" else "cancelled"
+            step["_retry_restore"] = {
+                "job_id": old_job_id, "state": step["state"],
+                "replan_count": replan_count, "had_replan_count": "replan_count" in step,
+                "had_prior_job_ids": "prior_job_ids" in step,
+                "recovery_instruction": step.get("recovery_instruction"),
+                "had_recovery_instruction": "recovery_instruction" in step,
+                # Move the exact prior owner review into the transient marker;
+                # do not duplicate prompt, task result or owner note.
+                "recovery_review": review,
+            }
             step["replan_count"] = replan_count + 1
             step["recovery_instruction"] = (
                 f"Bounded recovery plan {replan_count + 1}: the previous milestone execution {outcome} before successful completion. "
@@ -1428,6 +1482,74 @@ class Store:
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, f"Milestone {step_index + 1} ready for explicit retry", now))
         return self.get_goal(ident)
+
+    def _valid_goal_retry_marker_locked(self, ident: str, step: dict) -> bool:
+        marker = step.get("_retry_restore")
+        if not isinstance(marker, dict) or set(marker) != {
+            "job_id", "state", "replan_count", "had_replan_count", "had_prior_job_ids",
+            "recovery_instruction", "had_recovery_instruction", "recovery_review",
+        }:
+            return False
+        old_job_id, review = marker["job_id"], marker["recovery_review"]
+        prior = step.get("prior_job_ids")
+        count = marker["replan_count"]
+        if (not isinstance(old_job_id, str) or len(old_job_id) != 36
+                or not isinstance(marker["state"], str) or marker["state"] not in {"running", "pending"}
+                or isinstance(count, bool) or not isinstance(count, int) or not 0 <= count < 3
+                or any(not isinstance(marker[key], bool) for key in
+                       ("had_replan_count", "had_prior_job_ids", "had_recovery_instruction"))
+                or (marker["recovery_instruction"] is not None and
+                    (not isinstance(marker["recovery_instruction"], str)
+                     or len(marker["recovery_instruction"]) > 1000))
+                or (not marker["had_recovery_instruction"] and marker["recovery_instruction"] is not None)
+                or not isinstance(prior, list) or not 1 <= len(prior) <= 3 or prior[-1] != old_job_id
+                or step.get("replan_count") != count + 1
+                or not isinstance(review, dict) or set(review) != {
+                    "step_id", "job_id", "proposal_sha256", "owner_note", "reviewed_at", "review_count"}
+                or review.get("step_id") != step.get("id")
+                or review.get("job_id") != old_job_id
+                or not isinstance(review.get("proposal_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", review["proposal_sha256"])
+                or not isinstance(review.get("owner_note"), str)
+                or not 20 <= len(review["owner_note"]) <= 1000
+                or isinstance(review.get("review_count"), bool)
+                or not isinstance(review.get("review_count"), int)
+                or not 1 <= review["review_count"] <= 3
+                or isinstance(review.get("reviewed_at"), bool)
+                or not isinstance(review.get("reviewed_at"), (int, float))
+                or not math.isfinite(review["reviewed_at"])):
+            return False
+        old_job = self.db.execute("SELECT state,policy_json FROM jobs WHERE id=?", (old_job_id,)).fetchone()
+        if not old_job or old_job["state"] not in {"failed", "cancelled"}:
+            return False
+        try:
+            policy = json.loads(old_job["policy_json"] or "{}")
+        except (TypeError, ValueError):
+            return False
+        return (isinstance(policy, dict) and policy.get("goal_id") == ident
+                and policy.get("goal_step_id") == step.get("id"))
+
+    @staticmethod
+    def _restored_goal_failed_step(step: dict) -> dict:
+        marker = step["_retry_restore"]
+        original = dict(step)
+        original.pop("_retry_restore")
+        original["state"] = marker["state"]
+        original["job_id"] = marker["job_id"]
+        if marker["had_prior_job_ids"]:
+            original["prior_job_ids"] = step["prior_job_ids"][:-1]
+        else:
+            original.pop("prior_job_ids", None)
+        if marker["had_replan_count"]:
+            original["replan_count"] = marker["replan_count"]
+        else:
+            original.pop("replan_count", None)
+        if marker["had_recovery_instruction"]:
+            original["recovery_instruction"] = marker["recovery_instruction"]
+        else:
+            original.pop("recovery_instruction", None)
+        original["recovery_review"] = marker["recovery_review"]
+        return original
 
     @_locked
     def restore_goal_failed_retry(self, ident: str, step_index: int,
@@ -1453,11 +1575,19 @@ class Store:
             if not row or row["state"] not in {"active", "paused"} or row["current_step"] != step_index:
                 return False
             steps = json.loads(row["steps_json"])
-            if not 0 <= step_index < len(steps) or steps[step_index] != prepared:
+            if not 0 <= step_index < len(steps):
+                return False
+            current = steps[step_index]
+            if {key: value for key, value in current.items() if key != "_retry_restore"} != prepared:
                 return False
             old_job = self.db.execute("SELECT state FROM jobs WHERE id=?", (old_job_id,)).fetchone()
             if not old_job or old_job["state"] not in {"failed", "cancelled"}:
                 return False
+            if "_retry_restore" in current:
+                if not self._valid_goal_retry_marker_locked(ident, current):
+                    return False
+                if self._restored_goal_failed_step(current) != original:
+                    return False
             steps[step_index] = original
             now = time.time()
             self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=?",
@@ -1486,9 +1616,18 @@ class Store:
                     or not step.get("prior_job_ids")):
                 return False
             now = time.time()
-            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=?", (now, ident))
+            if "_retry_restore" in step and self._valid_goal_retry_marker_locked(ident, step):
+                steps[step_index] = self._restored_goal_failed_step(step)
+                self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=?",
+                                (json.dumps(steps, ensure_ascii=False), now, ident))
+                detail = f"Milestone {step_index + 1} retry was not queued before restart; exact failed task restored for owner review"
+            else:
+                # Older checkpoints and malformed markers remain paused. A
+                # malformed marker must never authorise a new task.
+                self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=?", (now, ident))
+                detail = f"Milestone {step_index + 1} retry checkpoint is incomplete; owner review required"
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_interrupted',?,?)",
-                            (ident, f"Milestone {step_index + 1} retry was prepared but not queued before restart; explicit owner resume required", now))
+                            (ident, detail, now))
         return True
 
     @_locked
@@ -2386,13 +2525,14 @@ class Store:
         if not rows:
             return None
         ids = [row["id"] for row in rows]
-        placeholders = ",".join("?" for _ in ids)
         ratings = [int(row["rating"]) for row in self.db.execute(
-            f"SELECT rating FROM task_learning WHERE task_id IN ({placeholders})", ids).fetchall()]
+            "SELECT rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),)).fetchall()]
         usage = self.db.execute(
-            f"""SELECT task_id,SUM(input_tokens+output_tokens) AS tokens,
+            """SELECT task_id,SUM(input_tokens+output_tokens) AS tokens,
                        MAX(CASE WHEN input_tokens>0 OR output_tokens>0 THEN 1 ELSE 0 END) AS reported
-                  FROM usage WHERE task_id IN ({placeholders}) GROUP BY task_id""", ids).fetchall()
+                  FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id""",
+            (json.dumps(ids),)).fetchall()
         reported = [max(0, int(row["tokens"] or 0)) for row in usage if row["reported"]]
         settled = [row for row in rows if row["state"] in {"completed", "failed"}]
         failed = sum(row["state"] == "failed" for row in settled)

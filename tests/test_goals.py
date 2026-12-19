@@ -672,7 +672,7 @@ def test_restart_pauses_prepared_retry_without_dispatch_until_explicit_resume(tm
     failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
     assert store.claim_job(failed_job)
     assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
-    review_failed_goal_recovery(store, goal["id"])
+    review = review_failed_goal_recovery(store, goal["id"])
     prepared = store.reset_goal_step(goal["id"], 0)
     assert prepared["steps"][0]["job_id"] is None
     assert prepared["steps"][0]["prior_job_ids"] == [failed_job]
@@ -685,8 +685,10 @@ def test_restart_pauses_prepared_retry_without_dispatch_until_explicit_resume(tm
         service._recover_goal_execution()
         saved = reopened.get_goal(goal["id"])
         assert saved["state"] == "paused"
-        assert saved["steps"][0]["job_id"] is None
-        assert saved["steps"][0]["prior_job_ids"] == [failed_job]
+        assert saved["steps"][0]["job_id"] == failed_job
+        assert saved["steps"][0].get("prior_job_ids", []) == []
+        assert saved["steps"][0]["recovery_review"]["proposal_sha256"] == review["proposal_sha256"]
+        assert saved["steps"][0]["task_state"] == "failed"
         assert [event["kind"] for event in saved["history"]].count("goal_retry_interrupted") == 1
         service._recover_goal_execution()
         assert [event["kind"] for event in reopened.goal_history(goal["id"])].count("goal_retry_interrupted") == 1
@@ -704,9 +706,49 @@ def test_restart_pauses_prepared_retry_without_dispatch_until_explicit_resume(tm
         assert resumed["task_id"] != failed_job
         assert wait_for(resumed_store, resumed["task_id"])["state"] == "completed"
         assert resumed_store.get_goal(goal["id"])["steps"][0]["prior_job_ids"] == [failed_job]
+        raw = json.loads(resumed_store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])
+        assert "_retry_restore" not in raw[0]
     finally:
         resumed_service.close()
         resumed_store.db.close()
+
+
+@pytest.mark.parametrize("field,value", [("job_id", "invalid"), ("state", [])])
+def test_malformed_durable_retry_marker_pauses_without_dispatch_or_resume(tmp_path, field, value):
+    path = tmp_path / "goal-malformed-retry-marker.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Review exact local failure", ["Check saved evidence"],
+                             request_limit=3, token_limit=1000)
+    store.set_goal_state(goal["id"], "active")
+    failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(failed_job)
+    assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
+    review_failed_goal_recovery(store, goal["id"])
+    store.reset_goal_step(goal["id"], 0)
+    steps = json.loads(store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])
+    marker = steps[0]["_retry_restore"]
+    assert "prompt" not in marker and "result" not in marker
+    assert marker["recovery_review"]["job_id"] == failed_job
+    marker[field] = value
+    store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+    store.db.commit()
+    store.db.close()
+
+    reopened = Store(path)
+    service = TaskService(Settings(), store=reopened,
+                          executor=lambda *_args: pytest.fail("malformed retry must not dispatch"))
+    try:
+        service._recover_goal_execution()
+        saved = reopened.get_goal(goal["id"])
+        assert saved["state"] == "paused" and saved["steps"][0]["job_id"] is None
+        assert saved["steps"][0]["prior_job_ids"] == [failed_job]
+        with pytest.raises(ValueError, match="retry checkpoint is invalid"):
+            service.goal_action(goal["id"], "resume")
+        assert reopened.get_goal(goal["id"])["state"] == "paused"
+        assert len([job for job in reopened.jobs(100) if json.loads(job["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+    finally:
+        service.close()
+        reopened.db.close()
 
 
 def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_path):

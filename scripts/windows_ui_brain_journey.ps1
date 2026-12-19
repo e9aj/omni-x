@@ -325,6 +325,30 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
     }
     Write-Host "Provider Hub UIA control diagnostics (synthetic labels only): $($diagnostics -join '; ')"
   }
+  if ($name -like 'Apply workspace profile: Portable UI *') {
+    Refresh-DesktopWindow
+    $all = $script:window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    $exactNamed = 0
+    $exactButtons = 0
+    $profileNamed = 0
+    $offscreen = 0
+    $importStatus = 0
+    $profileName = $name.Substring('Apply workspace profile: '.Length)
+    foreach ($candidate in $all) {
+      try {
+        $candidateName = [string]$candidate.Current.Name
+        if ($candidateName -eq $name) {
+          $exactNamed++
+          if ($candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { $exactButtons++ }
+          if ($candidate.Current.IsOffscreen) { $offscreen++ }
+        }
+        if ($candidateName -eq $profileName) { $profileNamed++ }
+        if ($candidateName.Contains('Imported “' + $profileName + '”')) { $importStatus++ }
+      } catch { }
+    }
+    Write-Host "Portable profile UIA classification: exact_named=$exactNamed exact_buttons=$exactButtons offscreen=$offscreen profile_named=$profileNamed import_status=$importStatus exact_foreground=$([OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle)"
+  }
   if ($name -eq 'Send next queued message') {
     Refresh-DesktopWindow
     $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)

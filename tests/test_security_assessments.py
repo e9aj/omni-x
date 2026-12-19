@@ -91,6 +91,55 @@ def test_store_rechecks_normalised_assessment_scope_and_expiry_before_persistenc
     store.db.close()
 
 
+def test_owner_can_renew_exact_assessment_scope_without_resuming_or_erasing_findings(tmp_path):
+    store = Store(tmp_path / "assessment-renewal.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], finding_payload())
+    paused = store.transition_security_assessment(assessment["id"], "paused", "authorised")
+    with store.db:
+        store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?",
+                         (time.time() - 1, assessment["id"]))
+    before = store.security_assessment(assessment["id"])
+    renewal = {"expected_updated": before["updated"], "expected_state": "paused",
+               "expected_engagement": before["engagement"], "expected_targets": before["targets"],
+               "expected_methods": before["methods"], "authorization_note": "Synthetic owner permission renewed",
+               "authorization_expires": time.time() + 86400, "owner_acknowledged": True}
+    for invalid in (renewal | {"owner_acknowledged": False},
+                    renewal | {"expected_updated": finding["updated"]},
+                    renewal | {"expected_targets": ["https://outside.example"]},
+                    renewal | {"expected_methods": ["network_discovery"]},
+                    renewal | {"expected_state": "active"},
+                    renewal | {"authorization_note": "api_key=synthetic-private-marker"},
+                    renewal | {"authorization_expires": time.time() - 1}):
+        with pytest.raises(ValueError):
+            store.renew_security_authorization(assessment["id"], invalid)
+    assert store.security_assessment(assessment["id"]) == before
+    renewed = store.renew_security_authorization(assessment["id"], renewal)
+    assert renewed["state"] == "paused" and renewed["targets"] == before["targets"]
+    assert renewed["methods"] == before["methods"] and renewed["updated"] > before["updated"]
+    assert renewed["authorization_expires"] == renewal["authorization_expires"]
+    assert renewed["findings"] == before["findings"]
+    event = renewed["events"][-1]
+    assert event["kind"] == "authorization_renewed"
+    assert "Synthetic owner permission" not in event["detail"]
+    assert "outside.example" not in event["detail"]
+    assert "owner_attested_unverified" in event["detail"]
+    report_assessment = store.security_report_assessment(assessment["id"])
+    report = report_markdown(report_assessment)
+    assert "Owner-attested renewals: 1" in report
+    forged = dict(report_assessment, report_events=[event | {"detail": "{}"}
+        if event["kind"] == "authorization_renewed" else event for event in report_assessment["report_events"]])
+    with pytest.raises(ValueError, match="authorisation provenance"):
+        report_markdown(forged)
+    with pytest.raises(ValueError, match="extend the current expiry"):
+        store.renew_security_authorization(assessment["id"], renewal | {
+            "expected_updated": renewed["updated"], "authorization_expires": time.time() + 3600})
+    with pytest.raises(ValueError, match="changed"):
+        store.renew_security_authorization(assessment["id"], renewal)
+    assert store.security_assessment(assessment["id"])["events"] == renewed["events"]
+    store.db.close()
+
+
 def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
     assessment = validate_create(assessment_payload())
     with pytest.raises(ValueError, match="outside"):
@@ -329,6 +378,13 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
     assessment = store.create_security_assessment(validate_create(assessment_payload(
         engagement="internal", targets=["workspace://current"], methods=["source_review"])))
     store.record_security_source_review(assessment["id"], review_python_source(tmp_path, source.name))
+    before_renewal = store.security_assessment(assessment["id"])
+    store.renew_security_authorization(assessment["id"], {
+        "expected_updated": before_renewal["updated"], "expected_state": before_renewal["state"],
+        "expected_engagement": before_renewal["engagement"], "expected_targets": before_renewal["targets"],
+        "expected_methods": before_renewal["methods"], "authorization_note": "Synthetic renewal reference",
+        "authorization_expires": time.time() + 86400, "owner_acknowledged": True,
+    })
     for index in range(101):
         store.add_security_finding(assessment["id"], validate_finding(
             finding_payload(title=f"Local finding {index}", target="workspace://current"), assessment))
@@ -339,9 +395,10 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
         report_markdown(ordinary)
     report_assessment = store.security_report_assessment(assessment["id"])
     assert report_assessment["report_events_truncated"] == []
-    assert len(report_assessment["report_events"]) == 1
+    assert len(report_assessment["report_events"]) == 2
     report = report_markdown(report_assessment)
     assert "omnix-python-patterns-v2" in report and "fixture.py" in report
+    assert "Owner-attested renewals: 1" in report
     assert "result = eval" not in report
     with store.db:
         detail = report_assessment["report_events"][0]["detail"]
@@ -358,6 +415,7 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
 @pytest.mark.parametrize("kind,limit", [
     ("source_review_completed", 20), ("secret_review_completed", 20),
     ("passive_http_review_completed", 20), ("sarif_imported", 20),
+    ("authorization_renewed", 20),
     ("closure_acknowledged", 1),
 ])
 def test_report_fails_closed_when_one_provenance_class_exceeds_its_bound(tmp_path, kind, limit):
@@ -1142,6 +1200,27 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         response = call("POST", "/v1/security/assessments", assessment_payload())
         item = json.loads(response.read())["assessment"]
         assert response.status == 201 and item["state"] == "authorised"
+        renewal_path = f"/v1/security/assessments/{item['id']}/authorization-renewal"
+        renewal_body = {"expected_updated": item["updated"], "expected_state": item["state"],
+                        "expected_engagement": item["engagement"], "expected_targets": item["targets"],
+                        "expected_methods": item["methods"],
+                        "authorization_note": "Synthetic owner permission renewed",
+                        "authorization_expires": time.time() + 86400, "owner_acknowledged": True}
+        with pytest.raises(urllib.error.HTTPError) as renewal_unauthorised:
+            call("POST", renewal_path, renewal_body, authorised=False)
+        assert renewal_unauthorised.value.code == 401
+        renewal_unauthorised.value.close()
+        events_before_renewal = item["events"]
+        with pytest.raises(urllib.error.HTTPError) as renewal_scope_changed:
+            call("POST", renewal_path, renewal_body | {"expected_targets": ["https://outside.example"]})
+        assert renewal_scope_changed.value.code == 400
+        renewal_scope_changed.value.close()
+        assert json.loads(call("GET", f"/v1/security/assessments/{item['id']}").read())["assessment"]["events"] == events_before_renewal
+        renewal_response = json.loads(call("POST", renewal_path, renewal_body).read())
+        assert renewal_response["execution"] == "owner_attested_scope_unchanged_no_scanner_or_target_contact"
+        assert renewal_response["assessment"]["state"] == item["state"]
+        assert renewal_response["assessment"]["targets"] == item["targets"]
+        assert renewal_response["assessment"]["events"][-1]["kind"] == "authorization_renewed"
         with pytest.raises(urllib.error.HTTPError) as outside:
             call("POST", f"/v1/security/assessments/{item['id']}/findings", finding_payload(target="https://outside.example"))
         assert outside.value.code == 400

@@ -32,3 +32,21 @@ export function requireAppliedMonitor(value: unknown, appliedRevision: string | 
              (m.status === "insufficient" && m.matched_per_side >= 3)) throw new Error("Applied monitor is invalid.");
   return review;
 }
+
+export type RestoredMonitor = { status: "unverifiable" | "observational"; applied_revision: string | null;
+  restored_revision: string | null; matched: AppliedMonitor["matched"];
+  provenance: "exact_recorded_rollback_matched_observations_no_execution" };
+
+export function requireRestoredMonitor(value: unknown, applied: AppliedMonitor | null): RestoredMonitor | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || !applied) throw new Error("Restored monitor is invalid.");
+  const r = value as RestoredMonitor;
+  if (r.provenance !== "exact_recorded_rollback_matched_observations_no_execution") throw new Error("Restored monitor is invalid.");
+  if (r.status === "unverifiable" && r.applied_revision === null && r.restored_revision === null && r.matched === null) return r;
+  if (r.status !== "observational" || applied.status !== "observational" || r.applied_revision !== applied.revision ||
+      !r.restored_revision || !/^[a-f0-9]{64}$/.test(r.restored_revision) || r.restored_revision === r.applied_revision ||
+      !r.matched || r.matched.baseline_excluded > 100 || r.matched.candidate_excluded > 100) throw new Error("Restored monitor is invalid.");
+  requireAppliedMonitor({ status: "observational", revision: r.applied_revision, source_revision: r.restored_revision,
+    provenance: "exact_applied_definition_matched_observations_no_execution", matched: r.matched }, r.applied_revision);
+  return r;
+}

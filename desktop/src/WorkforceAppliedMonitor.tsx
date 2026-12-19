@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AppliedMonitor } from "./workforce-applied-monitor";
+import type { AppliedMonitor, RestoredMonitor } from "./workforce-applied-monitor";
 import { renderWorkforceMonitorReport } from "./workforce-monitor-report";
 
 export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonNullable<AppliedMonitor>; proposalId: string }) {
@@ -55,6 +55,28 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
         </section>}
         <p role="status">{notice}</p>
       </>}
+    </>}
+  </section>;
+}
+
+export function WorkforceRestoredMonitor({ monitor }: { monitor: RestoredMonitor }) {
+  const m = monitor.matched;
+  const show = (value: number | null, suffix = "") => value === null ? "unavailable" : `${value}${suffix}`;
+  return <section aria-label="Matched rollback follow-up">
+    <h5>Matched rollback follow-up</h5>
+    {monitor.status !== "observational" || !m ? <p>The recorded rollback lineage could not be verified.</p> : <>
+      <p>Restored revision <code>{monitor.restored_revision}</code>. Compared with applied revision <code>{monitor.applied_revision}</code>.</p>
+      <p>{m.matched_per_side} matched task(s) per side · {m.baseline_excluded} applied and {m.candidate_excluded} restored tasks excluded.</p>
+      {m.status === "matched" && m.baseline && m.candidate && m.deltas ? <>
+        <p>Matched sample <code>{m.sample_sha256}</code></p>
+        <table><thead><tr><th>Measure</th><th>Applied</th><th>Restored</th><th>Change</th></tr></thead><tbody>
+          <tr><th>Failed / settled</th><td>{m.baseline.failed_tasks}/{m.matched_per_side}</td><td>{m.candidate.failed_tasks}/{m.matched_per_side}</td><td>{show(m.deltas.failure_rate === null ? null : Math.round(m.deltas.failure_rate * 10000) / 100, " percentage points")}</td></tr>
+          <tr><th>Owner rating</th><td>{show(m.baseline.average_user_rating)} ({m.baseline.rating_count})</td><td>{show(m.candidate.average_user_rating)} ({m.candidate.rating_count})</td><td>{show(m.deltas.owner_rating)}</td></tr>
+          <tr><th>Duration</th><td>{show(m.baseline.average_duration_seconds, " s")}</td><td>{show(m.candidate.average_duration_seconds, " s")}</td><td>{show(m.deltas.duration_seconds, " s")}</td></tr>
+          <tr><th>Provider tokens</th><td>{show(m.baseline.average_provider_reported_tokens)}</td><td>{show(m.candidate.average_provider_reported_tokens)}</td><td>{show(m.deltas.provider_tokens)}</td></tr>
+        </tbody></table>
+      </> : <p>At least three matched tasks per side are required.</p>}
+      <p className="muted">Matches recorded provider/model, specialist tools and requested model. Task difficulty remains uncontrolled. These observations do not establish causation or trigger changes.</p>
     </>}
   </section>;
 }

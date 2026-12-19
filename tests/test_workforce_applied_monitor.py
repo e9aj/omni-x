@@ -53,6 +53,24 @@ def test_applied_monitor_matches_only_exact_revision_and_never_changes_policy(tm
         restored = service.restore_workforce(ident, source["revision"], applied["revision"])
         assert restored["revision"] != applied["revision"]
         assert store.workforce_improvement_comparison(proposal_id)["outcome_review"]["applied_monitor"] == monitor
+        initial = store.workforce_improvement_comparison(proposal_id)["outcome_review"]["restored_monitor"]
+        assert initial["status"] == "observational" and initial["matched"]["status"] == "insufficient"
+        for _ in range(3):
+            record(restored, "completed", tokens=12)
+        record(restored, "completed", model="different-unmatched")
+        rollback = store.workforce_improvement_comparison(proposal_id)["outcome_review"]["restored_monitor"]
+        assert rollback["applied_revision"] == applied["revision"] and rollback["restored_revision"] == restored["revision"]
+        assert rollback["matched"]["matched_per_side"] == 3
+        assert rollback["matched"]["baseline_excluded"] == 1 and rollback["matched"]["candidate_excluded"] == 1
+        assert rollback["matched"]["deltas"]["provider_tokens"] == -8
+        assert "Private" not in json.dumps(rollback)
+        assert team()["revision"] == restored["revision"]
+        with store.db:
+            event = store.db.execute("SELECT id,detail FROM events WHERE task_id=? AND kind='workforce_improvement_rolled_back'", (proposal_id,)).fetchone()
+            detail = json.loads(event["detail"])
+            store.db.execute("UPDATE events SET detail=? WHERE id=?", (json.dumps(detail | {"restored_revision": applied["revision"]}), event["id"]))
+        invalid = store.workforce_improvement_comparison(proposal_id)["outcome_review"]["restored_monitor"]
+        assert invalid["status"] == "unverifiable" and invalid["matched"] is None
         with store.db:
             store.db.execute("UPDATE workforce_versions SET definition_json='{}' WHERE team_id=? AND revision=?",
                              (ident, applied["revision"]))

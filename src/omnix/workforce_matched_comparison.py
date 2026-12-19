@@ -92,6 +92,14 @@ def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) ->
     if _digest([row["id"] for row in baseline]) != proposal["evidence"].get("sampled_task_ids_sha256"):
         return result
     candidate = _rows(db, proposal, candidate_revision, 100)
+    return compare_revision_rows(db, baseline, candidate)
+
+
+def compare_revision_rows(db, baseline, candidate):
+    """Compare already bounded, exact-revision cohorts without executing work."""
+    result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
+              "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
+              "sample_sha256": None}
     left, right = _groups(db, baseline), _groups(db, candidate)
     matched_left, matched_right = [], []
     for key in left:

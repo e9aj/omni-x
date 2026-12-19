@@ -5484,39 +5484,44 @@ export function App() {
   async function runSecurityDependencyReview(item: SecurityAssessment) {
     const path = securityDependencyPath.trim();
     if (!path || !window.confirm(`Review only the local ${path} file for dependency declaration signals? No package resolution, install, advisory lookup or network request will occur.`)) return;
+    const pyproject = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() === "pyproject.toml";
     setSecurityBusy(true); setSecurityNotice("");
     try {
-      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; candidate_count: number; truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", {
+      const result = await invoke<{ assessment: SecurityAssessment; review: { path: string; rule_set: string; candidate_count: number; declaration_count?: number; truncated: boolean }; finding_count: number; execution: string }>("backend_security_workspace", {
         action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path },
       });
-      if (result?.assessment?.id !== item.id || result.execution !== "bounded_read_only_local_requirements_review_no_resolution_or_network_execution"
+      if (result?.assessment?.id !== item.id || result.execution !== (pyproject ? "bounded_read_only_local_pyproject_review_no_resolution_or_network_execution" : "bounded_read_only_local_requirements_review_no_resolution_or_network_execution")
           || result.review?.path !== path.replaceAll("\\", "/") || !Number.isInteger(result.review?.candidate_count)
+          || result.review.rule_set !== (pyproject ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1")
+          || (pyproject && (!Number.isInteger(result.review.declaration_count) || (result.review.declaration_count ?? 0) < 1))
           || !Number.isInteger(result.finding_count) || typeof result.review.truncated !== "boolean") throw new Error("The local dependency review acknowledgement was invalid.");
       await refreshSecurityAssessments(item.id);
-      setSecurityNotice(`Read-only requirements review recorded ${result.finding_count} heuristic finding(s) from ${result.review.candidate_count} signal(s).${result.review.truncated ? " The saved candidate list is capped at 50; review the file manually for the remainder." : ""} No vulnerability advisory was queried or confirmed.`);
+      setSecurityNotice(`Read-only ${pyproject ? "PEP 621 pyproject" : "requirements"} review recorded ${result.finding_count} heuristic finding(s) from ${result.review.candidate_count} signal(s).${result.review.truncated ? " The saved candidate list is capped at 50; review the file manually for the remainder." : ""} No vulnerability advisory was queried or confirmed.`);
     } catch (error) { setSecurityNotice(`Dependency review was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
   async function compareSecurityDependencyReview(item: SecurityAssessment) {
     const path = securityDependencyPath.trim();
     if (!path) return;
+    const pyproject = path.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() === "pyproject.toml";
     setSecurityBusy(true); setSecurityNotice("");
     try {
-      const result = await invoke<{ comparison: { path: string; status: string; baseline_candidate_count: number; current_candidate_count: number; baseline_truncated: boolean; current_truncated: boolean; finding_states_changed: boolean; provenance: string }; execution: string }>("backend_security_workspace", {
+      const result = await invoke<{ comparison: { path: string; rule_set: string; status: string; baseline_candidate_count: number; current_candidate_count: number; baseline_truncated: boolean; current_truncated: boolean; finding_states_changed: boolean; provenance: string }; execution: string }>("backend_security_workspace", {
         action: "dependency_review", assessmentId: item.id, findingId: null, payload: { path, mode: "compare" },
       });
       const comparison = result?.comparison;
-      if (result.execution !== "bounded_read_only_local_requirements_comparison_no_write_or_network_execution"
+      if (result.execution !== (pyproject ? "bounded_read_only_local_pyproject_comparison_no_write_or_network_execution" : "bounded_read_only_local_requirements_comparison_no_write_or_network_execution")
           || comparison?.path !== path.replaceAll("\\", "/")
+          || comparison.rule_set !== (pyproject ? "omnix-pyproject-heuristics-v1" : "omnix-requirements-heuristics-v1")
           || !["unchanged", "changed_requires_owner_review"].includes(comparison.status)
           || !Number.isInteger(comparison.baseline_candidate_count) || !Number.isInteger(comparison.current_candidate_count)
           || typeof comparison.baseline_truncated !== "boolean" || typeof comparison.current_truncated !== "boolean"
           || comparison.finding_states_changed !== false
-          || comparison.provenance !== "bounded_read_only_local_comparison_not_fix_verification") throw new Error("The requirements comparison acknowledgement was invalid.");
+          || comparison.provenance !== "bounded_read_only_local_comparison_not_fix_verification") throw new Error("The dependency manifest comparison acknowledgement was invalid.");
       setSecurityNotice(comparison.status === "unchanged"
-        ? `The selected requirements file matches its latest saved review (${comparison.current_candidate_count} heuristic signal(s)). This does not independently verify any finding or fix.`
-        : `The selected requirements file or review signals changed since the latest saved review: ${comparison.baseline_candidate_count} earlier signal(s), ${comparison.current_candidate_count} current signal(s).${comparison.current_truncated ? " Current signals exceed the 50-finding save limit." : ""} Review the file before recording a new assessment. Existing findings were not changed.`);
-    } catch (error) { setSecurityNotice(`Requirements comparison was not confirmed: ${String(error)}`); }
+        ? `The selected dependency manifest matches its latest saved review (${comparison.current_candidate_count} heuristic signal(s)). This does not independently verify any finding or fix.`
+        : `The selected dependency manifest or review signals changed since the latest saved review: ${comparison.baseline_candidate_count} earlier signal(s), ${comparison.current_candidate_count} current signal(s).${comparison.current_truncated ? " Current signals exceed the 50-finding save limit." : ""} Review the file before recording a new assessment. Existing findings were not changed.`);
+    } catch (error) { setSecurityNotice(`Dependency manifest comparison was not confirmed: ${String(error)}`); }
     finally { setSecurityBusy(false); }
   }
   async function runSecuritySecretReview(item: SecurityAssessment) {
@@ -6127,7 +6132,7 @@ export function App() {
           <section className="panel panel-council" aria-label="Defensive security assessment workspace">
             <p className="eyebrow">Guardian · local assessment records</p>
             <h2>Security assessments</h2>
-            <p className="offline-notice" role="note">The desktop can review one explicitly named Python file or a bounded Python subtree inside the current runtime workspace. An authorised local secret-candidate review records only redacted metadata. These local checks are read-only: source is never executed, and no network or provider is contacted. They are not full SAST or secret scanning. External scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
+            <p className="offline-notice" role="note">The desktop can review one explicitly named Python file, a bounded Python subtree or one dependency manifest inside the current runtime workspace. An authorised local secret-candidate review records only redacted metadata. These local checks are read-only: source is never executed, and no network or provider is contacted. They are not full SAST, secret scanning or vulnerability advisory checks. External scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
             {!status.connected && <p role="alert">Connect the local runtime to use the assessment workspace.</p>}
             {securityNotice && <p role="status" aria-label="Security assessment status">{securityNotice}</p>}
             <form className="council-form" onSubmit={(event) => void createSecurityAssessment(event)} aria-label="Create security assessment">
@@ -6135,7 +6140,7 @@ export function App() {
               <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
               <label>Assessment type<select aria-label="Assessment type" value={securityEngagement} onChange={(event) => setSecurityEngagement(event.target.value as typeof securityEngagement)}><option value="internal">Internal defensive review</option><option value="authorised_test">Authorised test</option></select></label>
               <label>Exact target allowlist · one host or origin per line<textarea aria-label="Assessment target allowlist" maxLength={6000} rows={3} value={securityTargets} onChange={(event) => setSecurityTargets(event.target.value)} placeholder="https://example.org&#10;127.0.0.1:8080&#10;workspace://current for local source review" /></label>
-              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source, requirements or secret-candidate review and report import. Listing a target does not contact it.</small>
+              <small>Wildcards, CIDR ranges, credentials, URL paths and query strings are rejected. Remote HTTP is rejected. `workspace://current` is allowed only for internal local Python source, requirements.txt or PEP 621 pyproject.toml dependency review, secret-candidate review and report import. Listing a target does not contact it.</small>
               <fieldset><legend>Permitted review methods</legend>{[
                 ["source_review", "Source review"], ["dependency_review", "Dependency review"], ["secret_review", "Secret review"],
                 ["website_passive", "Passive website review"], ["api_passive", "Passive API review"], ["network_discovery", "Network discovery"],
@@ -6175,11 +6180,11 @@ export function App() {
                     <form className="council-form" aria-label="Review one local Python source file" onSubmit={(event) => { event.preventDefault(); void runSecuritySourceReview(selectedSecurityAssessment); }}><h4>Single-file Python source review</h4><label>Workspace-relative Python path<input aria-label="Python source review path" maxLength={400} value={securitySourcePath} onChange={(event) => setSecuritySourcePath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>One UTF-8 `.py` file, maximum 2 MB. Reads are handle-pinned beneath the existing workspace root. Source text and matched values are not saved.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourcePath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Run read-only source review</button></form>
                     <form className="council-form" aria-label="Review a local Python source directory" onSubmit={(event) => { event.preventDefault(); void runSecurityWorkspaceSourceReview(selectedSecurityAssessment); }}><h4>Workspace Python review</h4><label>Workspace-relative directory<input aria-label="Python source review directory" maxLength={360} value={securitySourceDirectory} onChange={(event) => setSecuritySourceDirectory(event.target.value)} placeholder="src/omnix" /></label><small>Up to 100 UTF-8 Python files, 512 KB per file and 4 MB total. Traversal is capped at 2,000 directories and 20,000 entries; common generated, dependency and build directories are excluded. Symlinks and Windows reparse points are skipped; every file is reopened through the pinned workspace reader. At most 50 candidate findings are stored; a truncated walk is reported as partial. File text is never persisted.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySourceDirectory.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review workspace Python source</button></form>
                   </>}
-                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("dependency_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local Python requirements" onSubmit={(event) => { event.preventDefault(); void runSecurityDependencyReview(selectedSecurityAssessment); }}>
-                    <h4>Local requirements review</h4>
-                    <label>Workspace-relative requirements.txt path<input aria-label="Requirements review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="requirements.txt" /></label>
-                    <small>Reads one UTF-8 requirements.txt of at most 512 KB. Checks pins, direct references, index options and included files without following them. Package names, URLs and file text are discarded. This is a limited configuration heuristic, not a vulnerability scan or CVE check.</small>
-                    <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local requirements</button>
+                  {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("dependency_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review local dependency manifest" onSubmit={(event) => { event.preventDefault(); void runSecurityDependencyReview(selectedSecurityAssessment); }}>
+                    <h4>Local dependency manifest review</h4>
+                    <label>Workspace-relative requirements.txt or pyproject.toml path<input aria-label="Dependency manifest review path" maxLength={400} value={securityDependencyPath} onChange={(event) => setSecurityDependencyPath(event.target.value)} placeholder="pyproject.toml" /></label>
+                    <small>Reads one UTF-8 file of at most 512 KB. requirements.txt checks pins, direct references, index options and included files without following them. pyproject.toml checks PEP 621 project and build requirements, including optional and dynamic dependency declarations; Poetry-specific and generated dependencies are not inspected. Package names, URLs and file text are discarded. These are limited configuration heuristics, not a vulnerability scan or CVE check.</small>
+                    <button type="submit" disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Review local dependency manifest</button>
                     <button type="button" onClick={() => void compareSecurityDependencyReview(selectedSecurityAssessment)} disabled={!status.connected || securityBusy || !securityDependencyPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000}>Check file against saved review</button>
                   </form>}
                   {selectedSecurityAssessment.engagement === "internal" && selectedSecurityAssessment.targets.length === 1 && selectedSecurityAssessment.targets[0] === "workspace://current" && selectedSecurityAssessment.methods.includes("secret_review") && selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label="Review one local Python file for secret candidates" onSubmit={(event) => { event.preventDefault(); void runSecuritySecretReview(selectedSecurityAssessment); }}><h4>Local secret-candidate review</h4><label>Workspace-relative Python path<input aria-label="Secret candidate review path" maxLength={400} value={securitySecretPath} onChange={(event) => setSecuritySecretPath(event.target.value)} placeholder="src/omnix/module.py" /></label><small>Read-only, bounded and limited to one Python file. The assessment must explicitly authorise this method. Candidate values, source snippets and file content are never returned to the desktop or stored in findings. Results are heuristic and require manual verification.</small><button type="submit" disabled={!status.connected || securityBusy || !securitySecretPath.trim() || !["authorised", "active"].includes(selectedSecurityAssessment.state)}>Review local secret candidates</button></form>}

@@ -11,6 +11,7 @@ import base64
 import time
 import os
 import stat
+import tomllib
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -572,24 +573,129 @@ def review_python_requirements(root, relative_path: object, *, max_bytes: int = 
             "candidate_count": candidates, "truncated": candidates > len(findings), "findings": findings}
 
 
+_PYPROJECT_RULES = {
+    "pyproject.direct-reference": ("medium", "Review the exact source and use a reproducible, trusted release."),
+    "pyproject.unpinned-dependency": ("medium", "Review the version range and use a reproducible constraint or lockfile."),
+    "pyproject.dynamic-dependencies": ("informational", "Review the build backend's generated dependencies separately; this local check cannot inspect them."),
+}
+_PYPROJECT_SECTIONS = frozenset({"build-system.requires", "project.dependencies", "project.optional-dependencies", "project.dynamic"})
+_PYPROJECT_EXACT_PIN = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_,.-]+\])?\s*==\s*"
+    r"[A-Za-z0-9][A-Za-z0-9_.!+-]*(?:\s*;[^#]*)?$"
+)
+
+
+def _pyproject_finding(rule_id: str, section: str, entry: int) -> dict:
+    if (rule_id not in _PYPROJECT_RULES or section not in _PYPROJECT_SECTIONS
+            or type(entry) is not int or not 1 <= entry <= 500):
+        raise ValueError("pyproject review rule metadata is invalid")
+    severity, recommendation = _PYPROJECT_RULES[rule_id]
+    return {"title": f"Potential {rule_id} configuration", "severity": severity,
+            "target": "workspace://current", "source": "OMNI-X local pyproject review v1",
+            "summary": (f"Heuristic rule `{rule_id}` matched declaration {entry} in [{section}]. "
+                        "Dependency names and values were not retained; review the manifest before treating this as a risk."),
+            "recommendation": recommendation, "rule_id": rule_id, "section": section, "entry": entry}
+
+
+def review_python_pyproject(root, relative_path: object, *, max_bytes: int = 512_000) -> dict:
+    """Parse one exact PEP 621 pyproject without resolving or installing anything."""
+    from .document_intelligence import DocumentError, DocumentExtractor
+
+    if (not isinstance(relative_path, str) or not relative_path or len(relative_path) > 400
+            or SECRET.search(relative_path) or EMAIL.search(relative_path)
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in relative_path)):
+        raise ValueError("pyproject review path is invalid or sensitive")
+    portable = relative_path.replace("\\", "/")
+    if (portable.startswith("/") or ":" in portable or portable.split("/")[-1].casefold() != "pyproject.toml"
+            or any(part in {"", ".", ".."} for part in portable.split("/"))):
+        raise ValueError("pyproject review requires one workspace-relative pyproject.toml")
+    if type(max_bytes) is not int or not 1 <= max_bytes <= 512_000:
+        raise ValueError("pyproject review size limit is invalid")
+    try:
+        raw = DocumentExtractor(Path(root)).read_bytes(portable, max_bytes=max_bytes, manifest_review=True)
+        source = raw.decode("utf-8-sig")
+        document = tomllib.loads(source)
+    except (DocumentError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError("pyproject file is unavailable, redirected or invalid UTF-8 TOML") from exc
+    if "\x00" in source or len(source.splitlines()) > 10_000:
+        raise ValueError("pyproject file contains unsupported control data or too many lines")
+    project = document.get("project", {})
+    build = document.get("build-system", {})
+    if not isinstance(project, dict) or not isinstance(build, dict):
+        raise ValueError("pyproject dependency sections are invalid")
+    optional = project.get("optional-dependencies", {})
+    if not isinstance(optional, dict) or len(optional) > 50:
+        raise ValueError("pyproject optional dependency groups are invalid or too numerous")
+    dynamic = project.get("dynamic", [])
+    if not isinstance(dynamic, list) or any(not isinstance(item, str) for item in dynamic):
+        raise ValueError("pyproject dynamic declarations are invalid")
+    sections = [("build-system.requires", build.get("requires", [])),
+                ("project.dependencies", project.get("dependencies", []))]
+    sections.extend(("project.optional-dependencies", optional[key]) for key in sorted(optional))
+    entries = []
+    for section, values in sections:
+        if not isinstance(values, list) or len(values) > 500:
+            raise ValueError("pyproject dependency declarations are invalid or too numerous")
+        for value in values:
+            if not isinstance(value, str) or not 1 <= len(value) <= 500 or any(unicodedata.category(char) in {"Cc", "Cf"} for char in value):
+                raise ValueError("pyproject dependency declaration is invalid")
+            entries.append((section, value.strip()))
+    dynamic_dependencies = any(item in {"dependencies", "optional-dependencies"} for item in dynamic)
+    if len(entries) + int(dynamic_dependencies) > 500 or len(dynamic) > 50:
+        raise ValueError("pyproject dependency declarations are too numerous")
+    if not entries and not dynamic_dependencies:
+        raise ValueError("pyproject has no supported PEP 621 or build dependency declarations")
+    findings = []
+    candidates = 0
+    for entry, (section, value) in enumerate(entries, 1):
+        if "://" in value or " @ " in value or value.startswith(("git+", "hg+", "svn+")):
+            rule = "pyproject.direct-reference"
+        elif _PYPROJECT_EXACT_PIN.fullmatch(value):
+            continue
+        else:
+            rule = "pyproject.unpinned-dependency"
+        candidates += 1
+        if len(findings) < 50:
+            findings.append(_pyproject_finding(rule, section, entry))
+    if dynamic_dependencies:
+        candidates += 1
+        if len(findings) < 50:
+            findings.append(_pyproject_finding("pyproject.dynamic-dependencies", "project.dynamic", len(entries) + 1))
+    return {"path": portable, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+            "line_count": len(source.splitlines()), "rule_set": "omnix-pyproject-heuristics-v1",
+            "declaration_count": len(entries) + int(dynamic_dependencies),
+            "candidate_count": candidates, "truncated": candidates > len(findings), "findings": findings}
+
+
+def review_python_dependency_manifest(root, relative_path: object) -> dict:
+    if isinstance(relative_path, str) and relative_path.replace("\\", "/").split("/")[-1].casefold() == "pyproject.toml":
+        return review_python_pyproject(root, relative_path)
+    return review_python_requirements(root, relative_path)
+
+
 def _dependency_review_provenance(event: dict) -> dict:
     try:
         review = json.loads(event.get("detail", ""))
     except (AttributeError, TypeError, ValueError):
         raise ValueError("assessment dependency provenance is invalid") from None
+    legacy_fields = {"path", "sha256", "bytes", "line_count", "rule_set",
+                     "candidate_count", "truncated", "findings_recorded"}
+    pyproject = isinstance(review, dict) and review.get("rule_set") == "omnix-pyproject-heuristics-v1"
     if (not isinstance(review, dict)
-            or set(review) != {"path", "sha256", "bytes", "line_count", "rule_set",
-                                   "candidate_count", "truncated", "findings_recorded"}
+            or set(review) != (legacy_fields | {"declaration_count"} if pyproject else legacy_fields)
             or not isinstance(review["path"], str) or not 1 <= len(review["path"]) <= 400
             or any(not char.isprintable() for char in review["path"])
             or not isinstance(review["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
-            or review["rule_set"] != "omnix-requirements-heuristics-v1"
+            or review["rule_set"] not in {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1"}
             or type(review["truncated"]) is not bool
             or any(type(review[key]) is not int for key in ("bytes", "line_count", "candidate_count", "findings_recorded"))
             or not 0 <= review["bytes"] <= 512_000
             or not 0 <= review["line_count"] <= 10_000
             or not 0 <= review["findings_recorded"] <= 50
-            or not review["findings_recorded"] <= review["candidate_count"] <= review["line_count"]
+            or pyproject and (type(review["declaration_count"]) is not int
+                              or not 1 <= review["declaration_count"] <= 500)
+            or not review["findings_recorded"] <= review["candidate_count"] <= (
+                review["declaration_count"] if pyproject else review["line_count"])
             or review["truncated"] != (review["candidate_count"] > review["findings_recorded"])):
         raise ValueError("assessment dependency provenance is invalid")
     return review
@@ -610,7 +716,7 @@ def compare_saved_requirements_review(root, assessment: dict, relative_path: obj
     if ("report_events" not in assessment or not isinstance(assessment["report_events"], list)
             or "dependency_review_completed" in assessment.get("report_events_truncated", [])):
         raise ValueError("complete saved requirements-review provenance is required")
-    current = review_python_requirements(root, relative_path)
+    current = review_python_dependency_manifest(root, relative_path)
     baseline = None
     for event in reversed(assessment["report_events"]):
         if not isinstance(event, dict) or event.get("kind") != "dependency_review_completed":
@@ -621,9 +727,11 @@ def compare_saved_requirements_review(root, assessment: dict, relative_path: obj
             break
     if baseline is None:
         raise ValueError("a saved review of this exact requirements file is unavailable")
-    unchanged = (baseline["sha256"] == current["sha256"]
+    unchanged = (baseline["rule_set"] == current["rule_set"]
+                 and baseline["sha256"] == current["sha256"]
                  and baseline["candidate_count"] == current["candidate_count"]
-                 and baseline["truncated"] == current["truncated"])
+                 and baseline["truncated"] == current["truncated"]
+                 and ("declaration_count" not in current or baseline.get("declaration_count") == current["declaration_count"]))
     return {"path": current["path"], "rule_set": current["rule_set"],
             "baseline_candidate_count": baseline["candidate_count"],
             "current_candidate_count": current["candidate_count"],
@@ -1289,10 +1397,11 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
         for review in secret_reviews:
             lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['finding_count']} candidate findings · `{review['rule_set']}`")
     if dependency_reviews:
-        lines.extend(["OMNI-X read one local requirements.txt per entry using bounded, read-only heuristics. It did not resolve or install packages, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files were not followed.", ""])
+        lines.extend(["OMNI-X read one local requirements.txt or PEP 621 pyproject.toml per entry using bounded, read-only heuristics. It did not resolve or install packages, query vulnerability advisories, contact indexes or run a scanner. Package names, URLs and file text were discarded. Signals are configuration candidates, not confirmed vulnerabilities or CVEs; included files and dynamic build output were not followed.", ""])
         for review in dependency_reviews:
             partial = " · candidate list truncated to 50" if review["truncated"] else ""
-            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines · {review['candidate_count']} heuristic signals · {review['findings_recorded']} findings recorded{partial} · `{review['rule_set']}`")
+            declarations = f" · {review['declaration_count']} declarations" if "declaration_count" in review else ""
+            lines.append(f"- `{code(review['path'])}` · SHA-256 `{review['sha256']}` · {review['bytes']} bytes · {review['line_count']} lines{declarations} · {review['candidate_count']} heuristic signals · {review['findings_recorded']} findings recorded{partial} · `{review['rule_set']}`")
     if passive_reviews:
         lines.extend(["OMNI-X did not run a scanner or active test for these requests. It sent one unauthenticated HTTPS HEAD request per recorded origin, did not follow redirects, and did not read or retain a response body or header values. The result checks only fixed header presence on one root response; it is not a website/API security assessment.", ""])
         for review in passive_reviews:

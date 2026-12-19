@@ -1923,6 +1923,21 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_allowance_review(request_body: Value) state {
+        if !request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
+                && body.get("goal_id").and_then(Value::as_str).is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                && body.get("request_limit").and_then(Value::as_u64).is_some_and(|n| (1..=100).contains(&n))
+                && body.get("token_limit").and_then(Value::as_u64).is_some_and(|n| (100..=10_000_000).contains(&n))
+                && body.get("reason").and_then(Value::as_str).is_some_and(|reason| (20..=500).contains(&reason.trim().chars().count()))
+        }) || request_body.to_string().len() > 4000 {
+            return Err("goal allowance review is invalid".into());
+        }
+        request(&state, "POST", "/v1/goal-allowance-review", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_custom_instructions(request_body: Value) state {
         if !request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "resolve" | "history" | "preview" | "save"))
@@ -3391,6 +3406,7 @@ fn main() {
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,
             backend_custom_instructions,
+            backend_goal_allowance_review,
             backend_brain_import_conversation_batch,
             backend_brain_inspect_markdown,
             backend_brain_inspect_markdown_page,

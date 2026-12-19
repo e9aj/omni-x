@@ -341,8 +341,21 @@ function Find-DesktopControl([string]$name, $type, [int]$attempts = 100) {
       $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
       $visible[$label] = [bool]$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     }
+    $backendHead = 'unavailable'
+    $backendCount = -1
+    if ($queueUrl) {
+      try {
+        $snapshot = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+        if ($null -ne $snapshot.queue) {
+          $backendCount = @($snapshot.queue).Count
+          if ($backendCount -gt 0 -and $snapshot.queue[0].dispatch_state -in @('pending', 'review', 'dispatching')) {
+            $backendHead = [string]$snapshot.queue[0].dispatch_state
+          }
+        }
+      } catch { }
+    }
     $exactForeground = [OmnixUiNativeWindow]::GetForegroundWindow() -eq $WindowHandle
-    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground"
+    throw "Packaged desktop control unavailable: $name; control_present=$([bool]$exact); control_enabled=$enabled; visible_blocker=$reason; queue_panel=$($visible['Queued follow-up messages']); refresh_control=$($visible['Refresh saved queue']); chat_input=$($visible['Message OMNI-X']); review_control=$($visible['Review and explicitly retry']); exact_foreground=$exactForeground; backend_count=$backendCount; backend_head=$backendHead"
   }
   throw "Packaged desktop control unavailable: $name"
 }
@@ -2133,6 +2146,65 @@ try {
 } else {
   Remove-Item -LiteralPath $migrationSourcePath -Force -ErrorAction SilentlyContinue
   Write-Warning "Selective conversation migration assertions blocked; continuing independent desktop journeys. $migrationImportFailure"
+}
+
+# The 201st row must be reachable and importable through the installed UI.
+# All source text is synthetic; the explicit review and create-only path stay
+# the same as the first-page acceptance above.
+$laterMigrationFailure = $null
+$laterSourceName = 'omnix-ui-later-conversation-' + [guid]::NewGuid().ToString('N') + '.json'
+$laterSourcePath = Join-Path $WorkspaceRoot $laterSourceName
+$laterNotePath = 'projects/ui-later-import-' + [guid]::NewGuid().ToString('N') + '/conversation.md'
+try {
+  $laterConversations = [Collections.Generic.List[object]]::new()
+  for ($index = 0; $index -le 200; $index++) {
+    $title = if ($index -eq 200) { 'Synthetic later-page conversation' } else { "Synthetic earlier conversation $index" }
+    $laterConversations.Add(@{
+      id = "synthetic-page-row-$index"; title = $title
+      mapping = @{
+        user = @{ message = @{ author = @{ role = 'user' }; content = @{ parts = @("Synthetic page question $index") }; create_time = 1; metadata = @{} } }
+        final = @{ message = @{ author = @{ role = 'assistant' }; content = @{ parts = @("Synthetic page answer $index") }; create_time = 2; metadata = @{ channel = 'final' } } }
+      }
+    })
+  }
+  [System.IO.File]::WriteAllText($laterSourcePath, (ConvertTo-Json -InputObject $laterConversations.ToArray() -Depth 12 -Compress), [System.Text.UTF8Encoding]::new($false))
+  $laterHash = (Get-FileHash -LiteralPath $laterSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+  $taskCountBeforeLater = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count
+  Invoke-DesktopButton 'Brain'
+  Set-DesktopValueWithKeyboard 'ChatGPT export path' $laterSourceName
+  Invoke-DesktopButton 'Inspect export' -ForcePointer
+  [void](Find-DesktopControlAfterRefresh 'Next page' ([System.Windows.Automation.ControlType]::Button) 30)
+  [void](Find-DesktopTextContaining 'Conversations 1–200 of 201' 30)
+  Invoke-DesktopButton 'Next page' -ForcePointer
+  [void](Find-DesktopTextContaining 'Conversations 201–201 of 201' 30)
+  $laterSelection = Find-DesktopControlAfterRefresh 'Conversation to import' ([System.Windows.Automation.ControlType]::ComboBox) 30
+  if ((Get-DesktopSelectedValue $laterSelection) -cne 'Synthetic later-page conversation · 2 messages') { throw 'The later-page synthetic conversation was not selected' }
+  $laterPreview = Get-DesktopAccessibleText (Find-DesktopNamedElement 'Selected conversation preview' 30)
+  if ($laterPreview -notmatch 'Synthetic page question 200' -or $laterPreview -notmatch 'Synthetic page answer 200') { throw 'The later-page conversation preview was incomplete' }
+  Set-DesktopValueWithKeyboard 'Imported conversation note path' $laterNotePath
+  Invoke-DesktopButton 'Review local import' -ForcePointer
+  $laterConfirm = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30
+  $laterDisclosure = [string]$laterConfirm.Current.HelpText
+  if ($laterDisclosure -notmatch 'Only this conversation will be copied to a new local Brain note') {
+    $laterDisclosure = Get-DesktopAccessibleText (Find-DesktopTextContaining 'Only this conversation will be copied to a new local Brain note' 30)
+  }
+  if ($laterDisclosure -notmatch 'Only this conversation will be copied to a new local Brain note' -or $laterDisclosure -notmatch 'private analysis is excluded') { throw 'The later-page import did not show the complete local-only review disclosure' }
+  $laterPrematureNote = $false
+  try { Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($laterNotePath))" -Headers $Headers -TimeoutSec 3 | Out-Null; $laterPrematureNote = $true }
+  catch { if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw } }
+  if ($laterPrematureNote) { throw 'The later-page import created a Brain note before confirmation' }
+  Invoke-DesktopButton 'Confirm local conversation import' -ForcePointer
+  [void](Find-DesktopValueContaining 'Imported 2 messages' 60)
+  $laterReadback = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($laterNotePath))" -Headers $Headers -TimeoutSec 3
+  if ($laterReadback.content -notmatch 'Synthetic page question 200' -or $laterReadback.content -notmatch 'Synthetic page answer 200' -or
+      $laterReadback.content -notmatch [regex]::Escape("Source SHA-256: ``$laterHash``")) { throw 'The later-page Brain note did not preserve exact reviewed content and provenance' }
+  if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $taskCountBeforeLater) { throw 'Later-page import started a provider task' }
+  Write-Host 'Packaged later-page selective import passed: row 201 reviewed, saved locally and verified without a provider task'
+} catch {
+  $laterMigrationFailure = "Later-page selective import journey: $($_.Exception.Message)"
+  Write-Warning "Later-page selective import assertions failed; continuing independent desktop journeys. $laterMigrationFailure"
+} finally {
+  Remove-Item -LiteralPath $laterSourcePath -Force -ErrorAction SilentlyContinue
 }
 
 # Import a user-selected Markdown/Obsidian note into a new project folder. The
@@ -4040,6 +4112,7 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
 $journeyBlockers = @()
 if ($brainProjectListFailure) { $journeyBlockers += $brainProjectListFailure }
 if ($migrationImportFailure) { $journeyBlockers += $migrationImportFailure }
+if ($laterMigrationFailure) { $journeyBlockers += $laterMigrationFailure }
 if ($markdownMigrationFailure) { $journeyBlockers += $markdownMigrationFailure }
 if ($failedLearningFailure) { $journeyBlockers += "Failed-task learning: $failedLearningFailure" }
 if ($temporaryChatFailure) { $journeyBlockers += "Temporary chat: $temporaryChatFailure" }

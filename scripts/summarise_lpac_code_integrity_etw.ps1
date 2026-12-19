@@ -35,6 +35,13 @@ $ids = @($workerEvents | Group-Object Id | Sort-Object Count -Descending | Selec
   ForEach-Object { "id=$([int]$_.Name) count=$($_.Count)" })
 Write-Host "LPAC Code Integrity ETW: worker_pids=$($workerPids.Count) events_read=$($events.Count) provider_events=$($providerEvents.Count) worker_header_pid_events=$($workerEvents.Count) capped=$($events.Count -ge 5000)"
 foreach ($item in $ids) { Write-Host "LPAC Code Integrity ETW worker event: $item" }
+# Some policy events use a system header PID even when their payload names a
+# different process. Show event IDs for the short entire trace, without any
+# path, message or account fields, before deciding whether deeper correlation
+# is justified.
+foreach ($group in @($providerEvents | Group-Object Id | Sort-Object Count -Descending | Select-Object -First 12)) {
+  Write-Host "LPAC Code Integrity ETW provider event: id=$([int]$group.Name) count=$($group.Count)"
+}
 function Get-FixedEventData($event, [string]$field) {
   try {
     $xml = [xml]$event.ToXml()

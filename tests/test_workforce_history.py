@@ -61,6 +61,15 @@ def test_improvement_comparison_binds_exact_source_and_rejects_tampered_changes(
             assert invalid.value.code == 409
         finally:
             server.shutdown(); server.server_close(); thread.join(timeout=5)
+        assert comparison["outcome_review"]["baseline"]["sample_count"] == 3
+        assert comparison["outcome_review"]["follow_up"] is None
+        newer = store.create_job("Private newer fixture", parent_job_id=parent,
+            policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
+                    "workforce_name": team["name"], "workforce_revision": team["revision"]}, delegation_role="Reviewer")
+        store.finish_job(newer, "failed", error="Private new failure")
+        stale = store.workforce_improvement_comparison(proposal_id)["outcome_review"]
+        assert stale["baseline"] is None
+        assert stale["baseline_expected_sha256"] == proposal["evidence"]["sampled_task_ids_sha256"]
         with store.db:
             store.db.execute("UPDATE workforce_improvement_proposals SET proposed_instruction=? WHERE id=?", ("Unrelated replacement", proposal_id))
         with pytest.raises(ValueError, match="does not match"):
@@ -502,6 +511,13 @@ def test_generated_workforce_improvement_requires_review_exact_revision_and_can_
     assert monitored["comparison"]["failed_rate_delta"] == pytest.approx(0.3333, abs=0.0001)
     assert monitored["comparison"]["average_tokens_per_task_delta"] == -10
     assert monitored["comparison"]["baseline_token_tasks"] == monitored["comparison"]["follow_up_token_tasks"] == 3
+    review = store.workforce_improvement_comparison(proposal["id"])["outcome_review"]
+    assert review["baseline"]["sample_sha256"] == proposal["evidence"]["sampled_task_ids_sha256"]
+    assert review["baseline"]["sample_count"] == review["follow_up"]["sample_count"] == 3
+    assert all(entry["state"] == "failed" and entry["provider_reported_tokens"] == 20
+               for entry in review["follow_up"]["entries"])
+    assert "later synthetic failure" not in json.dumps(review)
+    assert review["applied_revision"] == applied["revision"]
 
     # A busy review inbox must not hide the still-applied revision's live
     # monitoring signal or the owner's rollback entry point.

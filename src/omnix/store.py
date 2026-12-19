@@ -3812,6 +3812,7 @@ class Store:
     @_locked
     def workforce_improvement_comparison(self, ident: str) -> dict:
         """Compare the exact saved instruction and generated proposal without applying it."""
+        from .workforce_outcome_review import proposal_outcome_review
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
             raise ValueError("improvement proposal identifier is invalid")
         proposal = self.workforce_improvement_proposal(ident)
@@ -3836,6 +3837,8 @@ class Store:
                 "source_revision": proposal["source_revision"], "source_is_current": current_revision == proposal["source_revision"],
                 "evidence_sha256": proposal["evidence_sha256"], "source_instruction": original,
                 "proposed_instruction": expected, "added_instruction": expected[len(original):].strip(),
+                "outcome_review": proposal_outcome_review(
+                    self.db, proposal, self._exact_improvement_evidence(proposal) == proposal["evidence"]),
                 "policy_changed": False, "provenance": "exact_saved_revision_and_deterministic_proposal_no_execution"}
 
     @_locked

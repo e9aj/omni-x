@@ -2,6 +2,8 @@ import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, Point
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { GoalJsonChecks } from "./GoalJsonChecks";
+import { WorkforceOutcomeReviewView } from "./WorkforceOutcomeReview";
+import { requireWorkforceOutcomeReview, type WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
@@ -886,7 +888,7 @@ export function App() {
   const [workforceProposalHistory, setWorkforceProposalHistory] = useState<Record<string, WorkforceProposalHistory>>({});
   const [workforceProposalHistoryBusy, setWorkforceProposalHistoryBusy] = useState<string>();
   const [workforceProposalHistoryError, setWorkforceProposalHistoryError] = useState<Record<string, string>>({});
-  const [workforceProposalComparison, setWorkforceProposalComparison] = useState<{ proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean } | null>(null);
+  const [workforceProposalComparison, setWorkforceProposalComparison] = useState<{ proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean; outcome_review: WorkforceOutcomeReview } | null>(null);
   const [workforceComparisonBusy, setWorkforceComparisonBusy] = useState(false);
   const [improvementInbox, setImprovementInbox] = useState<ImprovementInboxPage | null>(null);
   const [improvementInboxBusy, setImprovementInboxBusy] = useState(false);
@@ -4940,11 +4942,11 @@ export function App() {
       if (decision === "withdraw") setWorkforceLearningStatus("Approval withdrawn. The proposal can no longer be staged or applied; saved evidence and decisions remain available.");
     } catch { setWorkforceLearningStatus("The proposal evidence or team changed. Refresh the learning history before deciding again."); }
   }
-  async function compareWorkforceProposal(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction">) {
+  async function compareWorkforceProposal(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction"> & { applied_revision?: string | null }) {
     if (!status.connected || workforceComparisonBusy) return;
     setWorkforceComparisonBusy(true); setWorkforceProposalComparison(null);
     try {
-      const response = await invoke<{ comparison: { proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean; policy_changed: boolean; provenance: string } }>("backend_workforce_proposal_comparison", { id: proposal.id });
+      const response = await invoke<{ comparison: { proposal_id: string; source_revision: string; evidence_sha256: string; source_instruction: string; proposed_instruction: string; added_instruction: string; source_is_current: boolean; policy_changed: boolean; provenance: string; outcome_review: unknown } }>("backend_workforce_proposal_comparison", { id: proposal.id });
       const value = response?.comparison;
       if (value?.proposal_id !== proposal.id || value.source_revision !== proposal.source_revision || value.evidence_sha256 !== proposal.evidence_sha256 ||
           value.proposed_instruction !== proposal.proposed_instruction || typeof value.source_instruction !== "string" || value.source_instruction.length > 10_000 ||
@@ -4952,19 +4954,20 @@ export function App() {
           typeof value.source_is_current !== "boolean" || value.policy_changed !== false || value.provenance !== "exact_saved_revision_and_deterministic_proposal_no_execution") {
         throw new Error("The exact saved instruction comparison changed. Refresh the proposal before reviewing it.");
       }
-      setWorkforceProposalComparison(value);
+      setWorkforceProposalComparison({ ...value, outcome_review: requireWorkforceOutcomeReview(value.outcome_review, proposal.applied_revision ?? null) });
     } catch (error) { setWorkforceLearningStatus(String(error)); }
     finally { setWorkforceComparisonBusy(false); }
   }
-  function renderWorkforceProposalComparison(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction">) {
+  function renderWorkforceProposalComparison(proposal: Pick<WorkforceLearning["improvement_proposals"][number], "id" | "source_revision" | "evidence_sha256" | "proposed_instruction"> & { applied_revision?: string | null }) {
     const comparison = workforceProposalComparison;
-    const visible = comparison?.proposal_id === proposal.id && comparison.source_revision === proposal.source_revision && comparison.evidence_sha256 === proposal.evidence_sha256 && comparison.proposed_instruction === proposal.proposed_instruction;
+    const visible = comparison?.proposal_id === proposal.id && comparison.source_revision === proposal.source_revision && comparison.evidence_sha256 === proposal.evidence_sha256 && comparison.proposed_instruction === proposal.proposed_instruction && comparison.outcome_review.applied_revision === (proposal.applied_revision ?? null);
     return <div><button type="button" disabled={!status.connected || workforceComparisonBusy} onClick={() => void compareWorkforceProposal(proposal)}>Compare exact saved instructions</button>
       {visible && <section className="candidate" aria-label="Exact Workforce instruction comparison">
         <p role="status">{comparison.source_is_current ? "Source revision is current." : "Source revision is historical. Review the current team before applying any change."} The proposal adds procedure guidance only. Tools, model, permissions and budgets remain unchanged.</p>
         <label>Original saved instruction<textarea readOnly rows={6} value={comparison.source_instruction} /></label>
         <label>Proposed instruction<textarea readOnly rows={8} value={comparison.proposed_instruction} /></label>
         <p className="muted">The comparison checks the saved instruction change. It does not run a trial or establish improved quality.</p>
+        <WorkforceOutcomeReviewView review={comparison.outcome_review} />
         <button type="button" onClick={() => setWorkforceProposalComparison(null)}>Clear instruction comparison</button>
       </section>}
     </div>;

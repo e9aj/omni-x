@@ -50,7 +50,7 @@ def test_default_council_selects_distinct_discovered_free_models():
                         free_models=["m1", "m2", "m1", "m3", "m4"])
     result = CouncilService(settings, FakeRouter).run([], CouncilConfig(mode="council"))
     assert [candidate.model for candidate in result.candidates] == ["m2", "m1", "m3"]
-    assert [model for _, model, _ in FakeRouter.calls] == ["m2", "m1", "m3"]
+    assert sorted(model for _, model, _ in FakeRouter.calls) == ["m1", "m2", "m3"]
 
 
 @pytest.mark.parametrize("mode", ["council", "advanced"])

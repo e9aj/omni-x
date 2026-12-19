@@ -11,13 +11,20 @@ const cohort = { sample_count: 1, sample_sha256: digest, review_sha256: digest, 
   entries: [{ task_id: '12345678-1234-1234-1234-123456789abc', state: 'failed', attempts: 1,
     duration_seconds: 2, owner_rating: null, provider_reported_tokens: 30 }] };
 const review = { proposal_id: proposalId, baseline: cohort, follow_up: cohort, baseline_expected_sha256: digest, applied_revision: revision,
-  provenance: 'bounded_local_outcome_metadata_no_task_content_or_execution' };
+  provenance: 'bounded_local_outcome_metadata_no_task_content_or_execution',
+  candidate_comparison: { status: 'no_historical_candidate', candidate_revision: null, baseline: null,
+    candidate: null, deltas: null, token_route_comparable: false,
+    provenance: 'historical_equivalent_definition_except_revision_token_no_execution' } };
 
 test('accepts bounded metadata only for the exact saved revision and baseline', () => {
   assert.deepEqual(requireWorkforceOutcomeReview(review, revision, proposalId), review);
   assert.throws(() => requireWorkforceOutcomeReview(review, null, proposalId));
   assert.throws(() => requireWorkforceOutcomeReview(review, revision, 'other'));
   assert.throws(() => requireWorkforceOutcomeReview({ ...review, baseline_expected_sha256: 'c'.repeat(64) }, revision, proposalId));
+  assert.throws(() => requireWorkforceOutcomeReview({ ...review, candidate_comparison: undefined }, revision, proposalId));
+  assert.throws(() => requireWorkforceOutcomeReview({ ...review, candidate_comparison: {
+    ...review.candidate_comparison, token_route_comparable: true,
+  } }, revision, proposalId));
   assert.throws(() => requireWorkforceOutcomeReview({ ...review, baseline: { ...cohort, sample_count: 21 } }, revision, proposalId));
   assert.throws(() => requireWorkforceOutcomeReview({ ...review, baseline: { ...cohort, entries: [{ ...cohort.entries[0], owner_rating: 9 }] } }, revision, proposalId));
 });

@@ -164,12 +164,13 @@ def _posix_read_file(directory_fd: int, name: str) -> bytes:
     return data
 
 
-def _windows_open_pinned_regular_file(path: Path) -> int:
+def _windows_open_pinned_regular_file(path: Path, *, deny_write_sharing: bool = False) -> int:
     """Open a note without reparse traversal and block rename while reading.
 
     Python's pathname-based ``os.open`` shares delete access on Windows, so a
     checked file can otherwise be moved after its final path is inspected.
     The Win32 handle denies delete sharing for the duration of the read.
+    Callers copying executable code can also deny write sharing.
     """
     import ctypes
     import msvcrt
@@ -204,7 +205,8 @@ def _windows_open_pinned_regular_file(path: Path) -> int:
     close.restype = wintypes.BOOL
 
     invalid = ctypes.c_void_p(-1).value
-    handle = create(str(path), 0x80000000, 0x1 | 0x2, None, 3,
+    share = 0x1 if deny_write_sharing else 0x1 | 0x2
+    handle = create(str(path), 0x80000000, share, None, 3,
                     0x00200000 | 0x08000000, None)
     handle_value = handle.value if hasattr(handle, "value") else handle
     if handle_value == invalid:

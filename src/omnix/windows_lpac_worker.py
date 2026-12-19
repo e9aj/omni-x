@@ -399,7 +399,7 @@ class LpacWorker:
         info = self._safe_bundle_file(source_path)
         _require(info.st_size <= 400_000_000, "LPAC bundle file exceeds its size limit")
         try:
-            with os.fdopen(_windows_open_pinned_regular_file(source_path), "rb") as source, destination.open("xb") as staged:
+            with os.fdopen(_windows_open_pinned_regular_file(source_path, deny_write_sharing=True), "rb") as source, destination.open("xb") as staged:
                 self._staged_files.append(destination)
                 _require(_windows_final_path(source) == source_path,
                          "LPAC bundle file resolved outside its selected path")

@@ -37,6 +37,7 @@ import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-sea
 import { migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
+import type { SelectedMarkdown } from "./MarkdownPageSelection";
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { parseImprovementInboxPage, type ImprovementInboxPage } from "./workforce-improvement-inbox";
@@ -116,6 +117,7 @@ const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const StudioView = lazy(() => import("./StudioView"));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
+const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
 class StudioLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -1011,6 +1013,12 @@ export function App() {
   const [markdownMigrationPath, setMarkdownMigrationPath] = useState("");
   const [markdownMigrationDestination, setMarkdownMigrationDestination] = useState("");
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
+  const [markdownSelectionMode, setMarkdownSelectionMode] = useState(false);
+  const [markdownSelectedPages, setMarkdownSelectedPages] = useState<SelectedMarkdown>();
+  const markdownImportPreview = markdownSelectionMode
+    ? markdownSelectedPages?.sourcePath === markdownMigrationPath.trim() && markdownSelectedPages.source_sha256 === markdownMigrationPreview?.source_sha256
+      ? markdownSelectedPages : undefined
+    : markdownMigrationPreview;
   const [markdownMigrationConfirming, setMarkdownMigrationConfirming] = useState<MarkdownImportConfirmation>();
   const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
   const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
@@ -3962,6 +3970,8 @@ export function App() {
     setMarkdownMigrationBusy(true);
     setMarkdownMigrationPreview(undefined);
     setMarkdownMigrationConfirming(undefined);
+    setMarkdownSelectionMode(false);
+    setMarkdownSelectedPages(undefined);
     setMarkdownMigrationStatus("");
     try {
       const result = await invoke<MarkdownMigrationPreview>("backend_brain_inspect_markdown", { path });
@@ -3992,7 +4002,7 @@ export function App() {
   }
 
   async function importMarkdownMigration(confirm = false) {
-    const preview = markdownMigrationPreview;
+    const preview = markdownImportPreview;
     const path = markdownMigrationPath.trim();
     const destination = markdownMigrationDestination.trim();
     if (!preview || !path || !destination || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue) return;
@@ -4014,6 +4024,7 @@ export function App() {
     const uncertain = { path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes };
     let writeStarted = false;
     try {
+      await requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
       // Journal the exact content fingerprint before sending a create-only write.
       // A crash cannot turn an unknown outcome into an unguarded retry.
       try {
@@ -4026,7 +4037,12 @@ export function App() {
       }
       setMarkdownMigrationUnconfirmed((items) => [...items, uncertain]);
       writeStarted = true;
-      const result = await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
+      const result = markdownSelectionMode && markdownSelectedPages
+        ? await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown_selection", {
+          path, sourceSha256: preview.source_sha256, destination, firstPage: markdownSelectedPages.first_page,
+          lastPage: markdownSelectedPages.last_page, noteSha256: preview.note_sha256,
+        })
+        : await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
       if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.note_sha256 !== preview.note_sha256 || result.size !== preview.note_bytes || result.characters !== preview.characters) throw new Error("Markdown import confirmation was invalid.");
       if (!await exactMarkdownNoteReadback(uncertain, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
       const durable = readMarkdownRecovery(localStorage);
@@ -7194,15 +7210,21 @@ export function App() {
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
               <h3>Import Markdown knowledge</h3>
               <p className="muted">Review a Markdown file from the local workspace in 8,000-character pages, then copy the complete unchanged file into a new Brain note (up to 5 MB). Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
-              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} disabled={markdownMigrationBusy} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); setMarkdownMigrationConfirming(undefined); }} placeholder="relative/path/to/note.md" /></label>
+              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} disabled={markdownMigrationBusy} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); setMarkdownMigrationConfirming(undefined); setMarkdownSelectionMode(false); setMarkdownSelectedPages(undefined); }} placeholder="relative/path/to/note.md" /></label>
               <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>
-                <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. Import copies the complete file, including pages you have not viewed.</p>
+                <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. {markdownSelectionMode ? "Import copies only the selected page range." : "Import copies the complete file, including pages you have not viewed."}</p>
                 <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
+                <Suspense fallback={<p role="status">Loading page selection…</p>}><MarkdownPageSelection key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}`}
+                  path={markdownMigrationPath.trim()} sourceSha256={markdownMigrationPreview.source_sha256}
+                  characters={markdownMigrationPreview.characters} mode={markdownSelectionMode}
+                  disabled={!status.connected || markdownMigrationBusy}
+                  onMode={(mode) => { setMarkdownSelectionMode(mode); setMarkdownSelectedPages(undefined); setMarkdownMigrationConfirming(undefined); }}
+                  onSelect={(selection) => { setMarkdownSelectedPages(selection); setMarkdownMigrationConfirming(undefined); }} /></Suspense>
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => { setMarkdownMigrationDestination(event.target.value); setMarkdownMigrationConfirming(undefined); }} placeholder="projects/my-project/notes.md" /></label>
-                {!markdownMigrationConfirming && <button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || markdownMigrationUnconfirmed.length >= 10 || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Reviewing…" : "Review Markdown import"}</button>}
-                {markdownMigrationConfirming && <div className="candidate" role="group" aria-label="Confirm complete Markdown import"><p className="muted">Copy the complete unchanged file, including any pages not viewed, into a new Brain note. No provider request or agent-memory update will occur.</p><p>Source: {markdownMigrationConfirming.sourcePath}</p><p>Source SHA-256: <code>{markdownMigrationConfirming.sourceSha256}</code></p><p>Destination: {markdownMigrationConfirming.destination}</p><p>Complete note: {markdownMigrationConfirming.noteBytes.toLocaleString()} bytes · {markdownMigrationConfirming.characters.toLocaleString()} source characters</p><button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || !matchesMarkdownImportConfirmation(markdownMigrationConfirming, markdownMigrationPath, markdownMigrationDestination, markdownMigrationPreview) || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration(true)}>{markdownMigrationBusy ? "Importing…" : "Confirm complete-file import"}</button><button type="button" disabled={markdownMigrationBusy} onClick={() => { setMarkdownMigrationConfirming(undefined); setMarkdownMigrationStatus("Markdown import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {!markdownMigrationConfirming && <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownImportPreview || !!markdownRecoveryIssue || markdownMigrationUnconfirmed.length >= 10 || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Reviewing…" : "Review Markdown import"}</button>}
+                {markdownMigrationConfirming && <div className="candidate" role="group" aria-label={markdownSelectionMode ? "Confirm selected Markdown import" : "Confirm complete Markdown import"}><p className="muted">{markdownSelectionMode && markdownSelectedPages ? `Copy source pages ${markdownSelectedPages.first_page}–${markdownSelectedPages.last_page} into a new Brain note.` : "Copy the complete unchanged file, including any pages not viewed, into a new Brain note."} No provider request or agent-memory update will occur.</p><p>Source: {markdownMigrationConfirming.sourcePath}</p><p>Source SHA-256: <code>{markdownMigrationConfirming.sourceSha256}</code></p><p>Destination: {markdownMigrationConfirming.destination}</p><p>Complete note: {markdownMigrationConfirming.noteBytes.toLocaleString()} bytes · {markdownMigrationConfirming.characters.toLocaleString()} source characters</p><button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || !matchesMarkdownImportConfirmation(markdownMigrationConfirming, markdownMigrationPath, markdownMigrationDestination, markdownImportPreview) || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration(true)}>{markdownMigrationBusy ? "Importing…" : markdownSelectionMode ? "Confirm selected-page import" : "Confirm complete-file import"}</button><button type="button" disabled={markdownMigrationBusy} onClick={() => { setMarkdownMigrationConfirming(undefined); setMarkdownMigrationStatus("Markdown import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
               {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}

@@ -18,6 +18,17 @@ export function recordScreenTextChange(history: ScreenTextHistory | null, revisi
   return { revision, current: next, past: [...past, current].slice(-LIMIT), future: [] };
 }
 
+/** Group typing within one explicit editing session into a single undo revision. */
+export function recordScreenManualTextChange(history: ScreenTextHistory | null, revision: number,
+  current: string, next: string, continuing: boolean): ScreenTextHistory | null {
+  if (continuing && history?.revision === revision && history.current === current &&
+      validRevision(revision) && valid(current) && valid(next)) {
+    if (current === next) return history;
+    return { ...history, current: next, future: [] };
+  }
+  return recordScreenTextChange(history, revision, current, next);
+}
+
 export function moveScreenTextHistory(history: ScreenTextHistory | null, revision: number,
   current: string, direction: "undo" | "redo"): ScreenTextHistory | null {
   if (!history || !validRevision(revision) || history.revision !== revision || history.current !== current

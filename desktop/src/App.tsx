@@ -26,7 +26,7 @@ import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./m
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
-import { moveScreenTextHistory, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
+import { moveScreenTextHistory, recordScreenManualTextChange, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
 import { restoreReviewedScreenTextHistory, type ScreenTextHistoryReview } from "./screen-text-history-review";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
@@ -589,6 +589,8 @@ export function App() {
   latestScreenText.current = screenOcrText;
   const screenSensitiveRequest = useRef(0);
   const [screenTextHistory, setScreenTextHistory] = useState<ScreenTextHistory | null>(null);
+  const [rememberScreenTyping, setRememberScreenTyping] = useState(false);
+  const screenTypingGroup = useRef(false);
   const [screenComparisonEpoch, setScreenComparisonEpoch] = useState(0);
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
   const [screenSensitiveScan, setScreenSensitiveScan] = useState<{ source: string; imageUrl: string; revision: number; counts: Record<ScreenSensitiveCategory, number> } | null>(null);
@@ -623,10 +625,16 @@ export function App() {
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
   function applyScreenTextChange(text: string) {
+    screenTypingGroup.current = false;
     setScreenTextHistory(recordScreenTextChange(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, text));
     setScreenOcrText(text);
   }
+  useEffect(() => {
+    setRememberScreenTyping(false);
+    screenTypingGroup.current = false;
+  }, [clipboardImageUrl]);
   function moveScreenText(direction: "undo" | "redo") {
+    screenTypingGroup.current = false;
     const next = moveScreenTextHistory(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, direction);
     if (!next || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
     setScreenTextHistory(next);
@@ -636,6 +644,7 @@ export function App() {
     setClipboardImageStatus("Reviewed text restored locally. The screenshot and saved or staged copies are unchanged. Restored text may contain private information.");
   }
   function restoreScreenTextRevision(review: ScreenTextHistoryReview): boolean {
+    screenTypingGroup.current = false;
     if (screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return false;
     try {
       const next = restoreReviewedScreenTextHistory(review, screenTextHistory, clipboardImageRevisionRef.current, screenOcrText);
@@ -8029,12 +8038,25 @@ export function App() {
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
-                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenTextHistory(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onFocus={() => { screenTypingGroup.current = false; }} onBlur={() => { screenTypingGroup.current = false; }} onChange={(event) => {
+                  const next = event.target.value;
+                  setScreenAllRedactionReview(null); setScreenSensitiveScan(null);
+                  if (rememberScreenTyping) {
+                    setScreenTextHistory(recordScreenManualTextChange(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, next, screenTypingGroup.current));
+                    screenTypingGroup.current = true;
+                  } else setScreenTextHistory(null);
+                  setScreenOcrText(next);
+                }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                <label><input type="checkbox" checked={rememberScreenTyping} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => {
+                  setRememberScreenTyping(event.target.checked); screenTypingGroup.current = false;
+                  if (!event.target.checked) setScreenTextHistory(null);
+                }} /> Keep temporary history for manual edits</label>
+                {rememberScreenTyping && <p className="muted">Each editing session becomes one undo revision. Earlier text may contain private information and stays in memory until cleared or the image changes.</p>}
                 {screenTextHistory?.revision === clipboardImageRevisionRef.current && screenTextHistory.current === screenOcrText && <div className="candidate" aria-label="Screenshot text change history">
-                  <p className="muted">Temporary history for applied text changes. Undo may restore private text. Typing manually clears this history. The image and saved copies are unaffected.</p>
+                  <p className="muted">Temporary history for text changes. Undo may restore private text. Manual edits clear this history unless temporary history is enabled. The image and saved copies are unaffected.</p>
                   <button type="button" disabled={!screenTextHistory.past.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("undo")}>Undo text change</button>
                   <button type="button" disabled={!screenTextHistory.future.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("redo")}>Redo text change</button>
-                  <button type="button" onClick={() => setScreenTextHistory(null)}>Clear temporary text history</button>
+                  <button type="button" onClick={() => { setScreenTextHistory(null); setRememberScreenTyping(false); screenTypingGroup.current = false; }}>Clear temporary text history</button>
                   <FeatureLoadBoundary feature="Screenshot text revision review"><Suspense fallback={<p role="status">Loading revision review…</p>}><ScreenTextHistoryReviewView
                     history={screenTextHistory} revision={clipboardImageRevisionRef.current} text={screenOcrText}
                     disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onRestore={restoreScreenTextRevision}

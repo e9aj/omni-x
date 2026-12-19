@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moveScreenTextHistory, recordScreenTextChange } from "./screen-text-history.ts";
+import { moveScreenTextHistory, recordScreenManualTextChange, recordScreenTextChange } from "./screen-text-history.ts";
 
 test("undo and redo preserve exact reviewed text and branch on a new transformation", () => {
   let history = recordScreenTextChange(null, 2, "private", "[REDACTED]");
@@ -29,4 +29,24 @@ test("history is bounded and rejects oversized text", () => {
   assert.equal(history.past.length, 10);
   assert.equal(history.past[0], "5");
   assert.equal(recordScreenTextChange(history, 1, "15", "x".repeat(20_001)), null);
+});
+
+test("opted-in typing groups a focus session and preserves previous transformations", () => {
+  let history = recordScreenTextChange(null, 3, "original", "redacted");
+  history = recordScreenManualTextChange(history, 3, "redacted", "redacted A", false);
+  history = recordScreenManualTextChange(history, 3, "redacted A", "redacted AB", true);
+  assert.deepEqual(history.past, ["original", "redacted"]);
+  history = moveScreenTextHistory(history, 3, "redacted AB", "undo");
+  assert.equal(history.current, "redacted");
+  assert.equal(moveScreenTextHistory(history, 3, "redacted", "redo").current, "redacted AB");
+  history = recordScreenManualTextChange(history, 3, "redacted", "new session", false);
+  assert.deepEqual(history.future, []);
+  assert.equal(moveScreenTextHistory(history, 3, "new session", "undo").current, "redacted");
+});
+
+test("typing cannot merge across images, stale text, or oversized values", () => {
+  const history = recordScreenManualTextChange(null, 1, "before", "edited", false);
+  assert.deepEqual(recordScreenManualTextChange(history, 2, "other image", "new", true).past, ["other image"]);
+  assert.deepEqual(recordScreenManualTextChange(history, 1, "other text", "new", true).past, ["other text"]);
+  assert.equal(recordScreenManualTextChange(history, 1, "edited", "x".repeat(20_001), true), null);
 });

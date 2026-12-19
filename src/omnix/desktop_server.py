@@ -438,11 +438,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if parts[6] == "monitor-decision":
+                        if query:
+                            raise ValueError("monitoring decision does not accept parameters")
+                        from .workforce_monitor_decision import monitor_decision
+                        self._json(200, monitor_decision(self._store(), parts[5]))
+                        return
                     if parts[6] == "comparison":
                         if query:
                             raise ValueError("improvement comparison does not accept parameters")
@@ -1600,6 +1606,12 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": "one_dns_pinned_https_head_no_credentials_no_redirect_no_body_retention"})
                 else:
                     raise ValueError("security assessment action is invalid")
+            elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/monitor-decision"):
+                from .workforce_monitor_decision import monitor_decision
+                parts = self.path.split("/")
+                if len(parts) != 7:
+                    raise ValueError("monitoring decision route is invalid")
+                self._json(200, monitor_decision(self._store(), parts[5], self._body()))
             elif self.path.startswith("/v1/workforce/learning/proposals/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()

@@ -87,7 +87,7 @@ def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) ->
     """
     result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
               "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
-              "sample_sha256": None}
+              "sample_sha256": None, "review_sha256": None}
     baseline = _rows(db, proposal, proposal["source_revision"], 500)
     if _digest([row["id"] for row in baseline]) != proposal["evidence"].get("sampled_task_ids_sha256"):
         return result
@@ -99,13 +99,15 @@ def compare_revision_rows(db, baseline, candidate):
     """Compare already bounded, exact-revision cohorts without executing work."""
     result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
               "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
-              "sample_sha256": None}
+              "sample_sha256": None, "review_sha256": None}
     left, right = _groups(db, baseline), _groups(db, candidate)
-    matched_left, matched_right = [], []
+    matched_left, matched_right, review_rows = [], [], []
     for key in left:
         count = min(len(left[key]), len(right.get(key, [])))
         matched_left.extend(left[key][:count])
         matched_right.extend(right.get(key, [])[:count])
+        if count:
+            review_rows.append([key, left[key][:count], right[key][:count]])
     count = len(matched_left)
     result.update(status="insufficient" if count < 3 else "matched", matched_per_side=count,
                   baseline_excluded=len(baseline) - count, candidate_excluded=len(candidate) - count)
@@ -118,7 +120,9 @@ def compare_revision_rows(db, baseline, candidate):
             return None
         return round(after[field] - before[field], 2)
 
-    result.update(baseline=before, candidate=after, sample_sha256=_digest(
+    review_digest = hashlib.sha256(json.dumps(review_rows, sort_keys=True, ensure_ascii=False,
+                                              separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    result.update(baseline=before, candidate=after, review_sha256=review_digest, sample_sha256=_digest(
         [r["id"] for r in matched_left] + ["candidate"] + [r["id"] for r in matched_right]),
         deltas={"failure_rate": round((after["failed_tasks"] - before["failed_tasks"]) / count, 4),
                 "owner_rating": delta("average_user_rating", "rating_count"),

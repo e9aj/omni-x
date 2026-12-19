@@ -2273,6 +2273,31 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_monitor_decision(id: String, decision: Option<String>, reason: Option<String>,
+        snapshot_sha256: Option<String>, confirmed: Option<bool>) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid monitoring proposal identifier".into());
+        }
+        let path = format!("/v1/workforce/learning/proposals/{id}/monitor-decision");
+        if decision.is_none() && reason.is_none() && snapshot_sha256.is_none() && confirmed.is_none() {
+            return request(&state, "GET", &path, None);
+        }
+        let decision = decision.ok_or("monitoring decision is required")?;
+        let reason = reason.ok_or("monitoring reason is required")?;
+        let digest = snapshot_sha256.ok_or("monitoring snapshot is required")?;
+        if !matches!((decision.as_str(), reason.as_str()),
+            ("continue_observation", "insufficient_evidence" | "acceptable_tradeoff") |
+            ("request_rollback_review", "quality_concern" | "reliability_concern" | "resource_concern"))
+            || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || confirmed != Some(true) {
+            return Err("invalid monitoring decision".into());
+        }
+        request(&state, "POST", &path, Some(json!({"decision": decision, "reason": reason,
+            "snapshot_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_outcome_page(id: String, cohort: String, offset: u32, sha256: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
             || !matches!(cohort.as_str(), "baseline" | "follow_up") || offset >= 500 || !offset.is_multiple_of(20)
@@ -3510,6 +3535,7 @@ fn main() {
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
             backend_workforce_proposal_comparison,
+            backend_workforce_monitor_decision,
             backend_workforce_outcome_page,
             backend_workforce_proposal_inbox,
             backend_goals,

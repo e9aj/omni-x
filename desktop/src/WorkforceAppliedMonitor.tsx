@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AppliedMonitor, RestoredMonitor } from "./workforce-applied-monitor";
 import { renderWorkforceMonitorReport } from "./workforce-monitor-report";
+import { WorkforceMonitorDecision } from "./WorkforceMonitorDecision";
 
 export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonNullable<AppliedMonitor>; proposalId: string }) {
   const m = monitor.matched;
@@ -46,6 +47,7 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
       </> : <p>At least three matched tasks per side are required for a comparison.</p>}
       <p className="muted">Task difficulty remains uncontrolled. These observations do not establish causation and do not trigger a rollback or change permissions.</p>
       {m.status === "matched" && <>
+        {monitor.revision && <WorkforceMonitorDecision key={`${proposalId}:${monitor.revision}`} proposalId={proposalId} revision={monitor.revision} />}
         <button type="button" onClick={prepare}>Preview metadata-only monitoring report</button>
         {preview && <section aria-label="Monitoring report preview">
           {!current && <p role="alert">The comparison changed. Prepare a new preview.</p>}

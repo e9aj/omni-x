@@ -1,0 +1,98 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { requireAppliedMonitor, type AppliedMonitor } from "./workforce-applied-monitor";
+
+type Decision = "continue_observation" | "request_rollback_review";
+const reasons = {
+  continue_observation: ["insufficient_evidence", "acceptable_tradeoff"],
+  request_rollback_review: ["quality_concern", "reliability_concern", "resource_concern"],
+} as const;
+type History = { id: number; created: number; decision: Decision; reason: string;
+  snapshot: { snapshot_sha256: string; revision: string; matched: { review_sha256: string } } };
+type Review = { recorded: boolean; policy_changed: boolean; history: History[]; history_truncated: boolean;
+  snapshot: { proposal_id: string; workforce_id: string; revision: string; source_revision: string;
+    snapshot_sha256: string; matched: NonNullable<AppliedMonitor["matched"]> & { review_sha256: string } } | null };
+const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const validDecision = (value: unknown): value is Decision => value === "continue_observation" || value === "request_rollback_review";
+
+function requireReview(value: unknown, id: string, revision: string): Review {
+  if (!value || typeof value !== "object") throw new Error("Monitoring review is unavailable.");
+  const review = value as Review;
+  const s = review.snapshot;
+  if (review.policy_changed !== false || typeof review.recorded !== "boolean" || typeof review.history_truncated !== "boolean" ||
+      !Array.isArray(review.history) || review.history.length > 20 ||
+      !review.history.every((entry) => entry && Number.isSafeInteger(entry.id) && entry.id > 0 &&
+        Number.isFinite(entry.created) && validDecision(entry.decision) &&
+        (reasons[entry.decision] as readonly string[]).includes(entry.reason) && !!entry.snapshot &&
+        hash(entry.snapshot.snapshot_sha256) && hash(entry.snapshot.revision) && !!entry.snapshot.matched &&
+        hash(entry.snapshot.matched.review_sha256))) {
+    throw new Error("Monitoring review is invalid or changed.");
+  }
+  if (s === null && review.history.length > 0) return review;
+  if (!s || s.proposal_id !== id || s.revision !== revision || !hash(s.snapshot_sha256) || !hash(s.source_revision) ||
+      !s.matched || !hash(s.matched.review_sha256) || s.matched.status !== "matched") throw new Error("Monitoring evidence changed.");
+  requireAppliedMonitor({ status: "observational", revision, source_revision: s.source_revision, matched: s.matched,
+    provenance: "exact_applied_definition_matched_observations_no_execution" }, revision);
+  return review;
+}
+
+export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId: string; revision: string }) {
+  const [review, setReview] = useState<Review>();
+  const [decision, setDecision] = useState<Decision>("continue_observation");
+  const [reason, setReason] = useState<string>("insufficient_evidence");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  async function load() {
+    setBusy(true); setConfirmed(false); setReview(undefined); setNotice("");
+    try {
+      setReview(requireReview(await invoke("backend_workforce_monitor_decision", { id: proposalId }), proposalId, revision));
+    } catch { setNotice("The exact applied revision or matched evidence is unavailable. Refresh the proposal before reviewing."); }
+    finally { setBusy(false); }
+  }
+  async function save() {
+    if (!review?.snapshot || !confirmed || busy || !(reasons[decision] as readonly string[]).includes(reason)) return;
+    setBusy(true); setNotice("");
+    try {
+      const result = await invoke<Review>("backend_workforce_monitor_decision", { id: proposalId, decision, reason,
+        snapshotSha256: review.snapshot.snapshot_sha256, confirmed: true });
+      if (!result.recorded || result.policy_changed !== false) throw new Error("Decision could not be confirmed.");
+      setReview(undefined); setConfirmed(false);
+      setNotice("Owner disposition recorded. No task, instruction or permission changed.");
+    } catch {
+      setReview(undefined); setConfirmed(false);
+      setNotice("The evidence changed or the decision could not be recorded. Reload before reviewing again.");
+    } finally { setBusy(false); }
+  }
+  return <section aria-label="Owner monitoring disposition">
+    <h5>Owner monitoring disposition</h5>
+    <p className="muted">Record a decision for the exact matched evidence. A rollback review request does not restore a revision.</p>
+    <button type="button" disabled={busy} onClick={() => void load()}>{review ? "Refresh monitoring decision" : "Review current monitoring evidence"}</button>
+    {review && <>
+      {review.snapshot ? <>
+        <p>Applied revision <code>{review.snapshot.revision}</code> · {review.snapshot.matched.matched_per_side} matched tasks per side</p>
+        <p>Evidence snapshot <code>{review.snapshot.snapshot_sha256}</code></p>
+        <details><summary>Inspect exact matched metrics</summary>
+          <pre>{JSON.stringify(review.snapshot.matched, null, 2)}</pre>
+        </details>
+      </> : <p>Current evidence is unavailable for a new decision. Saved decisions remain available.</p>}
+      {review.history.length > 0 && <p>Latest saved disposition · {review.history[0].decision.replaceAll("_", " ")} · {review.history[0].reason.replaceAll("_", " ")} · {new Date(review.history[0].created * 1000).toLocaleString()}{review.history_truncated ? " · Earlier entries omitted" : ""}</p>}
+      {review.history.length > 0 && <details><summary>Inspect latest recorded evidence</summary>
+        <pre>{JSON.stringify(review.history[0].snapshot, null, 2)}</pre>
+      </details>}
+      {review.snapshot && <><label>Disposition<select value={decision} disabled={busy} onChange={(event) => {
+        const next = event.target.value;
+        if (!validDecision(next)) return;
+        setDecision(next); setReason(reasons[next][0]); setConfirmed(false);
+      }}><option value="continue_observation">Continue observation</option><option value="request_rollback_review">Request rollback review</option></select></label>
+      <label>Reason<select value={reason} disabled={busy} onChange={(event) => { setReason(event.target.value); setConfirmed(false); }}>
+        {reasons[decision].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} /> I reviewed this exact evidence and the limitations of the comparison.</label>
+      <button type="button" disabled={busy || !confirmed} onClick={() => void save()}>Record owner disposition</button></>}
+      <button type="button" disabled={busy} onClick={() => { setReview(undefined); setConfirmed(false); }}>Cancel review</button>
+    </>}
+    <p role="status">{notice}</p>
+  </section>;
+}

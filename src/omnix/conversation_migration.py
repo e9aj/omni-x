@@ -109,11 +109,16 @@ def _parse_conversation(item: dict, index: int) -> ImportedConversation | None:
         message_type = metadata.get("message_type") if isinstance(metadata, dict) else None
         visually_hidden = metadata.get("is_visually_hidden_from_conversation") if isinstance(metadata, dict) else None
         recipient = message.get("recipient")
-        if (visually_hidden is True
-                or (isinstance(channel, str) and channel in _PRIVATE_CHANNELS)
-                or (isinstance(message_type, str) and message_type in {"analysis", "code", "execution_output"})):
+        normalised_channel = channel.strip().casefold() if isinstance(channel, str) else None
+        normalised_type = message_type.strip().casefold() if isinstance(message_type, str) else None
+        if (metadata is not None and not isinstance(metadata, dict)
+                or visually_hidden is not None and visually_hidden is not False
+                or channel is not None and not isinstance(channel, str)
+                or message_type is not None and not isinstance(message_type, str)
+                or normalised_channel in _PRIVATE_CHANNELS
+                or normalised_type in {"analysis", "code", "execution_output"}):
             continue
-        if isinstance(recipient, str) and recipient not in {"all", ""}:
+        if recipient is not None and (not isinstance(recipient, str) or recipient not in {"all", ""}):
             continue
         text, message_truncated = _message_text(message)
         if not text:

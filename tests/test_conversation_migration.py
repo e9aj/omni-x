@@ -48,6 +48,33 @@ def test_chatgpt_export_selective_import_keeps_provenance_and_skips_private_mess
         import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json", item["id"], preview["source_sha256"], "projects/imported/fixture.md")
 
 
+def test_import_excludes_ambiguous_private_channel_and_hidden_metadata(tmp_path):
+    payload = export_payload()
+    mapping = payload[0]["mapping"]
+    for index, metadata in enumerate((
+        {"channel": " ANALYSIS "},
+        {"message_type": " Execution_Output "},
+        {"is_visually_hidden_from_conversation": "true"},
+        {"channel": {"untrusted": "analysis"}},
+        "unrecognised metadata",
+    )):
+        mapping[f"private-{index}"] = {"message": {
+            "author": {"role": "assistant"}, "content": {"parts": [f"Synthetic private sentinel {index}"]},
+            "create_time": 5 + index, "metadata": metadata, "recipient": "all"}}
+    mapping["ambiguous-recipient"] = {"message": {
+        "author": {"role": "assistant"}, "content": {"parts": ["Synthetic private sentinel recipient"]},
+        "create_time": 20, "metadata": {}, "recipient": {"tool": "python"}}}
+    (tmp_path / "conversations.json").write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_export(extractor, "conversations.json")
+    assert preview["conversations"][0]["message_count"] == 2
+    reviewed = inspect_conversation(extractor, "conversations.json", preview["conversations"][0]["id"], preview["source_sha256"])
+    assert "Synthetic private sentinel" not in reviewed["content"]
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), "conversations.json",
+                                preview["conversations"][0]["id"], preview["source_sha256"], "private-filter.md")
+    assert "Synthetic private sentinel" not in (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
+
+
 def test_chatgpt_preview_limit_and_actual_import_limit_are_disclosed_separately(tmp_path):
     payload = export_payload()
     payload[0]["mapping"]["a"]["message"]["content"]["parts"] = ["Visible " + "x" * 500]

@@ -7,6 +7,42 @@ import re
 _MAX_CAPTURE = 4096
 
 
+def _bootstrap_details(sample: str) -> tuple[str, str, str, str]:
+    """Classify only known bootstrap frames and errors without returning text."""
+    modules = ("pyimod01_archive", "pyimod02_importers", "pyimod03_ctypes", "pyimod04_pywin32")
+    found = re.findall(r'(?m)^\s*file "[^"\r\n]*?\b(pyimod0[1-4]_[a-z0-9_]+)\.py"', sample)
+    module = next((name for name in reversed(found) if name in modules), "unavailable")
+    if module == "unavailable":
+        return module, "unavailable", "unavailable", "unavailable"
+    errors = ("permissionerror", "modulenotfounderror", "importerror", "oserror",
+              "runtimeerror", "valueerror", "systemerror", "filenotfounderror")
+    matches = re.findall(r"(?m)^\s*([a-z]+error):", sample)
+    error = next((name for name in reversed(matches) if name in errors), "unavailable")
+    winerror = re.search(r"\[winerror (\d{1,5})\]", sample)
+    number = winerror.group(1) if winerror and winerror.group(1) in {
+        "2", "3", "5", "32", "126", "127", "193", "1114", "14000", "14001"
+    } else "unavailable"
+    extension = re.search(r"\bwhile importing (_ctypes|_socket|_ssl|zlib|_struct|_hashlib)\b", sample)
+    return module, error, number, extension.group(1) if extension else "unavailable"
+
+
+def _bootstrap_context(sample: str) -> tuple[str, str]:
+    """Distinguish bootstrap frames from later application imports."""
+    if "pyimod" not in sample:
+        return "unavailable", "unavailable"
+    frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line \d+', sample)
+    sites = {
+        "pyimod01_archive.py": "archive", "pyimod02_importers.py": "importer",
+        "pyimod03_ctypes.py": "ctypes_hook", "pyimod04_pywin32.py": "win32_hook",
+        "pyiboot01_bootstrap.py": "boot_script", "omnix_backend_entry.py": "backend_entry",
+        "provider_worker.py": "provider_worker", "guardian_isolated_worker.py": "guardian_worker",
+    }
+    last = frames[-1].replace("\\", "/").rsplit("/", 1)[-1] if frames else ""
+    site = sites.get(last, "other" if frames else "unavailable")
+    missing = re.search(r"no module named ['\"](_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust)['\"]", sample)
+    return site, missing.group(1) if missing else "unavailable"
+
+
 def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str) -> dict[str, object]:
     """Return only allowlisted labels/counts; never return worker output or paths."""
     if not isinstance(stderr, bytes) or not isinstance(stdout, bytes):
@@ -59,9 +95,14 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
         stage = "unexpected_stdout"
     else:
         stage = "pre_protocol"
+    bootstrap_module, bootstrap_error, bootstrap_winerror, bootstrap_extension = _bootstrap_details(sample)
+    bootstrap_site, bootstrap_missing = _bootstrap_context(sample)
     return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
             "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
+            "bootstrap_module": bootstrap_module, "bootstrap_error": bootstrap_error,
+            "bootstrap_winerror": bootstrap_winerror, "bootstrap_extension": bootstrap_extension,
+            "bootstrap_site": bootstrap_site, "bootstrap_missing": bootstrap_missing,
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,
             "exit_hex": f"0x{exit_code & 0xFFFFFFFF:08x}"}

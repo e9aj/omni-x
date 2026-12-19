@@ -122,6 +122,23 @@ def diagnostic_load_cause(output: bytes) -> str:
     return match.group(1).decode("ascii") if match else "unavailable"
 
 
+def diagnostic_bootstrap_details(output: bytes) -> dict[str, str]:
+    """Read only fixed labels produced by the worker diagnostic."""
+    allowed = {
+        "bootstrap_module": rb"pyimod01_archive|pyimod02_importers|pyimod03_ctypes|pyimod04_pywin32",
+        "bootstrap_error": rb"permissionerror|modulenotfounderror|importerror|oserror|runtimeerror|valueerror|systemerror|filenotfounderror",
+        "bootstrap_winerror": rb"2|3|5|32|126|127|193|1114|14000|14001",
+        "bootstrap_extension": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib",
+        "bootstrap_site": rb"archive|importer|ctypes_hook|win32_hook|boot_script|backend_entry|provider_worker|guardian_worker|other",
+        "bootstrap_missing": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust",
+    }
+    result = {}
+    for field, values in allowed.items():
+        match = re.search(rb'"' + field.encode("ascii") + rb'": "(' + values + rb')"', output[:16384])
+        result[field] = match.group(1).decode("ascii") if match else "unavailable"
+    return result
+
+
 def check_protected_workers(destination: Path, environment: dict[str, str]) -> str:
     """Exercise the same protected staging and native checks as the product experiment."""
     env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
@@ -186,12 +203,15 @@ def main() -> None:
             category = diagnostic_category(result.stderr) if not passed else "none"
             bundle_cause = diagnostic_bundle_cause(result.stderr) if not passed else "unavailable"
             load_cause = diagnostic_load_cause(result.stderr) if not passed else "unavailable"
+            bootstrap = diagnostic_bootstrap_details(result.stderr) if not passed else diagnostic_bootstrap_details(b"")
         except subprocess.TimeoutExpired:
             passed = False
             category = "timeout"
             bundle_cause = "unavailable"
             load_cause = "unavailable"
-        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category} bundle_cause={bundle_cause} load_cause={load_cause}")
+            bootstrap = diagnostic_bootstrap_details(b"")
+        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category} bundle_cause={bundle_cause} load_cause={load_cause} "
+              + " ".join(f"{key}={value}" for key, value in bootstrap.items()))
         failed |= not passed
     protected = check_protected_workers(args.destination, env)
     print(f"Experimental protected LPAC actual workers: result={protected}")

@@ -46,3 +46,31 @@ def test_lpac_bundle_diagnostics_distinguish_fixed_bootloader_stages():
         assert result["bundle_cause"] == expected
         assert private.decode() not in str(result)
     assert classify_lpac_boot(b"unrecognised " + private, b"", 1, "exit")["bundle_cause"] == "unavailable"
+
+
+def test_bootstrap_details_expose_only_fixed_frames_and_error_codes():
+    private = b"C:\\Users\\owner\\private"
+    trace = (b'Traceback (most recent call last):\n'
+             b'  File "' + private + b'\\pyimod02_importers.py", line 123, in load\n'
+             b'  File "pyimod03_ctypes.py", line 42, in install\n'
+             b'ImportError: DLL load failed while importing _ctypes: [WinError 126] ' + private)
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_module"] == "pyimod03_ctypes"
+    assert result["bootstrap_error"] == "importerror"
+    assert result["bootstrap_winerror"] == "126"
+    assert result["bootstrap_extension"] == "_ctypes"
+    assert result["bootstrap_site"] == "ctypes_hook"
+    assert private.decode() not in str(result)
+    unknown = classify_lpac_boot(b'File "pyimod03_private.py"\nPrivateError: [WinError 99999] private', b"", 1, "exit")
+    assert all(unknown[field] == "unavailable" for field in (
+        "bootstrap_module", "bootstrap_error", "bootstrap_winerror", "bootstrap_extension"))
+
+
+def test_bootstrap_importer_can_report_later_application_failure():
+    trace = (b'  File "pyimod02_importers.py", line 12, in exec_module\n'
+             b'  File "C:\\private\\guardian_isolated_worker.py", line 4, in <module>\n'
+             b"ModuleNotFoundError: No module named '_cffi_backend'")
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_site"] == "guardian_worker"
+    assert result["bootstrap_missing"] == "_cffi_backend"
+    assert "private" not in str(result)

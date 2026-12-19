@@ -18,7 +18,7 @@ def test_invalid_parent_watch_handles_fail_before_native_access(handle):
 
 
 def test_parent_watch_rejects_invalid_parent_and_non_windows_handle(monkeypatch):
-    monkeypatch.setattr("omnix.provider_worker.os.getppid", lambda: 10)
+    monkeypatch.setattr("omnix.worker_parent_watch.os.getppid", lambda: 10)
     with pytest.raises(ProviderError, match="parent is unavailable"):
         _watch_parent(True, 20, 30)
     if os.name != "nt":

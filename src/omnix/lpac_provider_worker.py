@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
-from .provider_worker import _watch_parent
+from .worker_parent_watch import watch_parent
 
 
 def broker_worker_main() -> int:
@@ -27,7 +27,7 @@ def broker_worker_main() -> int:
                 or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in request["request_id"])
                 or request["parent_watch_handle"] is None):
             raise ValueError
-        _watch_parent(request["parent_pid"], request["parent_created"], request["parent_watch_handle"])
+        watch_parent(request["parent_pid"], request["parent_created"], request["parent_watch_handle"])
         # The only authority returned is an opaque identifier already chosen by
         # the parent. No result, settings, prompt or credential is accepted.
         print(json.dumps({"type": "provider_request", "request_id": request["request_id"]},

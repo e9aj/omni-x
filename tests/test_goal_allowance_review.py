@@ -126,6 +126,17 @@ def test_unsettled_dispatch_blocks_review_until_worker_finishes(paused_goal):
     assert goal_allowance_request(service, request(goal_id))["goal_id"] == goal_id
 
 
+def test_task_history_ids_are_bound_as_data(paused_goal):
+    store, service, goal_id = paused_goal
+    steps = store.get_goal(goal_id)["steps"]
+    steps[0]["job_id"] = "' OR 1=1 --"
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal_id))
+    with pytest.raises(ValueError, match="history is incomplete"):
+        goal_allowance_request(service, request(goal_id))
+    assert not store.jobs(10)
+
+
 def test_preview_survives_restart_only_for_unchanged_checkpoint(tmp_path):
     path = tmp_path / "restart.sqlite"
     store = Store(path)

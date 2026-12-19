@@ -59,11 +59,10 @@ def _review_locked(service, goal_id, request_limit, token_limit, reason):
             raise ValueError("The saved goal task history is invalid.")
         roots.update(prior)
     if roots:
-        placeholders = ",".join("?" for _ in roots)
         jobs = store.db.execute(
-            f"WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id IN ({placeholders}) "
+            "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id IN (SELECT value FROM json_each(?)) "
             "UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
-            "SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id", tuple(roots)).fetchall()
+            "SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id", (json.dumps(sorted(roots)),)).fetchall()
         if not roots.issubset({job["id"] for job in jobs}):
             raise ValueError("The saved goal task history is incomplete.")
         if any(job["state"] in {"queued", "running"} or job["id"] in service._inflight for job in jobs):

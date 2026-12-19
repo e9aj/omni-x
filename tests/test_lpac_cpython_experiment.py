@@ -89,3 +89,29 @@ def test_hosted_build_uses_the_single_verified_interpreter():
     assert "$python -isnot [string]" in script
     assert "Test-Path -LiteralPath $python -PathType Leaf" in script
     assert "(Get-Command python -CommandType Application).Source" not in script
+
+
+def test_protected_experiment_uses_real_checks_and_redacts_output(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import check_lpac_experimental_core as experiment
+    calls = []
+    def run(arguments, **kwargs):
+        calls.append((arguments, kwargs))
+        return SimpleNamespace(returncode=1, stdout=b"private output", stderr=b"private error")
+    monkeypatch.setattr(experiment.subprocess, "run", run)
+    assert experiment.check_protected_workers(tmp_path, {"EXISTING": "value"}) == "failed"
+    arguments, options = calls[0]
+    assert arguments[-1] == "scripts/check_packaged_lpac_immutable.py"
+    assert options["env"]["OMNIX_LPAC_ONEDIR"] == str(tmp_path)
+    assert options["env"]["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] == "1"
+    assert options["capture_output"] and options["timeout"] == 180
+    assert experiment.diagnostic_load_cause(b'"loadlibrary_cause": "access_denied"') == "access_denied"
+    assert experiment.diagnostic_load_cause(b'"loadlibrary_cause": "private path"') == "unavailable"
+
+
+def test_protected_experiment_timeout_is_inconclusive(tmp_path, monkeypatch):
+    from scripts import check_lpac_experimental_core as experiment
+    def timeout(*args, **kwargs):
+        raise experiment.subprocess.TimeoutExpired("synthetic", 180)
+    monkeypatch.setattr(experiment.subprocess, "run", timeout)
+    assert experiment.check_protected_workers(tmp_path, {}) == "timeout"

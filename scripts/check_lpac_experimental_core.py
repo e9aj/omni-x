@@ -116,6 +116,24 @@ def diagnostic_bundle_cause(output: bytes) -> str:
     return match.group(1).decode("ascii") if match else "unavailable"
 
 
+def diagnostic_load_cause(output: bytes) -> str:
+    """Return only a recognised loader category from bounded diagnostic output."""
+    match = re.search(rb'"loadlibrary_cause": "(access_denied|module_not_found|dll_initialisation_failed|bad_image_format|unclassified|unavailable)"', output[:16384])
+    return match.group(1).decode("ascii") if match else "unavailable"
+
+
+def check_protected_workers(destination: Path, environment: dict[str, str]) -> str:
+    """Exercise the same protected staging and native checks as the product experiment."""
+    env = environment | {"OMNIX_LPAC_ONEDIR": str(destination), "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC": "1"}
+    try:
+        result = subprocess.run([sys.executable, "scripts/check_packaged_lpac_immutable.py"],
+                                env=env, capture_output=True, timeout=180, check=False)
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    # Never forward worker output, including on success.
+    return "passed" if result.returncode == 0 else "failed"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", type=Path, required=True)
@@ -137,6 +155,7 @@ def main() -> None:
     env = os.environ.copy()
     env["OMNIX_LPAC_ONEDIR"] = str(args.destination)
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
+    env.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)
     failed = False
     for kind, script in (("provider", "scripts/check_packaged_lpac_worker.py"),
                          ("guardian", "scripts/check_packaged_lpac_guardian.py"),
@@ -146,12 +165,17 @@ def main() -> None:
             passed = result.returncode == 0
             category = diagnostic_category(result.stderr) if not passed else "none"
             bundle_cause = diagnostic_bundle_cause(result.stderr) if not passed else "unavailable"
+            load_cause = diagnostic_load_cause(result.stderr) if not passed else "unavailable"
         except subprocess.TimeoutExpired:
             passed = False
             category = "timeout"
             bundle_cause = "unavailable"
-        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category} bundle_cause={bundle_cause}")
+            load_cause = "unavailable"
+        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category} bundle_cause={bundle_cause} load_cause={load_cause}")
         failed |= not passed
+    protected = check_protected_workers(args.destination, env)
+    print(f"Experimental protected LPAC actual workers: result={protected}")
+    failed |= protected != "passed"
     if failed:
         raise SystemExit("experimental actual worker checks failed")
 

@@ -1790,6 +1790,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_evidence_bindings(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid goal identifier".into()); }
+        request(&state, "GET", &format!("/v1/goals/{id}/evidence-bindings"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goal_create(objective: String, acceptance_criteria: Vec<String>, priority: String, request_limit: u32, token_limit: u32, paid_authorized: bool, workforce_id: Option<String>, workforce_revision: Option<String>) state {
         if objective.trim().is_empty() || objective.len() > 3000 || acceptance_criteria.is_empty() || acceptance_criteria.len() > 10 || !matches!(priority.as_str(), "low" | "normal" | "high") || !(1..=100).contains(&request_limit) || !(100..=10000000).contains(&token_limit) { return Err("goal input is invalid".into()); }
         request(&state, "POST", "/v1/goals", Some(json!({"objective": objective, "acceptance_criteria": acceptance_criteria, "priority": priority, "request_limit": request_limit, "token_limit": token_limit, "paid_authorized": paid_authorized, "workforce_id": workforce_id, "workforce_revision": workforce_revision})))
@@ -2676,6 +2683,7 @@ fn main() {
             backend_workforce_learning_analyze,
             backend_workforce_proposal_decide,
             backend_goals,
+            backend_goal_evidence_bindings,
             backend_goal_create,
             backend_goal_suggest_milestones,
             backend_goal_action,

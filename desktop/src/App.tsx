@@ -763,6 +763,7 @@ export function App() {
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
   const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string } | null>(null);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
+  const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
   const [goalRejectionDraft, setGoalRejectionDraft] = useState<Record<string, string>>({});
   const [goalReplanDraft, setGoalReplanDraft] = useState<Record<string, string>>({});
   const [goalReplanNotice, setGoalReplanNotice] = useState<Record<string, string>>({});
@@ -3064,7 +3065,7 @@ export function App() {
       await invoke("backend_goal_action", { id: goal.id, action, evidence: action === "accept" ? evidence : null, acceptedCriteria: action === "accept" ? selected : null, stepIndex: action === "accept" ? (stepIndex ?? goal.current_step) : null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
-      if (action === "accept") setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
+      if (action === "accept") { setGoalEvidence((items) => ({ ...items, [reviewKey]: "" })); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); }
       setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
@@ -3095,7 +3096,17 @@ export function App() {
       const [goalResult, taskResult] = await Promise.all([invoke<{ goals: GoalItem[] }>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       setGoals(goalResult.goals); setTasks(requireTasks(taskResult.tasks));
       setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
-      setGoalResultReview(null); setGoalResultExcerpt(""); setModelsError(undefined);
+      setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); setModelsError(undefined);
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
+  async function reviewGoalBindings(goal: GoalItem) {
+    if (goalBusy) return;
+    setGoalBusy(true); setModelsError(undefined); setGoalBindingReview(null);
+    try {
+      const response = await invoke<{ goal_id: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> }>("backend_goal_evidence_bindings", { id: goal.id });
+      if (response?.goal_id !== goal.id || !Array.isArray(response.bindings) || response.bindings.length !== goal.steps.length || !response.bindings.every((item, index) => item.step_index === index && item.step_id === goal.steps[index].id && ["current", "changed_or_missing", "legacy_owner_evidence", "not_accepted"].includes(item.status))) throw new Error("Saved evidence status changed. Refresh the goal before reviewing it.");
+      setGoalBindingReview({ goalId: goal.id, bindings: response.bindings });
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
@@ -5012,6 +5023,8 @@ export function App() {
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
+                  {goal.steps.some((item) => item.state === "accepted") && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void reviewGoalBindings(goal)}>Check saved evidence links</button>}
+                  {goalBindingReview?.goalId === goal.id && <section className="candidate" aria-label="Saved Goal evidence links"><h4>Saved result links</h4><p className="muted">Status at the last check. This compares the saved result with a cited excerpt; it does not judge quality or verify the owner’s claim.</p><ol>{goalBindingReview.bindings.filter((item) => goal.steps[item.step_index]?.id === item.step_id && goal.steps[item.step_index]?.state === "accepted").map((item) => <li key={item.step_id}>Milestone {item.step_index + 1}: {item.status === "current" ? "Saved result and cited excerpt match" : item.status === "changed_or_missing" ? "Saved result changed or is missing" : "Owner evidence has no exact result link"}</li>)}</ol></section>}
                   {goal.steps.map((item, index) => {
                     const reviewKey = `${goal.id}:${index}`;
                     const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;

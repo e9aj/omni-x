@@ -1,0 +1,11 @@
+{
+  "productName": "OMNI-X WebView Control",
+  "version": "0.1.0",
+  "identifier": "uk.digisol.omnix.webview-control",
+  "build": { "frontendDist": "../webview-control" },
+  "app": {
+    "windows": [{ "label": "main", "create": false, "title": "OMNI-X WebView Control", "theme": "Dark", "width": 1600, "height": 900, "minWidth": 960, "minHeight": 640, "resizable": true }],
+    "security": { "csp": "default-src 'self'; img-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}

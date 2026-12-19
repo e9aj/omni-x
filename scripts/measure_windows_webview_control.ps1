@@ -1,0 +1,137 @@
+param([Parameter(Mandatory)][string]$ControlPath)
+
+# Diagnostic only. Never run against an owner profile or substitute this for
+# the installed product's accessible-input acceptance probe.
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
+  throw 'The WebView control requires a disposable GitHub-hosted runner'
+}
+if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
+Add-Type -AssemblyName UIAutomationClient
+if (-not ('OmnixControlWindow' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class OmnixControlWindow {
+  public delegate bool Callback(IntPtr hwnd, IntPtr data);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder title, int length);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(Callback callback, IntPtr data);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+  public static IntPtr Find(int processId) {
+    IntPtr result = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner != (uint)processId || !IsWindowVisible(hwnd)) return true;
+      var title = new StringBuilder(512);
+      GetWindowText(hwnd, title, title.Capacity);
+      if (title.ToString() != "OMNI-X WebView Control") return true;
+      result = hwnd;
+      return false;
+    }, IntPtr.Zero);
+    return result;
+  }
+  public static bool Close(int processId) {
+    IntPtr hwnd = Find(processId);
+    uint owner;
+    GetWindowThreadProcessId(hwnd, out owner);
+    return hwnd != IntPtr.Zero && owner == (uint)processId && IsWindowVisible(hwnd)
+      && PostMessageW(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+  }
+}
+'@
+}
+$root = Join-Path $env:RUNNER_TEMP ('omnix-webview-control-' + [guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $root) { throw 'Control fixture already exists' }
+[void][IO.Directory]::CreateDirectory($root)
+$previousUdf = $env:WEBVIEW2_USER_DATA_FOLDER
+$process = $null
+$handles = @()
+$results = @()
+try {
+  foreach ($round in 1..3) {
+    $udf = Join-Path $root "round-$round-webview"
+    $env:WEBVIEW2_USER_DATA_FOLDER = $udf
+    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+      if ($label -eq 'first-process-fresh-udf' -and (Test-Path -LiteralPath $udf)) {
+        throw 'Control WebView directory was not fresh'
+      }
+      $output = Join-Path $root "round-$round-$label.txt"
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      $process = Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru
+      $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'WebView control input')
+      $inputMs = $null
+      while ($timer.ElapsedMilliseconds -lt 90000) {
+        if ($process.HasExited) { throw 'Control exited before exposing its input' }
+        $hwnd = [OmnixControlWindow]::Find($process.Id)
+        if ($hwnd -ne [IntPtr]::Zero) {
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+          $input = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+          if ($input -and $input.Current.IsEnabled) { $inputMs = $timer.ElapsedMilliseconds; break }
+        }
+        Start-Sleep -Milliseconds 100
+      }
+      if ($null -eq $inputMs) { throw 'Control input was unavailable within 90 seconds' }
+      # Verify the owned WebView uses the synthetic directory after the probe.
+      $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)
+      $owned = [Collections.Generic.HashSet[int]]::new()
+      [void]$owned.Add($process.Id)
+      do {
+        $changed = $false
+        foreach ($entry in $processes) {
+          if ($owned.Contains([int]$entry.ParentProcessId) -and $owned.Add([int]$entry.ProcessId)) { $changed = $true }
+        }
+      } while ($changed)
+      $browser = @($processes | Where-Object { $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe' } | Where-Object {
+        $id = [int]$_.ProcessId
+        $detail = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property CommandLine
+        if (-not $detail -or $detail.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
+        $candidate = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        try { [IO.Path]::GetFullPath($candidate).TrimEnd('\') -ieq [IO.Path]::GetFullPath($udf).TrimEnd('\') } catch { $false }
+      })
+      if ($browser.Count -eq 0) { throw 'Control WebView data directory could not be verified' }
+      foreach ($entry in $processes | Where-Object { $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe' }) {
+        try {
+          $handle = [Diagnostics.Process]::GetProcessById([int]$entry.ProcessId)
+          [void]$handle.Handle
+          $handles += $handle
+        } catch [ArgumentException] { }
+      }
+      $markers = @(Get-Content -LiteralPath $output | Where-Object { $_ -match '^control_builder_start_ms=(\d+) control_builder_duration_ms=(\d+)$' })
+      $marker = if ($markers.Count -eq 1) { [regex]::Match($markers[0], '^control_builder_start_ms=(\d+) control_builder_duration_ms=(\d+)$') } else { $null }
+      if (-not $marker -or -not $marker.Success) {
+        throw 'Control builder timing marker is missing or invalid'
+      }
+      $results += [pscustomobject]@{ round = $round; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value }
+      if (-not [OmnixControlWindow]::Close($process.Id) -or -not $process.WaitForExit(20000)) {
+        throw 'Control window did not close gracefully'
+      }
+      if ($process.ExitCode -ne 0) { throw 'Control exited unsuccessfully' }
+      foreach ($handle in $handles) {
+        if (-not $handle.WaitForExit(15000)) { throw 'Control WebView did not stop after close' }
+        $handle.Dispose()
+      }
+      $handles = @()
+      $process.Dispose()
+      $process = $null
+    }
+  }
+  foreach ($sample in $results) {
+    Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder)"
+  }
+  Write-Host 'Control uses a separate minimal Tauri executable and static input, without product backend, React or plugins. These timings are not product accessible-input acceptance. Fresh data directories do not clear OS caches; runner load and antivirus remain uncontrolled.'
+} finally {
+  try {
+    if ($process -and -not $process.HasExited) {
+      if ([OmnixControlWindow]::Close($process.Id)) { [void]$process.WaitForExit(20000) }
+      if (-not $process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(5000) }
+    }
+  } finally {
+    foreach ($handle in $handles) { $handle.Dispose() }
+    if ($process) { $process.Dispose() }
+    $env:WEBVIEW2_USER_DATA_FOLDER = $previousUdf
+  }
+}

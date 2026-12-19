@@ -1104,6 +1104,56 @@ def test_sarif_import_is_bounded_redacted_and_marks_external_claims_unverified()
     assert "File hint" not in no_path["findings"][0]["summary"]
 
 
+def test_sarif_baseline_and_suppression_are_unverified_review_signals(tmp_path):
+    private_text = "private-justification-synthetic-123"
+    result = {
+        "ruleId": "python.test-rule", "level": "error", "baselineState": "absent",
+        "message": {"text": "private-scanner-message-synthetic-123"},
+        "suppressions": [
+            {"kind": "external", "status": "accepted", "justification": private_text},
+            {"kind": "inSource", "status": "underReview"},
+            {"kind": "external", "status": "rejected"},
+            {"kind": "external"},
+        ],
+    }
+    encoded, _ = sarif_b64([result, {"ruleId": "python.test-rule", "level": "note"}])
+    parsed = import_sarif_base64(encoded, "workspace://current")
+    assert parsed["results_seen"] == 2 and len(parsed["findings"]) == 2
+    flagged, ordinary = parsed["findings"]
+    assert "absent from the current run" in flagged["summary"]
+    assert "suppression metadata (accepted, under review, rejected, unspecified)" in flagged["summary"]
+    assert "OMNI-X has not verified the decision" in flagged["summary"]
+    assert "suppression metadata" not in ordinary["summary"]
+    assert "absent from the current run" not in ordinary["summary"]
+    assert private_text not in json.dumps(parsed)
+    assert "private-scanner-message-synthetic-123" not in json.dumps(parsed)
+
+    store = Store(tmp_path / "sarif-suppression.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["report_import"])))
+    store.record_security_sarif_import(assessment["id"], parsed)
+    exported = report_markdown(store.security_assessment(assessment["id"]))
+    assert "absent from the current run" in exported
+    assert "suppression metadata (accepted, under review, rejected, unspecified)" in exported
+    assert "Imported SARIF; provenance unverified" in exported
+    assert private_text not in exported
+    assert "private-scanner-message-synthetic-123" not in exported
+    store.db.close()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("baselineState", "invalid"), ("baselineState", ["absent"]),
+    ("suppressions", {"status": "accepted"}),
+    ("suppressions", [{"status": ["accepted"]}]),
+    ("suppressions", [{"status": "invalid"}]),
+    ("suppressions", ["accepted"]),
+])
+def test_sarif_rejects_malformed_baseline_and_suppression_metadata(field, value):
+    encoded, _ = sarif_b64([{"ruleId": "python.test-rule", field: value}])
+    with pytest.raises(ValueError, match="baseline state|suppression"):
+        import_sarif_base64(encoded, "workspace://current")
+
+
 def test_sarif_store_requires_live_scope_deduplicates_and_exports_provenance(tmp_path):
     payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
     store = Store(tmp_path / "sarif-import.sqlite3")

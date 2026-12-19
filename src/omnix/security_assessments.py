@@ -1332,6 +1332,28 @@ def import_sarif_base64(encoded: object, target: object) -> dict:
             severity = {"error": "high", "warning": "medium", "note": "informational", "none": "informational"}.get(level)
             if severity is None:
                 raise ValueError("SARIF result has an unsupported level")
+            baseline_state = result.get("baselineState")
+            if baseline_state is not None and (not isinstance(baseline_state, str)
+                                               or baseline_state not in {"new", "unchanged", "updated", "absent"}):
+                raise ValueError("SARIF result has an unsupported baseline state")
+            suppressions = result.get("suppressions")
+            if suppressions is not None and (not isinstance(suppressions, list) or len(suppressions) > 20):
+                raise ValueError("SARIF suppression metadata is invalid")
+            suppression_statuses = set()
+            for suppression in suppressions or []:
+                if not isinstance(suppression, dict):
+                    raise ValueError("SARIF suppression metadata is invalid")
+                status = suppression.get("status", "unspecified")
+                if not isinstance(status, str) or status not in {"accepted", "underReview", "rejected", "unspecified"}:
+                    raise ValueError("SARIF suppression status is invalid")
+                suppression_statuses.add(status)
+            review_flags = ""
+            if baseline_state == "absent":
+                review_flags += " The report labels this result absent from the current run; verify before treating it as current."
+            if suppression_statuses:
+                labels = {"accepted": "accepted", "underReview": "under review", "rejected": "rejected", "unspecified": "unspecified"}
+                statuses = ", ".join(labels[status] for status in ("accepted", "underReview", "rejected", "unspecified") if status in suppression_statuses)
+                review_flags += f" The report includes suppression metadata ({statuses}); OMNI-X has not verified the decision."
             location_hint = ""
             locations = result.get("locations", [])
             if locations:
@@ -1360,7 +1382,7 @@ def import_sarif_base64(encoded: object, target: object) -> dict:
             findings.append({
                 "title": f"Imported scanner rule {rule_id}"[:160], "severity": severity, "target": clean_target,
                 "source": "Imported SARIF; provenance unverified",
-                "summary": f"An external SARIF report labelled rule `{rule_id}` at level `{level}`.{location_hint} Scanner claims and file hints are unverified; inspect the original tool output and validate the issue independently. No scanner message, source snippet or evidence payload was imported.",
+                "summary": f"An external SARIF report labelled rule `{rule_id}` at level `{level}`.{location_hint}{review_flags} Scanner claims and file hints are unverified; inspect the original tool output and validate the issue independently. No scanner message, source snippet, suppression justification or evidence payload was imported.",
                 "recommendation": "Review the original report and affected code or configuration manually; rerun the named scanner in its approved environment before confirming or closing this finding.",
             })
             if len(findings) >= 200:

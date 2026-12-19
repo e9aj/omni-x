@@ -486,8 +486,13 @@ class LpacWorker:
             env_buffer = create_unicode_buffer(environment)
             command = create_unicode_buffer(subprocess.list2cmdline((application, *arguments)))
             flags = _EXTENDED_STARTUPINFO_PRESENT | _CREATE_SUSPENDED | _CREATE_NO_WINDOW | _CREATE_UNICODE_ENVIRONMENT
+            # The hosted protected-runtime experiment starts in its verified
+            # read/execute-only directory. Avoid resolving activation-context
+            # resources relative to the separate writable profile. The normal
+            # launcher retains its existing working directory.
+            working_directory = self._runtime_stage_root or self._folder
             _require(bool(kernel.CreateProcessW(application, command, None, None, ipc_handles is not None,
-                flags, env_buffer, str(self._folder), byref(startup), byref(self._process))),
+                flags, env_buffer, str(working_directory), byref(startup), byref(self._process))),
                 "Windows LPAC worker could not be created")
             self.pid = int(self._process.dwProcessId)
             _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)

@@ -841,3 +841,7 @@ Exact bc02a79 passed CI and Security and failed Windows Desktop. The file trace 
 The hosted minimal WebView observer now accepts an exact named, keyboard-focusable Edit or Document within the owned visible window, covering the accessibility representation of a multiline textarea. It still requires unique, enabled, onscreen input. PowerShell parsing, nine focused Python checks and the synthetic startup comparison checks passed. Hosted observation remains unverified.
 
 The full local Python suite at 857c0e6 passed with 1,444 passed and 56 skipped. Rust tests passed with 26 passed and one ignored, and Clippy passed using a compile-only resource override. Frontend typechecking, build and 85 Node checks passed. Bandit 1.9.4 on Python 3.14 completed the source scan with no findings at medium or higher and one unused nosec warning. This does not establish packaged Windows acceptance.
+
+### Protected runtime working directory experiment
+
+Exact 857c0e6 Windows Desktop failed. Its trace mapped and unloaded Python, and the native probe found resource 2 activation denied inside LPAC. Removing the manifest from a disposable copy allowed loading, while removing Common Controls alone did not. The exact underlying OS permission remains unknown. The hosted-only protected staging experiment now starts from the verified read/execute runtime directory, keeping the normal path and isolation policy unchanged. Twenty-four focused Python checks passed locally. Actual packaged workers require the next hosted run.

@@ -18,6 +18,38 @@ from omnix.windows_lpac_worker import (
 from omnix.process_isolation import _ExtendedLimitInformation
 
 
+@pytest.mark.parametrize("protected", [False, True])
+def test_launch_uses_verified_runtime_directory_only_for_protected_experiment(tmp_path, monkeypatch, protected):
+    seen = []
+
+    class Kernel:
+        def InitializeProcThreadAttributeList(self, _list, _count, _flags, size):
+            size._obj.value = 128
+            return True
+
+        def UpdateProcThreadAttribute(self, *_args):
+            return True
+
+        def CreateProcessW(self, *_args):
+            seen.append(_args[7])
+            return False  # Stop before any native process could be created.
+
+        def DeleteProcThreadAttributeList(self, _list):
+            pass
+
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    worker = LpacWorker.__new__(LpacWorker)
+    worker._kernel = Kernel()
+    worker._sid = ctypes.c_void_p(1)
+    from omnix.windows_lpac_worker import _ProcessInformation
+    worker._process = _ProcessInformation()
+    worker._folder = tmp_path / "profile" / "AC" / "Temp"
+    worker._runtime_stage_root = tmp_path / "protected" if protected else None
+    with pytest.raises(LpacUnavailable, match="could not be created"):
+        worker._launch("synthetic.exe", (), None)
+    assert seen == [str(worker._runtime_stage_root if protected else worker._folder)]
+
+
 @pytest.mark.parametrize("size,count,success,accepted", [
     (8, 0, True, True), (8, 1, True, False), (8, 0, False, False),
     (0, 0, True, False), (65537, 0, True, False),

@@ -24,6 +24,7 @@ import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordD
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { moveScreenTextHistory, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
+import { restoreReviewedScreenTextHistory, type ScreenTextHistoryReview } from "./screen-text-history-review";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import type { SecuritySarifPreview } from "./security-sarif-preview";
@@ -129,6 +130,7 @@ const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
+const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
@@ -665,6 +667,21 @@ export function App() {
     setScreenAllRedactionReview(null);
     setScreenSensitiveScan(null);
     setClipboardImageStatus("Reviewed text restored locally. The screenshot and saved or staged copies are unchanged. Restored text may contain private information.");
+  }
+  function restoreScreenTextRevision(review: ScreenTextHistoryReview): boolean {
+    if (screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return false;
+    try {
+      const next = restoreReviewedScreenTextHistory(review, screenTextHistory, clipboardImageRevisionRef.current, screenOcrText);
+      setScreenTextHistory(next);
+      setScreenOcrText(next.current);
+      setScreenAllRedactionReview(null);
+      setScreenSensitiveScan(null);
+      setClipboardImageStatus("Reviewed text revision restored locally. The screenshot and saved or staged copies are unchanged.");
+      return true;
+    } catch {
+      setClipboardImageStatus("The temporary text history changed. Preview the revision again.");
+      return false;
+    }
   }
   useEffect(() => {
     if (screenAllRedactionReview && !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText,
@@ -8164,6 +8181,10 @@ export function App() {
                   <button type="button" disabled={!screenTextHistory.past.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("undo")}>Undo text change</button>
                   <button type="button" disabled={!screenTextHistory.future.length || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onClick={() => moveScreenText("redo")}>Redo text change</button>
                   <button type="button" onClick={() => setScreenTextHistory(null)}>Clear temporary text history</button>
+                  <FeatureLoadBoundary feature="Screenshot text revision review"><Suspense fallback={<p role="status">Loading revision review…</p>}><ScreenTextHistoryReviewView
+                    history={screenTextHistory} revision={clipboardImageRevisionRef.current} text={screenOcrText}
+                    disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onRestore={restoreScreenTextRevision}
+                  /></Suspense></FeatureLoadBoundary>
                 </div>}
                 <FeatureLoadBoundary feature="Screenshot text excerpt"><Suspense fallback={<p role="status">Loading text selection…</p>}><ScreenTextExcerpt key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); applyScreenTextChange(text); setClipboardImageStatus("Reviewed excerpt applied to the text only. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>
                 <FeatureLoadBoundary feature="Selective screenshot text redaction"><Suspense fallback={<p role="status">Loading text redaction…</p>}><ScreenSelectiveRedaction key={clipboardImageRevisionRef.current} source={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onApply={(text) => { setScreenAllRedactionReview(null); setScreenSensitiveScan(null); applyScreenTextChange(text); setClipboardImageStatus("Selected text occurrences redacted locally. The image and saved copies remain unchanged."); }} /></Suspense></FeatureLoadBoundary>

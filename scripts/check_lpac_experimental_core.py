@@ -108,6 +108,14 @@ def diagnostic_category(output: bytes) -> str:
     return match.group(1).decode("ascii") if match else "unavailable"
 
 
+def diagnostic_bundle_cause(output: bytes) -> str:
+    """Extract only a fixed bundle classification from the worker diagnostic."""
+    if diagnostic_category(output) != "bundle_or_archive":
+        return "unavailable"
+    match = re.search(rb'"bundle_cause": "(archive_open|archive_extract|python_bootstrap|unavailable)"', output[:16384])
+    return match.group(1).decode("ascii") if match else "unavailable"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", type=Path, required=True)
@@ -137,10 +145,12 @@ def main() -> None:
             result = subprocess.run([sys.executable, script], env=env, capture_output=True, timeout=60)
             passed = result.returncode == 0
             category = diagnostic_category(result.stderr) if not passed else "none"
+            bundle_cause = diagnostic_bundle_cause(result.stderr) if not passed else "unavailable"
         except subprocess.TimeoutExpired:
             passed = False
             category = "timeout"
-        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category}")
+            bundle_cause = "unavailable"
+        print(f"Experimental actual LPAC worker: kind={kind} result={'passed' if passed else 'failed'} category={category} bundle_cause={bundle_cause}")
         failed |= not passed
     if failed:
         raise SystemExit("experimental actual worker checks failed")

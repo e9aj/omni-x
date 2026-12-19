@@ -61,8 +61,12 @@ def test_copy_is_new_and_original_is_untouched(tmp_path: Path):
 
 
 def test_diagnostics_never_return_raw_output():
+    from scripts.check_lpac_experimental_core import diagnostic_bundle_cause
     assert diagnostic_category(b'private path "stderr_category": "dependency_load"') == "dependency_load"
     assert diagnostic_category(b'"stderr_category": "private data"') == "unavailable"
+    assert diagnostic_bundle_cause(b'private path "stderr_category": "bundle_or_archive", "bundle_cause": "archive_open"') == "archive_open"
+    assert diagnostic_bundle_cause(b'"stderr_category": "dependency_load", "bundle_cause": "archive_open"') == "unavailable"
+    assert diagnostic_bundle_cause(b'"stderr_category": "bundle_or_archive", "bundle_cause": "private data"') == "unavailable"
 
 
 def test_host_control_fails_closed_and_hides_output(tmp_path, monkeypatch):

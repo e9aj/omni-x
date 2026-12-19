@@ -40,6 +40,17 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
         category = "pyinstaller_bootloader"
     else:
         category = "unclassified"
+    # PyInstaller uses distinct messages for opening its embedded archive,
+    # extracting entries and importing bootstrap modules. Never expose entry
+    # names, paths, traceback text or arbitrary exception strings.
+    bundle_cause = "unavailable"
+    if category == "bundle_or_archive":
+        if "failed to extract" in sample:
+            bundle_cause = "archive_extract"
+        elif "failed to open archive" in sample:
+            bundle_cause = "archive_open"
+        elif "pyimod" in sample:
+            bundle_cause = "python_bootstrap"
     if stdout.startswith(b'{"type":"error"') or stdout.startswith(b'{"version":'):
         stage = "worker_protocol"
     elif category in {"python_runtime_load", "bundle_or_archive", "pyinstaller_bootloader"}:
@@ -50,7 +61,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
         stage = "pre_protocol"
     return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
-            "loadlibrary_cause": loadlibrary_cause,
+            "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,
             "exit_hex": f"0x{exit_code & 0xFFFFFFFF:08x}"}

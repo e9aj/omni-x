@@ -31,3 +31,18 @@ def test_lpac_boot_reports_only_allowlisted_loadlibrary_reason():
     unknown = classify_lpac_boot(b"Failed to load Python DLL\nLoadLibrary: " + private, b"", -1, "exit")
     assert unknown["loadlibrary_cause"] == "unclassified"
     assert private.decode() not in str(unknown)
+
+
+def test_lpac_bundle_diagnostics_distinguish_fixed_bootloader_stages():
+    private = b"C:\\Users\\owner\\private"
+    examples = [
+        (b"Failed to open archive " + private, "archive_open"),
+        (b"Failed to extract " + private + b": failed to open archive file!", "archive_extract"),
+        (b'File "pyimod03_ctypes.py", line 1: ImportError ' + private, "python_bootstrap"),
+    ]
+    for stderr, expected in examples:
+        result = classify_lpac_boot(stderr, b"", 1, "exit")
+        assert result["stderr_category"] == "bundle_or_archive"
+        assert result["bundle_cause"] == expected
+        assert private.decode() not in str(result)
+    assert classify_lpac_boot(b"unrecognised " + private, b"", 1, "exit")["bundle_cause"] == "unavailable"

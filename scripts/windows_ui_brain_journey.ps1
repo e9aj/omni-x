@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
@@ -2533,8 +2534,31 @@ try {
 # exact saved note and source provenance through authenticated readback below.
 Invoke-DesktopButton 'Confirm complete-file import' -ForcePointer
 Write-FocusCheckpoint 'after-markdown-write-invoke'
-$markdownStatus = Find-DesktopTextContaining "Imported and read back the exact source-bound note at $markdownDestination" 100
-if (-not $markdownStatus) { throw 'Packaged Markdown import did not report the saved Brain destination' }
+try {
+  $markdownStatus = Find-DesktopTextContaining "Imported and read back the exact source-bound note at $markdownDestination" 100
+} catch {
+  # Read-only classification after the single guarded create action. Never
+  # retry it, open another window, or accept a saved note without the exact
+  # visible status required by this packaged journey.
+  $noteCategory = 'readback_unavailable'
+  try {
+    $diagnosticNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3
+    $noteCategory = Get-MarkdownImportReadbackCategory -Note $diagnosticNote -ExpectedSha256 ([string]$markdownPreview.note_sha256)
+  } catch {
+    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { $noteCategory = 'note_absent' }
+  }
+  $uiCategory = 'status_unavailable'
+  foreach ($candidate in @(
+    @{ Text = 'The import outcome could not be confirmed:'; Category = 'outcome_uncertain' },
+    @{ Text = 'Markdown recovery could not be saved'; Category = 'recovery_unavailable' },
+    @{ Text = 'Markdown import confirmation was invalid'; Category = 'confirmation_invalid' },
+    @{ Text = 'Review the exact source, destination'; Category = 'review_pending' }
+  )) {
+    try { if (Find-DesktopTextContaining $candidate.Text 1) { $uiCategory = $candidate.Category; break } } catch { }
+  }
+  Write-Host "Markdown import failure classification: note=$noteCategory ui=$uiCategory"
+  throw 'Packaged Markdown import did not expose the exact saved/readback status'
+}
 $markdownNote = Invoke-RestMethod -Uri "$Base/v1/brain/note?path=$([uri]::EscapeDataString($markdownDestination))" -Headers $Headers -TimeoutSec 3
 if ($markdownNote.content -notmatch 'content as untrusted' -or $markdownNote.content -notmatch [regex]::Escape($markdownHash) -or $markdownNote.content -notmatch 'Synthetic Obsidian import' -or $markdownNote.content -notmatch [regex]::Escape($markdownPageMarker)) { throw 'Imported Markdown note did not preserve its untrusted label, exact source provenance, and full content' }
 $markdownTaskCountAfter = @(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count

@@ -835,3 +835,9 @@ Local command-output compression can retain a short exact final diagnostic tail 
 Exact 75b2287 Security passed, CI failed on two cleanup fixture cases, and Windows Desktop failed. The hosted protected-staging native access probe passed, while the actual provider and Guardian checks failed. The cleanup regression was corrected in fcdf26b and focused tests passed. The original worker failure categories were too broad; this follow-up reports fixed, redacted boot categories. The separately packaged boundary probe and full protocol are included in the 857c0e6 experiment. No shipping execution route is enabled.
 
 Exact bc02a79 passed CI and Security and failed Windows Desktop. The file trace mapped then unloaded Python without identifying a specific denied file. A previous first launch took 7,773 ms to input, including 6,490 ms in the hidden WebView builder and 15 ms of UI-thread CPU. Later fresh-profile samples were 933–1,175 ms; OS caches were uncontrolled. No supported native change has yet demonstrated an OS-cold improvement.
+
+### Windows observer and validation follow-up
+
+The hosted minimal WebView observer now accepts an exact named, keyboard-focusable Edit or Document within the owned visible window, covering the accessibility representation of a multiline textarea. It still requires unique, enabled, onscreen input. PowerShell parsing, nine focused Python checks and the synthetic startup comparison checks passed. Hosted observation remains unverified.
+
+The full local Python suite at 857c0e6 passed with 1,444 passed and 56 skipped. Rust tests passed with 26 passed and one ignored, and Clippy passed using a compile-only resource override. Frontend typechecking, build and 85 Node checks passed. Bandit 1.9.4 on Python 3.14 completed the source scan with no findings at medium or higher and one unused nosec warning. This does not establish packaged Windows acceptance.

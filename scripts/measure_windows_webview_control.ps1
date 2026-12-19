@@ -62,9 +62,6 @@ try {
       $process = Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru
       $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, 'WebView control input')
-      $editType = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-      $condition = [System.Windows.Automation.AndCondition]::new($condition, $editType)
       $inputMs = $null
       $sawWindow = $false
       $sawAutomation = $false
@@ -80,14 +77,23 @@ try {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
             if (-not $window) { continue }
             $sawAutomation = $true
-            $inputs = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            # WebView2 can expose a multiline textarea as Document. Require
+            # the exact named, keyboard-focusable input role in either form.
+            $named = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            $inputs = @(
+              foreach ($candidate in $named) {
+                $current = $candidate.Current
+                if ($current.IsKeyboardFocusable -and ($current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -or
+                    $current.ControlType -eq [System.Windows.Automation.ControlType]::Document)) { $candidate }
+              }
+            )
             if ($inputs.Count -gt 0) { $sawEdit = $true }
             if ($inputs.Count -eq 1 -and $inputs[0].Current.Name -ceq 'WebView control input' -and
                 $inputs[0].Current.IsEnabled -and -not $inputs[0].Current.IsOffscreen) { $readyWindows += $hwnd }
           } catch [System.Windows.Automation.ElementNotAvailableException] { }
         }
         # Native captions are not an accessibility readiness signal. Require
-        # the exact enabled edit in one visible window of the spawned process.
+        # the exact enabled, focusable input in one visible owned window.
         if ($readyWindows.Count -gt 1) { throw 'Control input appeared in multiple owned windows' }
         if ($readyWindows.Count -eq 1) {
           $controlWindow = $readyWindows[0]

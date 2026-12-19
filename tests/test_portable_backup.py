@@ -2,6 +2,9 @@
 import base64
 import json
 import sqlite3
+import os
+import stat
+import sys
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -11,6 +14,7 @@ from omnix.portable_backup import (
     MAGIC,
     _key,
     create_encrypted_export,
+    stage_encrypted_export,
     verify_encrypted_export,
 )
 
@@ -174,3 +178,53 @@ def test_export_snapshots_uncheckpointed_wal_without_plaintext_file(tmp_path):
             memory.close()
     finally:
         writer.close()
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_verified_archive_stages_only_to_a_new_private_directory(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    create_encrypted_export(database, vault, archive, "long synthetic passphrase")
+    staged = tmp_path / "new-stage"
+    counts = stage_encrypted_export(archive, staged, "long synthetic passphrase")
+    assert counts == verify_encrypted_export(archive, "long synthetic passphrase")
+    assert (staged / "Brain" / "projects" / "sample.md").read_text(encoding="utf-8") == "# Synthetic Brain note"
+    assert not (staged / "Brain" / "attachments" / "excluded.bin").exists()
+    assert not (staged / "secrets.json").exists()
+    connection = sqlite3.connect(staged / "omnix.sqlite3")
+    try:
+        assert connection.execute("SELECT value FROM example").fetchone()[0] == "synthetic conversation"
+    finally:
+        connection.close()
+    if os.name != "nt":
+        assert stat.S_IMODE(staged.stat().st_mode) == 0o700
+        assert stat.S_IMODE((staged / "omnix.sqlite3").stat().st_mode) == 0o600
+    with pytest.raises(FileExistsError):
+        stage_encrypted_export(archive, staged, "long synthetic passphrase")
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_staging_authenticates_before_creating_any_directory(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    create_encrypted_export(database, vault, archive, "long synthetic passphrase")
+    staged = tmp_path / "new-stage"
+    with pytest.raises(ValueError, match="authentication"):
+        stage_encrypted_export(archive, staged, "another long passphrase")
+    assert not staged.exists()
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_staging_rejects_redirected_parent(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    create_encrypted_export(database, vault, archive, "long synthetic passphrase")
+    (tmp_path / "actual").mkdir()
+    parent = tmp_path / "redirected"
+    try:
+        parent.symlink_to(tmp_path / "actual", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    with pytest.raises(ValueError, match="ordinary directory"):
+        stage_encrypted_export(archive, parent / "new-stage", "long synthetic passphrase")
+    assert not (tmp_path / "actual" / "new-stage").exists()

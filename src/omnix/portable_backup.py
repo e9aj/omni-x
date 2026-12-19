@@ -13,13 +13,14 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import time
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .brain import MarkdownVault
+from .brain import MarkdownVault, _windows_pin_directories
 
 MAGIC = b"OMX-EXPORT-1\0"
 MAX_DB = 50_000_000
@@ -186,8 +187,8 @@ def create_encrypted_export(database: Path, vault: Path, destination: Path, pass
     return {"notes": len(notes), "database_bytes": len(db), "encrypted_bytes": len(header) + len(ciphertext)}
 
 
-def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
-    """Authenticate and check content in memory; never write a restored file."""
+def _verified_contents(source: Path, passphrase: str) -> tuple[dict[str, int], bytes, list[tuple[str, bytes]]]:
+    """Authenticate every entry before permitting any staging write."""
     source = source.expanduser().resolve(strict=True)
     if not source.is_file() or source.stat().st_size > MAX_TOTAL + 100 or source.stat().st_size < len(MAGIC) + 44:
         raise ValueError("encrypted export size is invalid")
@@ -223,6 +224,7 @@ def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
         memory.close()
     seen: set[str] = set()
     note_bytes = 0
+    notes: list[tuple[str, bytes]] = []
     for note in document["notes"]:
         if not isinstance(note, dict) or set(note) != {"path", "sha256", "content_b64"}:
             raise ValueError("encrypted Brain note manifest is invalid")
@@ -238,7 +240,62 @@ def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
         if note_bytes > MAX_NOTES_TOTAL:
             raise ValueError("encrypted Brain note collection exceeds export limit")
         content.decode("utf-8")
-    return {"notes": len(seen), "database_bytes": len(database), "encrypted_bytes": len(blob)}
+        notes.append((path, content))
+    return {"notes": len(seen), "database_bytes": len(database), "encrypted_bytes": len(blob)}, database, notes
+
+
+def verify_encrypted_export(source: Path, passphrase: str) -> dict[str, int]:
+    """Authenticate and check content in memory; never write a restored file."""
+    return _verified_contents(source, passphrase)[0]
+
+
+def stage_encrypted_export(source: Path, destination: Path, passphrase: str) -> dict[str, int]:
+    """Restore verified data only into a new private staging directory.
+
+    This does not modify a live OMNI-X database, vault or credential store.
+    Failed writes leave a private incomplete stage for explicit inspection.
+    """
+    if os.name == "nt" and sys.version_info < (3, 13):
+        # Earlier Windows Python versions ignore mkdir(0o700) and cannot
+        # establish the private staging ACL through this implementation.
+        raise RuntimeError("private Windows staging requires Python 3.13 or newer")
+    metadata, database, notes = _verified_contents(source, passphrase)
+    selected = destination.expanduser().absolute()
+    parent = selected.parent
+    if selected.exists() or selected.is_symlink() or getattr(selected, "is_junction", lambda: False)():
+        raise FileExistsError("staging destination already exists")
+    if (not parent.is_dir() or parent.is_symlink() or getattr(parent, "is_junction", lambda: False)()
+            or parent.resolve(strict=True) != parent):
+        raise ValueError("staging parent must be an existing ordinary directory")
+    os.mkdir(selected, 0o700)
+    try:
+        # Pin the new directory on Windows against rename/reparse replacement
+        # during writes. On POSIX its private mode limits other principals.
+        from contextlib import nullcontext
+        pinned = _windows_pin_directories(selected, selected) if os.name == "nt" else nullcontext()
+        with pinned:
+            brain_root = selected / "Brain"
+            os.mkdir(brain_root, 0o700)
+            vault = MarkdownVault(brain_root)
+            for relative, content in notes:
+                folder = brain_root
+                for part in relative.split("/")[:-1]:
+                    folder /= part
+                    if not folder.exists():
+                        os.mkdir(folder, 0o700)
+                    if not folder.is_dir() or folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
+                        raise ValueError("staging note directory is redirected")
+                vault.create(relative, content.decode("utf-8"))
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(selected / "omnix.sqlite3", flags, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(database)
+                stream.flush()
+                os.fsync(stream.fileno())
+    except BaseException as error:
+        raise RuntimeError("private staging is incomplete; inspect and remove that new directory before retrying") from error
+    return metadata
 
 
 def main() -> None:
@@ -250,15 +307,20 @@ def main() -> None:
     export.add_argument("--output", type=Path, required=True)
     verify = action.add_parser("verify", help="authenticate and check an export without restoring")
     verify.add_argument("--input", type=Path, required=True)
+    stage = action.add_parser("stage", help="restore into a new private directory without touching live OMNI-X data")
+    stage.add_argument("--input", type=Path, required=True)
+    stage.add_argument("--output-directory", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
         if password != getpass.getpass("Confirm passphrase: "):
             parser.error("passphrases differ")
         result = create_encrypted_export(args.database, args.vault, args.output, password)
-    else:
+    elif args.action == "verify":
         result = verify_encrypted_export(args.input, password)
-    print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live restore", **result}, sort_keys=True))
+    else:
+        result = stage_encrypted_export(args.input, args.output_directory, password)
+    print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result}, sort_keys=True))
 
 
 if __name__ == "__main__":

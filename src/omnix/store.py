@@ -435,15 +435,28 @@ class Store:
         for event in self.db.execute("SELECT id,finding_id FROM security_assessment_events WHERE assessment_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC", (ident,)):
             latest_triage.setdefault(event["finding_id"], event["id"])
         latest_remediation = {}
-        for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_remediation_updated' ORDER BY id DESC", (ident,)):
-            if event["finding_id"] not in latest_remediation:
-                latest_remediation[event["finding_id"]] = dict(json.loads(event["detail"]), updated=event["created"],
-                                                                verification_current=event["id"] > latest_triage.get(event["finding_id"], 0))
+        remediation_history = {}
+        previous_remediation = {}
+        for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_remediation_updated' ORDER BY id", (ident,)):
+            detail = json.loads(event["detail"])
+            finding_id = event["finding_id"]
+            previous = previous_remediation.get(finding_id)
+            changes = (["initial_record"] if previous is None else
+                       [key for key in ("owner", "due_date", "plan", "verification_note")
+                        if detail.get(key) != previous.get(key)])
+            history = remediation_history.setdefault(finding_id, [])
+            history.append({"revision": len(history) + 1, "updated": event["created"],
+                            "due_date": detail.get("due_date"), "changes": changes,
+                            "user_attested_note_recorded": bool(detail.get("verification_note"))})
+            previous_remediation[finding_id] = detail
+            latest_remediation[finding_id] = dict(detail, updated=event["created"],
+                                                  verification_current=event["id"] > latest_triage.get(finding_id, 0))
         latest_acceptance = {}
         for event in self.db.execute("SELECT finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_risk_accepted' ORDER BY id DESC", (ident,)):
             latest_acceptance.setdefault(event["finding_id"], dict(json.loads(event["detail"]), accepted_at=event["created"]))
         for finding in item["findings"]:
             finding["remediation"] = latest_remediation.get(finding["id"])
+            finding["remediation_history"] = remediation_history.get(finding["id"], [])
             finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
         item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
         return item
@@ -2075,8 +2088,16 @@ class Store:
         proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in self.db.execute(
             "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC LIMIT 100").fetchall()]
         exact_followups = self._exact_proposal_followups(proposals)
+        current_revisions = {}
+        for team_id in {proposal["workforce_id"] for proposal in proposals if proposal["state"] == "applied"}:
+            team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (team_id,)).fetchone()
+            if team:
+                current_revisions[team_id] = self._workforce_revision(team["name"], team["definition_json"])
         for proposal in proposals:
             proposal.pop("evidence_json", None)
+            proposal["active_on_current_revision"] = bool(
+                proposal["state"] == "applied" and proposal["applied_revision"]
+                and current_revisions.get(proposal["workforce_id"]) == proposal["applied_revision"])
             after = exact_followups.get((proposal["workforce_id"], proposal["agent_id"], proposal["applied_revision"]))
             proposal["follow_up"] = after
             baseline = proposal["evidence"]
@@ -2128,7 +2149,7 @@ class Store:
                     reasons.append("provider_reported_tokens")
             comparison["deterioration_reasons"] = reasons
             proposal["comparison"] = comparison
-            proposal["deterioration_signal"] = bool(reasons)
+            proposal["deterioration_signal"] = bool(reasons) and proposal["active_on_current_revision"]
         return {"sampled_task_limit": safe_limit, "sampled_tasks": len(rows), "roles_are_agent_identities": False,
                 "metrics": result, "agents": agents, "improvement_opportunities": opportunities[:50],
                 "improvement_proposals": proposals,

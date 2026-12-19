@@ -501,6 +501,37 @@ def test_remediation_is_bounded_scoped_revisioned_and_persistent(tmp_path):
     reopened.db.close()
 
 
+def test_remediation_change_timeline_is_scoped_metadata_only_and_reported(tmp_path):
+    store = Store(tmp_path / "remediation-timeline.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    finding = store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    other = store.add_security_finding(assessment["id"], validate_finding(
+        finding_payload(title="Unrelated local finding"), assessment))
+    finding = transition_finding(store, assessment["id"], finding["id"], "triaged", "open")
+    first = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": "2027-01-15", "plan": "Initial synthetic plan",
+        "verification_note": "", "expected_updated": finding["updated"],
+    })
+    second = store.record_security_remediation(assessment["id"], finding["id"], {
+        "owner": "Fixture team", "due_date": "2027-02-01", "plan": "Revised synthetic plan",
+        "verification_note": "Owner reran a local fixture", "expected_updated": first["updated"],
+    })
+    assert second["remediation"]["plan"] == "Revised synthetic plan"
+    assert [entry["revision"] for entry in second["remediation_history"]] == [1, 2]
+    assert second["remediation_history"][1]["changes"] == ["due_date", "plan", "verification_note"]
+    assert second["remediation_history"][1]["user_attested_note_recorded"] is True
+    assert second["remediation_history"][0]["due_date"] == "2027-01-15"
+    assert "Initial synthetic plan" not in json.dumps(second["remediation_history"])
+    assert "Owner reran" not in json.dumps(second["remediation_history"])
+    saved = store.security_assessment(assessment["id"])
+    assert next(item for item in saved["findings"] if item["id"] == other["id"])["remediation_history"] == []
+    report = report_markdown(saved)
+    assert "Saved remediation revisions: 2" in report
+    assert "Initial synthetic plan" not in report
+    assert "Revised synthetic plan" in report
+    store.db.close()
+
+
 def test_finding_transition_cannot_approve_newer_remediation_from_stale_view(tmp_path):
     store = Store(tmp_path / "stale-finding.sqlite3")
     assessment = store.create_security_assessment(validate_create(assessment_payload()))

@@ -63,6 +63,12 @@ def test_packaged_diagnostic_reports_only_fixed_failed_query(monkeypatch, tmp_pa
     assert str(bundle) not in str(error.value)
 
 
+def test_packaged_diagnostic_classifies_only_known_launch_and_cleanup_messages():
+    assert diagnostic._safe_launch_reason("Windows LPAC worker could not be created") == "process_create"
+    assert diagnostic._safe_launch_reason("staged worker file could not be removed; disposable AppContainer profile could not be removed") == "cleanup:profile_remove,staged_file_remove"
+    assert diagnostic._safe_launch_reason("LPAC bundle entry could not be safely staged: C:\\private\\token") is None
+
+
 def test_packaged_diagnostic_uses_actual_worker_without_ipc_or_private_output(monkeypatch, tmp_path: Path):
     bundle = tmp_path / "private-synthetic-bundle"
     (bundle / "_internal").mkdir(parents=True)

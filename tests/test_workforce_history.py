@@ -399,6 +399,57 @@ def test_generated_improvement_attribution_requires_only_the_approved_instructio
         store.db.close()
 
 
+def test_manually_superseded_improvement_retains_history_without_current_rollback_signal(tmp_path: Path):
+    store = Store(tmp_path / "superseded-improvement.sqlite3")
+    service = TaskService(Settings(), store=store)
+    try:
+        team_id = service.save_workforce("Synthetic review team", [{"role": "Reviewer", "prompt": "Original review",
+            "model": None, "allowed_tools": []}], "")
+        source = next(item for item in store.workforce() if item["id"] == team_id)
+        agent_id = source["tasks"][0]["agent_id"]
+
+        def record_outcomes(revision: str, outcomes: tuple[str, ...]) -> None:
+            parent = store.create_job("synthetic parent")
+            for index, outcome in enumerate(outcomes):
+                child = store.create_job(f"private synthetic work {index}", parent_job_id=parent,
+                    policy={"agent_id": agent_id, "workforce_id": team_id,
+                            "workforce_name": source["name"], "workforce_revision": revision},
+                    delegation_role="Reviewer")
+                assert store.finish_job(child, outcome, result="private result" if outcome == "completed" else None,
+                                        error="synthetic failure" if outcome == "failed" else None)
+
+        record_outcomes(source["revision"], ("failed", "failed", "completed"))
+        created = store.generate_workforce_improvement_proposals()
+        assert len(created) == 1
+        proposal = store.decide_workforce_improvement_proposal(created[0], "approved")
+        approved_tasks = [dict(source["tasks"][0], prompt=proposal["proposed_instruction"])]
+        service.update_workforce(team_id, source["name"], approved_tasks, source["shared_context"],
+                                 source["revision"], proposal["id"])
+        applied = next(item for item in store.workforce() if item["id"] == team_id)
+        record_outcomes(applied["revision"], ("failed", "failed", "failed"))
+        before = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                      if item["id"] == proposal["id"])
+        assert before["active_on_current_revision"] is True
+        assert before["deterioration_signal"] is True
+        assert before["comparison"]["deterioration_reasons"] == ["failure_rate"]
+
+        manual_tasks = [dict(applied["tasks"][0], prompt="Owner manually changed the review instruction")]
+        service.update_workforce(team_id, applied["name"], manual_tasks, applied["shared_context"],
+                                 applied["revision"])
+        historical = next(item for item in store.workforce_learning_overview()["improvement_proposals"]
+                          if item["id"] == proposal["id"])
+        assert historical["state"] == "applied" and historical["applied_revision"] == applied["revision"]
+        assert historical["active_on_current_revision"] is False
+        assert historical["deterioration_signal"] is False
+        assert historical["comparison"] == before["comparison"]
+        assert historical["follow_up"] == before["follow_up"]
+        assert "private synthetic work" not in json.dumps(historical)
+        assert "private result" not in json.dumps(historical)
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_applied_improvement_surfaces_measured_efficiency_regression_for_owner_rollback(tmp_path: Path):
     store = Store(tmp_path / "efficiency-monitoring.sqlite3")
     service = TaskService(Settings(), store=store)

@@ -831,6 +831,10 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                           f"Due date: {code(remediation.get('due_date') or 'not set')}",
                           f"Remediation plan: {redact(remediation.get('plan', ''))}",
                           f"User-attested verification note: {redact(remediation.get('verification_note') or 'not recorded')}", ""])
+            history = finding.get("remediation_history", [])
+            if isinstance(history, list) and history:
+                lines.extend([f"Saved remediation revisions: {len(history)}",
+                              "The revision count records local owner edits; it does not independently verify a fix.", ""])
         if finding.get("state") == "accepted":
             acceptance = finding.get("risk_acceptance")
             if isinstance(acceptance, dict):

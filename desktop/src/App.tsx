@@ -8,6 +8,7 @@ import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingSty
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { screenCropPixels } from "./screen-crop";
+import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
@@ -16,6 +17,7 @@ import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlo
 import { parseSecurityReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import { parseSecuritySarifPreview, SecuritySarifPreview } from "./security-sarif-preview";
 import { parseSecurityClosureReview, SecurityClosureReview } from "./security-closure-review";
+import { securityAuditSummary } from "./security-audit-summary";
 import { requireExactQueuedDraft } from "./queue-draft";
 import { MigrationBatchItem, planMigrationBatch, updateMigrationBatchSelection } from "./migration-batch";
 
@@ -218,7 +220,7 @@ type WorkforceLearning = {
   metrics: Array<{ role: string; sampled_tasks: number; completed: number; failed: number; cancelled: number; running_or_queued: number; average_attempts: number | null; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null; user_rating_count: number; average_user_rating: number | null; manual_use_approved: number; proposal_rejected: number }>;
   agents: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; observed_tasks: number; settled_tasks: number; completed: number; failed: number; cancelled: number; rating_count: number; average_user_rating: number | null; average_attempts: number | null; average_settled_attempts: number | null; duration_samples: number; average_duration_seconds: number | null; provider_reported_tokens: number; provider_reported_token_samples: number; average_provider_reported_tokens: number | null }>;
   improvement_opportunities: Array<{ team_id: string; team_name: string; agent_id: string; workforce_revision: string; role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; settled_tasks: number; failed_tasks: number; average_user_rating: number | null; rating_count: number; reviewable_task_ids: string[] }>;
-  improvement_proposals: Array<{ id: string; workforce_id: string; agent_id: string; source_revision: string; agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; proposed_instruction: string; evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number; average_settled_attempts: number | null; average_duration_seconds: number | null; duration_samples: number; average_user_rating: number | null; rating_count: number; low_rating_signal?: boolean; average_provider_reported_tokens: number | null; provider_reported_token_samples: number; comparison_note: string }; state: "pending" | "approved" | "rejected" | "applied" | "rolled_back"; applied_revision: string | null; follow_up: WorkforceLearning["agents"][number] | null; comparison: { status: "observational" | "insufficient_follow_up"; baseline_settled_tasks: number; follow_up_settled_tasks: number; failed_rate_delta: number | null; average_rating_delta: number | null; average_duration_seconds_delta: number | null; average_tokens_per_task_delta: number | null; baseline_token_tasks: number; follow_up_token_tasks: number }; deterioration_signal: boolean }>;
+  improvement_proposals: Array<{ id: string; workforce_id: string; agent_id: string; source_revision: string; agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings"; proposed_instruction: string; evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number; average_settled_attempts: number | null; average_duration_seconds: number | null; duration_samples: number; average_user_rating: number | null; rating_count: number; low_rating_signal?: boolean; average_provider_reported_tokens: number | null; provider_reported_token_samples: number; comparison_note: string }; state: "pending" | "approved" | "rejected" | "applied" | "rolled_back"; applied_revision: string | null; active_on_current_revision: boolean; follow_up: WorkforceLearning["agents"][number] | null; comparison: { status: "observational" | "insufficient_follow_up"; baseline_settled_tasks: number; follow_up_settled_tasks: number; failed_rate_delta: number | null; average_rating_delta: number | null; average_duration_seconds_delta: number | null; average_tokens_per_task_delta: number | null; baseline_token_tasks: number; follow_up_token_tasks: number }; deterioration_signal: boolean }>;
   limitations: string[];
 };
 type SimulationReport = {
@@ -326,7 +328,7 @@ type WorkflowItem = {
 };
 type WorkflowRun = { id: string; state: string; error?: string | null; result?: Record<string, unknown> | null; created: number; finished?: number | null };
 type NavigationItem = { label: string; section: string; icon: string };
-type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number } | null; created: number; updated: number };
+type SecurityFinding = { id: string; assessment_id: string; title: string; severity: "critical" | "high" | "medium" | "low" | "informational"; target: string; source: string; summary: string; recommendation: string; state: "open" | "triaged" | "remediation_approved" | "fixed" | "accepted"; remediation: { owner: string; due_date: string | null; plan: string; verification_note: string; verification_current: boolean; updated: number } | null; remediation_history?: Array<{ revision: number; updated: number; due_date: string | null; changes: string[]; user_attested_note_recorded: boolean }>; risk_acceptance?: { rationale: string; review_due_date: string; accepted_at: number } | null; created: number; updated: number };
 type SecurityAssessment = { id: string; title: string; engagement: "internal" | "authorised_test"; targets: string[]; methods: string[]; authorization_expires?: number | null; state: "draft" | "authorised" | "active" | "paused" | "closed"; created: number; updated: number; findings: SecurityFinding[]; events: Array<{ kind: string; detail: string; created: number }> };
 type SecurityRemediationWorklist = { assessment_id: string; as_of_utc: string; provenance: string; unresolved_count: number; overdue_count: number; critical_or_high_count: number; accepted_review_count: number; accepted_reviews_due_count: number; accepted_reviews: Array<{ finding_id: string; severity: SecurityFinding["severity"]; review_due_date: string | null; timing: "missing" | "overdue" | "due_today" | "upcoming" }>; items: Array<{ finding_id: string; severity: SecurityFinding["severity"]; state: SecurityFinding["state"]; due_date: string | null; timing: "overdue" | "due_today" | "upcoming" | "unscheduled" }> };
 const navigation: Array<{ label: string; items: NavigationItem[] }> = [
@@ -609,6 +611,7 @@ export function App() {
   const [screenImageSize, setScreenImageSize] = useState<{ width: number; height: number }>();
   const [screenCrop, setScreenCrop] = useState({ left: 0, top: 0, width: 100, height: 100 });
   const [screenCropBusy, setScreenCropBusy] = useState(false);
+  const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
@@ -619,9 +622,10 @@ export function App() {
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
+  const screenImageHistoryRef = useRef(new ScreenImageHistory());
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
-  useEffect(() => () => { if (clipboardImageUrlRef.current) URL.revokeObjectURL(clipboardImageUrlRef.current); }, []);
+  useEffect(() => () => { screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
   const [securityAssessmentId, setSecurityAssessmentId] = useState("");
@@ -1074,13 +1078,14 @@ export function App() {
   function clearClipboardImage() {
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
-    if (clipboardImageUrlRef.current) URL.revokeObjectURL(clipboardImageUrlRef.current);
+    screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
     setClipboardImageUrl("");
     setScreenImageSize(undefined);
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenCropBusy(false);
+    setScreenOriginalAvailable(false);
     setScreenOcrText("");
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
@@ -1151,21 +1156,40 @@ export function App() {
       if (!blob) throw new Error("The cropped image could not be encoded.");
       if (revision !== clipboardImageRevisionRef.current) return;
       const url = URL.createObjectURL(blob);
-      if (clipboardImageUrlRef.current) URL.revokeObjectURL(clipboardImageUrlRef.current);
+      screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
       clipboardImageUrlRef.current = url;
       clipboardImageBlobRef.current = blob;
       setClipboardImageUrl(url);
+      setScreenOriginalAvailable(true);
       setScreenImageSize({ width: bounds.width, height: bounds.height });
       setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
       setScreenOcrText("");
       setScreenNoteSavedPath("");
-      setClipboardImageStatus(`Cropped to ${bounds.width} × ${bounds.height} pixels in this window. The original preview was discarded. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
+      setClipboardImageStatus(`Cropped to ${bounds.width} × ${bounds.height} pixels in this window. The original can be restored until this review is cleared or replaced. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
     } catch (error) {
       if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The image was not cropped: ${String(error)}`);
     } finally {
       bitmap?.close();
       if (revision === clipboardImageRevisionRef.current) setScreenCropBusy(false);
     }
+  }
+
+  function restoreOriginalScreenshot() {
+    if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (screenOcrText.trim() && !window.confirm("Restore the original screenshot and clear the current reviewed text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    const original = screenImageHistoryRef.current.restore(clipboardImageUrlRef.current);
+    if (!original) return;
+    clipboardImageUrlRef.current = original.url;
+    clipboardImageBlobRef.current = original.blob;
+    setClipboardImageUrl(original.url);
+    setScreenImageSize({ width: original.width, height: original.height });
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenOriginalAvailable(false);
+    setScreenOcrText("");
+    setScreenNoteSavedPath("");
+    setClipboardImageStatus(`Restored the original ${original.width} × ${original.height} screenshot in this window. The current review text was cleared; saved notes and the OS clipboard were not changed.`);
   }
 
   async function reviewScreenshotTextLocally() {
@@ -3418,7 +3442,7 @@ export function App() {
     finally { setWorkforceRestoring(false); }
   }
   async function rollbackDeterioratedImprovement(proposal: WorkforceLearning["improvement_proposals"][number]) {
-    if (proposal.state !== "applied" || !proposal.deterioration_signal || !proposal.applied_revision) return;
+    if (proposal.state !== "applied" || !proposal.active_on_current_revision || !proposal.deterioration_signal || !proposal.applied_revision) return;
     setWorkforceRestoring(true);
     try {
       // Re-read all three durable views at the action boundary. The dashboard
@@ -3433,7 +3457,7 @@ export function App() {
       const latestProposal = learning?.improvement_proposals?.find((item) => item.id === proposal.id);
       if (!current || current.revision !== proposal.applied_revision || history.team_id !== proposal.workforce_id || history.current_revision !== current.revision ||
           !history.versions.some((version) => version.revision === proposal.source_revision) ||
-          latestProposal?.state !== "applied" || latestProposal.applied_revision !== current.revision || !latestProposal.deterioration_signal) {
+          latestProposal?.state !== "applied" || latestProposal.active_on_current_revision !== true || latestProposal.applied_revision !== current.revision || !latestProposal.deterioration_signal) {
         throw new Error("The team or its deterioration evidence changed. Refresh the learning history and review the current version before restoring.");
       }
       const baseline = history.versions.find((version) => version.revision === proposal.source_revision);
@@ -3464,6 +3488,10 @@ export function App() {
     try {
       const result = await invoke<WorkforceLearning>("backend_workforce_learning");
       if (!result || result.roles_are_agent_identities !== false || !Array.isArray(result.metrics) || !Array.isArray(result.agents) || result.agents.length > 500 || !result.agents.every((agent) => agent && typeof agent.team_id === "string" && typeof agent.team_name === "string" && typeof agent.agent_id === "string" && /^[a-f0-9-]{36}$/.test(agent.agent_id) && /^[a-f0-9]{64}$/.test(agent.workforce_revision) && Number.isInteger(agent.observed_tasks) && Number.isInteger(agent.completed) && Number.isInteger(agent.failed) && Number.isInteger(agent.cancelled) && Number.isInteger(agent.rating_count)) || !Array.isArray(result.improvement_opportunities) || result.improvement_opportunities.length > 50 || !result.improvement_opportunities.every((item) => item && typeof item.team_id === "string" && typeof item.team_name === "string" && typeof item.agent_id === "string" && /^[a-f0-9-]{36}$/.test(item.agent_id) && /^[a-f0-9]{64}$/.test(item.workforce_revision) && ["repeated_failures", "retry_pressure", "low_user_ratings"].includes(item.signal) && Number.isSafeInteger(item.settled_tasks) && Number.isSafeInteger(item.failed_tasks) && (item.average_user_rating === null || typeof item.average_user_rating === "number") && Number.isSafeInteger(item.rating_count) && Array.isArray(item.reviewable_task_ids) && item.reviewable_task_ids.length <= 3 && item.reviewable_task_ids.every((id) => typeof id === "string")) || !Array.isArray(result.improvement_proposals) || result.improvement_proposals.length > 100 || !Array.isArray(result.limitations) || !Number.isInteger(result.sampled_tasks) || result.sampled_tasks < 0) throw new Error("Workforce learning history is invalid.");
+      if (!result.improvement_proposals.every((proposal) => proposal && typeof proposal.active_on_current_revision === "boolean" &&
+          (proposal.state !== "applied" || !proposal.active_on_current_revision || /^[a-f0-9]{64}$/.test(proposal.applied_revision ?? "")))) {
+        throw new Error("Workforce proposal revision status is invalid.");
+      }
       setWorkforceLearning(result);
       setWorkforceLearningStatus(`Learning history refreshed: ${result.sampled_tasks} task observations and ${result.agents.length} saved-agent revision records.`);
     } catch (error) {
@@ -4700,6 +4728,7 @@ export function App() {
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? " · Verification note recorded (user attested)" : ""}</p>}
+                  {!!finding.remediation_history?.length && <details><summary>Remediation changes · {finding.remediation_history.length} saved revision(s)</summary><p className="muted">Local owner edits only. A recorded note is user attested, not independent proof of a fix. The current plan is shown above; previous free text is omitted from this timeline.</p><ol>{finding.remediation_history.map((entry) => <li key={entry.revision}>Revision {entry.revision} · {new Date(entry.updated * 1000).toLocaleString()} · due {entry.due_date || "not set"} · {entry.changes.map((change) => change.replaceAll("_", " ")).join(", ") || "no field change"} · user-attested note {entry.user_attested_note_recorded ? "recorded" : "absent"}</li>)}</ol></details>}
                   {["triaged", "remediation_approved", "fixed"].includes(finding.state) && selectedSecurityAssessment.state !== "closed" && <form className="council-form" key={`${finding.id}-${finding.updated}`} aria-label={`Remediation for ${finding.title}`} onSubmit={(event) => void saveSecurityRemediation(event, selectedSecurityAssessment, finding)}>
                     <label>Owner reference<input name="owner" aria-label="Remediation owner reference" maxLength={80} required defaultValue={finding.remediation?.owner ?? ""} placeholder="Team, role or ticket ID" /></label>
                     <label>Due date<input name="due_date" aria-label="Remediation due date" type="date" defaultValue={finding.remediation?.due_date ?? ""} /></label>
@@ -4721,7 +4750,7 @@ export function App() {
                   {finding.state === "remediation_approved" && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy || !finding.remediation?.verification_note || !finding.remediation.verification_current} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "fixed")}>Record user-verified fix</button>}
                   {(finding.state === "fixed" || finding.state === "accepted") && selectedSecurityAssessment.state !== "closed" && <button type="button" disabled={securityBusy} onClick={() => void changeSecurityFindingState(selectedSecurityAssessment, finding, "triaged")}>Reopen finding</button>}
                 </article>)}</section>
-                <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {entry.detail}</li>)}</ol></details>
+                <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><p className="muted">This list shows event types and times. Entered evidence and earlier plan text stay out of the timeline; the current finding is shown above.</p><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {securityAuditSummary(entry.kind)}</li>)}</ol></details>
               </>}
             </section>
           </section>
@@ -5505,10 +5534,10 @@ export function App() {
                   {proposal.deterioration_signal && <p role="alert">Later revision outcomes show a possible deterioration signal. Differences are not proof the change caused it. Review version history before restoring.</p>}
                   {proposal.follow_up && <span>Follow-up revision · {proposal.follow_up.settled_tasks} settled · {proposal.follow_up.failed} failed · {proposal.follow_up.average_settled_attempts ?? "n/a"} attempts · {proposal.follow_up.average_duration_seconds ?? "n/a"} s · {proposal.follow_up.average_user_rating ?? "n/a"}/5 across {proposal.follow_up.rating_count} ratings · {proposal.follow_up.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per task with usage</span>}
                   <p className="muted">Revision comparison: {proposal.comparison.status === "observational" ? `${proposal.comparison.baseline_settled_tasks} baseline and ${proposal.comparison.follow_up_settled_tasks} follow-up settled tasks; failure-rate change ${proposal.comparison.failed_rate_delta == null ? "unavailable" : `${(proposal.comparison.failed_rate_delta * 100).toFixed(1)} percentage points`}` : `awaiting at least three settled follow-up tasks (${proposal.comparison.follow_up_settled_tasks} observed)`}. Rating change {proposal.comparison.average_rating_delta ?? "unavailable"}/5; duration change {proposal.comparison.average_duration_seconds_delta ?? "unavailable"} s; provider-reported token change {proposal.comparison.average_tokens_per_task_delta ?? "unavailable"} per task with usage ({proposal.comparison.baseline_token_tasks} baseline, {proposal.comparison.follow_up_token_tasks} follow-up). Missing values mean fewer than three comparable observations. These differences do not establish causation.</p>
-                  {proposal.state === "applied" && proposal.deterioration_signal && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void rollbackDeterioratedImprovement(proposal)}>{workforceRestoring ? "Checking current evidence…" : "Review rollback to original revision"}</button>}
+                  {proposal.state === "applied" && proposal.active_on_current_revision && proposal.deterioration_signal && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void rollbackDeterioratedImprovement(proposal)}>{workforceRestoring ? "Checking current evidence…" : "Review rollback to original revision"}</button>}
                   {proposal.state === "pending" && <div><button type="button" aria-label={`Approve improvement proposal ${proposal.id}`} disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal.id, "rejected")}>Reject</button></div>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
-                  {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. Monitor later outcomes; use Workforce version history to restore if needed.</small>}
+                  {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. {proposal.active_on_current_revision ? "Monitor later outcomes; use Workforce version history to restore if needed." : "This revision is no longer current. Follow-up measurements are historical; review the current team in version history before making another change."}</small>}
                 </article>)}
                 {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
               </section>
@@ -5694,9 +5723,10 @@ export function App() {
               <button type="button" disabled={screenNoteSaving || screenCropBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Crop before local OCR</legend>
-                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Cropping replaces the in-window image and clears its unsaved text. It does not change the OS clipboard.</p>
+                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Cropping replaces the in-window preview and clears its reviewed text. You can restore the original image while this review remains open. The OS clipboard is unchanged.</p>
                 <div>{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) }))} /></label>)}</div>
                 <button type="button" onClick={() => void cropReviewedScreenshot()}>{screenCropBusy ? "Cropping…" : "Crop image locally"}</button>
+                {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
               </fieldset>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>

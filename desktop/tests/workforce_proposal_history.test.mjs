@@ -22,11 +22,13 @@ test('projects only saved aggregate proposal evidence and decisions', () => {
       { kind: 'refreshed', created: 20, evidence_sha256: digest, previous_evidence_sha256: digest,
         approval_revoked: true, evidence },
       { kind: 'approved', created: 30, evidence_sha256: digest },
+      { kind: 'rejected', created: 32, evidence_sha256: digest, reason_category: 'wrong_role' },
       { kind: 'withdrawn', created: 35, evidence_sha256: digest },
       { kind: 'applied', created: 40, evidence_sha256: digest, applied_revision: digest },
       { kind: 'rolled_back', created: 50, applied_revision: digest },
     ] }, id);
-  assert.deepEqual(result.events.map((event) => event.kind), ['generated', 'refreshed', 'approved', 'withdrawn', 'applied', 'rolled_back']);
+  assert.deepEqual(result.events.map((event) => event.kind), ['generated', 'refreshed', 'approved', 'rejected', 'withdrawn', 'applied', 'rolled_back']);
+  assert.equal(result.events[3].reason_category, 'wrong_role');
   assert.equal(result.events[0].evidence.settled_tasks, 3);
   assert.equal('source_revision' in result.events[0].evidence, false);
   assert.equal('comparison_note' in result.events[0].evidence, false);
@@ -45,6 +47,8 @@ test('rejects raw task fields, wrong proposal identity and unrecognised events',
     { kind: 'executed', created: 10 }] }, id), /event is invalid/);
   assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
     { kind: 'withdrawn', created: 10, evidence_sha256: digest, private_reason: 'owner note' }] }, id), /event is invalid/);
+  assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
+    { kind: 'rejected', created: 10, evidence_sha256: digest, reason_category: 'private owner note' }] }, id), /event is invalid/);
 });
 
 test('retains an honest legacy and truncated-history disclosure', () => {

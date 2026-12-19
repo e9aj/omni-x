@@ -36,3 +36,31 @@ test('clearing or replacing a review revokes both current and retained original 
   assert.equal(history.restore(''), null);
   assert.equal(history.canRestore, false);
 });
+
+test('discarding the retained original preserves the reviewed image and cannot restore it', () => {
+  const revoked = [];
+  const history = new ScreenImageHistory((url) => revoked.push(url));
+  history.acceptCrop(image('unredacted-source', 100));
+  assert.equal(history.discardOriginal('redacted-review'), true);
+  assert.deepEqual(revoked, ['unredacted-source']);
+  assert.equal(history.canRestore, false);
+  assert.equal(history.restore('redacted-review'), null);
+  assert.equal(history.discardOriginal('redacted-review'), false);
+  history.acceptCrop(image('redacted-review', 60));
+  assert.equal(history.canRestore, false);
+  assert.deepEqual(revoked, ['unredacted-source', 'redacted-review']);
+  history.clear('new-crop');
+  assert.deepEqual(revoked, ['unredacted-source', 'redacted-review', 'new-crop']);
+  history.acceptCrop(image('new-source', 100));
+  assert.equal(history.canRestore, true);
+});
+
+test('discarding a shared current URL never revokes the displayed image', () => {
+  const revoked = [];
+  const history = new ScreenImageHistory((url) => revoked.push(url));
+  history.acceptCrop(image('shared-url', 100));
+  assert.equal(history.discardOriginal('shared-url'), true);
+  assert.deepEqual(revoked, []);
+  history.clear('shared-url');
+  assert.deepEqual(revoked, ['shared-url']);
+});

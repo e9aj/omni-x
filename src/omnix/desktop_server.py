@@ -1310,11 +1310,11 @@ class Handler(BaseHTTPRequestHandler):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
                 decision = body.get("decision")
-                fields = {"decision", "expected_evidence_sha256"}
+                fields = {"decision", "expected_evidence_sha256"} | ({"reason_category"} if decision == "rejected" else set())
                 if not re.fullmatch(r"[a-f0-9-]{36}", ident) or set(body) != fields:
                     raise ValueError("improvement proposal decision is invalid")
                 self._json(200, {"proposal": self.server.tasks.store.decide_workforce_improvement_proposal(
-                    ident, decision, body.get("expected_evidence_sha256"))})
+                    ident, decision, body.get("expected_evidence_sha256"), body.get("reason_category"))})
             elif self.path == "/v1/goals/suggest-milestones":
                 body = self._body()
                 if set(body) != {"objective"}:
@@ -1342,6 +1342,12 @@ class Handler(BaseHTTPRequestHandler):
                         step_index=body["step_index"], expected_step_id=body["expected_step_id"],
                         expected_job_id=body["expected_job_id"], result_sha256=body["result_sha256"],
                         result_excerpt=body["result_excerpt"])
+                elif action == "rebind_legacy":
+                    if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}:
+                        raise ValueError("historical goal result review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
+                        result_sha256=body["result_sha256"], result_excerpt=body["result_excerpt"])
                 elif action == "replan":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "revised_criterion"}:
                         raise ValueError("goal replan fields are invalid")

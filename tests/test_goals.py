@@ -496,6 +496,89 @@ def test_historical_unbound_goal_evidence_remains_readable_without_becoming_veri
         reopened.db.close()
 
 
+def test_legacy_unbound_step_blocks_final_completion_until_exact_owner_rebind(tmp_path):
+    store = Store(tmp_path / "goal-legacy-final-gate.sqlite")
+    service = TaskService(Settings(), store=store)
+    try:
+        goal = store.create_goal("Review two local results", ["Check first result", "Check second result"])
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(first, "completed", result="First saved synthetic result")
+        store.advance_goal_after_completed_job(first)
+        accept_saved(store, goal["id"], 0, "Earlier owner evidence", goal["steps"][0]["criterion_ids"])
+        steps = json.loads(store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])
+        del steps[0]["result_binding"]
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        store.db.commit()
+        second = store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        assert store.finish_job(second, "completed", result="Second saved synthetic result")
+        store.advance_goal_after_completed_job(second)
+        with pytest.raises(ValueError, match="earlier owner evidence lacks an exact result link"):
+            accept_saved(store, goal["id"], 1, "Later owner evidence", goal["steps"][1]["criterion_ids"])
+        assert store.get_goal(goal["id"])["state"] == "active"
+        assert store.get_goal(goal["id"])["steps"][1]["state"] == "completed"
+        original_evidence = store.get_goal(goal["id"])["steps"][0]["evidence"]
+        binding = accepted_result_binding(store, goal["id"], 0)
+        with pytest.raises(ValueError, match="changed"):
+            service.goal_action(goal["id"], "rebind_legacy", step_index=0,
+                                **{**binding, "result_sha256": "0" * 64})
+        rebound = service.goal_action(goal["id"], "rebind_legacy", step_index=0, **binding)
+        assert rebound["task_id"] is None and rebound["continued"] is False
+        assert rebound["goal"]["steps"][0]["evidence"] == original_evidence
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "current"
+        with pytest.raises(ValueError, match="already has a result link"):
+            service.goal_action(goal["id"], "rebind_legacy", step_index=0, **binding)
+        completed = accept_saved(store, goal["id"], 1, "Later owner evidence", goal["steps"][1]["criterion_ids"])
+        assert completed["state"] == "completed"
+        assert all(item["status"] == "current" for item in store.goal_evidence_bindings(goal["id"]))
+        assert store.jobs(10)[0]["id"] == second and len(store.jobs(10)) == 2
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_legacy_goal_rebind_api_requires_auth_and_exact_review_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "legacy-goal-rebind-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        store = server.tasks.store
+        goal = store.create_goal("Review historical local evidence", ["Check historical result", "Check next result"])
+        store.set_goal_state(goal["id"], "active")
+        job_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(job_id, "completed", result="Saved historical fixture result")
+        store.advance_goal_after_completed_job(job_id)
+        accept_saved(store, goal["id"], 0, "Original owner evidence", goal["steps"][0]["criterion_ids"])
+        steps = json.loads(store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()[0])
+        del steps[0]["result_binding"]
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        store.db.commit()
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        headers = {"Authorization": "Bearer legacy-goal-rebind-fixture-token", "Origin": "tauri://localhost",
+                   "Content-Type": "application/json"}
+        payload = {"action": "rebind_legacy", "step_index": 0, **accepted_result_binding(store, goal["id"], 0)}
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST"), timeout=2)
+        assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as extra:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps({**payload, "evidence": "overwrite"}).encode(),
+                                                        headers=headers, method="POST"), timeout=2)
+        assert extra.value.code == 400
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                            headers=headers, method="POST"), timeout=2) as response:
+            saved = json.loads(response.read())
+        assert saved["task_id"] is None and saved["continued"] is False
+        assert saved["goal"]["steps"][0]["evidence"] == "Original owner evidence"
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "current"
+        assert len(store.jobs(10)) == 1
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_owner_rejects_completed_result_then_revises_without_automatic_retry(tmp_path):
     store = Store(tmp_path / "goal-rejected-result.sqlite")
     prompts = []
@@ -2234,6 +2317,10 @@ def test_goal_milestone_suggestion_is_bounded_editable_and_inert(tmp_path):
         assert explicit["method"] == "explicit_clauses"
         assert explicit["acceptance_criteria"] == [
             "Inspect the local fixture", "Record the finding", "Verify the saved result"]
+        repeated = service.suggest_goal_milestones(
+            "Inspect   the local fixture\nInspect the local fixture; Record the finding")
+        assert repeated["method"] == "explicit_clauses"
+        assert repeated["acceptance_criteria"] == ["Inspect   the local fixture", "Record the finding"]
         assert "Nothing was saved, executed or sent" in explicit["disclosure"]
         assert store.goals() == [] and store.jobs(10) == []
 

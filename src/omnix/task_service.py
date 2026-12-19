@@ -18,7 +18,7 @@ from typing import Callable
 from .config import Settings
 from .scheduling import parse_schedule
 from .runtime import AgentRuntime
-from .store import Store, _LEARNING_SECRET_MARKERS
+from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .tools import call_with_optional_deadline
 from .worker_lock import WorkerLock
@@ -170,7 +170,9 @@ class TaskService:
                         raise ValueError("each suggested milestone must be 500 characters or fewer")
                     clauses = []
                     break
-                key = item.casefold()
+                # Match the durable goal validator so an owner can save the
+                # reviewed draft without a second duplicate-work surprise.
+                key = _goal_criterion_key(item)
                 if key not in seen:
                     clauses.append(item)
                     seen.add(key)
@@ -439,6 +441,10 @@ class TaskService:
                 return {"goal": saved, "task_id": linked, "continued": bool(linked),
                         "continuation_blocked": not bool(linked)}
             return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": bool(task_id)}
+        if action == "rebind_legacy":
+            goal = self.store.rebind_legacy_goal_step(goal_id, step_index, expected_step_id,
+                expected_job_id, result_sha256, result_excerpt)
+            return {"goal": goal, "task_id": None, "continued": False}
         if action == "replan":
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)
@@ -455,7 +461,7 @@ class TaskService:
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, rejection_reason)
             return {"goal": goal, "task_id": None, "continued": False}
-        raise ValueError("goal action must be start, resume, pause, cancel, accept_verified, reject, replan, reorder_future or review_recovery")
+        raise ValueError("goal action must be start, resume, pause, cancel, accept_verified, rebind_legacy, reject, replan, reorder_future or review_recovery")
 
     def schedules(self) -> list[dict]:
         """Return bounded local schedule controls without exposing full prompts."""

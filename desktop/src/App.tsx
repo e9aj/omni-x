@@ -193,7 +193,7 @@ type TaskItem = {
   created: number;
   updated: number;
 };
-type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
+type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
 type GoalOrderReview = { goalId: string; currentStep: number; expectedStepIds: string[]; orderedFutureStepIds: string[] };
@@ -835,6 +835,7 @@ export function App() {
   const [workforceProposalHistory, setWorkforceProposalHistory] = useState<Record<string, WorkforceProposalHistory>>({});
   const [workforceProposalHistoryBusy, setWorkforceProposalHistoryBusy] = useState<string>();
   const [workforceProposalHistoryError, setWorkforceProposalHistoryError] = useState<Record<string, string>>({});
+  const [workforceRejectionReasons, setWorkforceRejectionReasons] = useState<Record<string, string>>({});
   const [workforceHistory, setWorkforceHistory] = useState<WorkforceHistory>();
   const [workforceVersionSelected, setWorkforceVersionSelected] = useState<string>();
   const [workforceRestoring, setWorkforceRestoring] = useState(false);
@@ -1285,12 +1286,12 @@ export function App() {
     clipboardImageUrlRef.current = review.url;
     clipboardImageBlobRef.current = review.blob;
     setClipboardImageUrl(review.url);
-    setScreenOriginalAvailable(true);
+    setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenImageSize({ width: review.bounds.width, height: review.bounds.height });
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
-    setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. The original can be restored until this review is cleared or replaced. ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
+    setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. ${screenImageHistoryRef.current.canRestore ? "The source can be restored until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
   }
 
   async function previewReviewedScreenshotRedaction() {
@@ -1361,10 +1362,10 @@ export function App() {
     setClipboardImageUrl(review.url);
     setScreenImageSize({ width: dimensions.width, height: dimensions.height });
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
-    setScreenOriginalAvailable(true);
+    setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenOcrText("");
     setScreenNoteSavedPath("");
-    setClipboardImageStatus(`Applied the opaque image redaction locally. Review the image before OCR. The original remains available in this window for Restore until the screenshot review is cleared or replaced. ${review.blob.size <= 700_000 ? "This image meets the optional local OCR input size limit." : "This image is still above the optional local OCR input size limit."} Nothing was saved or sent.`);
+    setClipboardImageStatus(`Applied the opaque image redaction locally. Review the image before OCR. ${screenImageHistoryRef.current.canRestore ? "The source remains available for Restore until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "This image meets the optional local OCR input size limit." : "This image is still above the optional local OCR input size limit."} Nothing was saved or sent.`);
   }
 
   function restoreOriginalScreenshot() {
@@ -1387,6 +1388,14 @@ export function App() {
     setScreenOcrText("");
     setScreenNoteSavedPath("");
     setClipboardImageStatus(`Restored the original ${original.width} × ${original.height} screenshot in this window. The current review text was cleared; saved notes and the OS clipboard were not changed.`);
+  }
+
+  function discardRestorableScreenshotOriginal() {
+    if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!window.confirm("Forget the original screenshot in this window? You will keep the current reviewed image, but cannot restore the original here. The OS clipboard is unchanged.")) return;
+    if (!screenImageHistoryRef.current.discardOriginal(clipboardImageUrlRef.current)) return;
+    setScreenOriginalAvailable(false);
+    setClipboardImageStatus("The restorable original was released from this window. The current reviewed image and text were kept. The OS clipboard was not changed.");
   }
 
   async function previewReviewedScreenshotResize(percent: ScreenResizePercent) {
@@ -1456,12 +1465,12 @@ export function App() {
     clipboardImageUrlRef.current = review.url;
     clipboardImageBlobRef.current = review.blob;
     setClipboardImageUrl(review.url);
-    setScreenOriginalAvailable(true);
+    setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenImageSize({ width: review.width, height: review.height });
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
-    setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. The original can be restored. ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
+    setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. ${screenImageHistoryRef.current.canRestore ? "The source can be restored." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
   }
 
   async function reviewScreenshotTextLocally() {
@@ -3889,6 +3898,32 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
+  async function linkHistoricalGoalResult(goal: GoalItem, step: GoalStep, stepIndex: number) {
+    const review = goalResultReview;
+    const excerpt = goalResultExcerpt.trim();
+    const status = goalBindingReview?.goalId === goal.id ? goalBindingReview.bindings[stepIndex] : null;
+    if (goalBusy || status?.step_id !== step.id || status.status !== "legacy_owner_evidence" ||
+        !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id ||
+        excerpt.length < 8 || excerpt.length > 500 || !review.result.includes(excerpt)) return;
+    if (!window.confirm(`Link the saved owner evidence for milestone ${stepIndex + 1} to this exact historical task result? This preserves the existing evidence, creates no task, and does not independently judge its quality.`)) return;
+    setGoalBusy(true); setModelsError(undefined);
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(review.result));
+      const resultSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const response = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", {
+        id: goal.id, action: "rebind_legacy", stepIndex, expectedStepId: step.id,
+        expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt,
+      });
+      if (response?.goal?.id !== goal.id || response.task_id !== null || response.continued !== false ||
+          response.goal.steps[stepIndex]?.id !== step.id || response.goal.steps[stepIndex]?.evidence !== step.evidence ||
+          response.goal.steps[stepIndex]?.result_binding?.result_sha256 !== resultSha256) {
+        throw new Error("Historical result link was not confirmed.");
+      }
+      setGoals((items) => items.map((item) => item.id === goal.id ? response.goal : item));
+      setGoalBindingReview(null); setGoalResultReview(null); setGoalResultExcerpt("");
+    } catch (error) { setModelsError(String(error)); }
+    finally { setGoalBusy(false); }
+  }
   async function replanGoalStep(goal: GoalItem, step: GoalStep, stepIndex: number) {
     const key = `${goal.id}:${step.id}`;
     const revised = (goalReplanDraft[key] ?? "").trim();
@@ -4049,11 +4084,16 @@ export function App() {
     } catch (error) { setWorkforceLearningStatus("Workforce analysis failed."); setModelsError(String(error)); }
   }
   async function decideWorkforceImprovement(proposal: WorkforceLearning["improvement_proposals"][number], decision: "approved" | "rejected" | "refresh" | "withdraw") {
+    const reasonCategory = decision === "rejected" ? workforceRejectionReasons[proposal.id] : undefined;
+    if (decision === "rejected" && !["unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"].includes(reasonCategory ?? "")) {
+      setWorkforceLearningStatus("Choose a fixed reason before rejecting this proposal. No instruction changed."); return;
+    }
     try {
-      const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: proposal.evidence_sha256 });
+      const result = await invoke<{ proposal: { id: string; state: string } }>("backend_workforce_proposal_decide", { id: proposal.id, decision, expectedEvidenceSha256: proposal.evidence_sha256, reasonCategory });
       if (result?.proposal?.id !== proposal.id || result.proposal.state !== (decision === "refresh" ? "pending" : decision === "withdraw" ? "rejected" : decision)) throw new Error("Proposal review result did not match the selected proposal.");
       setWorkforceProposalHistory((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
       await refreshWorkforceLearning();
+      if (decision === "rejected") setWorkforceRejectionReasons((items) => { const next = { ...items }; delete next[proposal.id]; return next; });
       if (decision === "withdraw") setWorkforceLearningStatus("Approval withdrawn. The proposal can no longer be staged or applied; saved evidence and decisions remain available.");
     } catch { setWorkforceLearningStatus("The proposal evidence or team changed. Refresh the learning history before deciding again."); }
   }
@@ -6207,6 +6247,11 @@ export function App() {
                       </div>}
                       {Boolean(item.prior_job_ids?.length) && <p role="note">Earlier task attempts retained in the local checkpoint: {item.prior_job_ids?.length}</p>}
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
+                      {item.state === "accepted" && index < goal.current_step && goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalBindingReview.bindings[index]?.status === "legacy_owner_evidence" && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
+                        <p role="alert">This earlier owner acceptance has no exact saved-result link. The goal cannot complete until you review and link its original completed task result.</p>
+                        <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load historical task result</button>
+                        {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div><textarea aria-label={`Historical task result for milestone ${index + 1}`} readOnly rows={10} value={goalResultReview.result} /><label>Literal historical result excerpt<input aria-label={`Historical result excerpt for milestone ${index + 1}`} minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label><button type="button" disabled={goalBusy || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void linkHistoricalGoalResult(goal, item, index)}>Link saved evidence to reviewed result</button></div>}
+                      </div>}
                       {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
                       {waitingForEvidence && <div>
                         <strong>Review the result against the assigned acceptance criterion</strong>
@@ -6318,7 +6363,7 @@ export function App() {
                   <p className="muted">Revision comparison: {proposal.comparison.status === "observational" ? `${proposal.comparison.baseline_settled_tasks} baseline and ${proposal.comparison.follow_up_settled_tasks} follow-up settled tasks; failure-rate change ${proposal.comparison.failed_rate_delta == null ? "unavailable" : `${(proposal.comparison.failed_rate_delta * 100).toFixed(1)} percentage points`}` : `awaiting at least three settled follow-up tasks (${proposal.comparison.follow_up_settled_tasks} observed)`}. Rating change {proposal.comparison.average_rating_delta ?? "unavailable"}/5; duration change {proposal.comparison.average_duration_seconds_delta ?? "unavailable"} s; provider-reported token change {proposal.comparison.average_tokens_per_task_delta ?? "unavailable"} per task with usage ({proposal.comparison.baseline_token_tasks} baseline, {proposal.comparison.follow_up_token_tasks} follow-up). Missing values mean fewer than three comparable observations. These differences do not establish causation.</p>
                   {proposal.state === "applied" && proposal.active_on_current_revision && proposal.deterioration_signal && <button type="button" disabled={!status.connected || workforceRestoring} onClick={() => void rollbackDeterioratedImprovement(proposal)}>{workforceRestoring ? "Checking current evidence…" : "Review rollback to original revision"}</button>}
                   {(proposal.state === "pending" || proposal.state === "approved") && <button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "refresh")}>Refresh saved outcome evidence</button>}
-                  {proposal.state === "pending" && <div><button type="button" aria-label={`Approve improvement proposal ${proposal.id}`} disabled={!status.connected || proposal.evidence_current !== true} onClick={() => void decideWorkforceImprovement(proposal, "approved")}>Approve for review</button><button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "rejected")}>Reject</button></div>}
+                  {proposal.state === "pending" && <div><button type="button" aria-label={`Approve improvement proposal ${proposal.id}`} disabled={!status.connected || proposal.evidence_current !== true} onClick={() => void decideWorkforceImprovement(proposal, "approved")}>Approve for review</button><label>Why reject this proposal?<select aria-label={`Reject reason for improvement proposal ${proposal.id}`} value={workforceRejectionReasons[proposal.id] ?? ""} onChange={(event) => setWorkforceRejectionReasons((items) => ({ ...items, [proposal.id]: event.target.value }))}><option value="">Choose a reason</option><option value="unsafe_instruction">Unsafe instruction</option><option value="insufficient_evidence">Insufficient evidence</option><option value="wrong_role">Wrong specialist role</option><option value="not_useful">Not useful</option></select></label><button type="button" disabled={!status.connected || !workforceRejectionReasons[proposal.id]} onClick={() => void decideWorkforceImprovement(proposal, "rejected")}>Reject with reason</button></div>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected || proposal.evidence_current !== true} onClick={() => stageWorkforceImprovement(proposal)}>Review in exact Workforce draft</button>}
                   {proposal.state === "approved" && <button type="button" disabled={!status.connected} onClick={() => void decideWorkforceImprovement(proposal, "withdraw")}>Withdraw approval</button>}
                   {proposal.state === "applied" && <small>Applied in revision {proposal.applied_revision?.slice(0, 12) ?? "unavailable"}. {proposal.active_on_current_revision ? "Monitor later outcomes; use Workforce version history to restore if needed." : "This revision is no longer current. Follow-up measurements are historical; review the current team in version history before making another change."}</small>}
@@ -6336,6 +6381,7 @@ export function App() {
                         {event.evidence && <span> · {event.evidence.failed_tasks}/{event.evidence.settled_tasks} failed; {event.evidence.rating_count} owner ratings ({event.evidence.average_user_rating ?? "n/a"}/5); {event.evidence.duration_samples} duration samples ({event.evidence.average_duration_seconds ?? "n/a"} s average); {event.evidence.provider_reported_token_samples} provider usage samples ({event.evidence.average_provider_reported_tokens ?? "n/a"} tokens per task with usage)</span>}
                         {event.evidence_sha256 && <span> · evidence {event.evidence_sha256.slice(0, 12)}</span>}
                         {event.approval_revoked && <span> · earlier approval revoked for fresh review</span>}
+                        {event.reason_category && <span> · reason {event.reason_category.replaceAll("_", " ")}</span>}
                         {event.applied_revision && <span> · team revision {event.applied_revision.slice(0, 12)}</span>}
                       </li>)}</ol>
                     </>}
@@ -6531,12 +6577,12 @@ export function App() {
                 <button type="button" onClick={() => void previewReviewedScreenshotCrop()}>{screenCropBusy ? "Preparing preview…" : "Preview selected crop"}</button>
                 {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 <button type="button" onClick={() => void previewReviewedScreenshotRedaction()}>{screenCropBusy ? "Preparing preview…" : "Preview opaque redaction of selected region"}</button>
-                {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">The selected {screenRedactReview.bounds.width} × {screenRedactReview.bounds.height} pixel area is opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged; the original remains in memory for Restore after applying.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
-                {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
+                {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">The selected {screenRedactReview.bounds.width} × {screenRedactReview.bounds.height} pixel area is opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged. A source remains restorable only until you choose Forget original.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
+                {screenOriginalAvailable && <><button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button><button type="button" onClick={discardRestorableScreenshotOriginal}>Forget original in this window</button></>}
               </fieldset>}
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenResizeBusy || screenCropBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Make a smaller local OCR image</legend>
-                <p className="muted">If the full screenshot is above the 700 KB local OCR limit, preview a smaller copy without cropping away text. Resizing may make small writing harder to read. Check the exact preview before applying; the original remains available to restore. The image stays in this window.</p>
+                <p className="muted">If the full screenshot is above the 700 KB local OCR limit, preview a smaller copy without cropping away text. Resizing may make small writing harder to read. Check the exact preview before applying. A forgotten source cannot be restored in this window. The image stays local.</p>
                 <button type="button" onClick={() => void previewReviewedScreenshotResize(75)}>Preview at 75%</button>
                 <button type="button" onClick={() => void previewReviewedScreenshotResize(50)}>Preview at 50%</button>
                 {screenResizeReview && <div className="candidate" aria-label="Exact smaller screenshot preview"><p role="status">{screenResizeReview.width} × {screenResizeReview.height} pixels · {screenResizeReview.blob.size.toLocaleString()} bytes. {screenResizeReview.blob.size <= 700_000 ? "Within the local OCR input size limit; an OCR engine is still required." : "Still above the local OCR input size limit."} Review text legibility before applying. The current screenshot and reviewed text are unchanged.</p><img className="clipboard-image-preview" src={screenResizeReview.url} alt="Exact smaller local screenshot preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotResize}>Apply reviewed smaller image</button><button type="button" onClick={() => { clearScreenResizeReview(); setClipboardImageStatus("Smaller image preview discarded. The screenshot and reviewed text were kept."); }}>Discard smaller image preview</button></div>}

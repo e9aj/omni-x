@@ -1459,11 +1459,62 @@ class Store:
             finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)
             all_runs_completed = all(item.get("job_id") and (self.db.execute("SELECT state FROM jobs WHERE id=?", (item["job_id"],)).fetchone() or {"state": None})["state"] == "completed" for item in steps)
             finished = finished and all_runs_completed
+            if finished and any(item.get("state") == "accepted" and not isinstance(item.get("result_binding"), dict) for item in steps):
+                raise ValueError("earlier owner evidence lacks an exact result link; review it before completing this goal")
             state = "completed" if finished else row["state"]
             cursor = step_index if finished else step_index + 1
             self.db.execute("UPDATE goals SET steps_json=?,state=?,current_step=?,updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), state, cursor, time.time(), ident))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_evidence_accepted',?,?)", (ident, f"Owner accepted evidence for milestone {step_index + 1}", time.time()))
+        return self.get_goal(ident)
+
+    @_locked
+    def rebind_legacy_goal_step(self, ident: str, step_index: int, expected_step_id: str,
+                                expected_job_id: str, result_sha256: str, result_excerpt: str) -> dict:
+        """Bind historical owner evidence to its saved result without replacing that evidence."""
+        if (isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0
+                or not isinstance(expected_step_id, str) or len(expected_step_id) != 36
+                or not isinstance(expected_job_id, str) or len(expected_job_id) != 36
+                or not isinstance(result_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", result_sha256)
+                or not isinstance(result_excerpt, str) or not 8 <= len(result_excerpt) <= 500
+                or not result_excerpt.strip() or "\x00" in result_excerpt
+                or _LEARNING_SECRET_MARKERS.search(result_excerpt)):
+            raise ValueError("legacy result review requires an exact task, digest and bounded excerpt")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"active", "paused"}:
+                raise ValueError("goal is not open for historical evidence review")
+            steps = json.loads(row["steps_json"])
+            if not step_index < row["current_step"] or step_index >= len(steps):
+                raise ValueError("only an earlier accepted milestone can be linked")
+            step = steps[step_index]
+            if (step.get("id") != expected_step_id or step.get("job_id") != expected_job_id
+                    or step.get("state") != "accepted" or step.get("result_binding") is not None
+                    or not step.get("evidence") or not step.get("accepted_criteria")):
+                raise ValueError("historical milestone changed or already has a result link")
+            job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
+            if not job or job["state"] != "completed" or not isinstance(job["result"], str):
+                raise ValueError("historical task result is unavailable")
+            active = self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+                (expected_job_id,)).fetchone()
+            if active:
+                raise ValueError("specialist tasks must settle before historical review")
+            digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
+            position = job["result"].find(result_excerpt)
+            if digest != result_sha256 or position < 0:
+                raise ValueError("historical task result changed; review it again")
+            step["result_binding"] = {"method": "exact_result_excerpt", "job_id": expected_job_id,
+                                      "result_sha256": digest,
+                                      "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
+                                      "excerpt_start": position, "excerpt_length": len(result_excerpt)}
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?",
+                            (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_legacy_evidence_linked',?,?)",
+                            (ident, f"Owner linked historical milestone {step_index + 1} to its exact saved task result", now))
         return self.get_goal(ident)
 
     @_locked
@@ -3029,11 +3080,18 @@ class Store:
 
     @_locked
     def decide_workforce_improvement_proposal(self, ident: str, decision: str,
-                                              expected_evidence_sha256: str | None = None) -> dict:
+                                              expected_evidence_sha256: str | None = None,
+                                              reason_category: str | None = None) -> dict:
         if decision not in {"approved", "rejected", "refresh", "withdraw"}:
             raise ValueError("proposal decision must be approved, rejected, withdrawn or refresh")
         if not isinstance(expected_evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256):
             raise ValueError("exact reviewed improvement evidence is required")
+        if decision == "rejected":
+            if not isinstance(reason_category, str) or reason_category not in {
+                    "unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"}:
+                raise ValueError("a fixed rejection reason category is required")
+        elif reason_category is not None:
+            raise ValueError("a rejection reason is only valid for rejection")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             proposal_row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
@@ -3068,8 +3126,10 @@ class Store:
                                       (target_state, now, ident, expected_state))
                 if cur.rowcount != 1:
                     raise ValueError("improvement proposal is no longer reviewable")
-                self._record_improvement_event(ident, "withdrawn" if decision == "withdraw" else decision,
-                    {"evidence_sha256": self._improvement_evidence_sha256(json.loads(proposal["evidence_json"]))}, now)
+                detail = {"evidence_sha256": self._improvement_evidence_sha256(json.loads(proposal["evidence_json"]))}
+                if decision == "rejected":
+                    detail["reason_category"] = reason_category
+                self._record_improvement_event(ident, "withdrawn" if decision == "withdraw" else decision, detail, now)
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
         value["evidence"] = json.loads(value.pop("evidence_json"))
@@ -3108,9 +3168,13 @@ class Store:
                 detail = json.loads(row["detail"])
             except (TypeError, ValueError):
                 raise ValueError("improvement history contains invalid event metadata") from None
+            if not isinstance(detail, dict):
+                raise ValueError("improvement history contains invalid event metadata")
             fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
                       {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind == "refreshed" else
-                      {"evidence_sha256"} if kind in {"approved", "rejected", "withdrawn"} else
+                      {"evidence_sha256"} if kind in {"approved", "withdrawn"} else
+                      {"evidence_sha256", "reason_category"} if kind == "rejected" and "reason_category" in detail else
+                      {"evidence_sha256"} if kind == "rejected" else
                       {"applied_revision", "evidence_sha256"} if kind == "applied" else {"applied_revision"})
             if not isinstance(detail, dict) or set(detail) != fields:
                 raise ValueError("improvement history contains invalid event metadata")
@@ -3118,6 +3182,10 @@ class Store:
                 if key in detail and (not isinstance(detail[key], str) or not re.fullmatch(r"[0-9a-f]{64}", detail[key])):
                     raise ValueError("improvement history contains invalid event metadata")
             if kind == "refreshed" and not isinstance(detail["approval_revoked"], bool):
+                raise ValueError("improvement history contains invalid event metadata")
+            if kind == "rejected" and "reason_category" in detail and (
+                    not isinstance(detail["reason_category"], str) or detail["reason_category"] not in {
+                        "unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"}):
                 raise ValueError("improvement history contains invalid event metadata")
             if "evidence" in detail:
                 evidence = detail["evidence"]

@@ -1918,12 +1918,18 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_workforce_proposal_decide(id: String, decision: String, expected_evidence_sha256: Option<String>) state {
+    backend_workforce_proposal_decide(id: String, decision: String, expected_evidence_sha256: Option<String>, reason_category: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid improvement proposal identifier".into()); }
         if !matches!(decision.as_str(), "approved" | "rejected" | "refresh" | "withdraw") { return Err("invalid improvement proposal decision".into()); }
         let digest = expected_evidence_sha256.ok_or("improvement evidence digest is required")?;
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("improvement evidence digest is invalid".into()); }
-        let body = json!({"decision": decision, "expected_evidence_sha256": digest});
+        if decision == "rejected" && !matches!(reason_category.as_deref(), Some("unsafe_instruction" | "insufficient_evidence" | "wrong_role" | "not_useful")) {
+            return Err("a fixed improvement rejection reason is required".into());
+        }
+        if decision != "rejected" && reason_category.is_some() { return Err("rejection reason is invalid for this decision".into()); }
+        let body = if decision == "rejected" {
+            json!({"decision": decision, "expected_evidence_sha256": digest, "reason_category": reason_category})
+        } else { json!({"decision": decision, "expected_evidence_sha256": digest}) };
         request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}"), Some(body))
     }
 }
@@ -1967,15 +1973,19 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>, proposal_sha256: Option<String>, owner_note: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept_verified" | "reject" | "modify" | "replan" | "review_recovery") { return Err("invalid goal action".into()); }
-        let body = if action == "accept_verified" {
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept_verified" | "rebind_legacy" | "reject" | "modify" | "replan" | "review_recovery") { return Err("invalid goal action".into()); }
+        let body = if action == "accept_verified" || action == "rebind_legacy" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
             let job_id = expected_job_id.ok_or("expected task identifier is required")?;
             let digest = result_sha256.ok_or("task result digest is required")?;
             let excerpt = result_excerpt.ok_or("task result excerpt is required")?;
             let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
             if !valid_id(&step_id) || !valid_id(&job_id) || digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(8..=500).contains(&excerpt.len()) { return Err("verified goal evidence is invalid".into()); }
-            json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "result_sha256": digest, "result_excerpt": excerpt})
+            if action == "rebind_legacy" {
+                json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "result_sha256": digest, "result_excerpt": excerpt})
+            } else {
+                json!({"action": action, "evidence": evidence.unwrap_or_default(), "accepted_criteria": accepted_criteria.unwrap_or_default(), "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "result_sha256": digest, "result_excerpt": excerpt})
+            }
         }
         else if action == "reject" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;

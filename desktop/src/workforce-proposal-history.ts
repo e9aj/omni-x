@@ -8,6 +8,7 @@ export type WorkforceProposalHistory = {
     evidence_sha256?: string;
     previous_evidence_sha256?: string;
     approval_revoked?: boolean;
+    reason_category?: "unsafe_instruction" | "insufficient_evidence" | "wrong_role" | "not_useful";
     applied_revision?: string;
     evidence?: {
       settled_tasks: number; failed_tasks: number; rating_count: number;
@@ -40,7 +41,8 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
     const base = ["kind", "created"];
     const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
       kind === "refreshed" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
-      kind === "approved" || kind === "rejected" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
+      kind === "approved" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
+      kind === "rejected" ? [...base, "evidence_sha256", ...("reason_category" in row ? ["reason_category"] : [])] :
       kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
       kind === "rolled_back" ? [...base, "applied_revision"] : [];
     if (!expected.length || !exactKeys(row, expected) || typeof row.created !== "number" ||
@@ -48,7 +50,8 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
         ("evidence_sha256" in row && !digest(row.evidence_sha256)) ||
         ("previous_evidence_sha256" in row && !digest(row.previous_evidence_sha256)) ||
         ("applied_revision" in row && !digest(row.applied_revision)) ||
-        (kind === "refreshed" && typeof row.approval_revoked !== "boolean")) {
+        (kind === "refreshed" && typeof row.approval_revoked !== "boolean") ||
+        (kind === "rejected" && "reason_category" in row && !["unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"].includes(String(row.reason_category)))) {
       throw new Error("Proposal history event is invalid.");
     }
     let evidence: WorkforceProposalHistory["events"][number]["evidence"];
@@ -90,6 +93,7 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
       ...(digest(row.evidence_sha256) ? { evidence_sha256: row.evidence_sha256 } : {}),
       ...(digest(row.previous_evidence_sha256) ? { previous_evidence_sha256: row.previous_evidence_sha256 } : {}),
       ...(typeof row.approval_revoked === "boolean" ? { approval_revoked: row.approval_revoked } : {}),
+      ...(typeof row.reason_category === "string" ? { reason_category: row.reason_category as WorkforceProposalHistory["events"][number]["reason_category"] } : {}),
       ...(digest(row.applied_revision) ? { applied_revision: row.applied_revision } : {}),
       ...(evidence ? { evidence } : {}),
     };

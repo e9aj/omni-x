@@ -745,10 +745,16 @@ def test_improvement_approval_fails_when_owner_rating_signal_disappears(tmp_path
         with pytest.raises(ValueError, match="exact reviewed improvement evidence"):
             store.decide_workforce_improvement_proposal(proposal["id"], "rejected")
         with pytest.raises(ValueError, match="proposal evidence changed"):
-            store.decide_workforce_improvement_proposal(proposal["id"], "rejected", "0" * 64)
-        rejected = store.decide_workforce_improvement_proposal(proposal["id"], "rejected", proposal["evidence_sha256"])
+            store.decide_workforce_improvement_proposal(proposal["id"], "rejected", "0" * 64, "insufficient_evidence")
+        with pytest.raises(ValueError, match="fixed rejection reason"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "rejected", proposal["evidence_sha256"])
+        with pytest.raises(ValueError, match="fixed rejection reason"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "rejected", proposal["evidence_sha256"], ["private text"])
+        rejected = store.decide_workforce_improvement_proposal(proposal["id"], "rejected", proposal["evidence_sha256"], "insufficient_evidence")
         assert rejected["state"] == "rejected"
-        assert [item["kind"] for item in store.workforce_improvement_history(proposal["id"])["events"]] == [
+        history = store.workforce_improvement_history(proposal["id"])["events"]
+        assert history[-1]["reason_category"] == "insufficient_evidence"
+        assert [item["kind"] for item in history] == [
             "generated", "rejected"]
     finally:
         store.db.close()
@@ -992,12 +998,20 @@ def test_workforce_improvement_analysis_and_decision_api_require_local_authentic
             refreshed = json.load(response)["proposal"]
         assert refreshed["state"] == "pending" and refreshed["evidence"]["settled_tasks"] == 4
         assert "private later API" not in json.dumps(refreshed)
+        missing_reason = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
+            data=json.dumps({"decision": "rejected", "expected_evidence_sha256": refreshed["evidence_sha256"]}).encode(),
+            headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as unbound_reason:
+            urllib.request.urlopen(missing_reason, timeout=3)
+        assert unbound_reason.value.code == 400
+        unbound_reason.value.close()
         with pytest.raises(urllib.error.HTTPError) as old_card:
             urllib.request.urlopen(decide, timeout=3)
         assert old_card.value.code == 400
         old_card.value.close()
         stale_reject = urllib.request.Request(f"{base}/v1/workforce/learning/proposals/{proposal['id']}",
-            data=json.dumps({"decision": "rejected", "expected_evidence_sha256": proposal["evidence_sha256"]}).encode(),
+            data=json.dumps({"decision": "rejected", "expected_evidence_sha256": proposal["evidence_sha256"],
+                             "reason_category": "insufficient_evidence"}).encode(),
             headers=headers, method="POST")
         with pytest.raises(urllib.error.HTTPError) as old_reject_card:
             urllib.request.urlopen(stale_reject, timeout=3)

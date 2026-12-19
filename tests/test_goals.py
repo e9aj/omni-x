@@ -552,7 +552,7 @@ def test_historical_unbound_goal_evidence_remains_readable_without_becoming_veri
         reopened.db.close()
 
 
-def test_legacy_unbound_step_blocks_final_completion_until_exact_owner_rebind(tmp_path):
+def test_legacy_unbound_step_blocks_next_dispatch_until_exact_owner_rebind(tmp_path):
     store = Store(tmp_path / "goal-legacy-final-gate.sqlite")
     service = TaskService(Settings(), store=store)
     try:
@@ -566,13 +566,11 @@ def test_legacy_unbound_step_blocks_final_completion_until_exact_owner_rebind(tm
         del steps[0]["result_binding"]
         store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
         store.db.commit()
-        second = store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
-        assert store.finish_job(second, "completed", result="Second saved synthetic result")
-        store.advance_goal_after_completed_job(second)
         with pytest.raises(ValueError, match="earlier owner evidence lacks an exact result link"):
-            accept_saved(store, goal["id"], 1, "Later owner evidence", goal["steps"][1]["criterion_ids"])
+            store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        assert len(store.jobs(10)) == 1
         assert store.get_goal(goal["id"])["state"] == "active"
-        assert store.get_goal(goal["id"])["steps"][1]["state"] == "completed"
+        assert store.get_goal(goal["id"])["steps"][1]["state"] == "pending"
         original_evidence = store.get_goal(goal["id"])["steps"][0]["evidence"]
         binding = accepted_result_binding(store, goal["id"], 0)
         with pytest.raises(ValueError, match="changed"):
@@ -584,12 +582,47 @@ def test_legacy_unbound_step_blocks_final_completion_until_exact_owner_rebind(tm
         assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "current"
         with pytest.raises(ValueError, match="already has a result link"):
             service.goal_action(goal["id"], "rebind_legacy", step_index=0, **binding)
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed synthetic first result", first))
+        with pytest.raises(ValueError, match="earlier owner evidence result changed or is missing"):
+            store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("First saved synthetic result", first))
+        second = store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        assert store.finish_job(second, "completed", result="Second saved synthetic result")
+        store.advance_goal_after_completed_job(second)
         completed = accept_saved(store, goal["id"], 1, "Later owner evidence", goal["steps"][1]["criterion_ids"])
         assert completed["state"] == "completed"
         assert all(item["status"] == "current" for item in store.goal_evidence_bindings(goal["id"]))
         assert store.jobs(10)[0]["id"] == second and len(store.jobs(10)) == 2
     finally:
         service.close()
+        store.db.close()
+
+
+def test_changed_prior_goal_result_blocks_later_acceptance_without_erasing_evidence(tmp_path):
+    store = Store(tmp_path / "goal-changed-prior-evidence.sqlite")
+    try:
+        goal = store.create_goal("Review two results", ["Check first result", "Check second result"])
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(first, "completed", result="First saved synthetic result")
+        store.advance_goal_after_completed_job(first)
+        accept_saved(store, goal["id"], 0, "Owner checked first result", goal["steps"][0]["criterion_ids"])
+        second = store.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        assert store.finish_job(second, "completed", result="Second saved synthetic result")
+        store.advance_goal_after_completed_job(second)
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed synthetic result", first))
+        assert store.goal_evidence_bindings(goal["id"])[0]["status"] == "changed_or_missing"
+        with pytest.raises(ValueError, match="earlier owner evidence result changed or is missing"):
+            accept_saved(store, goal["id"], 1, "Owner checked second result", goal["steps"][1]["criterion_ids"])
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == "active"
+        assert saved["steps"][0]["evidence"] == "Owner checked first result"
+        assert saved["steps"][1]["state"] == "completed"
+        assert len(store.jobs(10)) == 2
+    finally:
         store.db.close()
 
 

@@ -1230,7 +1230,7 @@ class Store:
     @_locked
     def pause_blocked_goal_continuation(self, ident: str, step_index: int,
                                         expected_step_id: str) -> bool:
-        """Stop an exact unbound cursor when fresh execution policy blocks it.
+        """Stop an exact unbound cursor when fresh execution or evidence checks block it.
 
         The owner can review settings and explicitly Resume later. A job
         queued by another worker wins the race and is never unbound here.
@@ -1251,7 +1251,7 @@ class Store:
             self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=?", (now, ident))
             self.db.execute(
                 "INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',?,?)",
-                (ident, "Next milestone was not queued under current runtime policy; owner review and explicit Resume required", now),
+                (ident, "Next milestone was not queued under current execution or saved-evidence checks; owner review and explicit Resume required", now),
             )
         return True
 
@@ -1326,6 +1326,7 @@ class Store:
             steps = json.loads(row["steps_json"])
             if any(prior.get("state") != "accepted" for prior in steps[:step_index]):
                 raise ValueError("owner evidence is required before the next goal milestone")
+            self._require_prior_goal_bindings_locked(ident, step_index)
             step = steps[step_index]
             if expected_step_id is not None and step.get("id") != expected_step_id:
                 raise ValueError("goal milestone changed; reload before queueing")
@@ -1436,6 +1437,7 @@ class Store:
                 raise ValueError("specialist tasks must settle before owner evidence review")
             if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
                 raise ValueError("goal milestone changed; reload before accepting evidence")
+            self._require_prior_goal_bindings_locked(ident, step_index)
             digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
             if digest != result_sha256:
                 raise ValueError("completed task result changed; review it again")
@@ -1547,6 +1549,16 @@ class Store:
                             status = "current"
             statuses.append({"step_index": index, "step_id": step.get("id"), "status": status})
         return statuses
+
+    def _require_prior_goal_bindings_locked(self, ident: str, step_index: int) -> None:
+        """Prevent later dispatch or acceptance when earlier evidence lost its saved result."""
+        if step_index <= 0:
+            return
+        for item in self.goal_evidence_bindings(ident)[:step_index]:
+            if item["status"] == "legacy_owner_evidence":
+                raise ValueError("earlier owner evidence lacks an exact result link; review it before continuing")
+            if item["status"] != "current":
+                raise ValueError("earlier owner evidence result changed or is missing; review before continuing")
 
     def _goal_recovery_proposal_locked(self, ident: str, step_index: int) -> dict:
         """Describe a failed exact job using state and allowance, never its raw output."""

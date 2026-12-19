@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
+import pytest
+
 from omnix.desktop_server import DesktopServer, Handler
 
 
@@ -54,3 +56,10 @@ def test_failed_optional_initialisation_can_be_retried(monkeypatch):
         assert factory.call_count == 2
     finally:
         server.server_close()
+
+
+def test_startup_benchmark_child_rejects_missing_synthetic_root(monkeypatch):
+    from scripts.benchmark_desktop_initialisation import child
+    monkeypatch.delenv("OMNIX_BENCHMARK_ROOT", raising=False)
+    with pytest.raises(RuntimeError, match="disposable synthetic"):
+        child()

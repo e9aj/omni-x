@@ -13,6 +13,14 @@ from pathlib import Path
 
 
 def child() -> None:
+    root = Path(os.environ.get("OMNIX_BENCHMARK_ROOT", "")).resolve()
+    temp = Path(tempfile.gettempdir()).resolve()
+    if (not os.environ.get("OMNIX_BENCHMARK_ROOT") or root.parent.parent != temp
+            or not root.parent.name.startswith("omnix-startup-benchmark-")
+            or not root.name.isdecimal() or not root.is_dir()
+            or any(os.environ.get(key) != str(root / name) for key, name in (
+                ("OMNIX_DATA_DIR", "data"), ("OMNIX_VAULT_DIR", "vault"), ("OMNIX_SKILLS_DIR", "skills")))):
+        raise RuntimeError("A disposable synthetic benchmark directory is required")
     start = time.perf_counter_ns()
     from omnix.desktop_server import DesktopServer, Handler
     imported = time.perf_counter_ns()
@@ -39,7 +47,7 @@ def main() -> None:
             fixture = Path(root) / str(index)
             fixture.mkdir()
             env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "COMSPEC") if key in os.environ}
-            env.update({"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+            env.update({"OMNIX_BENCHMARK_ROOT": str(fixture), "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
                         "PYTHONNOUSERSITE": "1", "OMNIX_DATA_DIR": str(fixture / "data"),
                         "OMNIX_VAULT_DIR": str(fixture / "vault"), "OMNIX_SKILLS_DIR": str(fixture / "skills"),
                         "HOME": str(fixture), "USERPROFILE": str(fixture),

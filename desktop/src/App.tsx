@@ -7535,7 +7535,7 @@ export function App() {
           <section className="panel panel-settings">
             <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
             <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => setSettingsTab(tab)}>{tab}</button>)}
+              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; setSettingsTab(tab); }}>{tab}</button>)}
             </div>
             {settingsTab === "Profile" ? <div className="profile-settings settings-grid">
               <section className="profile-identity">

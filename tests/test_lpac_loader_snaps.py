@@ -59,6 +59,8 @@ def test_loader_snap_classifier_never_returns_raw_paths_or_debug_text():
     assert classify_snap(private) == ("python313.dll", "0xc0000022")
     assert classify_snap("LDR: python313.dll status 0x00000000 failed with 0xc0000022") == ("python313.dll", "0xc0000022")
     assert classify_snap("LDR: D:\\secret\\unknown.dll error 0xC0000135") == ("other_or_unavailable", "0xc0000135")
+    assert classify_snap("1234:5678 - LdrpLoadDllInternal - RETURN: Status: 0xC0000022") == ("other_or_unavailable", "0xc0000022")
+    assert classify_snap("1234:5678 - LdrpFindKnownDll - RETURN: Status: 0x00000000") is None
     assert classify_snap("LDR: python313.dll loaded 0x00000000") is None
     assert classify_snap(private * 100) is None
 

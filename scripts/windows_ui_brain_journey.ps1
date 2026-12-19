@@ -1150,6 +1150,9 @@ function Test-DesktopSettingsPersistence {
     sidebarCollapsed = $portableProfile.sidebarCollapsed; communication = $portableProfile.communication; reasoning = $portableProfile.reasoning
     api_key = 'synthetic-must-not-import'
   }
+  # A successful import closes its reviewed editor. Reopen the actual
+  # import control before testing that unsupported credential fields fail.
+  Invoke-DesktopButton 'Import from JSON' -ForcePointer
   Set-DesktopValue 'Workspace profile JSON' ($unsafePortable | ConvertTo-Json -Depth 6 -Compress)
   Invoke-DesktopButton 'Review profile preferences' -ForcePointer
   if (-not (Find-DesktopTextContaining 'unsupported fields')) { throw 'Portable workspace importer accepted a credential-shaped unsupported field' }
@@ -1718,6 +1721,24 @@ function Find-DesktopTextContaining([string]$fragment, [int]$attempts = 30) {
   throw "Packaged desktop text unavailable: $fragment"
 }
 
+function Assert-DesktopMigrationReviewMarked {
+  try { [void](Find-DesktopTextContaining 'Exact full note marked reviewed for this export.' 30); return }
+  catch {
+    # Classify only fixed application messages. Never print imported note text,
+    # conversation titles, paths or the caught UI Automation exception.
+    $reason = 'undelivered_or_unavailable'
+    foreach ($case in @(
+      @{ text = 'Local review hashing is unavailable'; kind = 'hash_unavailable' },
+      @{ text = 'The full note review does not match'; kind = 'review_mismatch' },
+      @{ text = 'Marked the exact bounded note for'; kind = 'receipt_not_rendered' },
+      @{ text = 'pending source recheck'; kind = 'source_recheck_required' }
+    )) {
+      try { if (Find-DesktopTextContaining $case.text 1) { $reason = $case.kind; break } } catch { }
+    }
+    throw "Packaged exact conversation review was not marked: class=$reason activation=$script:LastDesktopButtonActivation"
+  }
+}
+
 function Get-DesktopAccessibleText($element, [int]$maximumCharacters = 4000) {
   try {
     $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -2183,7 +2204,7 @@ try {
   $fullMigrationNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
   if ($fullMigrationNote -notmatch 'Synthetic migration question' -or $fullMigrationNote -notmatch 'Synthetic migration answer') { throw 'The exact full conversation note was not visible before import' }
   Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
-  [void](Find-DesktopTextContaining 'Exact full note marked reviewed for this export.' 30)
+  Assert-DesktopMigrationReviewMarked
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $migrationNotePath
   $migrationDestinationControl = Find-DesktopControlAfterRefresh 'Imported conversation note path' ([System.Windows.Automation.ControlType]::Edit) 10
   if ($migrationDestinationControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $migrationNotePath) { throw 'The exact destination was not visible before reviewing the local import' }
@@ -2284,7 +2305,7 @@ try {
   $laterFullNote = Get-DesktopAccessibleText (Find-DesktopControlAfterRefresh 'Full selected conversation note review' ([System.Windows.Automation.ControlType]::Edit) 30)
   if ($laterFullNote -notmatch 'Synthetic page question 200' -or $laterFullNote -notmatch 'Synthetic page answer 200') { throw 'The exact later-page full note was not visible before import' }
   Invoke-DesktopButton 'Mark exact note reviewed' -ForcePointer
-  [void](Find-DesktopTextContaining 'Exact full note marked reviewed for this export.' 30)
+  Assert-DesktopMigrationReviewMarked
   Set-DesktopValueWithKeyboard 'Imported conversation note path' $laterNotePath
   Invoke-DesktopButton 'Review local import' -ForcePointer
   $laterConfirm = Find-DesktopControlAfterRefresh 'Confirm local conversation import' ([System.Windows.Automation.ControlType]::Button) 30

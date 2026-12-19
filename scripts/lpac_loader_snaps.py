@@ -31,7 +31,11 @@ def classify_snap(text: str) -> tuple[str, str] | None:
         return None
     candidates = [value.lower() for value in _STATUS.findall(text)
                   if int(value, 16) & 0xC0000000 == 0xC0000000]
-    if not candidates or not any(word in text.lower() for word in ("fail", "error", "denied")):
+    # Loader snaps commonly report a failed operation as only
+    # "Ldrp... - RETURN: Status: 0xC000...". Requiring an ERROR label would
+    # silently discard precisely the status we need for a packaged load.
+    if not candidates or not (any(word in text.lower() for word in ("fail", "error", "denied"))
+                              or re.search(r"\breturn\s*:\s*status\s*:", text, re.IGNORECASE)):
         return None
     lowered = text.lower()
     module = next((name for name in _KNOWN if name in lowered),

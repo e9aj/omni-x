@@ -4,6 +4,7 @@ import { compareMigrationRecovery, type MigrationRecoveryComparison as Compariso
 import type { UnconfirmedMigrationNote } from "./migration-recovery";
 import MigrationDifferenceReview from "./MigrationDifferenceReview";
 import { parseLocatedConversation, type MigrationLocatedConversation } from "./migration-recovery-locator";
+import { compareMigrationExcerptRecovery } from "./migration-excerpt-recovery";
 
 export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
@@ -16,7 +17,7 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
   useEffect(() => {
     generation.current++; setResult(undefined); setLocated(undefined); setBusy(false); setNotice("");
     return () => { generation.current++; };
-  }, [note.path, note.source_sha256, note.content_sha256, existingSha256, sourcePath, sourceSha256, conversationId]);
+  }, [note.path, note.source_sha256, note.content_sha256, note.excerpt, existingSha256, sourcePath, sourceSha256, conversationId]);
   const sourceAvailable = !!sourcePath.trim() && sourceSha256 === note.source_sha256;
   const selectedId = located?.status === "matched" ? located.conversation_id! : conversationId;
   const available = !!selectedId && sourceAvailable;
@@ -38,13 +39,17 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
     finally { if (generation.current === ticket) setBusy(false); }
   }
   async function compare() {
-    if (disabled || busy || !available) return;
+    if (disabled || busy || !(note.excerpt ? sourceAvailable : available)) return;
     const ticket = ++generation.current;
     setBusy(true); setResult(undefined); setNotice("Verifying the original import and current Brain note…");
     try {
-      const comparison = await compareMigrationRecovery(note, existingSha256, sourcePath, sourceSha256, selectedId,
-        (path, id, sha256) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 }),
-        (path) => invoke("backend_brain_note", { path }), () => generation.current === ticket);
+      const inspect = (path: string, id: string, sha256: string) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 });
+      const read = (path: string) => invoke("backend_brain_note", { path });
+      const current = () => generation.current === ticket;
+      const comparison = note.excerpt
+        ? await compareMigrationExcerptRecovery(note, existingSha256, sourcePath, sourceSha256,
+          (path, offset) => invoke("backend_brain_import_conversations", { path, offset }), inspect, read, current)
+        : await compareMigrationRecovery(note, existingSha256, sourcePath, sourceSha256, selectedId, inspect, read, current);
       if (generation.current === ticket) {
         setResult(comparison); setNotice("Both versions were verified for this comparison. No note or recovery lock changed.");
       }
@@ -54,10 +59,12 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
   }
   return <section className="candidate" aria-label="Compare original import with existing note">
     <h5>Compare original import</h5>
-    <p className="muted">Inspect the original export at its original workspace-relative path. Lookup checks complete imported conversations; selected excerpts may not match. Compare the original and existing note without releasing the lock or changing either note.</p>
-    <button type="button" disabled={disabled || busy || !sourceAvailable} onClick={() => void locate()}>Locate original by reviewed fingerprint</button>
-    {located?.status === "matched" && <p>Located conversation at export position {Number(located.conversation_id!.split("@").at(-1)) + 1}.</p>}
-    <button type="button" disabled={disabled || busy || !available} onClick={() => void compare()}>{busy ? "Verifying locally…" : "Compare original conversation"}</button>
+    <p className="muted">{note.excerpt
+      ? "Inspect the exact original export. The saved numeric selection reconstructs the reviewed excerpt for comparison. No conversation text was stored in the recovery journal."
+      : "Inspect the original export at its original workspace-relative path. Locate its exact reviewed note or select the original conversation manually."} Comparison leaves both notes and the recovery lock unchanged.</p>
+    {!note.excerpt && <><button type="button" disabled={disabled || busy || !sourceAvailable} onClick={() => void locate()}>Locate original by reviewed fingerprint</button>
+      {located?.status === "matched" && <p>Located conversation at export position {Number(located.conversation_id!.split("@").at(-1)) + 1}.</p>}</>}
+    <button type="button" disabled={disabled || busy || !(note.excerpt ? sourceAvailable : available)} onClick={() => void compare()}>{busy ? "Verifying locally…" : note.excerpt ? "Compare original excerpt" : "Compare original conversation"}</button>
     {result && <>
       <MigrationDifferenceReview key={result.existingSha256} original={result.expected} existing={result.existing} />
       <label>Original reviewed import<textarea className="document-preview" readOnly value={result.expected} /></label>

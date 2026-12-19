@@ -48,7 +48,7 @@ import type { WorkspacePreferences } from "./workspace-profile-update";
 import type { LocalSkillFileReview } from "./skill-file-review";
 import type { MigrationTitleSearch } from "./migration-search";
 import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
-import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
+import { inspectMigrationRecoveryBatch, migrationDestinationsAvailable, migrationExcerptRecoveryMetadata, migrationRecoveryMatches, migrationReviewAllowed, readMigrationRecovery, reconcileMigrationReinspection, requireCurrentDifferentMigrationNote, reviewDifferentMigrationNote, writeMigrationRecovery, MIGRATION_RECOVERY_KEY, UnconfirmedMigrationNote, type MigrationRecoveryCheck, verifyUnconfirmedMigrationNote } from "./migration-recovery";
 import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
@@ -4370,7 +4370,7 @@ export function App() {
       const digest = await noteDigest(preview.note);
       await requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
       const pending = { path: destination, conversation_id: full.conversation_id,
-        source_sha256: full.source_sha256, content_sha256: digest };
+        source_sha256: full.source_sha256, content_sha256: digest, excerpt: migrationExcerptRecoveryMetadata(preview) };
       try { journalMigrationNotes([pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
       writeStarted = true;

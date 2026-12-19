@@ -5,41 +5,78 @@ export type UnconfirmedMigrationNote = {
   conversation_id: string;
   source_sha256: string;
   content_sha256: string;
+  excerpt?: { position: number; ranges: Array<{ start: number; end: number }> };
 };
 export type MigrationRecoveryStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const MIGRATION_RECOVERY_KEY = "omnix-conversation-note-recovery-v1";
 const maxRecoveryNotes = 20;
 
+function recoveryExcerpt(value: unknown): NonNullable<UnconfirmedMigrationNote["excerpt"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Conversation recovery metadata is unreadable.");
+  const item = value as Record<string, unknown>;
+  if (Object.keys(item).sort().join(",") !== "position,ranges" || !Number.isSafeInteger(item.position) ||
+      (item.position as number) < 0 || (item.position as number) >= 10_000 ||
+      !Array.isArray(item.ranges) || item.ranges.length < 1 || item.ranges.length > 10) {
+    throw new Error("Conversation recovery metadata is unreadable.");
+  }
+  const ranges: Array<{ start: number; end: number }> = [];
+  let total = 0;
+  for (const raw of item.ranges) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).sort().join(",") !== "end,start" ||
+        !Number.isSafeInteger(raw.start) || !Number.isSafeInteger(raw.end) || raw.start < 0 || raw.end <= raw.start ||
+        raw.end > 500_000 || (ranges.length && ranges[ranges.length - 1].end > raw.start)) {
+      throw new Error("Conversation recovery metadata is unreadable.");
+    }
+    total += raw.end - raw.start;
+    ranges.push({ start: raw.start, end: raw.end });
+  }
+  if (total > 8_000) throw new Error("Conversation recovery metadata is unreadable.");
+  return { position: item.position as number, ranges };
+}
+
+export function migrationExcerptRecoveryMetadata(preview: {
+  source: { conversation_id: string }; start: number; end: number; ranges?: Array<{ start: number; end: number }>;
+}): NonNullable<UnconfirmedMigrationNote["excerpt"]> {
+  const position = /^.+@(0|[1-9]\d{0,4})$/.exec(preview.source.conversation_id)?.[1];
+  if (position === undefined) throw new Error("Conversation recovery metadata is invalid.");
+  const ranges = preview.ranges ?? [{ start: preview.start, end: preview.end }];
+  if (ranges[0]?.start !== preview.start || ranges[0]?.end !== preview.end) throw new Error("Conversation recovery metadata is invalid.");
+  return recoveryExcerpt({ position: Number(position), ranges });
+}
+
 export function readMigrationRecovery(store: MigrationRecoveryStore): UnconfirmedMigrationNote[] {
   const raw = store.getItem(MIGRATION_RECOVERY_KEY);
   if (raw === null) return [];
-  if (raw.length > 20_000) throw new Error("Conversation recovery metadata is unreadable.");
+  if (raw.length > 32_000) throw new Error("Conversation recovery metadata is unreadable.");
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Conversation recovery metadata is unreadable.");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(",") !== "notes,version" || record.version !== 1 ||
+  if (Object.keys(record).sort().join(",") !== "notes,version" || (record.version !== 1 && record.version !== 2) ||
       !Array.isArray(record.notes) || record.notes.length > maxRecoveryNotes) throw new Error("Conversation recovery metadata is unreadable.");
   const notes: UnconfirmedMigrationNote[] = [];
   for (const item of record.notes) {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Conversation recovery metadata is unreadable.");
     const note = item as Record<string, unknown>;
-    if (Object.keys(note).sort().join(",") !== "content_sha256,path,source_sha256" ||
+    const hasExcerpt = record.version === 2 && Object.hasOwn(note, "excerpt");
+    if (Object.keys(note).sort().join(",") !== (hasExcerpt ? "content_sha256,excerpt,path,source_sha256" : "content_sha256,path,source_sha256") ||
         typeof note.path !== "string" || !note.path || note.path.length > 400 || /[\u0000-\u001f\u007f]/u.test(note.path) ||
         typeof note.source_sha256 !== "string" || !sourceDigest.test(note.source_sha256) ||
         typeof note.content_sha256 !== "string" || !sourceDigest.test(note.content_sha256) ||
         !migrationDestinationsAvailable([note.path], notes)) throw new Error("Conversation recovery metadata is unreadable.");
     notes.push({ path: note.path, conversation_id: "",
-      source_sha256: note.source_sha256, content_sha256: note.content_sha256 });
+      source_sha256: note.source_sha256, content_sha256: note.content_sha256,
+      ...(hasExcerpt ? { excerpt: recoveryExcerpt(note.excerpt) } : {}) });
   }
   return notes;
 }
 
 export function writeMigrationRecovery(store: MigrationRecoveryStore, notes: UnconfirmedMigrationNote[]): void {
   if (notes.length > maxRecoveryNotes) throw new Error("Too many uncertain conversation notes.");
-  // Export conversation IDs can be user-authored text. Keep them in this
-  // window only; restart recovery needs just the destination and digests.
-  const payload = JSON.stringify({ version: 1, notes: notes.map((note) => ({
+  // Export IDs and text may be user-authored. Persist only bounded numeric
+  // excerpt positions when needed to reconstruct an exact reviewed selection.
+  const payload = JSON.stringify({ version: notes.some((note) => note.excerpt) ? 2 : 1, notes: notes.map((note) => ({
     path: note.path, source_sha256: note.source_sha256, content_sha256: note.content_sha256,
+    ...(note.excerpt ? { excerpt: recoveryExcerpt(note.excerpt) } : {}),
   })) });
   readMigrationRecovery({ getItem: () => payload, setItem: () => undefined, removeItem: () => undefined });
   if (notes.length) store.setItem(MIGRATION_RECOVERY_KEY, payload);
@@ -49,7 +86,9 @@ export function writeMigrationRecovery(store: MigrationRecoveryStore, notes: Unc
 export function migrationRecoveryMatches(left: UnconfirmedMigrationNote[], right: UnconfirmedMigrationNote[]): boolean {
   return left.length === right.length && left.every((note, index) =>
     note.path === right[index].path &&
-    note.source_sha256 === right[index].source_sha256 && note.content_sha256 === right[index].content_sha256);
+    note.source_sha256 === right[index].source_sha256 && note.content_sha256 === right[index].content_sha256 &&
+    JSON.stringify(note.excerpt ? recoveryExcerpt(note.excerpt) : null) ===
+      JSON.stringify(right[index].excerpt ? recoveryExcerpt(right[index].excerpt) : null));
 }
 
 function destinationKey(path: string): string {

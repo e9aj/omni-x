@@ -10,7 +10,6 @@ import { prepareStudioBrainCopy } from "./studio-brain-copy";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
-import { redactScreenImagePixels } from "./screen-image-redaction";
 import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
@@ -1488,6 +1487,7 @@ export function App() {
     setClipboardImageStatus("Preparing an opaque local redaction preview. The screenshot and reviewed text are unchanged.");
     let bitmap: ImageBitmap | undefined;
     try {
+      const { redactScreenImagePixels } = await import("./screen-image-redaction");
       bitmap = await createImageBitmap(original);
       if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
       if (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height) throw new Error("The reviewed image dimensions changed.");

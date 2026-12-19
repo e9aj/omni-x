@@ -143,6 +143,7 @@ const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
+const ScreenHandoffReview = lazy(() => import("./ScreenHandoffReview"));
 const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
@@ -8092,6 +8093,12 @@ export function App() {
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
+                <FeatureLoadBoundary feature="Screenshot handoff review"><Suspense fallback={<p role="status">Loading handoff review…</p>}><ScreenHandoffReview
+                  key={clipboardImageRevisionRef.current} text={screenOcrText} imageRevision={clipboardImageRevisionRef.current}
+                  disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving}
+                  chatDisabled={running || !!queuedDraftId}
+                  onHandoff={(destination) => { if (destination === "chat") addScreenshotTextToChat(); else stageReviewedScreenshotInStudio(); }}
+                /></Suspense></FeatureLoadBoundary>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onFocus={() => { screenTypingGroup.current = false; }} onBlur={() => { screenTypingGroup.current = false; }} onChange={(event) => {
                   const next = event.target.value;
                   setScreenAllRedactionReview(null); setScreenSensitiveScan(null);

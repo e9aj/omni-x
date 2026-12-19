@@ -827,7 +827,7 @@ class TaskService:
         self.store.update_workforce(ident, name, tasks, context, expected_revision,
             rollback_applied_proposals=True, rollback_proposal_id=rollback_proposal_id,
             rollback_review_sha256=rollback_review_sha256,
-            rollback_source_revision=version_revision if rollback_proposal_id is not None else None)
+            rollback_source_revision=version_revision)
         return next(item for item in self.store.workforce() if item["id"] == ident)
 
     def _external_specialist_connection(self, ident: str) -> dict:

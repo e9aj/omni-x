@@ -2985,6 +2985,18 @@ class Store:
             definition.update({'tasks': prepared_tasks, 'shared_context': shared_context,
                                '_omnix_revision_token': uuid.uuid4().hex})
             definition = json.dumps(definition)
+            exact_rollback_source = False
+            if rollback_applied_proposals and isinstance(rollback_source_revision, str):
+                source = self.db.execute("SELECT name,definition_json FROM workforce_versions WHERE team_id=? AND revision=?",
+                                         (ident, rollback_source_revision)).fetchone()
+                if source and self._workforce_revision(source["name"], source["definition_json"]) == rollback_source_revision:
+                    original, restored = json.loads(source["definition_json"]), json.loads(definition)
+                    if isinstance(original, dict) and isinstance(restored, dict):
+                        original.pop("_omnix_revision_token", None)
+                        restored.pop("_omnix_revision_token", None)
+                        exact_rollback_source = source["name"] == name and original == restored
+            if rollback_proposal_id is not None and not exact_rollback_source:
+                raise ValueError("rollback does not restore the exact saved source definition")
             self.db.execute('UPDATE workforce SET name=?,definition_json=? WHERE id=?', (name, definition, ident))
             self._insert_workforce_version(ident, name, definition, learning_proposal_id=learning_proposal_id)
             if generated_proposal is not None:
@@ -2995,17 +3007,26 @@ class Store:
                 self._record_improvement_event(learning_proposal_id, "applied",
                     {"applied_revision": applied_revision,
                      "evidence_sha256": self._improvement_evidence_sha256(json.loads(generated_proposal["evidence_json"]))}, now)
-            elif rollback_applied_proposals:
+            elif exact_rollback_source:
                 rolled_back = self.db.execute("SELECT id,applied_revision FROM workforce_improvement_proposals "
-                                              "WHERE workforce_id=? AND applied_revision=? AND state='applied'",
-                                              (ident, expected_revision)).fetchall()
+                                              "WHERE workforce_id=? AND applied_revision=? AND source_revision=? AND state='applied'",
+                                              (ident, expected_revision, rollback_source_revision)).fetchall()
                 now = time.time()
-                self.db.execute("UPDATE workforce_improvement_proposals SET state='rolled_back',updated=? WHERE workforce_id=? AND applied_revision=? AND state='applied'",
-                                (now, ident, expected_revision))
                 for proposal in rolled_back:
+                    self.db.execute("UPDATE workforce_improvement_proposals SET state='rolled_back',updated=? WHERE id=? AND state='applied'",
+                                    (now, proposal["id"]))
                     self._record_improvement_event(proposal["id"], "rolled_back",
-                                                   {"applied_revision": proposal["applied_revision"]}, now)
-            self.db.execute("DELETE FROM workforce_versions WHERE team_id=? AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50) AND revision NOT IN (SELECT workforce_revision FROM goals WHERE workforce_id=? AND workforce_revision IS NOT NULL)", (ident, ident, ident))
+                        {"applied_revision": proposal["applied_revision"], "restored_revision": self._workforce_revision(name, definition)}, now)
+            # Retain the exact versions needed to audit applied and restored proposals.
+            self.db.execute("""DELETE FROM workforce_versions WHERE team_id=?
+                AND revision NOT IN (SELECT revision FROM workforce_versions WHERE team_id=? ORDER BY created DESC,rowid DESC LIMIT 50)
+                AND revision NOT IN (SELECT workforce_revision FROM goals WHERE workforce_id=? AND workforce_revision IS NOT NULL)
+                AND revision NOT IN (SELECT source_revision FROM workforce_improvement_proposals WHERE workforce_id=? AND state IN ('applied','rolled_back'))
+                AND revision NOT IN (SELECT applied_revision FROM workforce_improvement_proposals WHERE workforce_id=? AND applied_revision IS NOT NULL AND state IN ('applied','rolled_back'))
+                AND revision NOT IN (SELECT CASE WHEN json_valid(e.detail) THEN json_extract(e.detail,'$.restored_revision') END FROM events e
+                    JOIN workforce_improvement_proposals p ON p.id=e.task_id WHERE p.workforce_id=?
+                    AND e.kind='workforce_improvement_rolled_back'
+                    AND CASE WHEN json_valid(e.detail) THEN json_type(e.detail,'$.restored_revision') END='text')""", (ident, ident, ident, ident, ident, ident))
 
     @_locked
     def delete_workforce(self, ident: str) -> bool:
@@ -3524,6 +3545,33 @@ class Store:
                          "rating_corrections": self._task_rating_corrections(row["id"])} for row in reviews],
         }
 
+    def _exact_rollback_revision(self, proposal: dict) -> str | None:
+        """Resolve only a recorded, integrity-checked restoration of the source."""
+        if proposal.get("state") != "rolled_back":
+            return None
+        event = self.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_improvement_rolled_back' ORDER BY id DESC LIMIT 1",
+                                (proposal["id"],)).fetchone()
+        try:
+            detail = json.loads(event["detail"]) if event else {}
+            revision = detail.get("restored_revision")
+            if (detail.get("applied_revision") != proposal.get("applied_revision") or not isinstance(revision, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+                return None
+            versions = []
+            for identity in (proposal["source_revision"], revision):
+                row = self.db.execute("SELECT name,definition_json FROM workforce_versions WHERE team_id=? AND revision=?",
+                                      (proposal["workforce_id"], identity)).fetchone()
+                if not row or self._workforce_revision(row["name"], row["definition_json"]) != identity:
+                    return None
+                definition = json.loads(row["definition_json"])
+                if not isinstance(definition, dict):
+                    return None
+                definition.pop("_omnix_revision_token", None)
+                versions.append((row["name"], definition))
+            return revision if versions[0] == versions[1] else None
+        except (TypeError, ValueError, AttributeError, KeyError):
+            return None
+
     def _exact_proposal_followups(self, proposals: list[dict]) -> dict[tuple[str, str, str], dict]:
         """Sample settled tasks for applied revisions independently of the role dashboard.
 
@@ -3886,15 +3934,17 @@ class Store:
                     "rating_count": len(ratings), "reviewable_task_ids": []})
             if len(ratings) >= 3 and sum(ratings) / len(ratings) <= 2.5:
                 opportunities.append({**common, "signal": "low_user_ratings", "reviewable_task_ids": []})
-        # An applied revision still needs monitoring and owner rollback even
-        # after newer review cards fill the recent-100 window. The version
-        # join identifies only the exact saved definition currently in use.
+        # Keep the currently applied or restored revision visible even when
+        # newer review cards fill the recent window.
         active_applied_rows = self.db.execute(
             """SELECT p.* FROM workforce_improvement_proposals p
                JOIN workforce w ON w.id=p.workforce_id
-               JOIN workforce_versions v ON v.team_id=w.id AND v.revision=p.applied_revision
-                   AND v.name=w.name AND v.definition_json=w.definition_json
-               WHERE p.state='applied' ORDER BY p.updated DESC,p.id DESC LIMIT 101""").fetchall()
+               JOIN workforce_versions v ON v.team_id=w.id AND v.name=w.name AND v.definition_json=w.definition_json
+               WHERE (p.state='applied' AND v.revision=p.applied_revision)
+                  OR (p.state='rolled_back' AND EXISTS (SELECT 1 FROM events e WHERE e.task_id=p.id
+                      AND e.kind='workforce_improvement_rolled_back'
+                      AND CASE WHEN json_valid(e.detail) THEN json_extract(e.detail,'$.restored_revision') END=v.revision))
+               ORDER BY p.updated DESC,p.id DESC LIMIT 101""").fetchall()
         recent_rows = self.db.execute(
             "SELECT * FROM workforce_improvement_proposals ORDER BY updated DESC,id DESC LIMIT 100").fetchall()
         selected_rows = list(active_applied_rows[:100])
@@ -3902,7 +3952,11 @@ class Store:
         selected_rows.extend(row for row in recent_rows if row["id"] not in selected_ids
                              and len(selected_rows) < 100)
         proposals = [dict(row) | {"evidence": json.loads(row["evidence_json"])} for row in selected_rows]
-        exact_followups = self._exact_proposal_followups(proposals)
+        restored_revisions = {proposal["id"]: self._exact_rollback_revision(proposal) for proposal in proposals
+                              if proposal["state"] == "rolled_back"}
+        rollback_samples = [{**proposal, "applied_revision": restored_revisions[proposal["id"]]}
+                            for proposal in proposals if restored_revisions.get(proposal["id"])]
+        exact_followups = self._exact_proposal_followups(proposals + rollback_samples)
         current_revisions = {}
         for team_id in {proposal["workforce_id"] for proposal in proposals if proposal["state"] == "applied"}:
             team = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (team_id,)).fetchone()
@@ -3921,6 +3975,9 @@ class Store:
                 and current_revisions.get(proposal["workforce_id"]) == proposal["applied_revision"])
             after = exact_followups.get((proposal["workforce_id"], proposal["agent_id"], proposal["applied_revision"]))
             proposal["follow_up"] = after
+            restored_revision = restored_revisions.get(proposal["id"])
+            proposal["restored_revision"] = restored_revision
+            proposal["rollback_follow_up"] = exact_followups.get((proposal["workforce_id"], proposal["agent_id"], restored_revision)) if restored_revision else None
             baseline = proposal["evidence"]
             enough = bool(after and after["settled_tasks"] >= 3)
             def comparable_delta(before: object, later: object, before_count: int, later_count: int) -> float | None:
@@ -4219,10 +4276,11 @@ class Store:
                       {"evidence_sha256"} if kind in {"approved", "withdrawn"} else
                       {"evidence_sha256", "reason_category"} if kind == "rejected" and "reason_category" in detail else
                       {"evidence_sha256"} if kind == "rejected" else
-                      {"applied_revision", "evidence_sha256"} if kind == "applied" else {"applied_revision"})
+                      {"applied_revision", "evidence_sha256"} if kind == "applied" else
+                      {"applied_revision", "restored_revision"} if kind == "rolled_back" and "restored_revision" in detail else {"applied_revision"})
             if not isinstance(detail, dict) or set(detail) != fields:
                 raise ValueError("improvement history contains invalid event metadata")
-            for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision"):
+            for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision", "restored_revision"):
                 if key in detail and (not isinstance(detail[key], str) or not re.fullmatch(r"[0-9a-f]{64}", detail[key])):
                     raise ValueError("improvement history contains invalid event metadata")
             if kind == "refreshed" and not isinstance(detail["approval_revoked"], bool):

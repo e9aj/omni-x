@@ -1086,6 +1086,9 @@ class TaskService:
         from .workflow import preview_text_steps
         if not isinstance(definition, dict):
             raise ValueError("workflow definition is invalid")
+        nodes = definition.get("nodes")
+        if isinstance(nodes, list) and any(isinstance(node, dict) and ("condition" in node or "conditions" in node) for node in nodes):
+            raise ValueError("text preview cannot represent conditions")
         return preview_text_steps(self._workflow_steps(definition))
 
     def preview_workflow(self, definition: dict) -> dict:

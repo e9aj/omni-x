@@ -61,6 +61,10 @@ def test_text_preview_rejects_mixed_invalid_and_oversized_plans(tmp_path):
         retry["nodes"][0]["retries"] = 1
         with pytest.raises(WorkflowError, match="retries"):
             service.preview_workflow_text(retry)
+        conditional = definition()
+        conditional["nodes"][0]["condition"] = "user approval"
+        with pytest.raises(ValueError, match="conditions"):
+            service.preview_workflow_text(conditional)
         huge = {"nodes": [{"id": "a", "action": "text", "payload": {"operation": "replace", "text": "a" * 10000, "find": "a", "replace": "b" * 10000}}]}
         with pytest.raises(WorkflowError, match="output"):
             service.preview_workflow_text(huge)

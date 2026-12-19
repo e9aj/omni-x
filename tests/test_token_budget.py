@@ -46,6 +46,27 @@ def test_token_reservations_atomic_across_connections(tmp_path):
         second.db.close()
 
 
+def test_reported_overages_are_charged_without_refunding_other_attempts(tmp_path):
+    path = tmp_path / "reconciled.sqlite"
+    first, second = Store(path), Store(path)
+    try:
+        first.create_request_budget("shared", 10)
+        first.create_token_budget("shared", 100)
+        assert first.reserve_inference_budget("shared", 40)
+        assert second.reserve_inference_budget("shared", 40)
+        first.record_token_usage("shared", {"input_tokens": 10, "output_tokens": 10}, 40)
+        second.record_token_usage("shared", {"input_tokens": 45, "output_tokens": 15}, 40)
+        budget = first.token_budget("shared")
+        assert (budget["reserved"], budget["reported"], budget["unreported"]) == (100, 80, 0)
+        assert not second.reserve_inference_budget("shared", 1)
+        assert first.request_budget("shared")["used"] == 2
+        second.record_token_usage("shared", {}, 40)
+        assert first.token_budget("shared")["reserved"] == 100
+        assert first.token_budget("shared")["unreported"] == 1
+    finally:
+        first.db.close(); second.db.close()
+
+
 def test_token_migration_backup_preserves_existing_budget(tmp_path):
     path = tmp_path / 'state.sqlite'
     with sqlite3.connect(path) as db:

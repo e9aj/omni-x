@@ -102,6 +102,7 @@ class AgentRuntime:
             self.router.reserve_tokens = lambda amount: self.store.reserve_token_budget(request_budget_id, amount)
             self.router.reserve_budget = lambda amount: self.store.reserve_inference_budget(request_budget_id, amount)
             self.router.record_budget_usage = lambda usage: self.store.record_token_usage(request_budget_id, usage)
+            self.router.record_budget_reconciled = lambda usage, estimate: self.store.record_token_usage(request_budget_id, usage, estimate)
         self.cancel_event = cancel_event or threading.Event()
         self.tools = ToolRegistry(self.workspace, approver, self.cancel_event, delegate_handler)
         # An inherited deny policy is a ceiling, not a suggestion to the

@@ -31,6 +31,7 @@ class Router:
         self.reserve_tokens = None
         self.reserve_budget = None
         self.record_budget_usage = None
+        self.record_budget_reconciled = None
         self.route_guard = None
         self.routes = self._routes()
 
@@ -156,6 +157,12 @@ class Router:
             started = time.perf_counter()
             emitted = False
 
+            def record_usage(usage):
+                if self.record_budget_reconciled is not None:
+                    self.record_budget_reconciled(usage, estimated_reservation)
+                elif self.record_budget_usage is not None:
+                    self.record_budget_usage(usage)
+
             def emit(text):
                 nonlocal emitted
                 emitted = True
@@ -183,8 +190,7 @@ class Router:
                     else:
                         result = client.complete(messages, tools, parameters)
                 usage = result.get("usage", {})
-                if self.record_budget_usage is not None:
-                    self.record_budget_usage(usage)
+                record_usage(usage)
                 latency_ms = (time.perf_counter() - started) * 1000
                 actual_model = result.get("model") if isinstance(result, dict) else None
                 observed_route = Route(route.provider, str(actual_model or route.model))
@@ -194,12 +200,10 @@ class Router:
                     record(observed_route, usage, latency_ms)
                 return result, observed_route
             except ProviderCleanupError:
-                if self.record_budget_usage is not None:
-                    self.record_budget_usage({})
+                record_usage({})
                 raise
             except ProviderError as exc:
-                if self.record_budget_usage is not None:
-                    self.record_budget_usage({})
+                record_usage({})
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("Task cancelled") from exc
                 if self.failure_recorder:

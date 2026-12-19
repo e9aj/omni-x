@@ -77,6 +77,37 @@ def test_shared_inference_admission_keeps_uncertain_provider_failure_charged(mon
         store.db.close()
 
 
+def test_provider_reported_overage_blocks_next_attempt(monkeypatch, tmp_path):
+    calls = []
+
+    class OverReportingClient:
+        def __init__(self, _settings):
+            pass
+
+        def complete(self, *_args):
+            calls.append("provider")
+            return {"choices": [{"message": {"content": "fixture"}}],
+                    "usage": {"prompt_tokens": 600, "completion_tokens": 20}}
+
+    monkeypatch.setattr("omnix.routing.ModelClient", OverReportingClient)
+    store = Store(tmp_path / "overage.sqlite")
+    try:
+        store.create_request_budget("shared", 3)
+        store.create_token_budget("shared", 500)
+        router = Router(Settings(provider="omniroute", model="fixture-free", mode="FREE", free_models=["fixture-free"]))
+        router.reserve_budget = lambda amount: store.reserve_inference_budget("shared", amount)
+        router.record_budget_reconciled = lambda usage, estimate: store.record_token_usage("shared", usage, estimate)
+        messages = [{"role": "user", "content": "fixture"}]
+        router.complete(messages, parameters={"max_tokens": 64})
+        budget = store.token_budget("shared")
+        assert budget["reserved"] == 620 and budget["reported"] == 620
+        with pytest.raises(ProviderError, match="allowance"):
+            router.complete(messages, parameters={"max_tokens": 64})
+        assert calls == ["provider"] and store.request_budget("shared")["used"] == 1
+    finally:
+        store.db.close()
+
+
 def test_revoked_route_guard_blocks_before_credentials_or_provider(monkeypatch):
     router = Router(Settings(provider="openai", mode="SMART", allow_paid=True))
     router.route_guard = lambda _route: False

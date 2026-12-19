@@ -2761,12 +2761,19 @@ class Store:
             return cursor.rowcount == 1
 
     @_locked
-    def record_token_usage(self, ident: str, usage: dict) -> None:
+    def record_token_usage(self, ident: str, usage: dict, estimated_tokens: int | None = None) -> None:
+        """Charge any reported overage without refunding uncertain or unused reservations."""
+        if estimated_tokens is not None and (isinstance(estimated_tokens, bool)
+                or not isinstance(estimated_tokens, int) or estimated_tokens < 1):
+            raise ValueError("invalid token reservation reconciliation")
         inputs = usage.get('prompt_tokens', usage.get('input_tokens')) if isinstance(usage, dict) else None
         outputs = usage.get('completion_tokens', usage.get('output_tokens')) if isinstance(usage, dict) else None
         valid = all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 10_000_000 for x in (inputs, outputs))
+        reported = inputs + outputs if valid else 0
+        overage = max(0, reported - estimated_tokens) if valid and estimated_tokens is not None else 0
         with self.db:
-            self.db.execute('UPDATE token_budgets SET reported=reported+?, unreported=unreported+? WHERE id=?', (inputs + outputs if valid else 0, 0 if valid else 1, ident))
+            self.db.execute('UPDATE token_budgets SET reported=reported+?, unreported=unreported+?, reserved=reserved+? WHERE id=?',
+                            (reported, 0 if valid else 1, overage, ident))
 
     @_locked
     def token_budget(self, ident: str) -> dict | None:

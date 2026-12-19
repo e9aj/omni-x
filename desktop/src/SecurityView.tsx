@@ -14,6 +14,7 @@ import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
+import { GuardianRetestNote } from "./GuardianRetestNote";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -388,7 +389,7 @@ export default function SecurityView({
                     <label>Due date<input name="due_date" aria-label="Remediation due date" type="date" readOnly={finding.state === "remediation_approved"} defaultValue={finding.remediation?.due_date ?? ""} /></label>
                     {finding.state === "triaged" && <label>Reason for changing saved due date<textarea name="due_change_reason" aria-label="Remediation due-date change reason" minLength={20} maxLength={300} rows={2} placeholder="Required only when changing a saved due date" /></label>}
                     <label>Remediation plan<textarea name="plan" aria-label="Remediation plan" maxLength={1000} required readOnly={finding.state === "remediation_approved"} defaultValue={finding.remediation?.plan ?? ""} /></label>
-                    <label>User-attested verification note<textarea name="verification_note" aria-label="Verification note" maxLength={1000} defaultValue={finding.remediation?.verification_note ?? ""} /></label>
+                    <GuardianRetestNote assessment={selectedSecurityAssessment} finding={finding} disabled={securityBusy || !status.connected} />
                     <small>{finding.state === "remediation_approved" ? "The approved owner, due date and plan are locked. Withdraw approval before revising them. Record a fresh user-attested verification note before marking the finding fixed." : "Use a team or ticket reference; do not enter names, email addresses, credentials or raw logs. Save the owner and plan before approving remediation."}</small>
                     <button type="submit" disabled={securityBusy || !status.connected}>{finding.state === "remediation_approved" ? "Save verification note" : "Save remediation record"}</button>
                   </form>}

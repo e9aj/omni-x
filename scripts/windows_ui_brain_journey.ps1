@@ -18,7 +18,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
 Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -136,6 +135,17 @@ public static class OmnixUiNativeWindow {
     for (int i = 0; i < keys.Length; i++) {
       inputs[i].type = INPUT_KEYBOARD;
       inputs[i].value.keyboard = new KeyboardInput { virtualKey = keys[i], flags = i >= 2 ? KEYEVENTF_KEYUP : 0 };
+    }
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
+  public static bool SendControlHome(IntPtr expectedForeground) {
+    if (expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground) return false;
+    const uint KEYUP = 2;
+    var keys = new ushort[] { 0x11, 0x24, 0x24, 0x11 };
+    var inputs = new Input[keys.Length];
+    for (int i = 0; i < keys.Length; i++) {
+      inputs[i].type = 1;
+      inputs[i].value.keyboard = new KeyboardInput { virtualKey = keys[i], flags = i >= 2 ? KEYUP : 0 };
     }
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
@@ -288,7 +298,22 @@ function Write-FocusCheckpoint([string]$stage) {
 
 function Send-DesktopKeys([string]$sequence) {
   Assert-DesktopForeground 'keyboard input'
-  [System.Windows.Forms.SendKeys]::SendWait($sequence)
+  $sent = switch -CaseSensitive ($sequence) {
+    ' ' { [OmnixUiNativeWindow]::SendKey(0x20, $WindowHandle) }
+    '^{HOME}' { [OmnixUiNativeWindow]::SendControlHome($WindowHandle) }
+    '{HOME}' { [OmnixUiNativeWindow]::SendKey(0x24, $WindowHandle) }
+    '{DOWN}' { [OmnixUiNativeWindow]::SendKey(0x28, $WindowHandle) }
+    '{ENTER}' { [OmnixUiNativeWindow]::SendEnter($WindowHandle) }
+    default { throw 'Unsupported packaged keyboard sequence' }
+  }
+  if (-not $sent) { throw 'Packaged keyboard target lost foreground' }
+}
+
+function Send-DesktopText([string]$text) {
+  Assert-DesktopForeground 'text input'
+  if (-not [OmnixUiNativeWindow]::SendUnicodeText($text, $WindowHandle)) {
+    throw 'Packaged text target lost foreground'
+  }
 }
 
 function Assert-DesktopPointerBounds($element, [string]$action) {
@@ -3940,7 +3965,7 @@ if ($SkipChatGPT) {
   Invoke-DesktopButton 'Save draft'
   $promptSelector = Find-DesktopControl 'Saved chat prompts' ([System.Windows.Automation.ControlType]::ComboBox)
   $promptSelector.SetFocus()
-  Send-DesktopKeys($promptName)
+  Send-DesktopText($promptName)
   Send-DesktopKeys('{ENTER}')
   Invoke-DesktopButton 'Load into composer'
   $promptComposer = Find-DesktopControl 'Message OMNI-X' ([System.Windows.Automation.ControlType]::Edit)
@@ -3951,7 +3976,7 @@ if ($SkipChatGPT) {
   # item again before Delete; deletion must not target a stale selection.
   $promptSelector = Find-DesktopControl 'Saved chat prompts' ([System.Windows.Automation.ControlType]::ComboBox)
   $promptSelector.SetFocus()
-  Send-DesktopKeys($promptName)
+  Send-DesktopText($promptName)
   Send-DesktopKeys('{ENTER}')
   Invoke-DesktopButton 'Delete'
   Confirm-DesktopDialog 'OK'

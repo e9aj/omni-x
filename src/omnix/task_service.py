@@ -213,21 +213,30 @@ class TaskService:
                   "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
                   "request_budget_id": goal["id"]}
         step = goal["steps"][index]
-        step_prompt = step["prompt"] + self.store.goal_prior_evidence_context(goal["id"], index)
         recovery_instruction = step.get("recovery_instruction")
-        if isinstance(recovery_instruction, str) and recovery_instruction:
-            step_prompt += "\n\n" + recovery_instruction
+        recovery_suffix = ("\n\n" + recovery_instruction
+                           if isinstance(recovery_instruction, str) and recovery_instruction else "")
+        team = None
+        specialist_suffixes = []
         if goal.get("workforce_id") or goal.get("workforce_revision"):
             team = self._validated_goal_workforce(goal.get("workforce_id"), goal.get("workforce_revision"))
             if not team:
                 raise ValueError("Goal Mode Workforce binding is incomplete")
             context = str(team.get("shared_context", "")).strip()
-            specialists = []
             for member in team["tasks"]:
-                assignment = f"Goal milestone:\n{step_prompt}"
-                if context:
-                    assignment += f"\n\nSaved Workforce context (owner-authored):\n{context}"
-                assignment += f"\n\nSpecialist role: {member['role']}\nSaved specialist instructions:\n{member['prompt']}"
+                suffix = f"\n\nSaved Workforce context (owner-authored):\n{context}" if context else ""
+                suffix += f"\n\nSpecialist role: {member['role']}\nSaved specialist instructions:\n{member['prompt']}"
+                specialist_suffixes.append(suffix)
+        overhead = max((len("Goal milestone:\n") + len(suffix) for suffix in specialist_suffixes), default=0)
+        available = 10000 - len(step["prompt"]) - len(recovery_suffix) - overhead
+        if available < 0:
+            raise ValueError("Goal milestone and Workforce instructions exceed the specialist prompt limit")
+        step_prompt = (step["prompt"] + self.store.goal_prior_evidence_context(goal["id"], index, available)
+                       + recovery_suffix)
+        if team:
+            specialists = []
+            for member, suffix in zip(team["tasks"], specialist_suffixes):
+                assignment = f"Goal milestone:\n{step_prompt}{suffix}"
                 if len(assignment) > 10000:
                     raise ValueError("Goal milestone and Workforce instructions exceed the specialist prompt limit")
                 specialists.append({"role": member["role"], "prompt": assignment,

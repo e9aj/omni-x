@@ -142,3 +142,75 @@ def test_restart_recovers_completed_job_without_dispatch(tmp_path):
     finally:
         service.close()
         reopened.db.close()
+
+def test_many_prerequisites_fit_the_real_prompt_without_losing_sources(store, monkeypatch):
+    goal = make_goal(store, 10)
+    goal = store.set_goal_state(goal["id"], "paused")
+    for source in range(9):
+        body = request(goal, source, 9)
+        review = goal_dependency_add(store, goal["id"], body)["review"]
+        goal_dependency_add(store, goal["id"], {**body, "action": "save",
+                            "review_sha256": review["review_sha256"], "confirmed": True})
+    store.set_goal_state(goal["id"], "active")
+    for index in range(9):
+        job_id = store.queue_goal_step(goal["id"], index, {"request_budget_id": goal["id"]})
+        assert store.claim_job(job_id)
+        result = ('Synthetic "quoted" \\ data ' * 30)[:500]
+        assert store.finish_running_job(job_id, "completed", result=result)
+        store.advance_goal_after_completed_job(job_id)
+        step = store.get_goal(goal["id"])["steps"][index]
+        evidence = ('Owner checked "quoted" \\ observation ' * 40)[:900]
+        store.accept_goal_step(goal["id"], index, evidence, step["criterion_ids"],
+                               expected_step_id=step["id"], expected_job_id=job_id,
+                               result_sha256=hashlib.sha256(result.encode()).hexdigest(), result_excerpt=result)
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("No execution"))
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal = store.get_goal(goal["id"])
+        context = store.goal_prior_evidence_context(goal["id"], 9, 5000)
+        assert len(context) <= 5000
+        entries = json.loads(context.split("\n")[-1])
+        assert [entry["milestone"] for entry in entries] == list(range(1, 10))
+        assert all(entry["explicit_prerequisite"] and entry["excerpt_truncated"]
+                   and entry["observation_truncated"] for entry in entries)
+        assert all(len(entry["excerpt_sha256"]) == 64 for entry in entries)
+        with pytest.raises(ValueError, match="cannot fit"):
+            store.goal_prior_evidence_context(goal["id"], 9, 100)
+        job_id = service._queue_goal_step(goal)
+        prompt = store.job(job_id)["prompt"]
+        assert len(prompt) <= 10000
+        entries = json.loads(prompt.split("\n")[-1])
+        assert len(entries) == 9 and all(entry["explicit_prerequisite"] for entry in entries)
+    finally:
+        service.close()
+
+def test_workforce_prompt_reserves_space_for_pinned_instructions(store, monkeypatch):
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("No execution"))
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        team_id = service.save_workforce("Fixture team", [
+            {"role": "Reviewer", "prompt": "Review local evidence. " * 100, "allowed_tools": []}
+        ], "Synthetic context. " * 100)
+        team = next(item for item in store.workforce() if item["id"] == team_id)
+        goal = service.create_goal("Review local evidence", ["Check source", "Check result"],
+                                   request_limit=10, token_limit=5000, workforce_id=team_id,
+                                   workforce_revision=team["revision"])
+        store.set_goal_state(goal["id"], "active")
+        job_id = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(job_id)
+        result = "Synthetic evidence " * 25
+        assert store.finish_running_job(job_id, "completed", result=result)
+        store.advance_goal_after_completed_job(job_id)
+        step = store.get_goal(goal["id"])["steps"][0]
+        store.accept_goal_step(goal["id"], 0, "Owner observation " * 50, step["criterion_ids"],
+                               expected_step_id=step["id"], expected_job_id=job_id,
+                               result_sha256=hashlib.sha256(result.encode()).hexdigest(), result_excerpt=result)
+        next_job = service._queue_goal_step(store.get_goal(goal["id"]))
+        saved = store.job(next_job)
+        assignment = json.loads(saved["policy_json"])["swarm_tasks"][0]["prompt"]
+        assert len(assignment) <= 10000
+        assert team["tasks"][0]["prompt"] in assignment
+        assert team["shared_context"].strip() in assignment
+        assert "Prior owner-reviewed milestone evidence" in assignment
+    finally:
+        service.close()

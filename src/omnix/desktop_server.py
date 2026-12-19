@@ -277,10 +277,14 @@ class Handler(BaseHTTPRequestHandler):
                                  "selected": settings.model, "mode": settings.mode, "models": []})
                 return
             from .discovery import discover_omniroute
+            from .model_evidence import model_probe_evidence
             discovery = discover_omniroute(settings)
+            health = self._store().model_health() if discovery.reachable and discovery.free_models else {}
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
-                       "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {}}
-                      for item in discovery.models if isinstance(item, dict) and item.get("id")]
+                       "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {},
+                       "local_probe": model_probe_evidence(health.get(item.get("id"))) if item in discovery.free_models else None}
+                      for item in discovery.models if isinstance(item, dict) and isinstance(item.get("id"), str)
+                      and 0 < len(item["id"]) <= 200]
             self._json(200, {"reachable": discovery.reachable, "error": discovery.error, "latency_ms": discovery.latency_ms,
                              "provider": settings.provider, "selected": settings.model, "mode": settings.mode, "models": models})
         elif self.path == "/v1/brain/notes":

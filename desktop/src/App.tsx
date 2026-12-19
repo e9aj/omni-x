@@ -1,4 +1,5 @@
 import type { WorkforceLearning } from "./workforce-learning-types";
+import type { LocalModelProbeEvidence } from "./ModelProbeEvidence";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
@@ -121,12 +122,14 @@ type ModelInfo = {
   billing_source?: string;
   context_length?: number;
   capabilities: Record<string, boolean>;
+  local_probe?: LocalModelProbeEvidence | null;
 };
 type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
 type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
+const ModelProbeEvidence = lazy(() => import("./ModelProbeEvidence").then((module) => ({ default: module.ModelProbeEvidence })));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
 const QueueSendReconciliation = lazy(() => import("./QueueSendReconciliation"));
 const WorkforceLearningDashboard = lazy(() => import("./WorkforceLearningDashboard"));
@@ -7088,6 +7091,7 @@ export function App() {
             <p className="muted">
               This screen discovers local gateway models or models exposed for the selected ChatGPT account. Other configured API providers remain outside this desktop selector. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>
+            {provider === "omniroute" && <p className="muted">Saved probe evidence comes from the explicit <code>omnix models probe</code> command. Probing sends synthetic requests through the configured gateway. Refreshing this list does not run probes.</p>}
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
             {modelsError && (
               <div className="model-error" role="alert">
@@ -7112,6 +7116,7 @@ export function App() {
                   context {item.context_length ?? "unknown"}
                 </span>
                 {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Verified capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
+                {provider === "omniroute" && item.free && <Suspense fallback={<small>Loading local probe evidence…</small>}><ModelProbeEvidence evidence={item.local_probe} /></Suspense>}
                 {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (["nvidia", "nemotron-local"].includes(provider) && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
                   <button
                     disabled={!status.connected}

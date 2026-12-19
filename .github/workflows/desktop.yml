@@ -1194,6 +1194,7 @@ jobs:
             $launchSamples += $repeatTimer.ElapsedMilliseconds
           }
           Write-Host "Ten consecutive packaged launches passed; backend observed ms=$($backendSamples -join ','); accessible input observed ms=$($inputSamples -join ','); full cycle ms=$($launchSamples -join ',')"
+          ./scripts/summarise_windows_startup_samples.ps1 -InputSamples $inputSamples -InitialInputMs $inputReadyMs -WarmInputMs $warmInputReadyMs
           # Close as soon as a native window appears, without waiting for backend readiness.
           $existingBackendIds = @(Get-CimInstance Win32_Process -Filter "Name = 'omnix-backend.exe'" | ForEach-Object { [int]$_.ProcessId })
           $previousAppToken = $env:OMNIX_IPC_TOKEN

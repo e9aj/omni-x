@@ -116,6 +116,51 @@ def test_goal_continues_only_after_owner_accepts_each_completed_milestone(tmp_pa
         store.db.close()
 
 
+@pytest.mark.parametrize("accept_action", ["accept", "accept_verified"])
+def test_goal_evidence_waits_for_nested_specialists_before_releasing_next_milestone(tmp_path, accept_action):
+    store = Store(tmp_path / f"goal-specialist-evidence-{accept_action}.sqlite")
+    service = TaskService(Settings(), store=store, executor=lambda *_args: "Synthetic second milestone result")
+    try:
+        goal = service.create_goal("Review a local two-stage result", ["Check the first result", "Check the second result"],
+                                   request_limit=8, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        root = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.claim_job(root)
+        child = store.create_job("Synthetic reviewer", parent_job_id=root, delegation_role="Reviewer")
+        assert store.claim_job(child)
+        grandchild = store.create_job("Synthetic nested verifier", parent_job_id=child, delegation_role="Verifier")
+        assert store.claim_job(grandchild)
+        assert store.finish_running_job(child, "completed", result="Synthetic reviewer result")
+        result = "Synthetic result with checked evidence."
+        assert store.finish_running_job(root, "completed", result=result)
+        assert store.advance_goal_after_completed_job(root)["steps"][0]["state"] == "completed"
+        current = store.get_goal(goal["id"])
+        criteria = current["steps"][0]["criterion_ids"]
+        bound = ({"expected_step_id": current["steps"][0]["id"], "expected_job_id": root,
+                  "result_sha256": hashlib.sha256(result.encode()).hexdigest(), "result_excerpt": "checked evidence"}
+                 if accept_action == "accept_verified" else {})
+        budgets = (store.request_budget(goal["id"]), store.token_budget(goal["id"]))
+        with pytest.raises(ValueError, match="specialist tasks must settle"):
+            service.goal_action(goal["id"], accept_action, "Owner checked the local first result.", criteria,
+                                step_index=0, **bound)
+        blocked = store.get_goal(goal["id"])
+        assert blocked["current_step"] == 0 and blocked["steps"][0]["state"] == "completed"
+        assert blocked["steps"][1]["job_id"] is None
+        assert not any(item["kind"] == "goal_evidence_accepted" for item in blocked["history"])
+        assert (store.request_budget(goal["id"]), store.token_budget(goal["id"])) == budgets
+
+        assert store.finish_running_job(grandchild, "completed", result="Synthetic nested result")
+        accepted = service.goal_action(goal["id"], accept_action, "Owner checked the local first result.", criteria,
+                                       step_index=0, **bound)
+        assert accepted["goal"]["steps"][0]["state"] == "accepted"
+        assert accepted["continued"] is True and accepted["task_id"]
+        assert accepted["task_id"] not in {root, child, grandchild}
+        assert wait_for(store, accepted["task_id"])["state"] == "completed"
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_exact_result_excerpt_binds_owner_evidence_and_detects_later_change(tmp_path):
     store = Store(tmp_path / "goal-result-binding.sqlite")
     service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("no provider call expected"))

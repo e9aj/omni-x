@@ -925,6 +925,12 @@ class Store:
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before evidence review")
+            active = self.db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
+                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
+                (step["job_id"],)).fetchone()
+            if active:
+                raise ValueError("specialist tasks must settle before owner evidence review")
             binding = None
             if bound:
                 if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:

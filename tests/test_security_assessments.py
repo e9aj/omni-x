@@ -859,8 +859,31 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         import_payload = assessment_payload(engagement="internal", targets=["workspace://current"], methods=["report_import"])
         import_item = json.loads(call("POST", "/v1/security/assessments", import_payload).read())["assessment"]
         encoded, raw_sarif = sarif_b64()
-        imported = json.loads(call("POST", f"/v1/security/assessments/{import_item['id']}/sarif-import", {"target": "workspace://current", "sarif_base64": encoded}).read())
+        preview_path = f"/v1/security/assessments/{import_item['id']}/sarif-preview"
+        import_path = f"/v1/security/assessments/{import_item['id']}/sarif-import"
+        with pytest.raises(urllib.error.HTTPError) as private_preview:
+            call("POST", preview_path, {"target": "workspace://current", "sarif_base64": encoded}, authorised=False)
+        assert private_preview.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as wrong_preview_scope:
+            call("POST", preview_path, {"target": "https://outside.example", "sarif_base64": encoded})
+        assert wrong_preview_scope.value.code == 400
+        preview = json.loads(call("POST", preview_path, {"target": "workspace://current", "sarif_base64": encoded}).read())
+        assert preview["execution"] == "read_only_report_parse_no_scanner_or_target_contact"
+        assert preview["preview"]["results_seen"] == preview["preview"]["findings_imported"] == 1
+        assert raw_sarif not in json.dumps(preview)
+        untouched = json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}").read())["assessment"]
+        assert untouched["findings"] == [] and untouched["events"] == import_item["events"]
+        for invalid in ({"target": "workspace://current", "sarif_base64": encoded},
+                        {"target": "workspace://current", "sarif_base64": encoded, "expected_sha256": "0" * 64}):
+            with pytest.raises(urllib.error.HTTPError) as unreviewed_import:
+                call("POST", import_path, invalid)
+            assert unreviewed_import.value.code == 400
+        untouched = json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}").read())["assessment"]
+        assert untouched["findings"] == [] and untouched["events"] == import_item["events"]
+        imported = json.loads(call("POST", import_path, {"target": "workspace://current", "sarif_base64": encoded,
+                                                           "expected_sha256": preview["preview"]["sha256"]}).read())
         assert imported["findings_imported"] == 1 and imported["provenance"] == "unverified_external_report_no_scanner_execution"
+        assert imported["sha256"] == preview["preview"]["sha256"]
         assert raw_sarif not in json.dumps(imported)
         assert "provenance unverified" in json.loads(call("GET", f"/v1/security/assessments/{import_item['id']}/report").read())["markdown"]
         monkeypatch.setattr("omnix.security_assessments.review_passive_https_headers", lambda target: {

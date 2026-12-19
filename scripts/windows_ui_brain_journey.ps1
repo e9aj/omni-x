@@ -3979,6 +3979,17 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
     $queueSessionControl = Find-DesktopControlContaining $QueueTitle ([System.Windows.Automation.ControlType]::Button)
     $queueSessionControl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     [void](Find-DesktopTextContaining $queueAutoFirst 10)
+    # A manually edited loaded draft must never claim the saved FIFO item or
+    # reach the local provider under its old authorisation.
+    Invoke-DesktopButton 'Load into composer' -ForcePointer
+    Set-DesktopValueWithKeyboard 'Message OMNI-X' ($queueAutoFirst + ' edited before send')
+    Invoke-DesktopButton 'Send message' -ForcePointer
+    [void](Find-DesktopTextContaining 'Loaded queued draft differs from its saved text' 10)
+    $queueAfterEditedDraft = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $fixtureAfterEditedDraft = Invoke-RestMethod -Uri "http://127.0.0.1:$queueProviderPort/status" -TimeoutSec 2
+    if ($queueAfterEditedDraft.queue.Count -ne 3 -or $queueAfterEditedDraft.queue[0].content -cne $queueAutoFirst -or
+        $queueAfterEditedDraft.queue[0].dispatch_state -cne 'pending' -or $fixtureAfterEditedDraft.request_count -ne 0 -or
+        -not (Test-QueueChatTurns -completedPrompts @())) { throw 'An edited loaded queue draft was sent or changed its saved FIFO item' }
     $autoQueueControl = Find-DesktopControl 'Continue through this queue after each successful response' ([System.Windows.Automation.ControlType]::CheckBox)
     if ($autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'FIFO continuation was enabled before the user explicitly opted in' }
     $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()

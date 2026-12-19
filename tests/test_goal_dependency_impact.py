@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import pytest
 
@@ -100,3 +101,26 @@ def test_stale_snapshot_and_unconfirmed_review_do_not_clear_flags(impacted):
     with pytest.raises(ValueError):
         goal_dependency_impact(service, save)
     assert "dependency_impact" in store.get_goal(goal_id)["steps"][1]
+
+
+def test_late_running_checkpoint_keeps_impact_when_reconciled(impacted):
+    store, service, goal_id, _ = impacted
+    goal = store.get_goal(goal_id)
+    steps = goal["steps"]
+    steps[2]["state"] = "running"
+    steps[2].pop("dependency_impact")
+    changed = "Second correction to first evidence"
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal_id))
+        store.db.execute("UPDATE jobs SET result=? WHERE id=?", (changed, steps[0]["job_id"]))
+    body = {"action": "preview", "goal_id": goal_id, "step_index": 0, "step_id": steps[0]["id"],
+            "job_id": steps[0]["job_id"], "result_sha256": sha(changed), "excerpt": changed,
+            "evidence": "Owner reviewed the second correction to the source."}
+    preview = goal_evidence_repair(service, body)
+    goal_evidence_repair(service, body | {"action": "save", "review_sha256": preview["review_sha256"], "confirmed": True})
+    steps = store.get_goal(goal_id)["steps"]
+    assert "dependency_impact" in steps[2]
+    steps[2]["state"] = "completed"
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal_id))
+    assert store.goal_evidence_bindings(goal_id)[2]["status"] == "upstream_review_required"

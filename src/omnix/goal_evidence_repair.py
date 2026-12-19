@@ -84,7 +84,7 @@ def goal_evidence_repair(service, body):
                 # handoff. Keep their bindings intact and require an ordered
                 # owner review of the impact before acceptance or dispatch.
                 for later in steps[index + 1:]:
-                    if later.get("state") not in {"accepted", "completed"}:
+                    if later.get("state") not in {"accepted", "completed", "running"}:
                         continue
                     impacts = later.get("dependency_impact", [])
                     if not isinstance(impacts, list) or len(impacts) > 10 or any(not isinstance(item, dict) or not isinstance(item.get("step_id"), str) for item in impacts):

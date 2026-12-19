@@ -3,7 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from omnix.routing import Route
+from omnix.config import Settings
+from omnix.providers import ProviderError
+from omnix.routing import Route, Router
 from omnix.runtime import AgentRuntime
 from omnix.store import Store
 from omnix.usage_evidence import reported_usage, unreported_usage_tasks
@@ -33,5 +35,31 @@ def test_incomplete_turn_excludes_entire_task_from_matched_evidence(tmp_path):
                 for ident in ("partial", "complete")]
         matched = _groups(store.db, rows)
         assert [entry["id"] for group in matched.values() for entry in group] == ["complete"]
+    finally:
+        store.db.close()
+
+
+def test_failed_fallback_attempt_marks_successful_task_usage_incomplete(monkeypatch, tmp_path):
+    class FixtureClient:
+        def __init__(self, settings):
+            self.model = settings.model
+
+        def complete(self, *_args):
+            if self.model == "first-free":
+                raise ProviderError("synthetic interruption")
+            return {"choices": [{"message": {"content": "fixture"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+
+    monkeypatch.setattr("omnix.routing.ModelClient", FixtureClient)
+    store = Store(tmp_path / "fallback.sqlite")
+    try:
+        router = Router(Settings(provider="omniroute", model="first-free", mode="FREE",
+                                 free_models=["first-free", "second-free"]))
+        runtime = SimpleNamespace(store=store)
+        record = lambda route, usage, latency: AgentRuntime._record_usage(runtime, "task", route, usage, latency)
+        _, route = router.complete([{"role": "user", "content": "fixture"}], record=record)
+        assert route.model == "second-free"
+        assert unreported_usage_tasks(store.db, ["task"]) == {"task"}
+        assert store.db.execute("SELECT SUM(input_tokens) FROM usage WHERE task_id='task'").fetchone()[0] == 10
     finally:
         store.db.close()

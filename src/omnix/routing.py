@@ -221,9 +221,15 @@ class Router:
                 return result, observed_route
             except ProviderCleanupError:
                 record_usage({})
+                if record:
+                    record(route, {}, (time.perf_counter() - started) * 1000)
                 raise
             except ProviderError as exc:
                 record_usage({})
+                # A failed attempt may still have consumed tokens. Mark the
+                # task's evidence incomplete before trying another route.
+                if record:
+                    record(route, {}, (time.perf_counter() - started) * 1000)
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("Task cancelled") from exc
                 if self.failure_recorder:

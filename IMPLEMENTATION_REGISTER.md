@@ -811,3 +811,7 @@ The Workforce comparison, proposal history and inbox, migration title search, an
 Exact repeated tool results now compute their SHA-256 marker only when a duplicate exists, reusing it within the request. Full text equality still determines duplication, and no cross-task cache is introduced. Eight focused tests passed, including Unicode and tool identity equivalence. Bandit found no medium or high issues.
 
 The fixed synthetic unique-result benchmark (150 runs per invocation, same host and fixture SHA-256 260c699924bd363ae252a1e9dfd466c2ee0392030bfd7ba4a42f34b010c4d241) measured median preparation times of 0.915, 0.935 and 0.853 ms before, and 0.280, 0.313 and 0.297 ms after. Estimated prompt tokens remained 80,285. This is local CPU timing; no provider tokens or billing were measured.
+
+### Local update version review
+
+After signature and artifact verification, the desktop compares the signed version with the installed application version using SemVer precedence. Missing or malformed versions remain incomparable. This warns about older versions without claiming release freshness or permitting installation. Five focused signature/version tests and the frontend build passed. No network, dependency or configuration changes.

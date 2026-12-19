@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_UPDATE_ARTIFACT_BYTES, normaliseUpdateFingerprint, verifyLocalUpdate, type UpdateManifest } from "./secure-update-review";
+import { compareUpdateVersion } from "./update-version-comparison";
 
 type FileKind = "manifest" | "signature" | "publicKey" | "artifact";
 const fileLabels: Record<FileKind, { label: string; accept: string }> = {
@@ -13,6 +14,7 @@ export default function SecureUpdateReview() {
   const [files, setFiles] = useState<Partial<Record<FileKind, File>>>({});
   const [fingerprint, setFingerprint] = useState("");
   const [result, setResult] = useState<UpdateManifest | null>(null);
+  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -21,7 +23,7 @@ export default function SecureUpdateReview() {
 
   function changed() {
     operation.current++;
-    setResult(null); setMessage(""); setBusy(false);
+    setResult(null); setInstalledVersion(null); setMessage(""); setBusy(false);
   }
   function select(kind: FileKind, file?: File) {
     changed();
@@ -41,7 +43,13 @@ export default function SecureUpdateReview() {
         manifest: files.manifest, signature: files.signature, publicKey: files.publicKey,
         artifact: files.artifact, expectedFingerprint: fingerprint,
       });
+      let version: string | null = null;
+      try {
+        const { getVersion } = await import("@tauri-apps/api/app");
+        version = await getVersion();
+      } catch { /* Signature verification remains available without a version comparison. */ }
       if (ticket !== operation.current) return;
+      setInstalledVersion(version);
       setResult(manifest); setMessage("Signature and artifact digest match the supplied, fingerprint-pinned key.");
     } catch (error) {
       if (ticket !== operation.current) return;
@@ -49,6 +57,7 @@ export default function SecureUpdateReview() {
     } finally { if (ticket === operation.current) setBusy(false); }
   }
   const ready = !!(files.manifest && files.signature && files.publicKey && files.artifact && fingerprint.trim());
+  const relation = result ? compareUpdateVersion(result.version, installedVersion) : "unknown";
   return <section className="candidate" aria-label="Offline update verification">
     <h3>Verify a local update</h3>
     <p className="muted">Review a signed Windows update without downloading or installing anything. Obtain the public-key SHA-256 fingerprint from an independently trusted owner channel. A key supplied with the update alone cannot establish trust.</p>
@@ -68,7 +77,8 @@ export default function SecureUpdateReview() {
       <p><strong>{result.product} {result.version}</strong> · {result.platform}</p>
       <p>{result.artifact_name} · {result.artifact_size.toLocaleString()} bytes</p>
       <p>SHA-256 <code>{result.sha256}</code></p>
-      <p className="muted">This checks the supplied signature and file bytes. It does not establish the key owner's identity, release freshness, Windows code-signing status or safety. No installation is authorised.</p>
+      <p role="status">Installed version: {installedVersion ?? "unavailable"}. {relation === "newer" ? "The signed version is newer than this installation." : relation === "same" ? "The signed version has the same precedence as this installation." : relation === "older" ? "Warning: the signed version is older than this installation." : "Version precedence could not be established."}</p>
+      <p className="muted">This checks the supplied signature and file bytes. Version comparison cannot establish release freshness, revocation, the key owner's identity, Windows code-signing status or safety. No installation is authorised.</p>
     </div>}
   </section>;
 }

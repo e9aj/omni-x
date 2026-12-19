@@ -40,3 +40,8 @@ manifest bytes. The detached signature is the raw 64-byte Ed25519 signature.
 Supply the public key as PEM-encoded Ed25519 SubjectPublicKeyInfo. Signing keys
 must remain under the release owner's separate key-management controls.
 This format does not provide an installer or a release process.
+
+The desktop review also compares the signed version with the installed
+application version using SemVer precedence. Unsupported versions are shown as
+incomparable. A higher version does not prove the release is current, trusted
+or unrevoked. The review never installs an artifact.

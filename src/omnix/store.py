@@ -688,6 +688,12 @@ class Store:
             if assessment["state"] not in {"authorised", "active", "paused"}:
                 raise ValueError("findings can only be added to an authorised assessment")
             clean = validate_finding(item, {"targets": json.loads(assessment["targets_json"])})
+            # The free-text source is an assessor note, not scanner provenance.
+            # Reserve labels used by OMNI-X reviews and SARIF intake so a manual
+            # record cannot masquerade as evidence from those guarded paths.
+            source = clean["source"].casefold()
+            if source.startswith(("omni-x", "imported sarif")):
+                raise ValueError("manual finding source cannot use a reserved review provenance label")
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if finding_count >= 1000:
                 raise ValueError("this assessment reached its 1,000 finding limit")

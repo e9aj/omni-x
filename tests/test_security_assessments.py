@@ -317,6 +317,8 @@ def test_store_rechecks_manual_finding_against_persisted_scope_and_sensitive_fie
     before = store.security_assessment(assessment["id"])
     for untrusted in (valid_for_other, finding_payload(summary="api_key=synthetic-secret"),
                       finding_payload(title="Contact person@example.org"),
+                      finding_payload(source="Imported SARIF; provenance unverified"),
+                      finding_payload(source="omni-x Python pattern review v1 · line 7"),
                       finding_payload() | {"unreviewed_extra": "synthetic"}):
         with pytest.raises(ValueError):
             store.add_security_finding(assessment["id"], untrusted)

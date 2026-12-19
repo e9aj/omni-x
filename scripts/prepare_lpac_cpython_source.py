@@ -7,45 +7,16 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 
 CPYTHON_COMMIT = "64e080d38154391ff2d2caa1161c298bb7cd8f30"
-ASM = "{urn:schemas-microsoft-com:asm.v1}"
-ASM3 = "{urn:schemas-microsoft-com:asm.v3}"
-
-
-def remove_common_controls_dependency(original: bytes) -> bytes:
-    """Remove only the named activation-context dependency from the pinned manifest."""
-    root = ET.fromstring(original)
-    dependencies = root.findall(f"{ASM}dependency")
-    if len(dependencies) != 1:
-        raise ValueError("unexpected manifest dependency count")
-    identity = dependencies[0].find(f"{ASM}dependentAssembly/{ASM}assemblyIdentity")
-    expected = {"type": "win32", "name": "Microsoft.Windows.Common-Controls",
-                "version": "6.0.0.0", "processorArchitecture": "*",
-                "publicKeyToken": "6595b64144ccf1df", "language": "*"}
-    if identity is None or identity.attrib != expected:
-        raise ValueError("unexpected manifest dependency identity")
-    level = root.find(f".//{ASM3}requestedExecutionLevel")
-    if level is None or level.attrib != {"level": "asInvoker", "uiAccess": "false"}:
-        raise ValueError("manifest execution level changed")
-    if not root.findall(".//{urn:schemas-microsoft-com:compatibility.v1}supportedOS"):
-        raise ValueError("manifest compatibility declarations missing")
-    if root.find(".//{http://schemas.microsoft.com/SMI/2016/WindowsSettings}longPathAware") is None:
-        raise ValueError("manifest long-path declaration missing")
-    updated, count = re.subn(rb"(?m)^[ \t]*<dependency>[\s\S]*?</dependency>[ \t]*(?:\r?\n|$)", b"", original)
-    if count != 1:
-        raise ValueError("unexpected manifest dependency formatting")
-    root.remove(dependencies[0])
-    def normalised(tree: ET.Element) -> bytes:
-        for element in tree.iter():
-            if element.text is not None and not element.text.strip():
-                element.text = None
-            if element.tail is not None and not element.tail.strip():
-                element.tail = None
-        return ET.tostring(tree)
-    if normalised(ET.fromstring(updated)) != normalised(root):
-        raise ValueError("unexpected manifest changes")
+def without_core_manifest_resource(original: bytes) -> bytes:
+    """Remove exactly the DLL's explicit manifest resource from the pinned RC file."""
+    if (b"// Resource script for Python core DLL." not in original
+            or b"VS_VERSION_INFO VERSIONINFO" not in original):
+        raise ValueError("unexpected Python core resource script")
+    updated, count = re.subn(rb'(?m)^2 RT_MANIFEST "python\.manifest"\r?\n', b"", original)
+    if count != 1 or b"RT_MANIFEST \"python.manifest\"" in updated:
+        raise ValueError("unexpected Python core manifest resource")
     return updated
 
 
@@ -66,11 +37,13 @@ def main() -> None:
         raise SystemExit("unexpected CPython source revision")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("CPython tracked source must be clean")
-    manifest = source / "PC" / "python.manifest"
-    original = manifest.read_bytes()
-    updated = remove_common_controls_dependency(original)
-    manifest.write_bytes(updated)
-    print("Manifest SHA-256 original=" + hashlib.sha256(original).hexdigest() +
+    resource = source / "PC" / "python_nt.rc"
+    original = resource.read_bytes()
+    updated = without_core_manifest_resource(original)
+    resource.write_bytes(updated)
+    if git("diff", "--name-only") != "PC/python_nt.rc":
+        raise SystemExit("unexpected CPython source changes")
+    print("Core resource script SHA-256 original=" + hashlib.sha256(original).hexdigest() +
           " experiment=" + hashlib.sha256(updated).hexdigest())
 
 

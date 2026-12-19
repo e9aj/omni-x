@@ -10,7 +10,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 
 
 def digest(path: Path) -> str:
@@ -19,42 +18,50 @@ def digest(path: Path) -> str:
 
 
 def check_core_manifest(path: Path) -> None:
-    """Read the PE manifest as data without loading executable code."""
+    """Require no PE manifest resource, reading the image as data only."""
     import ctypes
     from ctypes import wintypes
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
     kernel.LoadLibraryExW.restype = wintypes.HMODULE
-    kernel.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]
-    kernel.FindResourceW.restype = wintypes.HANDLE
-    kernel.SizeofResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
-    kernel.SizeofResource.restype = wintypes.DWORD
-    kernel.LoadResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
-    kernel.LoadResource.restype = wintypes.HANDLE
-    kernel.LockResource.argtypes = [wintypes.HANDLE]
-    kernel.LockResource.restype = ctypes.c_void_p
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p,
+                                      ctypes.c_void_p, ctypes.c_ssize_t)
+    kernel.EnumResourceNamesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, callback_type, ctypes.c_ssize_t]
+    kernel.EnumResourceNamesW.restype = wintypes.BOOL
     kernel.FreeLibrary.argtypes = [wintypes.HMODULE]
     handle = kernel.LoadLibraryExW(str(path), None, 0x22)  # data file / image resource
     if not handle:
         raise ValueError("experimental core resource unavailable")
     try:
-        resource = kernel.FindResourceW(handle, 2, 24)  # DLL manifest, RT_MANIFEST
-        size = kernel.SizeofResource(handle, resource) if resource else 0
-        if not 1 <= size <= 1024 * 1024:
-            raise ValueError("experimental core manifest unavailable")
-        loaded = kernel.LoadResource(handle, resource)
-        address = kernel.LockResource(loaded) if loaded else None
-        if not address:
-            raise ValueError("experimental core manifest unavailable")
-        root = ET.fromstring(ctypes.string_at(address, size).rstrip(b"\0"))
+        found = []
+        @callback_type
+        def record(_module, _type, _name, _parameter):
+            found.append(True)
+            return False
+        ctypes.set_last_error(0)
+        enumerated = kernel.EnumResourceNamesW(handle, 24, record, 0)  # RT_MANIFEST
+        error = ctypes.get_last_error()
+        if found or enumerated or error != 1813:  # ERROR_RESOURCE_TYPE_NOT_FOUND
+            raise ValueError("experimental core manifest absence is unverified")
     finally:
         kernel.FreeLibrary(handle)
-    level = root.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
-    if (level is None or level.attrib != {"level": "asInvoker", "uiAccess": "false"} or
-            root.findall("{urn:schemas-microsoft-com:asm.v1}dependency") or
-            not root.findall(".//{urn:schemas-microsoft-com:compatibility.v1}supportedOS")):
-        raise ValueError("experimental core manifest does not match the intended scope")
+
+
+def host_load_control(path: Path) -> None:
+    """Load the exact disposable core in a separate host process, then exit."""
+    code = ("import ctypes,os,sys; "
+            "library=ctypes.WinDLL(sys.argv[1],winmode=0x1100); "
+            "kernel=ctypes.WinDLL('kernel32',use_last_error=True); "
+            "kernel.GetModuleFileNameW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_uint32]; "
+            "kernel.GetModuleFileNameW.restype=ctypes.c_uint32; "
+            "buffer=ctypes.create_unicode_buffer(32768); "
+            "length=kernel.GetModuleFileNameW(library._handle,buffer,len(buffer)); "
+            "sys.exit(0 if 0<length<len(buffer) and os.path.samefile(buffer.value,sys.argv[1]) else 1)")
+    result = subprocess.run([sys.executable, "-I", "-c", code, str(path)],
+                            capture_output=True, timeout=20, check=False)
+    if result.returncode != 0:
+        raise ValueError("experimental core host positive control failed")
 
 
 def reject_reparse_points(bundle: Path) -> None:
@@ -117,13 +124,15 @@ def main() -> None:
             raise SystemExit("experiment files must be inside runner temporary storage")
     check_core_manifest(args.core.resolve(strict=True))
     original, experimental = make_experimental_copy(args.bundle, args.core, args.destination)
+    host_load_control(args.destination / "_internal" / "python313.dll")
     print(f"Original core SHA-256={original}; experimental core SHA-256={experimental}")
     env = os.environ.copy()
     env["OMNIX_LPAC_ONEDIR"] = str(args.destination)
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     failed = False
     for kind, script in (("provider", "scripts/check_packaged_lpac_worker.py"),
-                         ("guardian", "scripts/check_packaged_lpac_guardian.py")):
+                         ("guardian", "scripts/check_packaged_lpac_guardian.py"),
+                         ("protocol-boundaries", "scripts/check_packaged_lpac_protocol_boundaries.py")):
         try:
             result = subprocess.run([sys.executable, script], env=env, capture_output=True, timeout=60)
             passed = result.returncode == 0

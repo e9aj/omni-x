@@ -3,46 +3,36 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_lpac_experimental_core import diagnostic_category, make_experimental_copy
-from scripts.prepare_lpac_cpython_source import remove_common_controls_dependency
+from scripts.check_lpac_experimental_core import diagnostic_category, host_load_control, make_experimental_copy
+from scripts.prepare_lpac_cpython_source import without_core_manifest_resource
 
 
-MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
-    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
-  </trustInfo>
-  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="example"/></application></compatibility>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware></windowsSettings></application>
-  <dependency>
-    <dependentAssembly>
-      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
-    </dependentAssembly>
-  </dependency>
-</assembly>
+RESOURCE = b'''// Resource script for Python core DLL.
+// Include the manifest file that indicates we support all current versions of Windows.
+2 RT_MANIFEST "python.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+  FILETYPE VFT_DLL
 '''
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
-def test_only_exact_dependency_is_removed(newline):
-    original = MANIFEST.replace(b"\n", newline)
-    updated = remove_common_controls_dependency(original)
-    start = original.index(b"  <dependency>")
-    end = original.index(b"</dependency>", start) + len(b"</dependency>") + len(newline)
-    assert updated == original[:start] + original[end:]
-    assert b'asInvoker' in updated and b'longPathAware' in updated
+def test_only_exact_core_manifest_resource_is_removed(newline):
+    original = RESOURCE.replace(b"\n", newline)
+    updated = without_core_manifest_resource(original)
+    assert updated == original.replace(b'2 RT_MANIFEST "python.manifest"' + newline, b"")
+    assert b"VS_VERSION_INFO VERSIONINFO" in updated
 
 
 @pytest.mark.parametrize("original", [
-    MANIFEST.replace(b"asInvoker", b"requireAdministrator"),
-    MANIFEST.replace(b"Microsoft.Windows.Common-Controls", b"Other-Assembly"),
-    MANIFEST.replace(b"uiAccess=\"false\"", b"uiAccess=\"true\""),
-    MANIFEST.replace(b"<supportedOS", b"<otherOS"),
-    MANIFEST.replace(b"</dependency>", b"</dependency><dependency/>"),
+    RESOURCE.replace(b"2 RT_MANIFEST", b"1 RT_MANIFEST"),
+    RESOURCE.replace(b"python.manifest", b"other.manifest"),
+    RESOURCE.replace(b"2 RT_MANIFEST", b"2 RT_MANIFEST") + b'2 RT_MANIFEST "python.manifest"\n',
+    RESOURCE.replace(b"VS_VERSION_INFO VERSIONINFO", b"missing version"),
 ])
-def test_unexpected_manifest_is_rejected(original):
+def test_unexpected_resource_script_is_rejected(original):
     with pytest.raises(ValueError):
-        remove_common_controls_dependency(original)
+        without_core_manifest_resource(original)
 
 
 def test_copy_is_new_and_original_is_untouched(tmp_path: Path):
@@ -73,6 +63,20 @@ def test_copy_is_new_and_original_is_untouched(tmp_path: Path):
 def test_diagnostics_never_return_raw_output():
     assert diagnostic_category(b'private path "stderr_category": "dependency_load"') == "dependency_load"
     assert diagnostic_category(b'"stderr_category": "private data"') == "unavailable"
+
+
+def test_host_control_fails_closed_and_hides_output(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import check_lpac_experimental_core as experiment
+    calls = []
+    def run(arguments, **kwargs):
+        calls.append((arguments, kwargs))
+        return SimpleNamespace(returncode=1, stderr=b"private fixture")
+    monkeypatch.setattr(experiment.subprocess, "run", run)
+    with pytest.raises(ValueError, match="host positive control failed"):
+        host_load_control(tmp_path / "python313.dll")
+    assert calls[0][0][1:3] == ["-I", "-c"]
+    assert calls[0][1]["timeout"] == 20 and calls[0][1]["capture_output"]
 
 
 def test_hosted_build_uses_the_single_verified_interpreter():

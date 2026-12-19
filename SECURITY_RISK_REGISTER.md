@@ -445,3 +445,11 @@ Guardian timeline SQL follow-up — Medium. The hosted B608 finding was addresse
 ### RISK-079 follow-up — High, open
 
 Exact e6c52b3 passed the protected native access probe and failed the actual provider and Guardian workers with access denied during Python loading. The mapped DLL was unloaded. Resource 2 activation was denied inside LPAC; a manifest-free disposable copy loaded the DLL, but removing Common Controls alone did not. This does not identify the exact OS permission or prove production isolation. The hosted source-build experiment uses a separate disposable bundle and leaves the product runtime and restricted execution gates unchanged. Actual filesystem, network, process and credential boundary tests remain mandatory.
+
+### RISK-079 follow-up — High, open
+
+Exact da4b399 failed packaged provider and Guardian boot. The redacted file trace reached its 200,000-event cap with no candidate failure, so it cannot establish the missing permission or dependency. Fixed bootstrap labels are being evaluated in a separate hosted comparison. Restricted execution remains disabled.
+
+### Usage evidence and database index migration — Medium, monitored
+
+Incomplete provider attempts and legacy zero-pair records are excluded from complete-task token comparisons. Two partial SQLite indexes accelerate the evidence query. Existing databases receive a consistent integrity-checked backup before index creation. To roll back, stop OMNI-X and restore the backup to a new path using the documented recovery procedure, or drop only the two new indexes after taking a fresh backup. No user records are rewritten. Backups retain private application data and must be protected accordingly.

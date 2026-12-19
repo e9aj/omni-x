@@ -2007,6 +2007,10 @@ blocking_backend_command! {
                 let suffix = match action.as_str() { "report" => "/report", "remediation_worklist" => "/remediation-worklist", "closure_review" => "/closure-review", "scope_coverage" => "/scope-coverage", _ => "" };
                 ("GET", format!("/v1/security/assessments/{}{suffix}", assessment_id.as_deref().unwrap_or_default()), None)
             }
+            "assessment_timeline" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none()
+                && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
+                    fields.len() == 2 && fields.contains_key("before") && fields.get("expected_updated").and_then(Value::as_f64).is_some()))
+                => ("POST", format!("/v1/security/assessments/{}/timeline", assessment_id.as_deref().unwrap_or_default()), payload),
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
             "renew_authorization" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/authorization-renewal", assessment_id.as_deref().unwrap_or_default()), payload),
             "authorise_draft" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/draft-authorization", assessment_id.as_deref().unwrap_or_default()), payload),

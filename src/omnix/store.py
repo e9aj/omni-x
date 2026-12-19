@@ -875,6 +875,11 @@ class Store:
         return item
 
     @_locked
+    def security_assessment_timeline(self, assessment_id: str, body: dict) -> dict:
+        from .guardian_assessment_timeline import read_assessment_timeline
+        return read_assessment_timeline(self.db, assessment_id, body)
+
+    @_locked
     def security_finding_history(self, assessment_id: str, finding_id: str, body: dict) -> dict:
         from .guardian_finding_history import read_finding_history
         return read_finding_history(self.db, assessment_id, finding_id, body)

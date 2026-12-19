@@ -8,6 +8,7 @@ import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
+import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
@@ -323,6 +324,7 @@ export default function SecurityView({
                     {(securityDirectoryComparison.data.baseline_traversal_truncated || securityDirectoryComparison.data.current_traversal_truncated) && <p>At least one directory walk reached its safety limit.</p>}
                     <small>Only files within the bounded scan are compared. Skipped files or truncated traversal mean coverage is partial, even when the digest matches. This check does not change findings or verify a fix.</small>
                   </section>}
+                  <GuardianAssessmentTimeline key={`timeline-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} updated={selectedSecurityAssessment.updated} disabled={!status.connected || securityBusy} />
                   <GuardianScopeCoverageReview key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} disabled={!status.connected || securityBusy} />
                   <SavedAssessmentSarifExport key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} disabled={!status.connected || securityBusy} />
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void previewSecurityReport(selectedSecurityAssessment)}>Preview redacted Markdown report</button>

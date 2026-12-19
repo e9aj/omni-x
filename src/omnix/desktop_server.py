@@ -1266,7 +1266,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) not in {6, 7, 8} or not re.fullmatch(r"[a-f0-9-]{36}", parts[4]):
                     raise ValueError("security assessment route is invalid")
                 assessment_id = parts[4]
-                if len(parts) == 6 and parts[5] == "state":
+                if len(parts) == 6 and parts[5] == "timeline":
+                    self._json(200, self._store().security_assessment_timeline(assessment_id, self._body()))
+                elif len(parts) == 6 and parts[5] == "state":
                     body = self._body()
                     if (not isinstance(body, dict) or set(body) != (
                             {"state", "expected_state", "closure_snapshot", "owner_acknowledged"}

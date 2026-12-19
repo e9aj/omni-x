@@ -11,6 +11,7 @@ import { SecurityPlanReview } from "./SecurityPlanReview";
 import { SecurityRiskReview } from "./SecurityRiskReview";
 import { GuardianDependencyComparison } from "./GuardianDependencyComparison";
 import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
+import { GuardianCoverageComparison } from "./GuardianCoverageComparison";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
@@ -331,6 +332,7 @@ export default function SecurityView({
                   </section>}
                   <GuardianAssessmentTimeline key={`timeline-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} updated={selectedSecurityAssessment.updated} disabled={!status.connected || securityBusy} />
                   <GuardianScopeCoverageReview key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} disabled={!status.connected || securityBusy} />
+                  <GuardianCoverageComparison key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} assessments={securityAssessments} disabled={!status.connected || securityBusy} />
                   <SavedAssessmentSarifExport key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} disabled={!status.connected || securityBusy} />
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void previewSecurityReport(selectedSecurityAssessment)}>Preview redacted Markdown report</button>
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void reviewSecurityRemediation(selectedSecurityAssessment)}>Review remediation worklist</button>

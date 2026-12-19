@@ -8,7 +8,7 @@ const source = readFileSync(new URL("./markdown-migration-recovery.ts", import.m
 const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { markdownDestinationAvailable, exactMarkdownNoteReadback } = module.exports;
+const { markdownDestinationAvailable, exactMarkdownNoteReadback, readMarkdownRecovery, writeMarkdownRecovery, markdownRecoveryMatches, MARKDOWN_RECOVERY_KEY } = module.exports;
 const content = "# Synthetic\n\nSource SHA-256: `" + "a".repeat(64) + "`\n";
 const bytes = new TextEncoder().encode(content);
 const hash = await crypto.subtle.digest("SHA-256", bytes);
@@ -21,4 +21,18 @@ assert.equal(await exactMarkdownNoteReadback(note, { path: note.path, content })
 assert.equal(await exactMarkdownNoteReadback(note, { path: note.path, content: content + "changed" }), false);
 assert.equal(await exactMarkdownNoteReadback(note, { path: "other.md", content }), false);
 assert.equal(await exactMarkdownNoteReadback({ ...note, note_bytes: 0 }, { path: note.path, content }), false);
+const durable = new Map();
+const store = { getItem: (key) => durable.get(key) ?? null, setItem: (key, value) => durable.set(key, value), removeItem: (key) => durable.delete(key) };
+writeMarkdownRecovery(store, [note]);
+assert.equal(durable.get(MARKDOWN_RECOVERY_KEY).includes(content), false);
+assert.equal(markdownRecoveryMatches(readMarkdownRecovery(store), [note]), true);
+assert.equal(markdownDestinationAvailable("IMPORTS/NOTE.MD", readMarkdownRecovery(store)), false);
+assert.throws(() => writeMarkdownRecovery(store, [note, { ...note, path: "IMPORTS/NOTE.MD" }]));
+assert.equal(markdownRecoveryMatches(readMarkdownRecovery(store), [note]), true);
+durable.set(MARKDOWN_RECOVERY_KEY, '{"version":1,"notes":[{"path":"imports/note.md","source_sha256":"bad"}]}');
+assert.throws(() => readMarkdownRecovery(store));
+durable.set(MARKDOWN_RECOVERY_KEY, '{"version":1,"notes":[],"content":"private"}');
+assert.throws(() => readMarkdownRecovery(store));
+writeMarkdownRecovery(store, []);
+assert.equal(readMarkdownRecovery(store).length, 0);
 console.log("markdown recovery checks passed");

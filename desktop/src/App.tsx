@@ -31,7 +31,7 @@ import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-pr
 import { confirmLocalSkillFile, LocalSkillFileReview, reviewLocalSkillFile } from "./skill-file-review";
 import { MigrationTitleSearch, parseMigrationTitleSearch } from "./migration-search";
 import { migrationDestinationsAvailable, migrationReviewAllowed, reconcileMigrationReinspection, UnconfirmedMigrationNote, verifyUnconfirmedMigrationNote } from "./migration-recovery";
-import { exactMarkdownNoteReadback, markdownDestinationAvailable, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
+import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
@@ -972,7 +972,13 @@ export function App() {
   const [markdownMigrationPreview, setMarkdownMigrationPreview] = useState<MarkdownMigrationPreview>();
   const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
   const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
-  const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>([]);
+  const [initialMarkdownRecovery] = useState(() => {
+    try { return { notes: readMarkdownRecovery(localStorage), issue: "" }; }
+    catch { return { notes: [] as UnconfirmedMarkdownNote[], issue: "Markdown recovery metadata could not be read. Inspect Brain before clearing it; new Markdown imports are paused." }; }
+  });
+  const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>(initialMarkdownRecovery.notes);
+  const [markdownRecoveryIssue, setMarkdownRecoveryIssue] = useState(initialMarkdownRecovery.issue);
+  const markdownImportInFlightRef = useRef(false);
   const [voiceCapabilities, setVoiceCapabilities] =
     useState<VoiceCapabilities>();
   const [voicePath, setVoicePath] = useState("");
@@ -3660,41 +3666,80 @@ export function App() {
     const preview = markdownMigrationPreview;
     const path = markdownMigrationPath.trim();
     const destination = markdownMigrationDestination.trim();
-    if (!preview || !path || !destination || markdownMigrationBusy) return;
-    if (!markdownDestinationAvailable(destination, markdownMigrationUnconfirmed)) { setMarkdownMigrationStatus("This destination has an unconfirmed earlier create. Check its exact Brain note before importing again."); return; }
+    if (!preview || !path || !destination || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue) return;
+    if (!markdownDestinationAvailable(destination, markdownMigrationUnconfirmed) || markdownMigrationUnconfirmed.length >= 10) { setMarkdownMigrationStatus("An intended destination is locked or the recovery list is full. Check its exact Brain note before importing again."); return; }
+    markdownImportInFlightRef.current = true;
     setMarkdownMigrationBusy(true);
     setMarkdownMigrationStatus("");
+    const uncertain = { path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes };
+    let writeStarted = false;
     try {
+      // Journal the exact content fingerprint before sending a create-only write.
+      // A crash cannot turn an unknown outcome into an unguarded retry.
+      try {
+        const durable = readMarkdownRecovery(localStorage);
+        if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed) || !markdownDestinationAvailable(destination, durable)) throw new Error("Markdown recovery changed in another window.");
+        writeMarkdownRecovery(localStorage, [...durable, uncertain]);
+      } catch {
+        setMarkdownRecoveryIssue("Markdown recovery could not be saved locally. Creation is paused until storage is restored.");
+        throw new Error("Markdown recovery could not be saved. No Brain note creation was attempted.");
+      }
+      setMarkdownMigrationUnconfirmed((items) => [...items, uncertain]);
+      writeStarted = true;
       const result = await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
       if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.note_sha256 !== preview.note_sha256 || result.size !== preview.note_bytes || result.characters !== preview.characters) throw new Error("Markdown import confirmation was invalid.");
-      if (!await exactMarkdownNoteReadback({ path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes }, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
+      if (!await exactMarkdownNoteReadback(uncertain, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
+      const durable = readMarkdownRecovery(localStorage);
+      if (!markdownRecoveryMatches(durable, [...markdownMigrationUnconfirmed, uncertain])) throw new Error("Markdown recovery changed in another window.");
+      try { writeMarkdownRecovery(localStorage, markdownMigrationUnconfirmed); }
+      catch { setMarkdownRecoveryIssue("Markdown recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Markdown recovery cleanup failed."); }
+      setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== destination));
       setMarkdownMigrationStatus(`Imported and read back the exact source-bound note at ${result.path}. Content remains untrusted and was not sent to a provider.`);
-      const loaded = await invoke<{ notes: BrainNote[] }>("backend_brain_notes");
-      const nextNotes = requireList<BrainNote>(loaded?.notes, "Brain notes");
       noteListRevision.current++;
-      setNotes(nextNotes);
-      await openNote(result.path);
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size: uncertain.note_bytes, updated: Date.now() / 1000 }]);
+      void openNote(result.path).catch(() => setMarkdownMigrationStatus(`Saved and verified ${result.path}; Brain editor could not be opened.`));
     } catch (error) {
-      setMarkdownMigrationUnconfirmed((items) => items.some((item) => item.path === destination) ? items : [...items, { path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes }]);
-      setMarkdownMigrationStatus(`The import outcome could not be confirmed: ${String(error)} This destination remains locked until authenticated exact-note readback or a fixed missing-note response. No import was retried.`);
+      setMarkdownMigrationStatus(writeStarted ? `The import outcome could not be confirmed: ${String(error)} This destination remains locked until authenticated exact-note readback or a fixed missing-note response. No import was retried.` : String(error));
     }
-    finally { setMarkdownMigrationBusy(false); }
+    finally { markdownImportInFlightRef.current = false; setMarkdownMigrationBusy(false); }
   }
   async function inspectUnconfirmedMarkdownNote(note: UnconfirmedMarkdownNote) {
-    if (!status.connected || markdownMigrationBusy) return;
+    if (!status.connected || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue) return;
+    markdownImportInFlightRef.current = true;
     setMarkdownMigrationBusy(true);
     try {
       if (!await exactMarkdownNoteReadback(note, await invoke<unknown>("backend_brain_note", { path: note.path }))) throw new Error("exact note digest differs");
+      const durable = readMarkdownRecovery(localStorage);
+      if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+      writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
       setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
       setMarkdownMigrationStatus(`Authenticated Brain readback verified the exact source-bound note at ${note.path}. No import was retried.`);
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: note.note_bytes, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
     } catch (error) {
       if (isExplicitMissingScreenNote(error)) {
-        setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
-        setMarkdownMigrationStatus(`The authenticated Brain read found no note at ${note.path}. Reinspect the source before another create-only attempt.`);
+        try {
+          const durable = readMarkdownRecovery(localStorage);
+          if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+          writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
+          setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
+          setMarkdownMigrationStatus(`The authenticated Brain read found no note at ${note.path}. Reinspect the source before another create-only attempt.`);
+        } catch {
+          setMarkdownRecoveryIssue("Markdown recovery could not be updated locally. Creation remains paused until storage is restored.");
+          setMarkdownMigrationStatus(`The note at ${note.path} was absent, but its recovery lock could not be cleared.`);
+        }
       } else setMarkdownMigrationStatus(`The exact note at ${note.path} could not be verified. Its destination remains locked.`);
-    } finally { setMarkdownMigrationBusy(false); }
+    } finally { markdownImportInFlightRef.current = false; setMarkdownMigrationBusy(false); }
+  }
+  function discardUnreadableMarkdownRecovery() {
+    if (!markdownRecoveryIssue || markdownMigrationBusy || markdownImportInFlightRef.current ||
+        !window.confirm("Discard local Markdown recovery metadata? First inspect Brain for notes created before the interruption. This does not delete Brain notes.")) return;
+    try {
+      localStorage.removeItem(MARKDOWN_RECOVERY_KEY);
+      setMarkdownMigrationUnconfirmed([]);
+      setMarkdownRecoveryIssue("");
+      setMarkdownMigrationStatus("Local Markdown recovery metadata was discarded. Existing Brain notes were not changed; inspect destinations before new creates.");
+    } catch { setMarkdownMigrationStatus("Local Markdown recovery metadata could not be removed. New Markdown imports remain paused."); }
   }
   async function transcribeVoice() {
     try { const result = await invoke<{ text: string }>("backend_voice_transcribe", { path: voicePath, model: voiceModel }); updateVoiceTranscript(result.text); }
@@ -6562,10 +6607,11 @@ export function App() {
                 <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
                 <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => setMarkdownMigrationDestination(event.target.value)} placeholder="projects/my-project/notes.md" /></label>
-                <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
+                <button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || markdownMigrationUnconfirmed.length >= 10 || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Importing…" : "Import Markdown into Brain"}</button>
               </>}
+              {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
-              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>Unconfirmed create-only Markdown destinations remain locked after source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || markdownMigrationBusy} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>)}</div>}
+              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>Unconfirmed create-only Markdown destinations remain locked across restart and source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>)}</div>}
             </section>
             {selectedNote && (
               <>

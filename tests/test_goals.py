@@ -1264,6 +1264,11 @@ def test_goal_pause_cancels_active_milestone_and_resume_reuses_bounded_task_queu
         assert paused["steps"][0]["job_id"] == started["task_id"]
         release.set()
         wait_for(store, started["task_id"])
+        # A terminal SQLite row can precede the worker's actual return.
+        deadline = time.monotonic() + 3
+        while started["task_id"] in service._inflight and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert started["task_id"] not in service._inflight
         with pytest.raises(ValueError, match="owner recovery review"):
             service.goal_action(goal["id"], "resume")
         review_failed_goal_recovery(store, goal["id"])

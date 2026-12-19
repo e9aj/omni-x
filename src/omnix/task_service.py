@@ -403,10 +403,15 @@ class TaskService:
 
     def goal_recovery_proposal(self, goal_id: str) -> dict:
         """Show the current exact failed-job checkpoint without a provider call."""
+        from .goal_live_recovery import goal_recovery_worker
         goal = self.store.get_goal(goal_id)
         if not goal:
             raise KeyError("goal not found")
-        return self.store.goal_recovery_proposal(goal_id, goal["current_step"])
+        cursor = goal["current_step"]
+        if type(cursor) is not int or not 0 <= cursor < len(goal["steps"]):
+            raise ValueError("goal milestone checkpoint is invalid")
+        with goal_recovery_worker(self, goal_id, goal["steps"][cursor].get("job_id")):
+            return self.store.goal_recovery_proposal(goal_id, cursor)
 
     def goal_execution_preview(self, goal_id: str) -> dict:
         """Inspect a saved goal checkpoint without creating work or granting authority."""
@@ -536,10 +541,12 @@ class TaskService:
                 failed_step_before_reset = None
                 prepared_retry_step = None
                 if existing and existing["state"] in {"failed", "cancelled"}:
+                    from .goal_live_recovery import goal_recovery_worker
                     # Keep a paused goal paused, and its failed job bound, if the
                     # durable retry cap or unsettled specialist tree blocks reset.
                     failed_step_before_reset = current
-                    goal = self.store.reset_goal_step(goal_id, goal["current_step"])
+                    with goal_recovery_worker(self, goal_id, existing["id"]):
+                        goal = self.store.reset_goal_step(goal_id, goal["current_step"])
                     prepared_retry_step = goal["steps"][goal["current_step"]]
                 previous_state = goal["state"]
                 activation_checkpoint = None
@@ -639,8 +646,10 @@ class TaskService:
                                                      before_step_id, expected_dependencies, dependency_id)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "review_recovery":
-            goal = self.store.review_goal_recovery(goal_id, step_index, expected_step_id,
-                                                   expected_job_id, proposal_sha256, owner_note)
+            from .goal_live_recovery import goal_recovery_worker
+            with goal_recovery_worker(self, goal_id, expected_job_id):
+                goal = self.store.review_goal_recovery(goal_id, step_index, expected_step_id,
+                                                       expected_job_id, proposal_sha256, owner_note)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "reject":
             goal = self.store.reject_goal_step(goal_id, step_index, expected_step_id,

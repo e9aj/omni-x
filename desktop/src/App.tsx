@@ -4921,7 +4921,7 @@ export function App() {
         throw new Error("The saved recovery proposal changed.");
       }
       setGoalRecoveryReview(proposal);
-    } catch { setGoalRecoveryNotice("The failed milestone changed or its recovery proposal is unavailable. Refresh the goal before retrying."); }
+    } catch { setGoalRecoveryNotice("The failed milestone changed or its worker may still be stopping. Wait for it to stop, then refresh the goal before reviewing recovery."); }
     finally { setGoalBusy(false); }
   }
   async function reviewGoalRecovery(goal: GoalItem, step: GoalStep, stepIndex: number) {

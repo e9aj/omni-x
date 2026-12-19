@@ -13,9 +13,36 @@ from pathlib import Path
 
 from omnix.windows_lpac_worker import LpacWorker
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
+from omnix.process_identity import current_windows_creation_time
+from omnix.providers import PROVIDERS
 
 
-def check_packaged_worker(bundle: Path) -> None:
+_PROBE_PROVIDER = "omnix-invalid-lpac-probe"
+_CASES = ("legacy-invalid", "parent-valid", "parent-forged", "handle-invalid")
+
+
+def _probe_request(case: str, handle: int | None, pid: int, created: int) -> tuple[dict, dict]:
+    """Synthetic, non-network request and its exact expected response."""
+    parent_error = {"type": "error", "error": "Provider worker parent is unavailable"}
+    if case == "legacy-invalid":
+        return {"parent_pid": 0}, parent_error
+    if case not in _CASES or type(handle) is not int or handle <= 0 or pid <= 0 or created <= 0:
+        raise ValueError("invalid LPAC parent-watch probe")
+    request = {"parent_pid": pid, "parent_created": created, "parent_watch_handle": handle,
+               "settings": {"provider": _PROBE_PROVIDER}, "credential": None, "messages": [], "stream": False}
+    if case == "parent-forged":
+        request["parent_created"] += 1
+    if case == "handle-invalid":
+        request["parent_watch_handle"] = 0
+    if case != "parent-valid":
+        return request, parent_error
+    # The deliberately unknown provider is rejected by ModelClient before
+    # credential lookup or network access, after parent supervision starts.
+    expected = {"type": "error", "error": f"Unknown provider '{_PROBE_PROVIDER}'. Supported: {', '.join(PROVIDERS)}"}
+    return request, expected
+
+
+def _check_packaged_case(bundle: Path, case: str) -> None:
     if os.name != "nt":
         raise RuntimeError("packaged LPAC worker check requires Windows")
     import msvcrt
@@ -44,7 +71,8 @@ def check_packaged_worker(bundle: Path) -> None:
         for fd in (child_stdin, child_stdout, child_stderr):
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_stdin, child_stdout, child_stderr))
-        with LpacWorker(executable, ("--provider-worker",), ipc_handles=handles, stage_bundle=True) as worker:
+        with LpacWorker(executable, ("--provider-worker",), ipc_handles=handles, stage_bundle=True,
+                        parent_watch=case != "legacy-invalid") as worker:
             phase = "started"
             if os.environ.get("OMNIX_LPAC_TRACE_ACTIVE") == "1" and worker.pid:
                 try:
@@ -54,8 +82,14 @@ def check_packaged_worker(bundle: Path) -> None:
                     pass  # Diagnostics must not change the exact worker assertion.
             for fd in (child_stdin, child_stdout, child_stderr):
                 close_fd(fd)
+            request, expected = _probe_request(case, worker.parent_watch_handle, os.getpid(), current_windows_creation_time())
             try:
-                os.write(parent_stdin, b'{"parent_pid":0}\n')
+                data = json.dumps(request, separators=(",", ":")).encode("ascii") + b"\n"
+                while data:
+                    written = os.write(parent_stdin, data)
+                    if written <= 0:
+                        raise OSError("probe pipe write failed")
+                    data = data[written:]
             except BrokenPipeError:
                 pass  # The exact exit/status check below exposes failed image load.
             phase = "write"
@@ -67,14 +101,19 @@ def check_packaged_worker(bundle: Path) -> None:
         phase = "response"
         if code != 1:
             raise RuntimeError("packaged worker never reached the governed input path")
-        if json.loads(output) != {"type": "error", "error": "Provider worker parent is unavailable"}:
-            raise RuntimeError("packaged worker did not return the expected redacted invalid-input response")
+        if json.loads(output) != expected:
+            raise RuntimeError("packaged worker did not return the exact expected probe response")
     except Exception:
         diagnostic = classify_lpac_boot(error_output, output, code, phase)
-        raise RuntimeError(f"packaged provider LPAC exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None
+        raise RuntimeError(f"packaged provider LPAC {case} exact-response check failed: {json.dumps(diagnostic, sort_keys=True)}") from None
     finally:
         for fd in tuple(opened):
             close_fd(fd)
+
+
+def check_packaged_worker(bundle: Path) -> None:
+    for case in _CASES:
+        _check_packaged_case(bundle, case)
 
 
 if __name__ == "__main__":
@@ -82,4 +121,4 @@ if __name__ == "__main__":
     if not selected:
         raise SystemExit("OMNIX_LPAC_ONEDIR must name the built onedir backend")
     check_packaged_worker(Path(selected))
-    print("LPAC packaged provider-worker invalid-input path passed")
+    print("LPAC packaged provider-worker parent-watch and invalid-input paths passed")

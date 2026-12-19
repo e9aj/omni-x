@@ -15,9 +15,11 @@ from omnix.portable_backup import (
     _key,
     create_encrypted_export,
     stage_encrypted_export,
+    preview_staged_recovery,
     verify_encrypted_export,
     verify_staged_export,
 )
+from omnix.store import Store
 
 
 def _fixture(tmp_path):
@@ -216,6 +218,49 @@ def test_offline_stage_verification_matches_exact_authenticated_scope(tmp_path):
     assert (vault / "projects" / "sample.md").read_text(encoding="utf-8") == "# Synthetic Brain note"
     with pytest.raises(ValueError, match="authentication"):
         verify_staged_export(archive, stage, "another long passphrase")
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_offline_recovery_preview_reads_exact_stage_and_core_schema_without_activation(tmp_path):
+    database = tmp_path / "omnix.sqlite3"
+    store = Store(database)
+    try:
+        session = store.new_session("Synthetic recovery")
+        store.add_message(session, "user", "synthetic private message")
+        store.create_job("synthetic private task")
+    finally:
+        store.db.close()
+    vault = MarkdownVault(tmp_path / "Brain")
+    vault.create("projects/recovered.md", "# Synthetic recovery note")
+    archive = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault.root, archive, password)
+    stage = tmp_path / "new-stage"
+    stage_encrypted_export(archive, stage, password)
+    before = {(path.relative_to(stage).as_posix(), path.stat().st_mtime_ns)
+              for path in stage.rglob("*") if path.is_file()}
+    preview = preview_staged_recovery(archive, stage, password)
+    assert preview["core_schema_recognised"] is True
+    assert (preview["sessions"], preview["messages"], preview["jobs"], preview["notes"]) == (1, 1, 1, 1)
+    assert {(path.relative_to(stage).as_posix(), path.stat().st_mtime_ns)
+            for path in stage.rglob("*") if path.is_file()} == before
+    assert not (stage / "secrets.json").exists()
+    assert "synthetic private" not in json.dumps(preview)
+    (stage / "Brain" / "projects" / "recovered.md").write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="notes do not match"):
+        preview_staged_recovery(archive, stage, password)
+
+
+@pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")
+def test_offline_recovery_preview_rejects_non_omnix_sqlite(tmp_path):
+    database, vault = _fixture(tmp_path)
+    archive = tmp_path / "portable.omx"
+    password = "long synthetic passphrase"
+    create_encrypted_export(database, vault, archive, password)
+    stage = tmp_path / "new-stage"
+    stage_encrypted_export(archive, stage, password)
+    with pytest.raises(ValueError, match="core schema"):
+        preview_staged_recovery(archive, stage, password)
 
 
 @pytest.mark.skipif(os.name == "nt" and sys.version_info < (3, 13), reason="private mkdir ACL requires Windows Python 3.13")

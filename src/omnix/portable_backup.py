@@ -367,6 +367,35 @@ def verify_staged_export(source: Path, staged_directory: Path, passphrase: str) 
     return metadata
 
 
+def preview_staged_recovery(source: Path, staged_directory: Path, passphrase: str) -> dict[str, int | bool]:
+    """Inspect an exact offline stage and a recognised OMNI-X core schema.
+
+    This is read-only. It neither opens the staged database with write access
+    nor points a live OMNI-X runtime at the recovered directory.
+    """
+    metadata = verify_staged_export(source, staged_directory, passphrase)
+    _verified, database, _notes_data = _verified_contents(source, passphrase)
+    memory = sqlite3.connect(":memory:")
+    try:
+        memory.deserialize(database)
+        memory.execute("PRAGMA query_only=ON")
+        required = {
+            "sessions": {"id", "title"},
+            "messages": {"id", "session_id", "role", "content"},
+            "jobs": {"id", "state"},
+        }
+        for name, columns in required.items():
+            actual = {row[1] for row in memory.execute(f"PRAGMA table_info({name})")}
+            if not columns <= actual:
+                raise ValueError("offline recovery snapshot lacks a recognised OMNI-X core schema")
+        counts = {name: int(memory.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
+                  for name in required}
+        return {**metadata, "core_schema_recognised": True,
+                "sessions": counts["sessions"], "messages": counts["messages"], "jobs": counts["jobs"]}
+    finally:
+        memory.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Encrypted, partial OMNI-X export; no live restore or credential portability")
     action = parser.add_subparsers(dest="action", required=True)
@@ -382,6 +411,9 @@ def main() -> None:
     staged_check = action.add_parser("verify-stage", help="compare an offline stage with its authenticated export")
     staged_check.add_argument("--input", type=Path, required=True)
     staged_check.add_argument("--staged-directory", type=Path, required=True)
+    preview = action.add_parser("preview-stage", help="read-only core-schema and count preview of an exact offline stage")
+    preview.add_argument("--input", type=Path, required=True)
+    preview.add_argument("--staged-directory", type=Path, required=True)
     args = parser.parse_args()
     password = getpass.getpass("Export passphrase: ")
     if args.action == "export":
@@ -392,10 +424,12 @@ def main() -> None:
         result = verify_encrypted_export(args.input, password)
     elif args.action == "stage":
         result = stage_encrypted_export(args.input, args.output_directory, password)
-    else:
+    elif args.action == "verify-stage":
         result = verify_staged_export(args.input, args.staged_directory, password)
+    else:
+        result = preview_staged_recovery(args.input, args.staged_directory, password)
     print(json.dumps({"scope": "SQLite and Brain Markdown notes only; no live cutover", **result,
-                      **({"staged_exact_match": True} if args.action == "verify-stage" else {})}, sort_keys=True))
+                      **({"staged_exact_match": True} if args.action in {"verify-stage", "preview-stage"} else {})}, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
+import { openingMarkdownFence, readMarkdownCodeBlock } from "./safe-markdown-fence";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
@@ -144,16 +145,14 @@ function renderSafeMarkdown(markdown: string): ReactNode[] {
   const unordered = (line: string) => /^\s*[-*+]\s+(.+)$/.exec(line);
   const ordered = (line: string) => /^\s*\d{1,3}[.)]\s+(.+)$/.exec(line);
   const quote = (line: string) => /^>\s?(.*)$/.exec(line);
-  const isBlockStart = (line: string) => Boolean(heading(line) || unordered(line) || ordered(line) || quote(line) || line.startsWith("```"));
+  const isBlockStart = (line: string) => Boolean(heading(line) || unordered(line) || ordered(line) || quote(line) || openingMarkdownFence(line));
   for (let index = 0; index < lines.length;) {
     const line = lines[index];
     if (!line.trim()) { index++; continue; }
-    if (line.startsWith("```")) {
-      const code: string[] = [];
-      index++;
-      while (index < lines.length && !lines[index].startsWith("```")) code.push(lines[index++]);
-      if (index < lines.length) index++;
-      blocks.push(<pre key={`pre-${index}`}><code>{code.join("\n")}</code></pre>);
+    const codeBlock = readMarkdownCodeBlock(lines, index);
+    if (codeBlock) {
+      index = codeBlock.nextIndex;
+      blocks.push(<pre key={`pre-${index}`}><code>{codeBlock.code}</code></pre>);
       continue;
     }
     const headingMatch = heading(line);

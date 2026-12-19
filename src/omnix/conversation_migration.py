@@ -61,6 +61,16 @@ def _conversation_title(item: dict, index: int) -> str:
     return " ".join(title.split())[:200] if isinstance(title, str) and title.strip() else f"Imported conversation {index + 1}"
 
 
+def _literal_message(text: str) -> str:
+    """Keep export-authored Markdown from impersonating role/provenance structure."""
+    backticks = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    tildes = max((len(run) for run in re.findall(r"~+", text)), default=0)
+    marker = "`" if backticks <= tildes else "~"
+    width = max(3, min(backticks, tildes) + 1)
+    fence = marker * width
+    return f"{fence}text\n{text}\n{fence}"
+
+
 def _parse_conversation(item: object, index: int) -> ImportedConversation | None:
     if not isinstance(item, dict):
         return None
@@ -148,7 +158,7 @@ def _parse_conversation(item: object, index: int) -> ImportedConversation | None
             truncated = True
             break
         excerpt = text[:remaining]
-        content_parts.extend(["", f"## {role.title()}", "", excerpt])
+        content_parts.extend(["", f"## {role.title()}", "", _literal_message(excerpt)])
         remaining -= len(excerpt)
         if len(excerpt) < len(text):
             truncated = True

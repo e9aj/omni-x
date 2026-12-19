@@ -1590,8 +1590,8 @@ export function App() {
       if (revision !== screenOcrRevisionRef.current) return;
       const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
       if (review.outcome === "replaced") { setScreenOcrText(review.text); setScreenNoteSavedPath(review.savedPath); }
-      setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Existing reviewed text and saved-note link were kept." :
-        review.outcome === "unchanged" ? "Local OCR matched the existing reviewed text. Its saved-note link was kept." :
+      setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Your current review was left unchanged." :
+        review.outcome === "unchanged" ? "Local OCR matched the current review. No changes were made." :
         `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.`);
     } catch (error) {
       if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}. Existing reviewed text was retained.`);

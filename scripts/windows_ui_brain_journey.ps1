@@ -3736,7 +3736,22 @@ if ($QueueSessionId -match '^[0-9a-f-]{36}$' -and $QueueTitle -and $QueueFirst -
   $autoQueueControl.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   Assert-DesktopCheckboxState 'Continue through this queue after each successful response' ([System.Windows.Automation.ToggleState]::Off)
   if (Test-DesktopControlPresent 'Stop automatic continuation' ([System.Windows.Automation.ControlType]::Button)) { throw 'Queue continuation remained active after disabling its exact checkbox' }
-  [void](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button))
+  try { [void](Find-DesktopControl 'Send next queued message' ([System.Windows.Automation.ControlType]::Button)) }
+  catch {
+    if ([string]$_.Exception.Message -notlike '*Packaged desktop control unavailable: Send next queued message*') { throw }
+    # Read exact current state once. A disabled or absent start action must
+    # remain a failed acceptance check; never send via another control.
+    Refresh-DesktopWindow
+    $nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Send next queued message')
+    $typeCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $startControl = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.AndCondition]::new($nameCondition, $typeCondition))
+    $startEnabled = $false
+    if ($startControl) { try { $startEnabled = [bool]$startControl.Current.IsEnabled } catch { } }
+    $queueAtFailure = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
+    $headState = if ($queueAtFailure.queue.Count -gt 0) { $queueAtFailure.queue[0].dispatch_state } else { 'missing' }
+    $reviewButton = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Review and explicitly retry'))
+    throw "Queued start control unavailable before reorder: control_present=$([bool]$startControl); control_enabled=$startEnabled; review_control_present=$([bool]$reviewButton); queue_count=$($queueAtFailure.queue.Count); head_state=$headState"
+  }
   Invoke-DesktopButton 'Move queued message 1 down' -ForcePointer
   $movedQueue = Invoke-RestMethod -Uri $queueUrl -Headers $Headers -TimeoutSec 3
   if ($movedQueue.queue[0].content -cne $QueueSecond -or $movedQueue.queue[1].content -cne $QueueFirst) { throw 'Packaged chat queue reorder did not persist through the API' }

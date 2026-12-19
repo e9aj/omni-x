@@ -17,7 +17,7 @@ import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
-import { prepareReviewedScreenStudioDraft, renderReviewedScreenText } from "./screen-review";
+import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
 import { parseSecurityDirectoryReviewComparison, parseSecurityReviewComparison, SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
@@ -626,6 +626,7 @@ export function App() {
   const [screenNotePath, setScreenNotePath] = useState("imports/reviewed-screenshot.md");
   const [screenNoteSaving, setScreenNoteSaving] = useState(false);
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
+  const [screenNoteVerifiedContent, setScreenNoteVerifiedContent] = useState("");
   const [initialScreenNoteRecovery] = useState(() => {
     try { return { notes: readScreenNoteRecovery(localStorage), issue: "" }; }
     catch { return { notes: [] as UnconfirmedScreenNote[], issue: "Screen note recovery metadata could not be read. Review Brain before clearing it; new Screen note creation is paused." }; }
@@ -1187,6 +1188,7 @@ export function App() {
     setScreenOcrText("");
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Screenshot preview cleared from this window.${screenNoteUnconfirmed.length ? " Unconfirmed Brain note destinations remain locked and checkable below." : ""}`);
   }
 
@@ -1394,6 +1396,7 @@ export function App() {
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. ${screenImageHistoryRef.current.canRestore ? "The source can be restored until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
   }
 
@@ -1468,6 +1471,7 @@ export function App() {
     setScreenOriginalAvailable(screenImageHistoryRef.current.canRestore);
     setScreenOcrText("");
     setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the opaque image redaction locally. Review the image before OCR. ${screenImageHistoryRef.current.canRestore ? "The source remains available for Restore until this review is cleared or replaced." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "This image meets the optional local OCR input size limit." : "This image is still above the optional local OCR input size limit."} Nothing was saved or sent.`);
   }
 
@@ -1490,6 +1494,7 @@ export function App() {
     setScreenOriginalAvailable(false);
     setScreenOcrText("");
     setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Restored the original ${original.width} × ${original.height} screenshot in this window. The current review text was cleared; saved notes and the OS clipboard were not changed.`);
   }
 
@@ -1573,6 +1578,7 @@ export function App() {
     setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
     setScreenOcrText("");
     setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. ${screenImageHistoryRef.current.canRestore ? "The source can be restored." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
   }
 
@@ -1590,7 +1596,7 @@ export function App() {
       const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
       const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
-      if (review.outcome === "replaced") { setScreenOcrText(review.text); setScreenNoteSavedPath(review.savedPath); }
+      if (review.outcome === "replaced") { setScreenOcrText(review.text); setScreenNoteSavedPath(review.savedPath); setScreenNoteVerifiedContent(""); }
       setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Your current review was left unchanged." :
         review.outcome === "unchanged" ? "Local OCR matched the current review. No changes were made." :
         `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.`);
@@ -1632,6 +1638,7 @@ export function App() {
       const redacted = redactScreenTextSelection(screenOcrText, editor.selectionStart, editor.selectionEnd);
       setScreenOcrText(redacted);
       setScreenNoteSavedPath("");
+      setScreenNoteVerifiedContent("");
       setClipboardImageStatus("Selected review text was replaced locally with [REDACTED]. Check the remaining text before Chat or Brain handoff. The screenshot image, OS clipboard and previously saved notes were not changed.");
       editor.focus();
     } catch (error) { setClipboardImageStatus(String(error)); }
@@ -1697,6 +1704,7 @@ export function App() {
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: noteFingerprint.note_bytes, updated: Date.now() / 1000 }]);
       setScreenNoteSavedPath(path);
+      setScreenNoteVerifiedContent(readback.content);
       setClipboardImageStatus(`Created and verified Brain note ${path}. The screenshot image was not saved or sent.`);
       void refreshBrainGraph().catch(() => setClipboardImageStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
     } catch (error) {
@@ -1726,6 +1734,7 @@ export function App() {
       catch { setScreenNoteRecoveryIssue("Screen note recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Screen note recovery cleanup failed."); }
       setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== note.path));
       setScreenNoteSavedPath(note.path);
+      setScreenNoteVerifiedContent((readback as { content: string }).content);
       setClipboardImageStatus(`The exact Brain note at ${note.path} was read back and verified. The screenshot image was not saved or sent.`);
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== note.path), { path: note.path, size: note.note_bytes, updated: Date.now() / 1000 }]);
@@ -7357,7 +7366,7 @@ export function App() {
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {screenNoteRecoveryIssue && <div className="candidate" role="alert"><p>{screenNoteRecoveryIssue}</p><button type="button" disabled={screenNoteSaving || screenNoteInFlightRef.current} onClick={discardUnreadableScreenNoteRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
-              {screenNoteSavedPath && <button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open saved screenshot text note</button>}
+              {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
                 <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => setScreenOcrText(event.target.value)} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>

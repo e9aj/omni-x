@@ -26,6 +26,7 @@ from .brain import (
 _DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".json", ".zip"}
 _SOURCE_REVIEW_EXTENSIONS = {".py"}
 _MANIFEST_REVIEW_EXTENSIONS = {".toml"}
+_HTML_REVIEW_EXTENSIONS = {".html", ".htm"}
 
 
 class DocumentError(ValueError):
@@ -54,8 +55,9 @@ class DocumentExtractor:
         self.root = root.expanduser().resolve()
         self.allow_ocr, self.audit = allow_ocr, audit
 
-    def _path(self, path: str, *, source_review: bool = False, manifest_review: bool = False) -> Path:
-        if source_review and manifest_review:
+    def _path(self, path: str, *, source_review: bool = False, manifest_review: bool = False,
+              html_review: bool = False) -> Path:
+        if sum((source_review, manifest_review, html_review)) > 1:
             raise DocumentError("document review type is ambiguous")
         if not isinstance(path, str) or not path.strip() or len(path) > 400 or "\x00" in path:
             raise DocumentError("document path is invalid")
@@ -66,18 +68,18 @@ class DocumentExtractor:
         candidate = self.root / relative
         if not candidate.is_relative_to(self.root):
             raise DocumentError("document path escapes workspace")
-        allowed_extensions = (_MANIFEST_REVIEW_EXTENSIONS if manifest_review else
+        allowed_extensions = (_HTML_REVIEW_EXTENSIONS if html_review else _MANIFEST_REVIEW_EXTENSIONS if manifest_review else
                               _SOURCE_REVIEW_EXTENSIONS if source_review else _DOCUMENT_EXTENSIONS)
         if candidate.suffix.lower() not in allowed_extensions:
             raise DocumentError("unsupported document type")
         return candidate
 
     def read_bytes(self, path: str, *, max_bytes: int = 25_000_000,
-                   source_review: bool = False, manifest_review: bool = False) -> bytes:
+                   source_review: bool = False, manifest_review: bool = False, html_review: bool = False) -> bytes:
         """Read a workspace file through a verified handle beneath the workspace root."""
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 25_000_000:
             raise DocumentError("document size limit is invalid")
-        candidate = self._path(path, source_review=source_review, manifest_review=manifest_review)
+        candidate = self._path(path, source_review=source_review, manifest_review=manifest_review, html_review=html_review)
         if os.name == "nt":
             _reject_windows_devices(candidate)
             pinned = _windows_pin_directories(self.root, candidate.parent)

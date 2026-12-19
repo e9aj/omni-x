@@ -997,6 +997,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("speech output path escapes the workspace") from exc
                 result = VoiceService(permission=self.server.approvals.request).speak(text, output_path=output_path)
                 self._json(200, {"output_path": result, "local": True})
+            elif self.path == "/v1/browser/local-html/review":
+                from .document_intelligence import DocumentExtractor
+                from .local_html_review import review_local_html
+                body = self._body()
+                if set(body) != {"path"} or not isinstance(body["path"], str):
+                    raise ValueError("local HTML review fields are invalid")
+                self._json(200, review_local_html(DocumentExtractor(workspace_dir()), body["path"]))
             elif self.path == "/v1/browser/fetch":
                 body = self._body()
                 request_id, url = body.get("request_id"), body.get("url")

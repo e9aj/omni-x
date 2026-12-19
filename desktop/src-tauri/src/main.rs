@@ -2735,6 +2735,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_browser_local_html_review(path: String) state {
+        if path.trim().is_empty() || path.len() > 400 || path.chars().any(char::is_control) ||
+            !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("html" | "htm")) {
+            return Err("choose one workspace HTML file".into());
+        }
+        request(&state, "POST", "/v1/browser/local-html/review", Some(json!({ "path": path })))
+    }
+}
+
+blocking_backend_command! {
     backend_browser_fetch(url: String, request_id: String) state {
         if url.trim().is_empty() || url.len() > 2048 || request_id.len() != 36 || !request_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
             return Err("public page URL is invalid".into());
@@ -3403,6 +3413,7 @@ fn main() {
             backend_voice_transcribe,
             backend_voice_record,
             backend_voice_speak,
+            backend_browser_local_html_review,
             backend_browser_fetch,
             backend_browser_cancel,
             backend_browser_sources_clear,

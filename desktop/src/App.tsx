@@ -123,6 +123,7 @@ const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
+const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -7736,6 +7737,9 @@ export function App() {
             <p className="muted">Clear removes in-memory page excerpts from future Council selection. It cannot retract an already submitted Council request or erase a saved output.</p>
             {browserMessage && <p className="muted" role="status" aria-live="polite">{browserMessage}</p>}
             {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button></section>}
+            <FeatureLoadBoundary feature="Local HTML review"><Suspense fallback={<p role="status">Loading local HTML review…</p>}>
+              <LocalHtmlReview connected={status.connected} />
+            </Suspense></FeatureLoadBoundary>
           </section>
         ) : section === "Tools & Skills" ? (
           <section className="panel panel-skills">

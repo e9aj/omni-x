@@ -881,7 +881,7 @@ class Store:
         secret_review = review["rule_set"] == "omnix-python-secret-candidates-v1"
         required_method = "secret_review" if secret_review else "source_review"
         event_kind = "secret_review_completed" if secret_review else "source_review_completed"
-        from .security_assessments import EMAIL, SECRET, _redacted_review_path, _source_pattern_finding
+        from .security_assessments import EMAIL, SECRET, _redacted_review_path, _source_pattern_finding, source_review_rule_counts
         directory_prefix = review["path"][:-len("/**/*.py")] if review["path"].endswith("/**/*.py") else None
         path_root = directory_prefix if directory_prefix is not None else review["path"]
         if (not path_root or not review["path"].endswith(".py")
@@ -935,6 +935,7 @@ class Store:
         details["path"] = _redacted_review_path(review["path"])
         details["path_sha256"] = hashlib.sha256(review["path"].encode("utf-8")).hexdigest()
         details["finding_count"] = len(review["findings"])
+        details["rule_counts"] = source_review_rule_counts(review["findings"], "secret" if secret_review else "source")
         for key in ("files_scanned", "skipped_files", "traversal_truncated"):
             if key in review:
                 details[key] = review[key]
@@ -975,7 +976,10 @@ class Store:
                     continue
                 legacy_details = {key: value for key, value in details.items() if key != "path_sha256"}
                 legacy_details["path"] = review["path"]
-                if earlier != (details if "path_sha256" in earlier else legacy_details):
+                expected = dict(details if "path_sha256" in earlier else legacy_details)
+                if "rule_counts" not in earlier:
+                    expected.pop("rule_counts", None)
+                if earlier != expected:
                     raise ValueError("matching source digest has inconsistent review evidence")
                 # Exact repeats do not consume run/finding limits or reopen triaged
                 # findings. A changed digest creates a separate historical review.

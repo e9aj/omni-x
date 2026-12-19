@@ -1020,6 +1020,35 @@ def review_python_secret_candidates(root, relative_path: object, *, max_bytes: i
             "rule_set": "omnix-python-secret-candidates-v1", "findings": findings}
 
 
+def source_review_rule_counts(findings: list, kind: str) -> dict[str, int]:
+    """Count only fixed local rule identifiers, excluding paths and source text."""
+    allowed = ({"python.literal-secret-assignment"} if kind == "secret"
+               else {rule[0] for rule in PYTHON_RULES} if kind == "source" else set())
+    if not allowed or not isinstance(findings, list) or len(findings) > 50:
+        raise ValueError("source review rule metadata is invalid")
+    counts = {}
+    for finding in findings:
+        rule = finding.get("rule_id") if isinstance(finding, dict) else None
+        if not isinstance(rule, str) or rule not in allowed:
+            raise ValueError("source review rule metadata is invalid")
+        counts[rule] = counts.get(rule, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _source_rule_deltas(baseline: dict, current: dict, kind: str) -> list[dict] | None:
+    if "rule_counts" not in baseline:
+        return None
+    counts = baseline["rule_counts"]
+    allowed = ({"python.literal-secret-assignment"} if kind == "secret" else {rule[0] for rule in PYTHON_RULES})
+    if (not isinstance(counts, dict) or any(key not in allowed or type(value) is not int or not 1 <= value <= 50
+                                           for key, value in counts.items())
+            or sum(counts.values()) != baseline["finding_count"]):
+        raise ValueError("saved source review rule counts are invalid")
+    latest = source_review_rule_counts(current["findings"], kind)
+    return [{"rule_id": key, "baseline": counts.get(key, 0), "current": latest.get(key, 0)}
+            for key in sorted(counts.keys() | latest.keys())]
+
+
 def compare_saved_python_review(root, assessment: dict, relative_path: object, kind: object) -> dict:
     """Re-read one authorised local file against its last recorded review, without writing findings."""
     if not isinstance(kind, str) or kind not in {"source", "secret"} or not isinstance(assessment, dict):
@@ -1063,6 +1092,7 @@ def compare_saved_python_review(root, assessment: dict, relative_path: object, k
     return {"path": current["path"], "rule_set": current["rule_set"],
             "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
             "baseline_candidate_count": baseline["finding_count"], "current_candidate_count": len(current["findings"]),
+            "rule_deltas": _source_rule_deltas(baseline, current, kind),
             "status": "changed_requires_owner_review" if changed else "unchanged",
             "finding_states_changed": False,
             "provenance": "bounded_read_only_local_comparison_not_fix_verification"}
@@ -1120,6 +1150,7 @@ def compare_saved_python_directory_review(root, assessment: dict, relative_direc
             "baseline_sha256": baseline["sha256"], "current_sha256": current["sha256"],
             "baseline_candidate_count": baseline["finding_count"],
             "current_candidate_count": len(current["findings"]),
+            "rule_deltas": _source_rule_deltas(baseline, current, kind),
             "baseline_files_scanned": baseline["files_scanned"], "current_files_scanned": current["files_scanned"],
             "baseline_skipped_files": baseline["skipped_files"], "current_skipped_files": current["skipped_files"],
             "baseline_traversal_truncated": baseline["traversal_truncated"],

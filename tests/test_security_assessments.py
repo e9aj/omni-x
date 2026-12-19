@@ -1006,6 +1006,46 @@ def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings
     store.db.close()
 
 
+@pytest.mark.parametrize("directory", [False, True])
+def test_guardian_recheck_shows_rule_changes_without_mutating_triage(tmp_path, directory):
+    folder = tmp_path / "fixture"
+    folder.mkdir()
+    source = folder / "sample.py"
+    source.write_text("result = eval(value)\n", encoding="utf-8")
+    store = Store(tmp_path / "rule-review.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    review = (review_python_directory(tmp_path, "fixture") if directory
+              else review_python_source(tmp_path, "fixture/sample.py"))
+    store.record_security_source_review(assessment["id"], review)
+    saved = store.security_report_assessment(assessment["id"])
+    source.write_text("digest = hashlib.md5(value)\n", encoding="utf-8")
+    compare = compare_saved_python_directory_review if directory else compare_saved_python_review
+    path = "fixture" if directory else "fixture/sample.py"
+    result = compare(tmp_path, saved, path, "source")
+    assert result["rule_deltas"] == [
+        {"rule_id": "python.dynamic-evaluation", "baseline": 1, "current": 0},
+        {"rule_id": "python.weak-digest", "baseline": 0, "current": 1},
+    ]
+    assert result["finding_states_changed"] is False
+    assert store.security_report_assessment(assessment["id"]) == saved
+    events = [dict(event) for event in saved["report_events"]]
+    for event in events:
+        if event["kind"] == "source_review_completed":
+            details = json.loads(event["detail"])
+            details.pop("rule_counts")
+            event["detail"] = json.dumps(details)
+    assert compare(tmp_path, saved | {"report_events": events}, path, "source")["rule_deltas"] is None
+    for event in events:
+        if event["kind"] == "source_review_completed":
+            details = json.loads(event["detail"])
+            details["rule_counts"] = {"python.dynamic-evaluation": 2}
+            event["detail"] = json.dumps(details)
+    with pytest.raises(ValueError, match="rule counts"):
+        compare(tmp_path, saved | {"report_events": events}, path, "source")
+    store.db.close()
+
+
 def test_guardian_file_recheck_uses_complete_bounded_provenance_after_audit_rollover(tmp_path):
     source = tmp_path / "fixture.py"
     source.write_text("result = eval(user_input)\n", encoding="utf-8")

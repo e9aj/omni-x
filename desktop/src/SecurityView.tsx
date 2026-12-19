@@ -5,6 +5,14 @@ import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 
+function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
+  if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
+  if (rows.length === 0) return <p className="muted">Neither bounded review reported candidates.</p>;
+  return <div><h5>Candidate counts by rule</h5><ul>{rows.map((row) => <li key={row.rule_id}>
+    <code>{row.rule_id}</code> · saved {row.baseline} · current {row.current}
+  </li>)}</ul><small>Counts compare rule matches, not individual findings or verified fixes.</small></div>;
+}
+
 type SecurityViewProps = {
   acceptSecurityFindingRisk: (event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) => Promise<void>;
   addSecurityFinding: (event: FormEvent<HTMLFormElement>) => Promise<void>;
@@ -295,6 +303,7 @@ export default function SecurityView({
                     <p>{securityComparison.kind === "secret" ? "Secret-candidate" : "Python pattern"} review · {securityComparison.data.path} · {securityComparison.data.status === "unchanged" ? "same source and candidate count" : "changed; owner review required"}</p>
                     <p>Saved: {securityComparison.data.baseline_candidate_count} candidate(s) · SHA-256 <code>{securityComparison.data.baseline_sha256}</code></p>
                     <p>Current: {securityComparison.data.current_candidate_count} candidate(s) · SHA-256 <code>{securityComparison.data.current_sha256}</code></p>
+                    <ReviewRuleChanges rows={securityComparison.data.rule_deltas} />
                     <small>This is a read-only comparison at the time you clicked. It does not change findings, verify a fix or save a new review. Candidate counts are heuristic.</small>
                   </section>}
                   {securityDirectoryComparison?.assessmentId === selectedSecurityAssessment.id && securityDirectoryComparison.updated === selectedSecurityAssessment.updated && securityDirectoryComparison.data.path === `${(securityDirectoryComparison.kind === "source" ? securitySourceDirectory : securitySecretDirectory).trim().replaceAll("\\", "/")}/**/*.py` && <section className="candidate" aria-label="Guardian directory review comparison">
@@ -302,6 +311,7 @@ export default function SecurityView({
                     <p>{securityDirectoryComparison.kind === "secret" ? "Secret-candidate" : "Python pattern"} review · {securityDirectoryComparison.data.path} · {securityDirectoryComparison.data.status === "unchanged" ? "same bounded scan" : securityDirectoryComparison.data.status === "partial_requires_owner_review" ? "partial coverage; owner review required" : "changed; owner review required"}</p>
                     <p>Saved: {securityDirectoryComparison.data.baseline_files_scanned} scanned, {securityDirectoryComparison.data.baseline_skipped_files} skipped, {securityDirectoryComparison.data.baseline_candidate_count} candidate(s) · SHA-256 <code>{securityDirectoryComparison.data.baseline_sha256}</code></p>
                     <p>Current: {securityDirectoryComparison.data.current_files_scanned} scanned, {securityDirectoryComparison.data.current_skipped_files} skipped, {securityDirectoryComparison.data.current_candidate_count} candidate(s) · SHA-256 <code>{securityDirectoryComparison.data.current_sha256}</code></p>
+                    <ReviewRuleChanges rows={securityDirectoryComparison.data.rule_deltas} />
                     {(securityDirectoryComparison.data.baseline_traversal_truncated || securityDirectoryComparison.data.current_traversal_truncated) && <p>At least one directory walk reached its safety limit.</p>}
                     <small>Only files within the bounded scan are compared. Skipped files or truncated traversal mean coverage is partial, even when the digest matches. This check does not change findings or verify a fix.</small>
                   </section>}

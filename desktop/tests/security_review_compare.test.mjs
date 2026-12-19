@@ -55,3 +55,21 @@ test('rejects misleading directory coverage and unrecognised fields', () => {
     { ...directoryComparison, source: 'private-marker' },
   ]) assert.throws(() => parseSecurityDirectoryReviewComparison({ ...directoryResponse, comparison: invalid }, 'src', 'source'), /invalid/);
 });
+
+test('accepts current source rule set and validates per-rule counts for both scopes', () => {
+  const rule_deltas = [
+    { rule_id: 'python.dynamic-evaluation', baseline: 1, current: 0 },
+    { rule_id: 'python.weak-digest', baseline: 0, current: 1 },
+  ];
+  const file = { ...comparison, rule_set: 'omnix-python-patterns-v3', rule_deltas };
+  assert.deepEqual(parseSecurityReviewComparison({ ...response, comparison: file }, 'src/fixture.py', 'source'), file);
+  const directory = { ...directoryComparison, rule_set: 'omnix-python-patterns-v3', rule_deltas };
+  assert.deepEqual(parseSecurityDirectoryReviewComparison({ ...directoryResponse, comparison: directory }, 'src', 'source'), directory);
+  for (const invalid of [
+    [], [rule_deltas[0], rule_deltas[0]],
+    [{ rule_id: 'python.untrusted', baseline: 1, current: 1 }],
+    [{ rule_id: 'python.dynamic-evaluation', baseline: 1, current: -1 }],
+    [{ rule_id: 'python.dynamic-evaluation', baseline: 1, current: 1, source: 'private' }],
+  ]) assert.throws(() => parseSecurityReviewComparison({ ...response, comparison: { ...file, rule_deltas: invalid } }, 'src/fixture.py', 'source'), /invalid/);
+  assert.deepEqual(parseSecurityReviewComparison({ ...response, comparison: { ...file, rule_deltas: null } }, 'src/fixture.py', 'source').rule_deltas, null);
+});

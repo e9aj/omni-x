@@ -44,7 +44,7 @@ import { reviewQueuedRetryHistory } from "./queue-retry-review";
 import { parseWorkforceProposalHistory, WorkforceProposalHistory } from "./workforce-proposal-history";
 import { parseImprovementInboxPage, type ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
-import { goalPrerequisiteReceiptMatches, goalPrerequisiteTargets } from "./goal-prerequisite-review";
+import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review";
 import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
 import { compareLocalDiagnostics, LocalDiagnostics } from "./diagnostics-comparison";
@@ -4757,6 +4757,30 @@ export function App() {
       setGoalPrerequisiteNotice({ goalId: goal.id, text: "Prerequisite was not confirmed. Reload the saved goal and review its exact milestones before trying again." });
     } finally { setGoalBusy(false); }
   }
+  async function removeGoalDependency(goal: GoalItem, target: GoalStep, dependencyId: string) {
+    const dependencies = goalRemovableDependencies(goal, target.id);
+    const dependency = goal.steps.find((step) => step.id === dependencyId);
+    if (goalBusy || !dependency || !dependencies.includes(dependencyId) ||
+        !window.confirm(`Remove the requirement for ${dependency.title} before ${target.title}? All milestones and evidence remain saved. No work will start.`)) return;
+    setGoalBusy(true); setGoalPrerequisiteNotice(null);
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_remove_dependency", {
+        id: goal.id, expectedCurrentStep: goal.current_step, expectedStepIds: goal.steps.map((step) => step.id),
+        beforeStepId: target.id, expectedDependencies: target.depends_on ?? [], dependencyId,
+      });
+      if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
+          !goalDependencyRemovalReceiptMatches(goal, result.goal, target.id, dependencyId) ||
+          result.goal.request_budget?.limit_count !== goal.request_budget?.limit_count ||
+          result.goal.request_budget?.used !== goal.request_budget?.used ||
+          result.goal.token_budget?.limit_count !== goal.token_budget?.limit_count ||
+          result.goal.token_budget?.reserved !== goal.token_budget?.reserved) throw new Error("Dependency receipt invalid");
+      setGoals((items) => items.map((item) => item.id === goal.id ? result.goal : item));
+      setGoalExecutionPreview(null);
+      setGoalPrerequisiteNotice({ goalId: goal.id, text: "Dependency removed. All milestones remain saved. No task was queued." });
+    } catch {
+      setGoalPrerequisiteNotice({ goalId: goal.id, text: "Dependency removal was not confirmed. Reload the goal before trying again." });
+    } finally { setGoalBusy(false); }
+  }
   async function loadGoalResult(goal: GoalItem, step: GoalStep, offset = 0, digest?: string) {
     if (!step.job_id || goalBusy) return;
     setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalJsonCheck(null);
@@ -7354,6 +7378,7 @@ export function App() {
                     <summary>{index + 1}. {item.title} · {item.state}{item.task_state ? ` · task ${item.task_state}` : ""}{item.replan_count ? ` · recovery plan ${item.replan_count}` : ""}</summary>
                       <p>{item.prompt}</p>
                       {Boolean(item.depends_on?.length) && <p className="muted" role="note">Requires accepted evidence for {item.depends_on?.map((id) => { const dependencyIndex = goal.steps.findIndex((step) => step.id === id); return dependencyIndex < 0 ? "an unavailable milestone" : `milestone ${dependencyIndex + 1}: ${goal.steps[dependencyIndex].title}`; }).join(" · ")}.</p>}
+                      {goalRemovableDependencies(goal, item.id).map((id) => <button type="button" key={id} disabled={!status.connected || goalBusy} onClick={() => void removeGoalDependency(goal, item, id)}>Review removal of {goal.steps.find((step) => step.id === id)?.title} dependency</button>)}
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}

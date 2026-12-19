@@ -1,8 +1,12 @@
 import json
+import threading
+import urllib.error
+import urllib.request
 
 import pytest
 
 from omnix.store import Store
+from omnix.desktop_server import DesktopServer, Handler
 
 
 def test_reviewed_prerequisite_survives_reordering_replan_and_restart(tmp_path):
@@ -57,3 +61,94 @@ def test_corrupt_dependency_cannot_dispatch(tmp_path, dependencies):
         assert store.jobs(10) == []
     finally:
         store.db.close()
+
+
+def test_reviewed_removal_allows_reorder_without_removing_work(tmp_path):
+    store = Store(tmp_path / "remove-dependency.sqlite")
+    try:
+        goal = store.create_goal("Review local publication", ["Inspect", "Review", "Publish"])
+        store.set_goal_state(goal["id"], "active")
+        store.set_goal_state(goal["id"], "paused")
+        ids = [step["id"] for step in goal["steps"]]
+        added = store.insert_goal_prerequisite(goal["id"], 0, ids, ids[2], "Check attribution")
+        order = [step["id"] for step in added["steps"]]
+        dependency = order[2]
+        with pytest.raises(ValueError, match="checkpoint changed"):
+            store.remove_goal_dependency(goal["id"], 1, order, ids[2], [dependency], dependency)
+        with pytest.raises(ValueError, match="dependency changed"):
+            store.remove_goal_dependency(goal["id"], 0, order, ids[2], [ids[1]], dependency)
+        removed = store.remove_goal_dependency(goal["id"], 0, order, ids[2], [dependency], dependency)
+        assert [step["id"] for step in removed["steps"]] == order
+        assert removed["steps"][3]["depends_on"] == []
+        assert removed["acceptance_criteria"] == added["acceptance_criteria"]
+        assert removed["request_budget"] == added["request_budget"]
+        assert removed["token_budget"] == added["token_budget"]
+        assert removed["state"] == "paused" and not store.jobs(10)
+        with pytest.raises(ValueError, match="dependency changed"):
+            store.remove_goal_dependency(goal["id"], 0, order, ids[2], [dependency], dependency)
+        reordered = store.reorder_goal_future(goal["id"], 0, order, [ids[2], dependency, ids[1]])
+        assert [step["id"] for step in reordered["steps"]][1:] == [ids[2], dependency, ids[1]]
+    finally:
+        store.db.close()
+
+
+def test_dependency_removal_rejects_active_current_and_executed_targets(tmp_path):
+    store = Store(tmp_path / "dependency-boundary.sqlite")
+    try:
+        goal = store.create_goal("Local review", ["Current", "Future"])
+        store.set_goal_state(goal["id"], "active")
+        ids = [step["id"] for step in goal["steps"]]
+        with pytest.raises(ValueError, match="pause"):
+            store.remove_goal_dependency(goal["id"], 0, ids, ids[1], [ids[0]], ids[0])
+        store.set_goal_state(goal["id"], "paused")
+        with pytest.raises(ValueError, match="untouched future"):
+            store.remove_goal_dependency(goal["id"], 0, ids, ids[0], [ids[0]], ids[0])
+        row = store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()
+        steps = json.loads(row["steps_json"])
+        steps[1].update({"depends_on": [ids[0]], "attempts": 1})
+        with store.db:
+            store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        with pytest.raises(ValueError, match="untouched future"):
+            store.remove_goal_dependency(goal["id"], 0, ids, ids[1], [ids[0]], ids[0])
+        assert not store.jobs(10)
+    finally:
+        store.db.close()
+
+
+def test_dependency_removal_api_requires_auth_and_exact_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "dependency-review-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        store = server.tasks.store
+        goal = store.create_goal("Local review", ["Current", "Future"])
+        store.set_goal_state(goal["id"], "active")
+        store.set_goal_state(goal["id"], "paused")
+        ids = [step["id"] for step in goal["steps"]]
+        added = store.insert_goal_prerequisite(goal["id"], 0, ids, ids[1], "Check evidence")
+        order = [step["id"] for step in added["steps"]]
+        payload = {"action": "remove_dependency", "expected_current_step": 0, "expected_step_ids": order,
+                   "before_step_id": ids[1], "expected_dependencies": [order[1]], "dependency_id": order[1]}
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        headers = {"Authorization": "Bearer dependency-review-fixture-token", "Origin": "tauri://localhost",
+                   "Content-Type": "application/json"}
+        def post(data, request_headers):
+            return urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(data).encode(),
+                                                                  headers=request_headers, method="POST"), timeout=2)
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            post(payload, {})
+        assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            post({**payload, "extra": True}, headers)
+        assert invalid.value.code == 400
+        with post(payload, headers) as response:
+            result = json.loads(response.read())
+        assert result["task_id"] is None and result["continued"] is False
+        assert result["goal"]["steps"][2]["depends_on"] == []
+        assert not store.jobs(10)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

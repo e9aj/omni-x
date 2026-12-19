@@ -611,6 +611,50 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def remove_goal_dependency(self, ident: str, expected_current_step: int,
+                               expected_step_ids: list[str], target_step_id: str,
+                               expected_dependencies: list[str], dependency_id: str) -> dict:
+        """Remove one reviewed edge without deleting milestones or their evidence."""
+        valid_id = lambda value: isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f-]{36}", value))
+        if (isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int)
+                or expected_current_step < 0 or not isinstance(expected_step_ids, list)
+                or not 1 <= len(expected_step_ids) <= 10 or not all(map(valid_id, expected_step_ids))
+                or not valid_id(target_step_id) or not valid_id(dependency_id)
+                or not isinstance(expected_dependencies, list) or not 1 <= len(expected_dependencies) <= 9
+                or not all(map(valid_id, expected_dependencies))):
+            raise ValueError("goal dependency review checkpoint is invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "paused":
+                raise ValueError("pause the goal before removing a dependency")
+            steps, criteria = json.loads(row["steps_json"]), json.loads(row["acceptance_json"])
+            cursor = row["current_step"]
+            if (not _valid_goal_checkpoint_shape(steps, criteria, cursor) or cursor != expected_current_step
+                    or [step["id"] for step in steps] != expected_step_ids):
+                raise ValueError("goal dependency checkpoint changed; reload before editing")
+            if target_step_id not in expected_step_ids:
+                raise ValueError("goal dependency target changed; reload before editing")
+            position = expected_step_ids.index(target_step_id)
+            target = steps[position]
+            if (position <= cursor or target.get("state") != "pending" or target.get("job_id") is not None
+                    or target.get("attempts") != 0 or target.get("accepted_at") is not None
+                    or target.get("evidence") is not None or target.get("prior_job_ids")
+                    or target.get("recovery_review") or target.get("replan_count")
+                    or target.get("_start_intent") or target.get("_retry_restore")):
+                raise ValueError("only untouched future milestones can lose a dependency")
+            if target.get("depends_on", []) != expected_dependencies or dependency_id not in expected_dependencies:
+                raise ValueError("goal dependency changed; reload before editing")
+            target["depends_on"] = [item for item in expected_dependencies if item != dependency_id]
+            if not _valid_goal_dependency_order(steps):
+                raise ValueError("goal dependency order is invalid")
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_dependency_removed',?,?)",
+                            (ident, f"Owner removed dependency {dependency_id} from milestone {target_step_id}; all milestones retained", now))
+        return self.get_goal(ident)
+
+    @_locked
     def reject_goal_step(self, ident: str, step_index: int, expected_step_id: str,
                          expected_job_id: str, reason: str) -> dict:
         """Pause a completed milestone after an exact, owner-reviewed rejection.

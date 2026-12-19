@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { goalPrerequisiteReceiptMatches, goalPrerequisiteTargets } from "./goal-prerequisite-review.ts";
+import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review.ts";
 
 const pending = (id, criterionId) => ({ id, state: "pending", criterion_ids: [criterionId], job_id: null, attempts: 0 });
 const accepted = { id: "first", state: "accepted", criterion_ids: ["first-criterion"], job_id: "saved-job", attempts: 1 };
@@ -9,6 +9,18 @@ const paused = { state: "paused", current_step: 1,
   steps: [accepted, pending("second", "second-criterion"), pending("third", "third-criterion")],
   acceptance_criteria: [{ id: "first-criterion", text: "First" }, { id: "second-criterion", text: "Second" },
     { id: "third-criterion", text: "Third" }] };
+
+test("dependency removal requires an untouched future milestone and exact receipt", () => {
+  const before = { ...paused, steps: [accepted, pending("second", "second-criterion"),
+    { ...pending("third", "third-criterion"), depends_on: ["first", "second"] }] };
+  assert.deepEqual(goalRemovableDependencies(before, "third"), ["first", "second"]);
+  assert.deepEqual(goalRemovableDependencies({ ...before, state: "active" }, "third"), []);
+  assert.deepEqual(goalRemovableDependencies(before, "second"), []);
+  const after = { ...before, steps: [before.steps[0], before.steps[1], { ...before.steps[2], depends_on: ["second"] }] };
+  assert.equal(goalDependencyRemovalReceiptMatches(before, after, "third", "first"), true);
+  assert.equal(goalDependencyRemovalReceiptMatches(before, after, "third", "second"), false);
+  assert.equal(goalDependencyRemovalReceiptMatches(before, { ...after, state: "active" }, "third", "first"), false);
+});
 
 test("prerequisite review offers only untouched milestones in a paused bounded plan", () => {
   assert.deepEqual(goalPrerequisiteTargets(paused), ["second", "third"]);

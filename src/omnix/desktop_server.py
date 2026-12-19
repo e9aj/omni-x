@@ -1574,6 +1574,13 @@ class Handler(BaseHTTPRequestHandler):
                         expected_step_ids=body["expected_step_ids"],
                         before_step_id=body["before_step_id"],
                         revised_criterion=body["revised_criterion"])
+                elif action == "remove_dependency":
+                    if set(body) != {"action", "expected_current_step", "expected_step_ids", "before_step_id", "expected_dependencies", "dependency_id"}:
+                        raise ValueError("goal dependency review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action,
+                        expected_current_step=body["expected_current_step"], expected_step_ids=body["expected_step_ids"],
+                        before_step_id=body["before_step_id"], expected_dependencies=body["expected_dependencies"],
+                        dependency_id=body["dependency_id"])
                 elif action == "review_recovery":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "proposal_sha256", "owner_note"}:
                         raise ValueError("goal recovery review fields are invalid")

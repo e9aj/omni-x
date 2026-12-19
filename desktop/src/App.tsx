@@ -15,7 +15,7 @@ import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
 import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
-import { redactScreenTextSelection } from "./screen-redaction";
+import { previewAllScreenTextRedactions, redactScreenTextSelection, screenTextRedactionPreviewMatches, type ScreenTextRedactionPreview } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
@@ -641,6 +641,7 @@ export function App() {
   const [screenRedactReview, setScreenRedactReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
+  const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
@@ -668,6 +669,10 @@ export function App() {
   const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
+  useEffect(() => {
+    if (screenAllRedactionReview && !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText,
+      clipboardImageUrlRef.current, clipboardImageRevisionRef.current)) setScreenAllRedactionReview(null);
+  }, [screenAllRedactionReview, screenOcrText, clipboardImageUrl]);
   useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); if (screenRedactReviewRef.current) URL.revokeObjectURL(screenRedactReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
@@ -1236,6 +1241,7 @@ export function App() {
     // A create-only write may have succeeded despite a lost response. Clearing
     // sensitive image data must not unlock or hide its exact destination.
     const chat = clearStagedScreenChatBlock(prompt, screenChatDraftBlock);
+    setScreenAllRedactionReview(null);
     if (chat.outcome === "removed") { setPrompt(chat.draft); setScreenChatDraftBlock(""); setScreenChatDraftError(""); }
     else if (chat.outcome === "uncertain") setScreenChatDraftError("The screenshot block was edited or duplicated. Its Chat draft was kept; discard the whole unsent draft to remove uncertain private text before sending.");
     clipboardImageRevisionRef.current += 1;
@@ -1720,12 +1726,40 @@ export function App() {
     if (!editor || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
     try {
       const redacted = redactScreenTextSelection(screenOcrText, editor.selectionStart, editor.selectionEnd);
+      setScreenAllRedactionReview(null);
       setScreenOcrText(redacted);
       setScreenNoteSavedPath("");
       setScreenNoteVerifiedContent("");
       setClipboardImageStatus("Selected review text was replaced locally with [REDACTED]. Check the remaining text before Chat or Brain handoff. The screenshot image, OS clipboard and previously saved notes were not changed.");
       editor.focus();
     } catch (error) { setClipboardImageStatus(String(error)); }
+  }
+
+  function previewEverySelectedScreenshotTextMatch() {
+    const editor = screenOcrEditorRef.current;
+    if (!editor || !clipboardImageUrlRef.current || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    try {
+      const preview = previewAllScreenTextRedactions(screenOcrText, editor.selectionStart, editor.selectionEnd,
+        clipboardImageUrlRef.current, clipboardImageRevisionRef.current);
+      setScreenAllRedactionReview(preview);
+      setClipboardImageStatus(`Prepared a local preview covering ${preview.matches} exact, case-sensitive match${preview.matches === 1 ? "" : "es"}. The current review, image and saved notes are unchanged. Inspect the full preview before applying.`);
+    } catch (error) { setScreenAllRedactionReview(null); setClipboardImageStatus(String(error)); }
+  }
+
+  function applyEverySelectedScreenshotTextMatch() {
+    const preview = screenAllRedactionReview;
+    if (!preview || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    if (!screenTextRedactionPreviewMatches(preview, screenOcrText, clipboardImageUrlRef.current,
+      clipboardImageRevisionRef.current)) {
+      setScreenAllRedactionReview(null);
+      setClipboardImageStatus("The screenshot or reviewed text changed. Preview exact matches again; no redaction was applied.");
+      return;
+    }
+    setScreenOcrText(preview.redactedText);
+    setScreenNoteSavedPath("");
+    setScreenNoteVerifiedContent("");
+    setScreenAllRedactionReview(null);
+    setClipboardImageStatus(`Applied ${preview.matches} exact local text redaction${preview.matches === 1 ? "" : "s"}. Review the result before Chat, Studio or Brain handoff. The image, OS clipboard, saved notes and any earlier staged Chat draft were not changed.`);
   }
 
   function stageReviewedScreenshotInStudio() {
@@ -7611,9 +7645,16 @@ export function App() {
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
-                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => setScreenOcrText(event.target.value)} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
+                <label>Review or transcribe screenshot text<textarea ref={screenOcrEditorRef} className="document-preview" aria-label="Reviewed screenshot text" maxLength={20_000} value={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving} onChange={(event) => { setScreenAllRedactionReview(null); setScreenOcrText(event.target.value); }} placeholder="Type only the visible text you want to keep, or run optional local OCR above." /></label>
                 <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={redactSelectedScreenshotText}>Redact selected review text</button>
-                <p className="muted">Select exact text above, then redact it before Chat or Brain handoff. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
+                <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenOcrText} onClick={previewEverySelectedScreenshotTextMatch}>Preview all exact matches</button>
+                {screenAllRedactionReview && <div className="candidate" aria-label="Exact-match text redaction preview">
+                  <p role="status">{screenAllRedactionReview.matches} exact, case-sensitive match{screenAllRedactionReview.matches === 1 ? "" : "es"} would be redacted in this local text review. Inspect the full result before applying. The screenshot image and earlier saved or staged copies will stay unchanged.</p>
+                  <label>Proposed reviewed text<textarea className="document-preview" aria-label="Proposed text after exact-match redaction" readOnly value={screenAllRedactionReview.redactedText} /></label>
+                  <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !screenTextRedactionPreviewMatches(screenAllRedactionReview, screenOcrText, clipboardImageUrl ?? "", clipboardImageRevisionRef.current)} onClick={applyEverySelectedScreenshotTextMatch}>Apply reviewed exact-match redactions</button>
+                  <button type="button" onClick={() => { setScreenAllRedactionReview(null); setClipboardImageStatus("Exact-match redaction preview discarded. Reviewed text and saved content were kept."); }}>Discard redaction preview</button>
+                </div>}
+                <p className="muted">Select exact text above to redact one occurrence or preview every exact, case-sensitive match. An unchanged staged screenshot block can be updated or removed using the controls above. The image, OS clipboard and saved notes remain unchanged.</p>
                 <label>New Brain note path<input aria-label="Reviewed screenshot note path" maxLength={400} value={screenNotePath} disabled={screenNoteSaving} onChange={(event) => setScreenNotePath(event.target.value)} /></label>
                 <button type="button" disabled={!status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || !!screenNoteRecoveryIssue || !screenOcrText.trim() || !screenNoteDestinationAvailable(screenNotePath.trim(), screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5} onClick={() => void saveReviewedScreenshotText()}>{screenNoteSaving ? "Saving and verifying…" : "Create Brain note from reviewed text"}</button>
               </>}

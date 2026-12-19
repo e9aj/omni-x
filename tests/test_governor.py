@@ -130,3 +130,22 @@ def test_duplicate_markers_preserve_tool_identity_and_unicode_encoding():
         expected.append(item)
     decision = UsageGovernor(context_token_budget=100_000).prepare(messages)
     assert decision.messages == expected
+
+
+def test_duplicate_accounting_matches_full_json_for_escaped_content():
+    import json
+
+    values = ['café "\\\n\t' * 100, '\ud800' * 300, '🚀' * 300]
+    messages = [{"role": "tool", "name": "read", "tool_call_id": str(index), "content": value}
+                for index, value in enumerate(values + values)]
+    schemas = [{"name": "read", "description": 'quoted "schema"\n' * 50}]
+    decision = UsageGovernor(context_token_budget=100_000).prepare(messages, schemas)
+
+    def count(items):
+        encoded = json.dumps({"messages": items, "additional_context": schemas},
+                             ensure_ascii=False, separators=(",", ":"))
+        return (len(encoded) + 3) // 4
+
+    assert decision.original_prompt_tokens == count(messages)
+    assert decision.estimated_prompt_tokens == count(decision.messages)
+    assert decision.duplicate_tool_results == len(values)

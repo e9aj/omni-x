@@ -151,9 +151,12 @@ fn run() -> i32 {
     match args[1].as_str() {
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
         "runtime-load-diagnostic-copy" => {
-            // Only the two disposable, CI-created comparison images are accepted.
-            // Neither image's exported Python functions are ever called.
-            if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll" | "omnix-python-no-manifest.dll" | "omnix-python-no-common-controls.dll") {
+            // Only fixed disposable CI comparison images are accepted. Their
+            // exported Python functions are never called.
+            if !matches!(args[2].as_str(), "omnix-python-control.dll" | "omnix-python-no-entry.dll" |
+                "omnix-python-no-manifest.dll" | "omnix-python-no-common-controls.dll" |
+                "omnix-python-no-trust.dll" | "omnix-python-no-compat.dll" |
+                "omnix-python-no-settings.dll" | "omnix-python-minimal.dll") {
                 return 92;
             }
             let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };

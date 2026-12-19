@@ -5,6 +5,7 @@ with a byte-identical renamed control isolates entry-point initialisation.
 """
 import struct
 from xml.parsers import expat
+import xml.etree.ElementTree as ET
 
 
 def without_entry_point(data: bytes) -> bytes:
@@ -79,13 +80,8 @@ def without_manifest_resource(data: bytes) -> bytes:
     return bytes(result)
 
 
-def without_common_controls_dependency(data: bytes) -> bytes:
-    """Blank one Common Controls dependency in a disposable PE manifest.
-
-    Preserve resource size, all other XML bytes, code and imports. This changes
-    the image signature and must only be used for an isolated diagnostic copy.
-    Ambiguous resources or unexpected XML formats fail closed.
-    """
+def _manifest_payload(data: bytes) -> tuple[int, bytes]:
+    """Locate the single bounded UTF-8 PE manifest without loading the image."""
     if not 0x100 <= len(data) <= 64 * 1024 * 1024 or data[:2] != b"MZ":
         raise ValueError("invalid bounded PE image")
 
@@ -155,6 +151,17 @@ def without_common_controls_dependency(data: bytes) -> bytes:
         raise ValueError("only UTF-8 manifests are supported") from exc
     if b"\x00" in payload:
         raise ValueError("only UTF-8 manifests are supported")
+    return payload_offset, payload
+
+
+def without_common_controls_dependency(data: bytes) -> bytes:
+    """Blank one Common Controls dependency in a disposable PE manifest.
+
+    Preserve resource size, all other XML bytes, code and imports. This changes
+    the image signature and must only be used for an isolated diagnostic copy.
+    Ambiguous resources or unexpected XML formats fail closed.
+    """
+    payload_offset, payload = _manifest_payload(data)
 
     parser = expat.ParserCreate(namespace_separator="}")
     ns = "urn:schemas-microsoft-com:asm.v1}"
@@ -212,3 +219,106 @@ def without_common_controls_dependency(data: bytes) -> bytes:
     result = bytearray(data)
     result[payload_offset + first:payload_offset + last] = replacement
     return bytes(result)
+
+
+def manifest_differential_images(data: bytes) -> dict[str, bytes]:
+    """Make four bounded diagnostic copies, preserving all non-manifest bytes.
+
+    Start with the same Common Controls removal already tested. Each single
+    removal changes one top-level declaration. The minimal copy retains the
+    assembly identity or adds a fixed diagnostic identity if none was present.
+    """
+    base = without_common_controls_dependency(data)
+    offset, payload = _manifest_payload(base)
+    asm = "{urn:schemas-microsoft-com:asm.v1}"
+    asm3 = "{urn:schemas-microsoft-com:asm.v3}"
+    compat = "{urn:schemas-microsoft-com:compatibility.v1}"
+    settings = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
+    try:
+        root = ET.fromstring(payload)
+    except ET.ParseError as exc:
+        raise ValueError("invalid diagnostic manifest") from exc
+    expected = {asm3 + "trustInfo": "trust", compat + "compatibility": "compatibility",
+                asm3 + "application": "settings"}
+    children = list(root)
+    identities = [child for child in children if child.tag == asm + "assemblyIdentity"]
+    if (root.tag != asm + "assembly" or root.attrib != {"manifestVersion": "1.0"}
+            or len(identities) > 1 or any(child.tag not in (*expected, asm + "assemblyIdentity") for child in children)
+            or any(sum(child.tag == tag for child in children) != 1 for tag in expected)):
+        raise ValueError("unexpected diagnostic manifest declarations")
+    trust = next(child for child in children if child.tag == asm3 + "trustInfo")
+    if ([node.tag for node in trust.iter()] != [asm3 + tag for tag in (
+            "trustInfo", "security", "requestedPrivileges", "requestedExecutionLevel")]
+            or list(trust.iter())[-1].attrib != {"level": "asInvoker", "uiAccess": "false"}):
+        raise ValueError("unexpected diagnostic trust declaration")
+    compatibility = next(child for child in children if child.tag == compat + "compatibility")
+    compat_tags = [node.tag for node in compatibility.iter()]
+    if (len(compat_tags) < 3 or compat_tags[:2] != [compat + "compatibility", compat + "application"]
+            or any(tag != compat + "supportedOS" for tag in compat_tags[2:])):
+        raise ValueError("unexpected diagnostic compatibility declaration")
+    application = next(child for child in children if child.tag == asm3 + "application")
+    nodes = list(application.iter())
+    if ([node.tag for node in nodes] != [asm3 + "application", asm3 + "windowsSettings", settings + "longPathAware"]
+            or (nodes[-1].text or "").strip().lower() != "true"):
+        raise ValueError("unexpected diagnostic Windows settings")
+
+    parser = expat.ParserCreate(namespace_separator="}")
+    depth = 0
+    starts: dict[str, int] = {}
+    spans: dict[str, tuple[int, int]] = {}
+    names = {tag[1:]: label for tag, label in expected.items()}
+
+    def start(name, _attrs):
+        nonlocal depth
+        depth += 1
+        if depth == 2 and name in names:
+            label = names[name]
+            if label in starts:
+                raise ValueError("duplicate diagnostic declaration")
+            starts[label] = parser.CurrentByteIndex
+
+    def end(name):
+        nonlocal depth
+        if depth == 2 and name in names:
+            label, close = names[name], parser.CurrentByteIndex
+            close_end = payload.find(b">", close)
+            if label not in starts or payload[close:close + 2] != b"</" or close_end < close:
+                raise ValueError("unexpected diagnostic declaration encoding")
+            spans[label] = (starts[label], close_end + 1)
+        depth -= 1
+
+    def reject(*_args):
+        raise ValueError("DTD and entities are unsupported in diagnostic manifests")
+
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.StartDoctypeDeclHandler = parser.EntityDeclHandler = parser.ExternalEntityRefHandler = reject
+    try:
+        parser.Parse(payload, True)
+    except expat.ExpatError as exc:
+        raise ValueError("invalid diagnostic manifest XML") from exc
+    if set(spans) != {"trust", "compatibility", "settings"}:
+        raise ValueError("incomplete diagnostic manifest declarations")
+
+    def variant(remove: tuple[str, ...], minimal: bool = False) -> bytes:
+        changed = bytearray(payload)
+        for label in remove:
+            first, last = spans[label]
+            blank = bytes(byte if byte in (10, 13) else 32 for byte in payload[first:last])
+            if minimal and not identities and label == "trust":
+                identity = (b'<assemblyIdentity xmlns="urn:schemas-microsoft-com:asm.v1" '
+                            b'type="win32" name="OmniX.Diagnostic.Python" version="1.0.0.0"/>')
+                if len(identity) > len(blank):
+                    raise ValueError("diagnostic identity exceeds manifest space")
+                blank = identity + blank[len(identity):]
+            changed[first:last] = blank
+        try:
+            ET.fromstring(changed)
+        except ET.ParseError as exc:
+            raise ValueError("invalid diagnostic manifest variant") from exc
+        result = bytearray(base)
+        result[offset:offset + len(payload)] = changed
+        return bytes(result)
+
+    return {"no-trust": variant(("trust",)), "no-compat": variant(("compatibility",)),
+            "no-settings": variant(("settings",)),
+            "minimal": variant(("trust", "compatibility", "settings"), minimal=True)}

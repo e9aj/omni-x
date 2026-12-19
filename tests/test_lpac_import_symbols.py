@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.lpac_import_symbols import import_symbols
-from scripts.lpac_loader_images import without_common_controls_dependency, without_entry_point, without_manifest_resource
+from scripts.lpac_loader_images import (manifest_differential_images, without_common_controls_dependency,
+                                        without_entry_point, without_manifest_resource)
 from scripts import check_packaged_lpac_runtime_execute as diagnostic
 
 
@@ -185,4 +186,78 @@ def test_common_controls_comparison_preserves_existing_copy(tmp_path):
     with pytest.raises(FileExistsError):
         diagnostic.check_common_controls_dependency(tmp_path, tmp_path / "probe.exe", {})
     assert existing.read_bytes() == b"existing content"
+    assert (internal / "python313.dll").read_bytes() == original
+
+
+DIFFERENTIAL_MANIFEST = b'''<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+  </requestedPrivileges></security></trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
+    <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+  </application></compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+    <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+  </windowsSettings></application>
+  <dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+    version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+  </dependentAssembly></dependency>
+</assembly>'''
+
+
+def test_manifest_differentials_change_only_declared_sections():
+    import xml.etree.ElementTree as ET
+    original = manifest_image(DIFFERENTIAL_MANIFEST)
+    base = without_common_controls_dependency(original)
+    variants = manifest_differential_images(original)
+    assert set(variants) == {"no-trust", "no-compat", "no-settings", "minimal"}
+    tags = {"no-trust": b"requestedExecutionLevel", "no-compat": b"supportedOS", "no-settings": b"longPathAware"}
+    for label, image in variants.items():
+        assert len(image) == len(base)
+        assert image[:0x500] == base[:0x500] and image[0x500 + len(DIFFERENTIAL_MANIFEST):] == base[0x500 + len(DIFFERENTIAL_MANIFEST):]
+        root = ET.fromstring(image[0x500:0x500 + len(DIFFERENTIAL_MANIFEST)])
+        assert root.tag == "{urn:schemas-microsoft-com:asm.v1}assembly"
+        if label != "minimal":
+            for other, marker in tags.items():
+                assert (marker in image) == (other != label)
+        else:
+            assert all(marker not in image for marker in tags.values())
+            assert root.find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity") is not None
+    assert b"Common-Controls" in original and original == manifest_image(DIFFERENTIAL_MANIFEST)
+
+
+@pytest.mark.parametrize("xml", [
+    DIFFERENTIAL_MANIFEST.replace(b'asInvoker', b'requireAdministrator'),
+    DIFFERENTIAL_MANIFEST.replace(b'>true<', b'>false<'),
+    DIFFERENTIAL_MANIFEST.replace(b'<supportedOS ', b'<unknown '),
+    DIFFERENTIAL_MANIFEST.replace(b'</assembly>', b'<unexpected/></assembly>'),
+    DIFFERENTIAL_MANIFEST.replace(b'<assembly xmlns=', b'<!DOCTYPE assembly [<!ENTITY x "bad">]><assembly xmlns='),
+])
+def test_manifest_differentials_reject_unexpected_input(xml):
+    with pytest.raises(ValueError):
+        manifest_differential_images(manifest_image(xml))
+
+
+def test_manifest_differentials_require_host_control_and_clean_only_owned_copies(tmp_path, monkeypatch):
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    original = manifest_image(DIFFERENTIAL_MANIFEST)
+    (internal / "python313.dll").write_bytes(original)
+    calls = []
+    class HostResult:
+        returncode = 1
+    def host(*args, **kwargs):
+        calls.append(args)
+        return HostResult()
+    monkeypatch.setattr(diagnostic.subprocess, "run", host)
+    monkeypatch.setattr(diagnostic, "LpacWorker", lambda *a, **k: pytest.fail("LPAC ran without a positive control"))
+    result = diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
+    assert result.count("host positive control inconclusive") == 4 and len(calls) == 4
+    assert list(internal.iterdir()) == [internal / "python313.dll"]
+    existing = internal / "omnix-python-no-trust.dll"
+    existing.write_bytes(b"existing fixture")
+    with pytest.raises(FileExistsError):
+        diagnostic.check_manifest_differentials(tmp_path, tmp_path / "probe.exe", {})
+    assert existing.read_bytes() == b"existing fixture"
     assert (internal / "python313.dll").read_bytes() == original

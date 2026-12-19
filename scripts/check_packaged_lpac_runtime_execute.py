@@ -16,10 +16,12 @@ import subprocess
 from omnix.windows_lpac_worker import LpacWorker
 if __package__:
     from .lpac_import_symbols import import_symbols
-    from .lpac_loader_images import without_common_controls_dependency, without_entry_point, without_manifest_resource
+    from .lpac_loader_images import (manifest_differential_images, without_common_controls_dependency,
+                                     without_entry_point, without_manifest_resource)
 else:
     from lpac_import_symbols import import_symbols
-    from lpac_loader_images import without_common_controls_dependency, without_entry_point, without_manifest_resource
+    from lpac_loader_images import (manifest_differential_images, without_common_controls_dependency,
+                                    without_entry_point, without_manifest_resource)
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -245,6 +247,39 @@ def check_common_controls_dependency(bundle: Path, probe: Path, host_env: dict[s
             path.unlink()
 
 
+def check_manifest_differentials(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
+    """Compare four fixed disposable copies after full-manifest removal loads."""
+    internal = bundle / "_internal"
+    original = internal / "python313.dll"
+    if original.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("Python image exceeds diagnostic limit")
+    images = manifest_differential_images(original.read_bytes())
+    labels = {0: "loaded", 80: "access denied", 81: "module missing",
+              82: "initialisation failed", 83: "other failure"}
+    observations = []
+    for label in ("no-trust", "no-compat", "no-settings", "minimal"):
+        path = internal / f"omnix-python-{label}.dll"
+        created = False
+        try:
+            with path.open("xb") as output:
+                created = True
+                output.write(images[label])
+            arguments = ("runtime-load-diagnostic-copy", path.name)
+            host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+            if host.returncode != 0:
+                observations.append(f"{label} host positive control inconclusive")
+                continue
+            with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+                code = worker.wait(20_000)
+            if code not in labels:
+                raise ValueError("unrecognised manifest differential result")
+            observations.append(f"{label} {labels[code]} inside LPAC")
+        finally:
+            if created:
+                path.unlink()
+    return "manifest differentials: " + ", ".join(observations)
+
+
 def check_runtime_execute(bundle: Path) -> str:
     bundle = bundle.resolve(strict=True)
     runtime = bundle / "_internal" / "python313.dll"
@@ -378,7 +413,10 @@ def check_runtime_execute(bundle: Path) -> str:
                                 manifest = check_manifest_resource(bundle, probe, host_env)
                                 detail += "; " + manifest
                                 if manifest == "manifest-removed copy loaded inside LPAC":
-                                    detail += "; " + check_common_controls_dependency(bundle, probe, host_env)
+                                    common = check_common_controls_dependency(bundle, probe, host_env)
+                                    detail += "; " + common
+                                    if common == "Common Controls dependency-removed copy access denied inside LPAC":
+                                        detail += "; " + check_manifest_differentials(bundle, probe, host_env)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         detail += "; additional image comparison unavailable"
                     # Compare per-call search strategies before inferring an

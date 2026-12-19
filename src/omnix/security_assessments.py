@@ -639,11 +639,15 @@ def compare_saved_python_review(root, assessment: dict, relative_path: object, k
             or not math.isfinite(assessment["authorization_expires"])
             or assessment["authorization_expires"] <= time.time()):
         raise ValueError("current internal workspace authorisation is required for review comparison")
+    event_kind = "source_review_completed" if kind == "source" else "secret_review_completed"
+    events = assessment.get("report_events")
+    if (not isinstance(events, list) or len(events) > 200
+            or event_kind in assessment.get("report_events_truncated", [])):
+        raise ValueError("complete saved file-review provenance is required")
     current = (review_python_source(root, relative_path) if kind == "source"
                else review_python_secret_candidates(root, relative_path))
-    event_kind = "source_review_completed" if kind == "source" else "secret_review_completed"
     baseline = None
-    for event in reversed(assessment.get("events", [])):
+    for event in reversed(events):
         if not isinstance(event, dict) or event.get("kind") != event_kind:
             continue
         try:
@@ -686,9 +690,10 @@ def compare_saved_python_directory_review(root, assessment: dict, relative_direc
     current = review_python_directory(root, relative_directory, secret_candidates=kind == "secret")
     path_digest = hashlib.sha256(current["path"].encode("utf-8")).hexdigest()
     event_kind = "source_review_completed" if kind == "source" else "secret_review_completed"
-    events = assessment.get("report_events", assessment.get("events", []))
-    if not isinstance(events, list) or len(events) > 1000:
-        raise ValueError("saved directory review history is invalid")
+    events = assessment.get("report_events")
+    if (not isinstance(events, list) or len(events) > 200
+            or event_kind in assessment.get("report_events_truncated", [])):
+        raise ValueError("complete saved directory-review provenance is required")
     baseline = None
     for event in reversed(events):
         if not isinstance(event, dict) or event.get("kind") != event_kind:

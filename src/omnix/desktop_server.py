@@ -1158,7 +1158,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = self._body()
                     if set(body) != {"path", "kind"}:
                         raise ValueError("review comparison requires one file path and review kind")
-                    assessment = self._store().security_assessment(assessment_id)
+                    assessment = self._store().security_report_assessment(assessment_id)
                     if not assessment:
                         self._json(404, {"error": "security assessment not found"})
                         return

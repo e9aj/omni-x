@@ -524,6 +524,40 @@ def test_saved_directory_review_recheck_is_read_only_and_requires_complete_cover
     store.db.close()
 
 
+@pytest.mark.parametrize("kind,source", [
+    ("source", "result = eval(user_input)\n"),
+    ("secret", 'api_key = "synthetic-candidate-value"\n'),
+])
+def test_directory_recheck_uses_complete_bounded_provenance_after_audit_rollover(tmp_path, kind, source):
+    directory = tmp_path / "fixture"
+    directory.mkdir()
+    (directory / "sample.py").write_text(source, encoding="utf-8")
+    store = Store(tmp_path / f"directory-rollover-{kind}.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=[f"{kind}_review"])))
+    store.record_security_source_review(assessment["id"], review_python_directory(
+        tmp_path, "fixture", secret_candidates=kind == "secret"))
+    with store.db:
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'synthetic_unrelated','',?)",
+            [(assessment["id"], time.time()) for _ in range(101)])
+    visible = store.security_assessment(assessment["id"])
+    review_kind = f"{kind}_review_completed"
+    assert all(event["kind"] != review_kind for event in visible["events"])
+    with pytest.raises(ValueError, match="complete saved directory-review provenance"):
+        compare_saved_python_directory_review(tmp_path, visible, "fixture", kind)
+    complete = store.security_report_assessment(assessment["id"])
+    assert compare_saved_python_directory_review(tmp_path, complete, "fixture", kind)["status"] == "unchanged"
+    with store.db:
+        detail = next(event["detail"] for event in complete["report_events"] if event["kind"] == review_kind)
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+            [(assessment["id"], review_kind, detail, time.time()) for _ in range(20)])
+    with pytest.raises(ValueError, match="complete saved directory-review provenance"):
+        compare_saved_python_directory_review(tmp_path, store.security_report_assessment(assessment["id"]), "fixture", kind)
+    store.db.close()
+
+
 def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_path):
     source = tmp_path / "fixture.py"
     source.write_text("result = eval(user_input)\n", encoding="utf-8")
@@ -595,7 +629,7 @@ def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings
         engagement="internal", targets=["workspace://current"], methods=["source_review", "secret_review"])))
     for reviewer in (review_python_source, review_python_secret_candidates):
         store.record_security_source_review(assessment["id"], reviewer(tmp_path, "fixture.py"))
-    saved = store.security_assessment(assessment["id"])
+    saved = store.security_report_assessment(assessment["id"])
     before_ids = [item["id"] for item in saved["findings"]]
     before_events = len(saved["events"])
     same = compare_saved_python_review(tmp_path, saved, "fixture.py", "secret")
@@ -618,7 +652,35 @@ def test_guardian_file_recheck_compares_saved_evidence_without_changing_findings
     with store.db:
         store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, assessment["id"]))
     with pytest.raises(ValueError, match="current internal workspace authorisation"):
-        compare_saved_python_review(tmp_path, store.security_assessment(assessment["id"]), "fixture.py", "source")
+        compare_saved_python_review(tmp_path, store.security_report_assessment(assessment["id"]), "fixture.py", "source")
+    store.db.close()
+
+
+def test_guardian_file_recheck_uses_complete_bounded_provenance_after_audit_rollover(tmp_path):
+    source = tmp_path / "fixture.py"
+    source.write_text("result = eval(user_input)\n", encoding="utf-8")
+    store = Store(tmp_path / "review-rollover.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload(
+        engagement="internal", targets=["workspace://current"], methods=["source_review"])))
+    store.record_security_source_review(assessment["id"], review_python_source(tmp_path, source.name))
+    with store.db:
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'synthetic_unrelated','',?)",
+            [(assessment["id"], time.time()) for _ in range(101)])
+    visible = store.security_assessment(assessment["id"])
+    assert all(event["kind"] != "source_review_completed" for event in visible["events"])
+    with pytest.raises(ValueError, match="complete saved file-review provenance"):
+        compare_saved_python_review(tmp_path, visible, source.name, "source")
+    complete = store.security_report_assessment(assessment["id"])
+    assert compare_saved_python_review(tmp_path, complete, source.name, "source")["status"] == "unchanged"
+    assert all(event["kind"] != "source_review_completed" for event in store.security_assessment(assessment["id"])["events"])
+    with store.db:
+        detail = complete["report_events"][0]["detail"]
+        store.db.executemany(
+            "INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'source_review_completed',?,?)",
+            [(assessment["id"], detail, time.time()) for _ in range(20)])
+    with pytest.raises(ValueError, match="complete saved file-review provenance"):
+        compare_saved_python_review(tmp_path, store.security_report_assessment(assessment["id"]), source.name, "source")
     store.db.close()
 
 
@@ -1273,7 +1335,8 @@ def test_source_review_export_redacts_sensitive_filename(tmp_path):
     store = Store(tmp_path / "redacted-path.sqlite3")
     assessment = store.create_security_assessment(item)
     review = review_python_source(tmp_path, source.name)
-    saved = store.record_security_source_review(assessment["id"], review)
+    store.record_security_source_review(assessment["id"], review)
+    saved = store.security_report_assessment(assessment["id"])
     report = report_markdown(saved)
     assert "password=synthetic-secret.py" not in report
     assert "[REDACTED SECRET]" in report

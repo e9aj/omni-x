@@ -218,7 +218,7 @@ type TaskItem = {
   updated: number;
 };
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; result_binding?: { result_sha256: string }; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
-type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
+type GoalItem = { id: string; checkpoint_unavailable?: boolean; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalListPage = { goals: GoalItem[]; older_cursor: string | null; page_limit: number };
 function requireGoalListPage(result: GoalListPage): GoalListPage {
   if (!result || result.page_limit !== 100 || !Array.isArray(result.goals) || result.goals.length > 100 ||
@@ -231,7 +231,8 @@ function requireGoalListPage(result: GoalListPage): GoalListPage {
           event.detail.length <= 300 && Number.isFinite(event.created)) &&
         (item.workforce_id == null || typeof item.workforce_id === "string") &&
         (item.workforce_revision == null || typeof item.workforce_revision === "string") &&
-        ["draft", "active", "paused", "cancelled", "completed"].includes(item.state) &&
+        (["draft", "active", "paused", "cancelled", "completed"].includes(item.state) ||
+          (item.checkpoint_unavailable === true && item.state === "unavailable" && item.steps.length === 0)) &&
         ["low", "normal", "high"].includes(item.priority) && Number.isFinite(item.updated))) {
     throw new Error("Saved Goal page is invalid.");
   }
@@ -7199,6 +7200,7 @@ export function App() {
               <button type="button" disabled={!status.connected || goalOlderBusy || goalBusy} onClick={() => void refreshSavedGoals()}>Refresh saved goals</button>
               {goalListNotice && <p role="alert">{goalListNotice}</p>}
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
+                if (goal.checkpoint_unavailable) return <article className="candidate" key={goal.id} role="alert"><strong>Unreadable saved goal</strong><p>Goal {goal.id} has an invalid checkpoint. Its saved data is preserved. Review a trusted backup before further work. No execution controls are available.</p></article>;
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
                 const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
                 const requestAllowanceExhausted = Boolean(goal.request_budget && Number.isFinite(goal.request_budget.used) && Number.isFinite(goal.request_budget.limit_count) && goal.request_budget.used >= goal.request_budget.limit_count);

@@ -3084,3 +3084,20 @@ def test_goal_milestone_suggestion_api_requires_auth_and_never_creates_a_goal(mo
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+def test_unreadable_goal_does_not_hide_other_pages_or_recover_work(tmp_path):
+    store = Store(tmp_path / "invalid-goal-list.sqlite")
+    good = store.create_goal("Healthy objective", ["Verify local evidence"])
+    bad = store.create_goal("Damaged objective", ["Inspect fixture"])
+    with store.db:
+        store.db.execute("UPDATE goals SET state='active', steps_json=? WHERE id=?", ("{invalid", bad["id"]))
+    page = store.goal_page(limit=1)
+    assert page["goals"][0]["id"] == bad["id"]
+    assert page["goals"][0]["checkpoint_unavailable"] is True
+    assert not page["goals"][0]["steps"]
+    next_page = store.goal_page(after=page["older_cursor"], limit=1)
+    assert next_page["goals"][0]["id"] == good["id"]
+    assert store.pause_invalid_goal_cursor(bad["id"], 0)
+    assert store.db.execute("SELECT state,steps_json FROM goals WHERE id=?", (bad["id"],)).fetchone()[:] == ("paused", "{invalid")
+    assert not store.jobs(10)

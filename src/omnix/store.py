@@ -1385,7 +1385,21 @@ class Store:
             last = selected[-1]
             payload = [last["rank"], last["updated"], last["id"]]
             older_cursor = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
-        return {"goals": [self.get_goal(row["id"]) for row in selected], "older_cursor": older_cursor,
+        goals = []
+        for row in selected:
+            try:
+                goal = self.get_goal(row["id"])
+                if not _valid_goal_checkpoint_shape(goal["steps"], goal["acceptance_criteria"], goal["current_step"]):
+                    raise ValueError("invalid saved checkpoint")
+            except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+                # Keep the cursor and other records usable. Never synthesise a
+                # runnable checkpoint or modify the damaged stored data.
+                goal = {"id": row["id"], "checkpoint_unavailable": True, "objective": "Unreadable saved goal",
+                        "state": "unavailable", "priority": "normal", "paid_authorized": False,
+                        "current_step": 0, "steps": [], "acceptance_criteria": [], "history": [],
+                        "created": 0, "updated": 0}
+            goals.append(goal)
+        return {"goals": goals, "older_cursor": older_cursor,
                 "page_limit": limit}
 
     @_locked

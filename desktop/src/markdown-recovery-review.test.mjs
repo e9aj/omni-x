@@ -1,0 +1,28 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./markdown-recovery-review.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { reviewDifferentMarkdownNote: review, requireCurrentDifferentMarkdownNote: requireCurrent } = module.exports;
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+const original = "Original café 🧭";
+const note = { path: "imports/fixture.md", source_sha256: "a".repeat(64), note_sha256: hash(original), note_bytes: Buffer.byteLength(original) };
+const existing = { path: note.path, content: "Existing café 🧭" };
+const result = await review(note, existing);
+assert.deepEqual(result, { ...existing, sha256: hash(existing.content) });
+await requireCurrent(note, result.sha256, existing);
+await assert.rejects(requireCurrent(note, result.sha256, { ...existing, content: "Changed" }), /changed/);
+await assert.rejects(requireCurrent(note, "bad", existing), /changed/);
+await assert.rejects(review(note, { path: note.path, content: original }), /matches/);
+await assert.rejects(requireCurrent(note, result.sha256, { path: note.path, content: original }), /changed/);
+await assert.rejects(review(note, { ...existing, path: "other.md" }), /verified/);
+await assert.rejects(review({ ...note, source_sha256: "invalid" }, existing), /verified/);
+await assert.rejects(review(note, { ...existing, content: "x".repeat(5_001_001) }), /verified/);
+await assert.rejects(review(note, { ...existing, content: "é".repeat(2_500_501) }), /limit/);
+const empty = await review(note, { path: note.path, content: "" });
+await requireCurrent(note, empty.sha256, { path: note.path, content: "" });
+console.log("Markdown recovery review checks passed");

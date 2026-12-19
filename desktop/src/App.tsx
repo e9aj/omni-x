@@ -163,6 +163,7 @@ const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((m
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
+const MarkdownRecoveryReview = lazy(() => import("./MarkdownRecoveryReview"));
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
 const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
@@ -4517,6 +4518,21 @@ export function App() {
       } else setMarkdownMigrationStatus(`The exact note at ${note.path} could not be verified. Its destination remains locked.`);
     } finally { markdownImportInFlightRef.current = false; setMarkdownMigrationBusy(false); }
   }
+  function releaseReviewedDifferentMarkdownNote(note: UnconfirmedMarkdownNote): boolean {
+    if (!status.connected || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue ||
+        !markdownMigrationUnconfirmed.some((entry) => markdownRecoveryMatches([entry], [note]))) return false;
+    try {
+      const durable = readMarkdownRecovery(localStorage);
+      if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+      writeMarkdownRecovery(localStorage, durable.filter((entry) => entry.path !== note.path));
+      setMarkdownMigrationUnconfirmed((items) => items.filter((entry) => entry.path !== note.path));
+      setMarkdownMigrationStatus(`Kept the existing Brain note at ${note.path}. Its recovery lock was released. Future imports require a new, unoccupied destination.`);
+      return true;
+    } catch {
+      setMarkdownRecoveryIssue("Markdown recovery changed or could not be updated locally. Restart OMNI-X to reload the journal before importing.");
+      return false;
+    }
+  }
   function discardUnreadableMarkdownRecovery() {
     if (!markdownRecoveryIssue || markdownMigrationBusy || markdownImportInFlightRef.current ||
         !window.confirm("Discard local Markdown recovery metadata? First inspect Brain for notes created before the interruption. This does not delete Brain notes.")) return;
@@ -7711,7 +7727,10 @@ export function App() {
               </>}
               {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
-              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>Unconfirmed create-only Markdown destinations remain locked across restart and source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>)}</div>}
+              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate"><p>Unconfirmed create-only Markdown destinations remain locked across restart and source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <div key={note.path}>
+                <button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>
+                <Suspense fallback={<p role="status">Loading note review…</p>}><MarkdownRecoveryReview note={note} disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onKeep={releaseReviewedDifferentMarkdownNote} /></Suspense>
+              </div>)}</div>}
             </section>
             {selectedNote && (
               <>

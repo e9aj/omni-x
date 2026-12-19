@@ -6,7 +6,17 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from scripts.check_packaged_lpac_protocol_boundaries import protocol_cases
+
+
+def test_packaged_response_parser_accepts_fields_and_rejects_duplicates():
+    from scripts.check_packaged_lpac_protocol_boundaries import _unique_response_fields
+    assert json.loads('{"type":"ok","nested":{"value":1}}', object_pairs_hook=_unique_response_fields) == {
+        "type": "ok", "nested": {"value": 1}}
+    with pytest.raises(ValueError, match="duplicate"):
+        json.loads('{"type":"ok","type":"other"}', object_pairs_hook=_unique_response_fields)
 
 
 def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch):

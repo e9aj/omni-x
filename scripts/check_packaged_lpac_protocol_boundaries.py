@@ -14,6 +14,15 @@ from pathlib import Path
 from omnix.windows_lpac_worker import LpacWorker
 
 
+def _unique_response_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate response field")
+        result[key] = value
+    return result
+
+
 def protocol_cases(parent_pid: int, parent_created: int):
     source = 'raise RuntimeError("synthetic-inert-source")\npassword = "synthetic-placeholder"\n'
     valid = {"version": 1, "kind": "python_secret_candidates", "source": source}
@@ -108,14 +117,7 @@ def check_packaged_protocol(bundle: Path) -> None:
             code, output, error = _run_case(executable, argument, request)
             if len(output) > 4096 or len(error) > 4096 or code != expected_code:
                 raise ValueError("invalid worker exit or output size")
-            def unique(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError("duplicate response field")
-                    result[key] = value
-                return result
-            if json.loads(output, object_pairs_hook=unique) != expected:
+            if json.loads(output, object_pairs_hook=_unique_response_fields) != expected:
                 raise ValueError("unexpected worker response")
             if b"synthetic-" in output or b"synthetic-" in error:
                 raise ValueError("worker echoed source or fixture data")
@@ -137,7 +139,8 @@ def check_packaged_protocol(bundle: Path) -> None:
                     {"type": "provider_request", "request_id": request_id})
         try:
             code, output, error = _run_case(executable, "--provider-broker-worker", request, parent_watch=True)
-            if code != int(forged) or len(output) > 4096 or len(error) > 4096 or json.loads(output) != expected:
+            if (code != int(forged) or len(output) > 4096 or len(error) > 4096
+                    or json.loads(output, object_pairs_hook=_unique_response_fields) != expected):
                 raise ValueError("invalid broker handshake response")
         except Exception:
             label = "forged-parent" if forged else "valid-parent"

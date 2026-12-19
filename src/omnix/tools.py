@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import inspect
 import os
 import subprocess
 import re
@@ -13,6 +12,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
+from .callback_contract import call_with_optional_deadline
 from .hermes_browser import HermesBrowserAdapter
 from .native_browser import inspect_html, inspect_html_outline, inspect_html_forms
 from .public_page import fetch_public_html
@@ -65,15 +65,6 @@ def _contains_secret_reference(command: str) -> bool:
         r"(?i)(?:%|\$\{?)(?:[A-Z0-9_]*(?:API[_-]?KEY|TOKEN|PASSWORD|SECRET|PRIVATE[_-]?KEY))[\}]?",
     )
     return any(re.search(pattern, command) for pattern in patterns)
-
-
-def call_with_optional_deadline(callback, *args, deadline=None):
-    """Pass a deadline only to callbacks that explicitly accept it."""
-    try:
-        inspect.signature(callback).bind(*args, deadline=deadline)
-    except (TypeError, ValueError):
-        return callback(*args)
-    return callback(*args, deadline=deadline)
 
 
 class _TaskStopSignal:

@@ -699,3 +699,7 @@ Exact fc58ddd passed CI and Security and failed Windows Desktop. Both actual LPA
 Exact 0309de5 passed CI and Security and failed Windows Desktop. Its actual provider and Guardian workers failed Python loading with access denied. Exact 857c0e6 showed the Python image mapped then unloaded, and resource 2 activation-context creation was denied inside LPAC. A disposable manifest-removed image loaded, but that did not prove a working packaged worker. The protected runtime and working-directory experiments remain unverified for production. Both product gates remain off.
 
 The shared accessibility observer now requires a unique, visible, enabled, keyboard-focusable input. The local asset comparison reduced initial JS/CSS by 3,194 bytes and gzip by 868 bytes. These are asset measurements. Strict packaged acceptance and OS-cold three-second input remain open. The exact 0d0b76b hosted results are pending at this checkpoint. No release, spending or production deployment is approved.
+
+### 19 December 2026 - validation checkpoint
+
+Release remains blocked. Exact 9bc1e12 passed the local Python suite (1,553 passed, 47 skipped) and hosted Security; CI and Windows Desktop were still running at review. Exact ea24ff4 passed CI and Security and failed Windows Desktop on packaged keyboard readback and the separate WebView control. Product LPAC and OS-cold input remain unproven. No release or restricted execution is approved.

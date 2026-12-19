@@ -59,3 +59,19 @@ if ($threadComparison.Count -ne 2 -or $threadComparison[0].inline -ne 2000 -or $
 $rejected = $false
 try { Get-OmnixWebViewThreadComparison -Samples (@($threadSamples[0..10]) + @($threadSamples[0])) | Out-Null } catch { $rejected = $true }
 if (-not $rejected) { throw 'Duplicate WebView thread comparison sample was accepted' }
+
+# Exercise diagnostic projection with synthetic controls only.
+. (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
+Add-Type -AssemblyName UIAutomationClient
+$fakeWindow = [pscustomobject]@{}
+$fakeWindow | Add-Member -MemberType ScriptMethod -Name FindAll -Value {
+  param($scope, $condition)
+  @(
+    [pscustomobject]@{ Current = [pscustomobject]@{ Name = 'Fixture'; ControlType = [System.Windows.Automation.ControlType]::Edit; IsKeyboardFocusable = $true; IsEnabled = $true; IsOffscreen = $false } },
+    [pscustomobject]@{ Current = [pscustomobject]@{ Name = 'Other'; ControlType = [System.Windows.Automation.ControlType]::Document; IsKeyboardFocusable = $true; IsEnabled = $true; IsOffscreen = $false } }
+  )
+}
+$diagnostic = Get-OmnixAccessibleInputDiagnostic -Window $fakeWindow -Name 'Fixture'
+if ($diagnostic -cne 'named=1 edit=1 document=0 other=0 focusable=1 enabled=1 onscreen=1') {
+  throw 'Accessible input diagnostic exposed unexpected data or counts'
+}

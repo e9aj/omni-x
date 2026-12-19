@@ -69,6 +69,7 @@ try {
       $sawWindow = $false
       $sawAutomation = $false
       $sawEdit = $false
+      $inputDiagnostic = 'unavailable'
       $controlWindow = [IntPtr]::Zero
       while ($timer.ElapsedMilliseconds -lt 90000) {
         if ($process.HasExited) { throw 'Control exited before exposing its input' }
@@ -95,8 +96,14 @@ try {
         Start-Sleep -Milliseconds 100
       }
       if ($null -eq $inputMs) {
+        foreach ($hwnd in @([OmnixControlWindow]::VisibleWindows($process.Id))) {
+          try {
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            if ($window) { $inputDiagnostic = Get-OmnixAccessibleInputDiagnostic -Window $window -Name 'WebView control input' }
+          } catch [System.Windows.Automation.ElementNotAvailableException] { }
+        }
         $builderRecorded = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_builder_start_ms=' -Quiet)
-        throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded"
+        throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded $inputDiagnostic"
       }
       # Verify the owned WebView uses the synthetic directory after the probe.
       $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)

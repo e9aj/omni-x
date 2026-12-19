@@ -453,3 +453,11 @@ Exact da4b399 failed packaged provider and Guardian boot. The redacted file trac
 ### Usage evidence and database index migration — Medium, monitored
 
 Incomplete provider attempts and legacy zero-pair records are excluded from complete-task token comparisons. Two partial SQLite indexes accelerate the evidence query. Existing databases receive a consistent integrity-checked backup before index creation. To roll back, stop OMNI-X and restore the backup to a new path using the documented recovery procedure, or drop only the two new indexes after taking a fresh backup. No user records are rewritten. Backups retain private application data and must be protected accordingly.
+
+### 19 December 2026 - current residual risks
+
+High - Production LPAC remains unproven. The actual provider and Guardian workers failed to boot in hosted tests. The fixed native socket loader comparison is pending at 00bd98c. Restricted execution remains disabled until actual packaged filesystem, network, process and credential boundaries pass. No permission was broadened.
+
+Medium - Startup variance and packaged focus remain unverified. Exact ea24ff4 failed strict keyboard readback and the separate control input check. Fresh-profile measurements do not reset OS caches or establish the three-second OS-cold target. The new control diagnostic reports only fixed synthetic control counts.
+
+Local Guardian coverage comparison uses saved activity counts and does not independently verify security. Adaptive and Goal reviews retain existing owner and execution boundaries. No external testing, spending or deployment was performed.

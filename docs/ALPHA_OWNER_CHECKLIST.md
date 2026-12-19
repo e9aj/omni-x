@@ -84,3 +84,11 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Compare a recovered migration note with its original export and inspect paged differences without overwriting either copy.
 - [ ] Review a Guardian risk decision and its exact finding, rationale and expiry before confirming.
 - [ ] Require exact-head packaged Windows acceptance, actual worker filesystem/network/process/credential tests, and comparable fresh/reused-profile timing. Keep restricted execution off until all boundaries pass.
+
+### 19 December 2026 - next packaged checks
+
+- Compare two saved Guardian assessments and verify missing scope is distinct from zero activity.
+- Reopen a Studio checklist from Brain, change the source before confirmation and verify replacement is refused.
+- Review an interrupted Goal without dispatching it, then check a changed checkpoint cannot queue stale work.
+- Verify imported skill revision staging and AI Migration skipped-row explanations.
+- Recheck strict packaged input, Brain and profile journeys, shutdown and restart. Record fresh/reused profile timings and actual worker isolation results. Restricted execution remains off until every boundary passes.

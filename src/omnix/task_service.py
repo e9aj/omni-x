@@ -288,6 +288,22 @@ class TaskService:
                     continue
                 if current.get("task_state") == "completed" and current.get("job_id"):
                     goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
+                # A crash may land between an owner-approved failed-step reset
+                # and creation of its replacement job. The saved prior job
+                # distinguishes this from a first, untouched milestone.
+                # Require another explicit Resume rather than dispatching a
+                # retry from startup recovery.
+                index = int(goal.get("current_step", -1))
+                steps = goal.get("steps") or []
+                current = steps[index] if 0 <= index < len(steps) else None
+                if (current and current.get("state") == "pending" and not current.get("job_id")
+                        and current.get("prior_job_ids")):
+                    try:
+                        self.store.pause_unqueued_goal_retry_after_restart(goal["id"], index)
+                    except Exception:
+                        self.store.event(goal["id"], "goal_continuation_blocked",
+                                         "Interrupted retry could not be paused; review this goal before further work.")
+                    continue
                 try:
                     self._queue_goal_cursor_if_ready(goal)
                 except Exception:

@@ -1464,6 +1464,31 @@ class Store:
         return True
 
     @_locked
+    def pause_unqueued_goal_retry_after_restart(self, ident: str, step_index: int) -> bool:
+        """Do not automatically dispatch a retry left between reset and queue.
+
+        The owner can explicitly Resume the saved recovery plan. The original
+        failed job remains in prior_job_ids, and no task is created here.
+        """
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] != "active" or row["current_step"] != step_index:
+                return False
+            steps = json.loads(row["steps_json"])
+            if not 0 <= step_index < len(steps):
+                return False
+            step = steps[step_index]
+            if (step.get("state") != "pending" or step.get("job_id")
+                    or not step.get("prior_job_ids")):
+                return False
+            now = time.time()
+            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=?", (now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_interrupted',?,?)",
+                            (ident, f"Milestone {step_index + 1} retry was prepared but not queued before restart; explicit owner resume required", now))
+        return True
+
+    @_locked
     def pause_exhausted_goal_after_job(self, job_id: str) -> list[str]:
         """Stop an exact goal task tree after its third failed/cancelled attempt.
 

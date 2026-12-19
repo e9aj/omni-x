@@ -654,12 +654,59 @@ def test_failed_retry_restoration_cannot_replace_a_newly_queued_job(tmp_path):
         prepared_step = store.reset_goal_step(goal["id"], 0)["steps"][0]
         queued_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
         assert not store.restore_goal_failed_retry(goal["id"], 0, failed_step, prepared_step)
+        assert not store.pause_unqueued_goal_retry_after_restart(goal["id"], 0)
         current = store.get_goal(goal["id"])
         assert current["state"] == "active" and current["steps"][0]["job_id"] == queued_job
         assert current["steps"][0]["prior_job_ids"] == [failed_job]
         assert not any(event["kind"] == "goal_retry_aborted" for event in current["history"])
     finally:
         store.db.close()
+
+
+def test_restart_pauses_prepared_retry_without_dispatch_until_explicit_resume(tmp_path):
+    path = tmp_path / "goal-interrupted-retry.sqlite"
+    store = Store(path)
+    goal = store.create_goal("Recover a local failed result", ["Check exact local evidence"],
+                             request_limit=3, token_limit=1000)
+    store.set_goal_state(goal["id"], "active")
+    failed_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(failed_job)
+    assert store.finish_running_job(failed_job, "failed", error="synthetic local failure")
+    review_failed_goal_recovery(store, goal["id"])
+    prepared = store.reset_goal_step(goal["id"], 0)
+    assert prepared["steps"][0]["job_id"] is None
+    assert prepared["steps"][0]["prior_job_ids"] == [failed_job]
+    store.db.close()
+
+    reopened = Store(path)
+    service = TaskService(Settings(), store=reopened,
+                          executor=lambda *_args: pytest.fail("startup must not dispatch an interrupted retry"))
+    try:
+        service._recover_goal_execution()
+        saved = reopened.get_goal(goal["id"])
+        assert saved["state"] == "paused"
+        assert saved["steps"][0]["job_id"] is None
+        assert saved["steps"][0]["prior_job_ids"] == [failed_job]
+        assert [event["kind"] for event in saved["history"]].count("goal_retry_interrupted") == 1
+        service._recover_goal_execution()
+        assert [event["kind"] for event in reopened.goal_history(goal["id"])].count("goal_retry_interrupted") == 1
+        assert len([job for job in reopened.jobs(100) if json.loads(job["policy_json"] or "{}").get("goal_id") == goal["id"]]) == 1
+        assert reopened.pause_unqueued_goal_retry_after_restart(goal["id"], 0) is False
+    finally:
+        service.close()
+        reopened.db.close()
+
+    resumed_store = Store(path)
+    resumed_service = TaskService(Settings(), store=resumed_store,
+                                  executor=lambda *_args: "Synthetic owner-resumed result")
+    try:
+        resumed = resumed_service.goal_action(goal["id"], "resume")
+        assert resumed["task_id"] != failed_job
+        assert wait_for(resumed_store, resumed["task_id"])["state"] == "completed"
+        assert resumed_store.get_goal(goal["id"])["steps"][0]["prior_job_ids"] == [failed_job]
+    finally:
+        resumed_service.close()
+        resumed_store.db.close()
 
 
 def test_goal_retry_exhaustion_preserves_paused_checkpoint_and_prior_jobs(tmp_path):

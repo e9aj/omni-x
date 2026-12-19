@@ -59,3 +59,40 @@ def test_free_selection_refreshes_exact_gateway_catalogue(monkeypatch):
     assert selected_free_models(settings, "flagged") == ["flagged", "other-free"]
     with pytest.raises(ValueError, match="not advertised"):
         selected_free_models(settings, "forged-free")
+
+
+def test_discovery_does_not_forward_credentials_on_redirect(monkeypatch):
+    received = []
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/credential-target")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr("omnix.discovery.get_secret", lambda _: "synthetic-test-credential")
+    try:
+        result = discover_omniroute(Settings(base_url=f"http://127.0.0.1:{server.server_port}/v1"))
+        assert not result.reachable
+        assert received == ["/v1/models"]
+        assert "synthetic-test-credential" not in str(result)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@pytest.mark.parametrize("endpoint", ["https://user:secret@example.invalid/v1", "http://example.invalid/v1",
+                                      "https://example.invalid/v1?token=secret"])
+def test_invalid_discovery_endpoint_does_not_read_credentials(monkeypatch, endpoint):
+    monkeypatch.setattr("omnix.discovery.get_secret", lambda _: pytest.fail("credential accessed"))
+    result = discover_omniroute(Settings(base_url=endpoint))
+    assert not result.reachable
+    assert "secret" not in str(result)

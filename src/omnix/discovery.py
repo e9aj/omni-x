@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal, InvalidOperation
 import time
-import urllib.error
-import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import urlsplit, urlunsplit
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,26 +48,37 @@ def _is_explicitly_free(model: dict[str, Any]) -> bool:
 
 def discover_omniroute(settings: Settings) -> Discovery:
     base = (settings.base_url or "http://127.0.0.1:20128/v1").rstrip("/")
-    url = base + "/models"
-    key = get_secret("OMNIROUTE_API_KEY")
-    headers = {"User-Agent": "OMNI-X", "Accept": "application/json"}
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
     started = time.perf_counter()
-    request = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc or (parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}):
-            raise ValueError("gateway URL must be HTTPS or authenticated loopback HTTP")
-        with urllib.request.urlopen(request, timeout=min(getattr(settings, "provider_request_timeout_seconds", settings.request_timeout_seconds), 10)) as response:  # nosec B310
-            payload = json.loads(response.read())
-        models = payload.get("data", []) if isinstance(payload, dict) else []
+        from .pinned_http import PinnedHTTP, PinnedTransportError
+        parsed = urlsplit(base)
+        if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment or parsed.scheme not in {"http", "https"}):
+            raise ValueError("invalid gateway")
+        # HTTP localhost is pinned to the numeric loopback address. Redirects
+        # are rejected by the transport before credentials can be forwarded.
+        if parsed.scheme == "http" and parsed.hostname == "localhost":
+            parsed = parsed._replace(netloc="127.0.0.1" + (f":{parsed.port}" if parsed.port else ""))
+        url = urlunsplit(parsed) + "/models"
+        transport = PinnedHTTP(url, (parsed.hostname,), min(getattr(settings, "provider_request_timeout_seconds", settings.request_timeout_seconds), 10))
+        headers = {"User-Agent": "OMNI-X", "Accept": "application/json"}
+        key = get_secret("OMNIROUTE_API_KEY")
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        status, raw = transport.request("GET", headers=headers, max_bytes=2_000_000)
+        if status != 200:
+            return Discovery("configured gateway", False, status in {401, 403}, [], [],
+                             (time.perf_counter() - started) * 1000, f"HTTP {status}")
+        payload = json.loads(raw)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list) or len(data) > 5000:
+            raise ValueError("invalid catalogue")
+        models = [item for item in data if isinstance(item, dict)]
         free = [model for model in models if isinstance(model, dict) and _is_explicitly_free(model)]
         return Discovery(base, True, False, models, free, (time.perf_counter() - started) * 1000)
-    except urllib.error.HTTPError as exc:
-        return Discovery(base, False, exc.code in {401, 403}, [], [], (time.perf_counter() - started) * 1000, f"HTTP {exc.code}")
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        return Discovery(base, False, False, [], [], (time.perf_counter() - started) * 1000, str(exc))
+    except (OSError, ValueError, TypeError, PermissionError, PinnedTransportError):
+        return Discovery("configured gateway", False, False, [], [], (time.perf_counter() - started) * 1000,
+                         "Gateway discovery failed or the endpoint was not permitted")
 
 
 def selected_free_models(settings: Settings, selected: str) -> list[str]:

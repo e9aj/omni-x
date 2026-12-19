@@ -929,3 +929,9 @@ Exact 66ae819 passed the complete Bandit gate over 25,056 source lines with no m
 Router and Council now distinguish an advertised free account tier from a verified zero-price route. Generic Groq, Cerebras and Gemini accounts cannot enter Strict Free or unpaid inference without route evidence. Official OpenRouter free IDs, configured OmniRoute free catalogue entries and validated local Nemotron endpoints remain eligible within their scopes. Custom OpenRouter endpoints do not inherit official free naming. Cross-provider Council requests clear the original endpoint.
 
 Fifty-nine focused routing and Council checks passed. The policy follows the published [OpenRouter free model guidance](https://openrouter.ai/collections/free-models), [Groq billing guidance](https://console.groq.com/docs/billing-faqs), [Cerebras rate-limit guidance](https://inference-docs.cerebras.ai/support/rate-limits) and [Google API billing guidance](https://ai.google.dev/gemini-api/docs/billing). No account or inference was accessed.
+
+### Hosted loader follow-up and catalogue transport
+
+Exact 61303e2 passed Security and failed Windows Desktop. The staged VC runtime loaded, while the Python DLL still returned access denied. Removing the embedded manifest from a diagnostic copy allowed loading; the original packaged provider and Guardian failed. The fixed native access test is not proof of actual worker isolation. The first accessible input was 7,373 ms on this hosted run. A source-built comparison is being prepared.
+
+Gateway catalogue discovery now uses the existing pinned, bounded HTTP transport and rejects redirects before credentials can be forwarded. Invalid endpoints fail before credential access. Synthetic loopback and routing tests passed, and the focused Bandit scan reported no medium or high findings. Exact 66ae819 passed 1,637 Python tests with 47 skipped, 29 Rust tests with one ignored, and Clippy.

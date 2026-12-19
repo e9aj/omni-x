@@ -495,3 +495,9 @@ Medium - Hosted startup varies substantially. The measured 41d317c initial launc
 ### Provider spending boundary
 
 High - A provider's free account tier previously allowed inference without evidence that the configured account was free. Strict Free and unpaid routes now require scoped zero-price evidence. Generic hosted free-tier eligibility no longer grants permission. Focused regression tests passed without credential access or provider calls. Advertised gateway pricing remains dependent on the configured gateway's accuracy; account billing cannot be independently verified offline.
+
+### Hosted LPAC and catalogue transport follow-up
+
+High - Exact 61303e2 confirmed the staged VC runtime loads, while the Python DLL is denied in LPAC. The diagnostic manifest-removed copy loaded. Actual packaged workers still fail, and the cause of activation-context denial remains unresolved. Restricted execution stays disabled pending actual worker boundary proof.
+
+Medium - Catalogue discovery could follow redirects with an authorization header. The existing pinned transport now denies redirects, bounds response size and validates the endpoint before credential access. Synthetic redirect and invalid-endpoint tests passed. No credentials or external endpoints were used in validation.

@@ -7,7 +7,7 @@ import logo from "./assets/website-logo-256.png";
 import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import { renderStudioMatrixMarkdown, scoreStudioMatrix, StudioMatrixCriterion, validateStudioMatrix } from "./studio-matrix";
 import { prepareStudioBrainCopy } from "./studio-brain-copy";
-import { screenCropPixels } from "./screen-crop";
+import { screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { ScreenImageHistory } from "./screen-image-history";
 import { requireScreenOcrResult } from "./screen-ocr";
 import { redactScreenTextSelection } from "./screen-redaction";
@@ -188,6 +188,7 @@ type TaskItem = {
 type GoalStep = { id: string; title: string; prompt: string; criterion_ids: string[]; state: string; job_id?: string | null; prior_job_ids?: string[]; task_state?: string | null; result_preview?: string | null; task_error?: string | null; evidence?: string | null; accepted_criteria?: string[]; attempts: number; replan_count?: number; recovery_instruction?: string; recovery_review?: { step_id: string; job_id: string; proposal_sha256: string; reviewed_at: number }; review_rejections?: Array<{ job_id: string; reason: string; at: number }> };
 type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id: string; text: string }>; steps: GoalStep[]; history: Array<{ id: number; kind: string; detail: string; created: number }>; priority: "low" | "normal" | "high"; paid_authorized: boolean; workforce_id?: string | null; workforce_revision?: string | null; workforce_name?: string | null; state: string; current_step: number; request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null; created: number; updated: number };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
+type GoalOrderReview = { goalId: string; currentStep: number; expectedStepIds: string[]; orderedFutureStepIds: string[] };
 type LearningReview = {
   id: string;
   task_id: string;
@@ -581,6 +582,7 @@ export function App() {
   const [screenImageSize, setScreenImageSize] = useState<{ width: number; height: number }>();
   const [screenCrop, setScreenCrop] = useState({ left: 0, top: 0, width: 100, height: 100 });
   const [screenCropBusy, setScreenCropBusy] = useState(false);
+  const [screenCropReview, setScreenCropReview] = useState<{ blob: Blob; url: string; sourceRevision: number; sourceUrl: string; bounds: ReturnType<typeof screenCropPixels> } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
@@ -593,9 +595,10 @@ export function App() {
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
+  const screenCropReviewRef = useRef<typeof screenCropReview>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
-  useEffect(() => () => { screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
+  useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
   const [securityAssessmentId, setSecurityAssessmentId] = useState("");
@@ -768,6 +771,8 @@ export function App() {
   const [goalRecoveryReview, setGoalRecoveryReview] = useState<GoalRecoveryProposal | null>(null);
   const [goalRecoveryNote, setGoalRecoveryNote] = useState("");
   const [goalRecoveryNotice, setGoalRecoveryNotice] = useState("");
+  const [goalOrderReview, setGoalOrderReview] = useState<GoalOrderReview | null>(null);
+  const [goalOrderNotice, setGoalOrderNotice] = useState("");
   const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
   useEffect(() => {
     if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); setGoalRecoveryReview(null); setGoalRecoveryNote(""); }
@@ -1052,6 +1057,7 @@ export function App() {
   function clearClipboardImage() {
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
+    clearScreenCropReview();
     screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
@@ -1064,6 +1070,12 @@ export function App() {
     setScreenOcrBusy(false);
     setScreenNoteSavedPath("");
     setClipboardImageStatus("Screenshot preview cleared from this window.");
+  }
+
+  function clearScreenCropReview() {
+    if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url);
+    screenCropReviewRef.current = null;
+    setScreenCropReview(null);
   }
 
   async function reviewClipboardImage() {
@@ -1102,7 +1114,7 @@ export function App() {
     }
   }
 
-  async function cropReviewedScreenshot() {
+  async function previewReviewedScreenshotCrop() {
     const original = clipboardImageBlobRef.current;
     const dimensions = screenImageSize;
     if (!original || !dimensions || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
@@ -1112,11 +1124,10 @@ export function App() {
     if (bounds.left === 0 && bounds.top === 0 && bounds.width === dimensions.width && bounds.height === dimensions.height) {
       setClipboardImageStatus("Choose a smaller region before cropping."); return;
     }
-    if (screenOcrText.trim() && !window.confirm("Crop the image and clear the current unsaved screenshot text?")) return;
-    const revision = ++clipboardImageRevisionRef.current;
-    ++screenOcrRevisionRef.current;
+    const revision = clipboardImageRevisionRef.current;
+    const sourceUrl = clipboardImageUrlRef.current;
     setScreenCropBusy(true);
-    setClipboardImageStatus("Cropping the reviewed image locally…");
+    setClipboardImageStatus("Preparing an exact local crop preview. The screenshot and reviewed text remain unchanged.");
     let bitmap: ImageBitmap | undefined;
     try {
       bitmap = await createImageBitmap(original);
@@ -1128,29 +1139,53 @@ export function App() {
       context.drawImage(bitmap, bounds.left, bounds.top, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("The cropped image could not be encoded.");
-      if (revision !== clipboardImageRevisionRef.current) return;
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) return;
       const url = URL.createObjectURL(blob);
-      screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
-      clipboardImageUrlRef.current = url;
-      clipboardImageBlobRef.current = blob;
-      setClipboardImageUrl(url);
-      setScreenOriginalAvailable(true);
-      setScreenImageSize({ width: bounds.width, height: bounds.height });
-      setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
-      setScreenOcrText("");
-      setScreenNoteSavedPath("");
-      setClipboardImageStatus(`Cropped to ${bounds.width} × ${bounds.height} pixels in this window. The original can be restored until this review is cleared or replaced. ${blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
+      if (revision !== clipboardImageRevisionRef.current || sourceUrl !== clipboardImageUrlRef.current) { URL.revokeObjectURL(url); return; }
+      clearScreenCropReview();
+      const review = { blob, url, sourceRevision: revision, sourceUrl, bounds };
+      screenCropReviewRef.current = review;
+      setScreenCropReview(review);
+      setClipboardImageStatus(`Previewing the exact ${bounds.width} × ${bounds.height} pixel crop locally. Review it before applying. The current screenshot and text are unchanged.`);
     } catch (error) {
-      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The image was not cropped: ${String(error)}`);
+      if (revision === clipboardImageRevisionRef.current) setClipboardImageStatus(`The crop could not be previewed: ${String(error)}. The screenshot and reviewed text were kept.`);
     } finally {
       bitmap?.close();
       if (revision === clipboardImageRevisionRef.current) setScreenCropBusy(false);
     }
   }
 
+  function applyReviewedScreenshotCrop() {
+    const review = screenCropReviewRef.current;
+    const original = clipboardImageBlobRef.current;
+    const dimensions = screenImageSize;
+    if (!review || !original || !dimensions || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
+    if (!screenCropReviewMatches(review, clipboardImageRevisionRef.current, clipboardImageUrlRef.current, dimensions.width, dimensions.height, screenCrop)) {
+      clearScreenCropReview();
+      setClipboardImageStatus("The screenshot or crop selection changed. Preview the region again before applying it. The current screenshot and text were kept.");
+      return;
+    }
+    if (screenOcrText.trim() && !window.confirm("Apply this reviewed crop and clear the current screenshot text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    screenImageHistoryRef.current.acceptCrop({ blob: original, url: clipboardImageUrlRef.current, width: dimensions.width, height: dimensions.height });
+    screenCropReviewRef.current = null;
+    setScreenCropReview(null);
+    clipboardImageUrlRef.current = review.url;
+    clipboardImageBlobRef.current = review.blob;
+    setClipboardImageUrl(review.url);
+    setScreenOriginalAvailable(true);
+    setScreenImageSize({ width: review.bounds.width, height: review.bounds.height });
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenOcrText("");
+    setScreenNoteSavedPath("");
+    setClipboardImageStatus(`Applied the reviewed ${review.bounds.width} × ${review.bounds.height} pixel crop locally. The original can be restored until this review is cleared or replaced. ${review.blob.size > 700_000 ? "Local OCR is unavailable above 700 KB." : "You can now run local OCR on this region."}`);
+  }
+
   function restoreOriginalScreenshot() {
     if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenOcrBusy || screenNoteSaving) return;
     if (screenOcrText.trim() && !window.confirm("Restore the original screenshot and clear the current reviewed text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    clearScreenCropReview();
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     const original = screenImageHistoryRef.current.restore(clipboardImageUrlRef.current);
@@ -3357,6 +3392,47 @@ export function App() {
     } catch { setGoalRecoveryNotice("Recovery review was not saved. Reload the exact proposal and check the current task and budget."); }
     finally { setGoalBusy(false); }
   }
+  function startGoalOrderReview(goal: GoalItem) {
+    if (!(["active", "paused"].includes(goal.state)) || goal.steps.length - goal.current_step < 3) return;
+    setGoalOrderNotice("");
+    setGoalOrderReview({
+      goalId: goal.id, currentStep: goal.current_step,
+      expectedStepIds: goal.steps.map((step) => step.id),
+      orderedFutureStepIds: goal.steps.slice(goal.current_step + 1).map((step) => step.id),
+    });
+  }
+  function moveGoalFutureStep(stepId: string, direction: -1 | 1) {
+    setGoalOrderReview((review) => {
+      if (!review) return review;
+      const index = review.orderedFutureStepIds.indexOf(stepId);
+      const next = index + direction;
+      if (index < 0 || next < 0 || next >= review.orderedFutureStepIds.length) return review;
+      const orderedFutureStepIds = [...review.orderedFutureStepIds];
+      [orderedFutureStepIds[index], orderedFutureStepIds[next]] = [orderedFutureStepIds[next], orderedFutureStepIds[index]];
+      return { ...review, orderedFutureStepIds };
+    });
+  }
+  async function saveGoalFutureOrder(goal: GoalItem) {
+    const review = goalOrderReview;
+    if (goalBusy || !review || review.goalId !== goal.id || review.currentStep !== goal.current_step ||
+        review.expectedStepIds.join(":") !== goal.steps.map((step) => step.id).join(":") ||
+        review.orderedFutureStepIds.join(":") === goal.steps.slice(goal.current_step + 1).map((step) => step.id).join(":")) return;
+    setGoalBusy(true); setGoalOrderNotice("");
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_reorder_future", {
+        id: goal.id, expectedCurrentStep: review.currentStep, expectedStepIds: review.expectedStepIds,
+        orderedFutureStepIds: review.orderedFutureStepIds,
+      });
+      if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
+          result.goal.steps.slice(goal.current_step + 1).map((step) => step.id).join(":") !== review.orderedFutureStepIds.join(":")) {
+        throw new Error("Goal order acknowledgement was invalid.");
+      }
+      setGoals((items) => items.map((item) => item.id === goal.id ? result.goal : item));
+      setGoalOrderReview(null);
+      setGoalOrderNotice("Future milestones reordered. No task was queued; existing budgets and permissions remain in force.");
+    } catch { setGoalOrderNotice("Future order was not saved. Reload the goal and review its current milestones before trying again."); }
+    finally { setGoalBusy(false); }
+  }
   async function loadGoalResult(goal: GoalItem, step: GoalStep) {
     if (!step.job_id || goalBusy) return;
     setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt("");
@@ -5462,6 +5538,7 @@ export function App() {
             {section === "Tasks" && <section className="schedule-manager" aria-label="Goal Mode">
               <h3>Goal Mode</h3>
               {goalRecoveryNotice && <p role="status">{goalRecoveryNotice}</p>}
+              {goalOrderNotice && <p role="status">{goalOrderNotice}</p>}
               <p className="muted">Define an objective and acceptance criteria. OMNI-X turns each criterion into a bounded sequential task using the existing TaskService. Review the result and record evidence before the next milestone continues. No goal marks itself complete from an agent claim alone. Starting explicitly authorises this finite plan; normal security, provider and approval rules still apply.</p>
               <form className="council-form" onSubmit={createGoal}>
                 <label>Objective<textarea rows={2} maxLength={3000} value={goalObjective} onChange={(event) => setGoalObjective(event.target.value)} placeholder="What outcome do you want?" /></label>
@@ -5481,6 +5558,9 @@ export function App() {
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
                 const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
+                const futureSteps = goal.steps.slice(goal.current_step + 1);
+                const futureOrderAvailable = (goal.state === "active" || goal.state === "paused") && futureSteps.length >= 2 && futureSteps.every((item) => item.state === "pending" && !item.job_id && !item.attempts && !item.prior_job_ids?.length && !item.recovery_review);
+                const exactOrderReview = goalOrderReview?.goalId === goal.id && goalOrderReview.currentStep === goal.current_step && goalOrderReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") ? goalOrderReview : null;
                 const completedMilestones = goal.steps.filter((item) => item.task_state === "completed").length;
                 const awaitingEvidence = goal.steps.filter((item) => item.state === "completed" && item.task_state === "completed").length;
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
@@ -5491,6 +5571,18 @@ export function App() {
                   <details aria-label="Goal execution history"><summary>Execution history · {goal.history?.length ?? 0} events</summary>{goal.history?.length ? <ol>{goal.history.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text.</small></details>
                   {goal.steps.some((item) => item.state === "accepted") && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void reviewGoalBindings(goal)}>Check saved evidence links</button>}
                   {goalBindingReview?.goalId === goal.id && <section className="candidate" aria-label="Saved Goal evidence links"><h4>Saved result links</h4><p className="muted">Status at the last check. This compares the saved result with a cited excerpt; it does not judge quality or verify the owner’s claim.</p><ol>{goalBindingReview.bindings.filter((item) => goal.steps[item.step_index]?.id === item.step_id && goal.steps[item.step_index]?.state === "accepted").map((item) => <li key={item.step_id}>Milestone {item.step_index + 1}: {item.status === "current" ? "Saved result and cited excerpt match" : item.status === "changed_or_missing" ? "Saved result changed or is missing" : "Owner evidence has no exact result link"}</li>)}</ol></section>}
+                  {futureOrderAvailable && <button type="button" disabled={!status.connected || goalBusy} onClick={() => startGoalOrderReview(goal)}>Review future milestone order</button>}
+                  {exactOrderReview && <section className="candidate" aria-label="Review future milestone order">
+                    <h4>Future milestone order</h4>
+                    <p className="muted">Move only untouched future milestones. The current task and completed work stay in place. Confirming saves the order without running a task; an active goal may continue automatically after its current milestone is accepted.</p>
+                    <ol>{exactOrderReview.orderedFutureStepIds.map((id, index) => <li key={id}>
+                      {goal.steps.find((item) => item.id === id)?.title ?? "Milestone unavailable"}
+                      <button type="button" aria-label={`Move future milestone ${index + 1} earlier`} disabled={goalBusy || index === 0} onClick={() => moveGoalFutureStep(id, -1)}>Earlier</button>
+                      <button type="button" aria-label={`Move future milestone ${index + 1} later`} disabled={goalBusy || index === exactOrderReview.orderedFutureStepIds.length - 1} onClick={() => moveGoalFutureStep(id, 1)}>Later</button>
+                    </li>)}</ol>
+                    <button type="button" disabled={!status.connected || goalBusy || !futureOrderAvailable || exactOrderReview.orderedFutureStepIds.join(":") === futureSteps.map((item) => item.id).join(":")} onClick={() => void saveGoalFutureOrder(goal)}>Save reviewed future order</button>
+                    <button type="button" onClick={() => setGoalOrderReview(null)}>Cancel order review</button>
+                  </section>}
                   {goal.steps.map((item, index) => {
                     const reviewKey = `${goal.id}:${index}`;
                     const selectedCriteria = goalSelectedCriteria[reviewKey] ?? item.criterion_ids;
@@ -5813,9 +5905,10 @@ export function App() {
               <button type="button" disabled={screenNoteSaving || screenCropBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Crop before local OCR</legend>
-                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Cropping replaces the in-window preview and clears its reviewed text. You can restore the original image while this review remains open. The OS clipboard is unchanged.</p>
-                <div>{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) }))} /></label>)}</div>
-                <button type="button" onClick={() => void cropReviewedScreenshot()}>{screenCropBusy ? "Cropping…" : "Crop image locally"}</button>
+                <p className="muted">Choose a region using percentages of the displayed image: left and top position, then width and height. Preview the exact local crop before applying it. Previewing leaves the image and reviewed text unchanged; applying clears the text after confirmation. The OS clipboard is unchanged.</p>
+                <div>{(["left", "top", "width", "height"] as const).map((field) => <label key={field}>{field[0].toUpperCase() + field.slice(1)} %<input type="number" inputMode="numeric" min={field === "left" || field === "top" ? 0 : 1} max={100} step={1} aria-label={`Screenshot crop ${field} percent`} value={screenCrop[field]} onChange={(event) => { clearScreenCropReview(); setScreenCrop((current) => ({ ...current, [field]: Number(event.target.value) })); }} /></label>)}</div>
+                <button type="button" onClick={() => void previewReviewedScreenshotCrop()}>{screenCropBusy ? "Preparing preview…" : "Preview selected crop"}</button>
+                {screenCropReview && <div className="candidate" aria-label="Exact screenshot crop preview"><p className="muted">Exact {screenCropReview.bounds.width} × {screenCropReview.bounds.height} pixel region. The original screenshot and reviewed text are still unchanged. Check for private details before applying.</p><img className="clipboard-image-preview" src={screenCropReview.url} alt="Exact local crop preview; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotCrop}>Apply reviewed crop</button><button type="button" onClick={() => { clearScreenCropReview(); setClipboardImageStatus("Crop preview discarded. The screenshot and reviewed text were kept."); }}>Discard crop preview</button></div>}
                 {screenOriginalAvailable && <button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button>}
               </fieldset>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>

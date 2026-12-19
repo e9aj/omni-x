@@ -1414,6 +1414,84 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
         store.db.close()
 
 
+def test_owner_reorders_only_untouched_future_milestones_and_restart_keeps_order(tmp_path):
+    path = tmp_path / "goal-future-order.sqlite"
+    store = Store(path)
+    service = TaskService(Settings(), store=store,
+                          executor=lambda *_args: pytest.fail("reordering must not dispatch"))
+    try:
+        goal = store.create_goal("Review local milestone dependencies",
+                                 ["Check the initial source", "Prepare the draft", "Publish the summary", "Check the required facts"],
+                                 request_limit=8, token_limit=4000)
+        store.set_goal_state(goal["id"], "active")
+        current_job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        original = store.get_goal(goal["id"])
+        ids = [step["id"] for step in original["steps"]]
+        budget = (original["request_budget"], original["token_budget"])
+        with pytest.raises(ValueError, match="changed exact permutation"):
+            service.goal_action(goal["id"], "reorder_future", expected_current_step=0,
+                                expected_step_ids=ids, ordered_future_step_ids=ids[1:])
+        with pytest.raises(ValueError, match="changed exact permutation"):
+            service.goal_action(goal["id"], "reorder_future", expected_current_step=0,
+                                expected_step_ids=ids, ordered_future_step_ids=[ids[0], ids[3], ids[2]])
+        reordered = service.goal_action(goal["id"], "reorder_future", expected_current_step=0,
+                                        expected_step_ids=ids, ordered_future_step_ids=[ids[1], ids[3], ids[2]])
+        assert reordered["continued"] is False and reordered["task_id"] is None
+        checkpoint = reordered["goal"]
+        assert [step["id"] for step in checkpoint["steps"]] == [ids[0], ids[1], ids[3], ids[2]]
+        assert [item["text"] for item in checkpoint["acceptance_criteria"]] == [
+            "Check the initial source", "Prepare the draft", "Check the required facts", "Publish the summary"]
+        assert checkpoint["steps"][0]["job_id"] == current_job and checkpoint["state"] == "active"
+        assert (checkpoint["request_budget"], checkpoint["token_budget"]) == budget
+        assert [item["kind"] for item in checkpoint["history"]].count("goal_future_reordered") == 1
+        with pytest.raises(ValueError, match="order changed"):
+            service.goal_action(goal["id"], "reorder_future", expected_current_step=0,
+                                expected_step_ids=ids, ordered_future_step_ids=[ids[1], ids[2], ids[3]])
+    finally:
+        service.close()
+        store.db.close()
+
+    reopened = Store(path)
+    try:
+        current = reopened.get_goal(goal["id"])
+        assert [step["id"] for step in current["steps"]] == [ids[0], ids[1], ids[3], ids[2]]
+        assert reopened.claim_job(current_job)
+        assert reopened.finish_running_job(current_job, "completed", result="Synthetic initial evidence")
+        reopened.advance_goal_after_completed_job(current_job)
+        current = reopened.accept_goal_step(goal["id"], 0, "Owner checked the initial local source.",
+                                            current["steps"][0]["criterion_ids"])
+        second = reopened.queue_goal_step(goal["id"], 1, {"request_budget_id": goal["id"]})
+        assert "Prepare the draft" in reopened.job(second)["prompt"]
+        assert reopened.claim_job(second)
+        assert reopened.finish_running_job(second, "completed", result="Synthetic draft evidence")
+        reopened.advance_goal_after_completed_job(second)
+        current = reopened.accept_goal_step(goal["id"], 1, "Owner checked the prepared local draft.",
+                                            current["steps"][1]["criterion_ids"])
+        third = reopened.queue_goal_step(goal["id"], 2, {"request_budget_id": goal["id"]})
+        assert "Check the required facts" in reopened.job(third)["prompt"]
+        assert reopened.get_goal(goal["id"])["steps"][0]["job_id"] == current_job
+    finally:
+        reopened.db.close()
+
+
+def test_goal_future_reorder_refuses_any_previously_executed_future_step(tmp_path):
+    store = Store(tmp_path / "goal-future-executed.sqlite")
+    try:
+        goal = store.create_goal("Review the exact future order", ["First", "Second", "Third"])
+        store.set_goal_state(goal["id"], "active")
+        ids = [step["id"] for step in goal["steps"]]
+        row = store.db.execute("SELECT steps_json FROM goals WHERE id=?", (goal["id"],)).fetchone()
+        steps = json.loads(row["steps_json"])
+        steps[2]["attempts"] = 1  # Legacy or inconsistent checkpoint must fail closed.
+        with store.db:
+            store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal["id"]))
+        with pytest.raises(ValueError, match="executed or reviewed"):
+            store.reorder_goal_future(goal["id"], 0, ids, [ids[2], ids[1]])
+        assert [step["id"] for step in store.get_goal(goal["id"])["steps"]] == ids
+    finally:
+        store.db.close()
+
+
 def test_goal_replan_waits_for_child_and_never_retries_exhausted_milestone(tmp_path):
     store = Store(tmp_path / "goal-replan-children.sqlite")
     try:
@@ -1476,6 +1554,43 @@ def test_goal_replan_api_requires_exact_fields_and_returns_revised_checkpoint(mo
         assert revised["goal"]["acceptance_criteria"][0]["text"] == "Inspect saved local evidence"
         assert revised["goal"]["steps"][0]["prior_job_ids"] == [task_id]
         assert server.tasks.store.job(task_id)["state"] == "failed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_goal_future_reorder_api_is_authenticated_and_never_starts_work(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-order-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": "Bearer goal-order-fixture-token", "Origin": "tauri://localhost",
+               "Content-Type": "application/json"}
+    try:
+        goal = server.tasks.create_goal("Order local dependencies", ["Initial check", "Draft", "Publish", "Verify facts"])
+        server.tasks.store.set_goal_state(goal["id"], "active")
+        ids = [step["id"] for step in goal["steps"]]
+        payload = {"action": "reorder_future", "expected_current_step": 0,
+                   "expected_step_ids": ids, "ordered_future_step_ids": [ids[1], ids[3], ids[2]]}
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}"
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST"), timeout=2)
+        assert unauthenticated.value.code == 401
+        unauthenticated.value.close()
+        with pytest.raises(urllib.error.HTTPError) as unknown_field:
+            urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload | {"allow_paid": True}).encode(),
+                                                     headers=headers, method="POST"), timeout=2)
+        assert unknown_field.value.code == 400
+        unknown_field.value.close()
+        with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                                           headers=headers, method="POST"), timeout=2) as response:
+            result = json.load(response)
+        assert result["continued"] is False and result["task_id"] is None
+        assert [step["id"] for step in result["goal"]["steps"]] == [ids[0], ids[1], ids[3], ids[2]]
+        assert result["goal"]["request_budget"]["used"] == 0
+        assert server.tasks.store.jobs(100) == []
     finally:
         server.shutdown()
         thread.join(timeout=2)

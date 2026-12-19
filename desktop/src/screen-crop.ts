@@ -1,5 +1,6 @@
 export type ScreenCrop = { left: number; top: number; width: number; height: number };
 export type PixelCrop = ScreenCrop;
+export type ScreenCropReviewIdentity = { sourceRevision: number; sourceUrl: string; bounds: PixelCrop };
 
 export function screenCropPixels(imageWidth: number, imageHeight: number, crop: ScreenCrop): PixelCrop {
   if (!Number.isSafeInteger(imageWidth) || !Number.isSafeInteger(imageHeight) || imageWidth < 1 || imageHeight < 1 || imageWidth * imageHeight > 2_000_000 ||
@@ -14,4 +15,19 @@ export function screenCropPixels(imageWidth: number, imageHeight: number, crop: 
   const bottom = Math.min(imageHeight, Math.ceil(imageHeight * (crop.top + crop.height) / 100));
   if (right <= left || bottom <= top) throw new Error("The selected crop contains no pixels.");
   return { left, top, width: right - left, height: bottom - top };
+}
+
+export function screenCropReviewMatches(
+  review: ScreenCropReviewIdentity,
+  currentRevision: number,
+  currentUrl: string,
+  imageWidth: number,
+  imageHeight: number,
+  crop: ScreenCrop,
+): boolean {
+  if (review.sourceRevision !== currentRevision || !review.sourceUrl || review.sourceUrl !== currentUrl) return false;
+  try {
+    const bounds = screenCropPixels(imageWidth, imageHeight, crop);
+    return bounds.left === review.bounds.left && bounds.top === review.bounds.top && bounds.width === review.bounds.width && bounds.height === review.bounds.height;
+  } catch { return false; }
 }

@@ -365,6 +365,60 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def reorder_goal_future(self, ident: str, expected_current_step: int,
+                            expected_step_ids: list[str], ordered_future_step_ids: list[str]) -> dict:
+        """Reorder untouched future milestones after exact owner review.
+
+        The current and earlier milestones retain their positions and bindings.
+        This changes no budget, execution state or provider queue entry.
+        """
+        if isinstance(expected_current_step, bool) or not isinstance(expected_current_step, int) or expected_current_step < 0:
+            raise ValueError("goal cursor is invalid")
+        if (not isinstance(expected_step_ids, list) or not isinstance(ordered_future_step_ids, list)
+                or not 1 <= len(expected_step_ids) <= 10 or not 2 <= len(ordered_future_step_ids) <= 9
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f-]{36}", value)
+                       for value in [*expected_step_ids, *ordered_future_step_ids])):
+            raise ValueError("goal milestone order is invalid")
+        with self._lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+            if not row or row["state"] not in {"active", "paused"}:
+                raise ValueError("only a started, unfinished goal can be reordered")
+            steps = json.loads(row["steps_json"])
+            cursor = int(row["current_step"])
+            current_ids = [step.get("id") for step in steps]
+            if cursor != expected_current_step or current_ids != expected_step_ids:
+                raise ValueError("goal milestone order changed; reload before reordering")
+            future = steps[cursor + 1:]
+            future_ids = [step["id"] for step in future]
+            if (len(future_ids) != len(ordered_future_step_ids)
+                    or len(set(future_ids)) != len(future_ids)
+                    or set(future_ids) != set(ordered_future_step_ids)
+                    or future_ids == ordered_future_step_ids):
+                raise ValueError("future milestone order must be a changed exact permutation")
+            if any(step.get("state") != "pending" or step.get("job_id") is not None
+                   or step.get("attempts") != 0 or step.get("accepted_at") is not None
+                   or step.get("evidence") is not None or step.get("prior_job_ids")
+                   or step.get("recovery_review") for step in future):
+                raise ValueError("executed or reviewed milestones cannot be reordered")
+            ordered = {step["id"]: step for step in future}
+            revised = [*steps[:cursor + 1], *(ordered[step_id] for step_id in ordered_future_step_ids)]
+            criteria = json.loads(row["acceptance_json"])
+            criterion_map = {item["id"]: item for item in criteria}
+            criterion_ids = [item["criterion_ids"][0] for item in revised
+                             if isinstance(item.get("criterion_ids"), list) and len(item["criterion_ids"]) == 1]
+            if (len(criterion_ids) != len(revised) or len(criterion_map) != len(criteria)
+                    or len(set(criterion_ids)) != len(revised) or set(criterion_ids) != set(criterion_map)):
+                raise ValueError("goal acceptance criterion binding is invalid")
+            revised_criteria = [criterion_map[criterion_id] for criterion_id in criterion_ids]
+            now = time.time()
+            self.db.execute("UPDATE goals SET steps_json=?,acceptance_json=?,updated=? WHERE id=?",
+                            (json.dumps(revised, ensure_ascii=False), json.dumps(revised_criteria, ensure_ascii=False), now, ident))
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_future_reordered',?,?)",
+                            (ident, f"Owner reordered {len(future)} untouched future milestones; execution unchanged", now))
+        return self.get_goal(ident)
+
+    @_locked
     def reject_goal_step(self, ident: str, step_index: int, expected_step_id: str,
                          expected_job_id: str, reason: str) -> dict:
         """Pause a completed milestone after an exact, owner-reviewed rejection.
@@ -542,18 +596,21 @@ class Store:
 
     @_locked
     def add_security_finding(self, assessment_id: str, item: dict) -> dict:
+        from .security_assessments import validate_finding
+
         ident, now = str(uuid.uuid4()), time.time()
         with self.db:
-            assessment = self.db.execute("SELECT state FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            assessment = self.db.execute("SELECT state,targets_json FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment:
                 raise KeyError("assessment not found")
             if assessment["state"] not in {"authorised", "active", "paused"}:
                 raise ValueError("findings can only be added to an authorised assessment")
+            clean = validate_finding(item, {"targets": json.loads(assessment["targets_json"])})
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if finding_count >= 1000:
                 raise ValueError("this assessment reached its 1,000 finding limit")
             self.db.execute("INSERT INTO security_assessment_findings(id,assessment_id,title,severity,target,source,summary,recommendation,state,created,updated) VALUES (?,?,?,?,?,?,?,?, 'open',?,?)",
-                            (ident, assessment_id, item["title"], item["severity"], item["target"], item["source"], item["summary"], item["recommendation"], now, now))
+                            (ident, assessment_id, clean["title"], clean["severity"], clean["target"], clean["source"], clean["summary"], clean["recommendation"], now, now))
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_recorded','A bounded finding summary was recorded',?)", (assessment_id, ident, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == ident)

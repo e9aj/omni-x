@@ -77,6 +77,27 @@ def test_assessment_findings_are_allowlisted_bounded_and_secret_screened():
     assert "\n" in prose["summary"] and "\t" in prose["summary"]
 
 
+def test_store_rechecks_manual_finding_against_persisted_scope_and_sensitive_fields(tmp_path):
+    store = Store(tmp_path / "finding-store-boundary.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    other = store.create_security_assessment(validate_create(assessment_payload(
+        title="Different local scope", targets=["https://example.org"])))
+    valid_for_other = validate_finding(finding_payload(target="https://example.org"), other)
+    before = store.security_assessment(assessment["id"])
+    for untrusted in (valid_for_other, finding_payload(summary="api_key=synthetic-secret"),
+                      finding_payload(title="Contact person@example.org"),
+                      finding_payload() | {"unreviewed_extra": "synthetic"}):
+        with pytest.raises(ValueError):
+            store.add_security_finding(assessment["id"], untrusted)
+    unchanged = store.security_assessment(assessment["id"])
+    assert unchanged["findings"] == before["findings"] and unchanged["events"] == before["events"]
+    saved = store.add_security_finding(assessment["id"], finding_payload(target="http://127.0.0.1:8080/"))
+    assert saved["target"] == "http://127.0.0.1:8080"
+    assert saved["summary"] == finding_payload()["summary"]
+    assert store.security_assessment(other["id"])["findings"] == []
+    store.db.close()
+
+
 def test_passive_https_review_sends_one_head_and_stores_presence_not_server_values(monkeypatch):
     captured = []
     class Transport:

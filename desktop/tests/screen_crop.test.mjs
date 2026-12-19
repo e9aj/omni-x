@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = await readFile(fileURLToPath(new URL('../src/screen-crop.ts', import.meta.url)), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { screenCropPixels } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { screenCropPixels, screenCropReviewMatches } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 test('maps an explicit crop to bounded image pixels', () => {
   assert.deepEqual(screenCropPixels(1000, 800, { left: 10, top: 25, width: 60, height: 50 }),
@@ -26,4 +26,14 @@ test('rejects invalid, out-of-range, fractional and empty regions', () => {
   assert.throws(() => screenCropPixels(2000, 2000, { left: 0, top: 0, width: 50, height: 50 }), /crop percentages/);
   assert.deepEqual(screenCropPixels(1, 1, { left: 99, top: 0, width: 1, height: 100 }),
     { left: 0, top: 0, width: 1, height: 1 });
+});
+
+test('requires the exact reviewed image revision and pixel bounds before applying a crop', () => {
+  const crop = { left: 10, top: 25, width: 60, height: 50 };
+  const review = { sourceRevision: 3, sourceUrl: 'blob:original', bounds: screenCropPixels(1000, 800, crop) };
+  assert.equal(screenCropReviewMatches(review, 3, 'blob:original', 1000, 800, crop), true);
+  assert.equal(screenCropReviewMatches(review, 4, 'blob:original', 1000, 800, crop), false);
+  assert.equal(screenCropReviewMatches(review, 3, 'blob:replacement', 1000, 800, crop), false);
+  assert.equal(screenCropReviewMatches(review, 3, 'blob:original', 1000, 800, { ...crop, left: 11 }), false);
+  assert.equal(screenCropReviewMatches(review, 3, 'blob:original', 1000, 800, { ...crop, width: 95 }), false);
 });

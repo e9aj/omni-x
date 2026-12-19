@@ -59,7 +59,8 @@ internal static class Program
             // Preserve only a fixed extension class, never a basename or path.
             var safeExtension = extension switch
             {
-                ".manifest" or ".mui" or ".json" or ".dat" or ".zip" or ".pyc" or ".config" => extension,
+                ".manifest" or ".mui" or ".json" or ".dat" or ".zip" or ".pyc" or ".config"
+                    or ".local" or "._pth" or ".pth" or ".py" or ".ini" or ".cfg" => extension,
                 "" => "none",
                 _ => "other",
             };
@@ -141,9 +142,11 @@ internal static class Program
             fixture.End(11, unchecked((int)0xC0000022U));
             fixture.Create(4242, 12, @"C:\Users\private\AppData\Local\Packages\OMNIX-Worker-test\AC\owner-secret.manifest");
             fixture.End(12, unchecked((int)0xC0000022U));
+            fixture.Create(4242, 13, @"C:\Users\private\AppData\Local\Packages\OMNIX-Worker-test\AC\owner-secret.local");
+            fixture.End(13, unchecked((int)0xC000003AU));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
             fixture.Image(4242, @"C:\private\python313.dll");
-            if (fixture.WorkerCreates != 2 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 2)
+            if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3)
                 return 2;
             fixture.Print(1);
             return 0;

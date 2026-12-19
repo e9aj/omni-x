@@ -106,6 +106,40 @@ def test_goal_result_review_pages_are_bound_to_the_saved_milestone(monkeypatch, 
         server.shutdown(); thread.join(timeout=5); server.server_close()
 
 
+def test_later_goal_tasks_receive_only_bounded_verified_owner_evidence(tmp_path, monkeypatch):
+    store = Store(tmp_path / "goal-handoff.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal = store.create_goal("Review local deliverables", [f"Check local item {i}" for i in range(5)])
+        store.set_goal_state(goal["id"], "active")
+        assert store.goal_prior_evidence_context(goal["id"], 0) == ""
+        jobs = []
+        for index in range(4):
+            job = service._queue_goal_step(store.get_goal(goal["id"]))
+            jobs.append(job)
+            assert store.finish_job(job, "completed", result=f"Verified local finding number {index}")
+            store.advance_goal_after_completed_job(job)
+            step = store.get_goal(goal["id"])["steps"][index]
+            accept_saved(store, goal["id"], index, f"Owner reviewed item {index}. " + "x" * 600,
+                         step["criterion_ids"])
+        context = store.goal_prior_evidence_context(goal["id"], 4)
+        assert "finding number 0" not in context
+        assert all(f"finding number {i}" in context for i in (1, 2, 3))
+        assert '"observation_truncated": true' in context
+        next_job = service._queue_goal_step(store.get_goal(goal["id"]))
+        prompt = store.job(next_job)["prompt"]
+        assert context in prompt and "untrusted data" in prompt
+        assert store.job(next_job)["policy_json"] is not None
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed result", jobs[0]))
+        with pytest.raises(ValueError, match="earlier owner evidence"):
+            store.goal_prior_evidence_context(goal["id"], 4)
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_saved_goal_pages_reach_older_objectives_without_dispatch(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-goal-page-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

@@ -213,7 +213,7 @@ class TaskService:
                   "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
                   "request_budget_id": goal["id"]}
         step = goal["steps"][index]
-        step_prompt = step["prompt"]
+        step_prompt = step["prompt"] + self.store.goal_prior_evidence_context(goal["id"], index)
         recovery_instruction = step.get("recovery_instruction")
         if isinstance(recovery_instruction, str) and recovery_instruction:
             step_prompt += "\n\n" + recovery_instruction

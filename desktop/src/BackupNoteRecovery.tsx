@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { runBackupNoteBatch, type BackupBatchItem } from "./backup-note-batch";
+import { matchesReviewedBackupPlan, planBackupNoteDestinations, type BackupDestinationPlan } from "./backup-note-destination-plan";
 import { BackupNoteLock, classifyBackupNoteReadback, clearBackupNoteLock, isMissingBackupNote,
   readBackupNoteLock, saveBackupNoteLock, BACKUP_NOTE_LOCK_KEY } from "./backup-note-lock";
 
@@ -28,6 +29,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
   const [confirmed, setConfirmed] = useState(false);
   const [batch, setBatch] = useState<BackupBatchItem[]>([]);
   const [batchConfirmed, setBatchConfirmed] = useState(false);
+  const [batchPlan, setBatchPlan] = useState<BackupDestinationPlan[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [initial] = useState(() => {
@@ -50,7 +52,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     const passphrase = password();
     if (!passphrase || busy || !connected) return;
     setBusy(true); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false);
-    setBatch([]); setBatchConfirmed(false); setNotice("");
+    setBatch([]); setBatchPlan([]); setBatchConfirmed(false); setNotice("");
     try {
       const result = await invoke<{ notes: Note[] }>("backend_backup_notes", { action: "list", archive, passphrase });
       if (!result || !Array.isArray(result.notes) || result.notes.length > 1000 || !result.notes.every(validNote) ||
@@ -110,11 +112,27 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     if (!preview || batch.length >= 10 || batch.some((item) => item.note.path === preview.path)) return;
     const { content: _content, ...note } = preview;
     setBatch((items) => [...items, { note, destination: "" }]);
-    setBatchConfirmed(false); setConfirmed(false); setPreview(undefined); setSelected("");
+    setBatchPlan([]); setBatchConfirmed(false); setConfirmed(false); setPreview(undefined); setSelected("");
     setNotice("Reviewed note added to the batch. Choose its new destination.");
+  }
+  const readDestination = (path: string) => invoke<unknown>("backend_brain_note", { path });
+  async function reviewBatch() {
+    if (!batch.length || batch.some((item) => !item.destination.trim()) || busy || !connected) return;
+    setBusy(true); setBatchPlan([]); setBatchConfirmed(false); setNotice("");
+    try {
+      const plan = await planBackupNoteDestinations(
+        batch.map((item) => ({ ...item, destination: item.destination.trim() })), readDestination);
+      setBatchPlan(plan);
+      setNotice(plan.some((entry) => entry.status === "different")
+        ? "A destination contains different content. Choose another destination before recovery."
+        : "Destinations checked locally. Review the results before authorising recovery.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Destinations could not be checked.");
+    } finally { setBusy(false); }
   }
   async function restoreBatch() {
     if (!batch.length || !batchConfirmed || batch.some((item) => !item.destination.trim()) ||
+        !batchPlan.length || batchPlan.some((entry) => entry.status === "different") ||
         busy || !connected || lock || unreadable) return;
     const passphrase = password();
     if (!passphrase) return;
@@ -122,8 +140,9 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     setBusy(true); setBatchConfirmed(false); setNotice("");
     try {
       let preflightError = "";
+      let identical = 0;
       const result = await runBackupNoteBatch(planned,
-        async (paths) => {
+        async () => {
           try {
             const listing = await invoke<{ notes: Note[] }>("backend_backup_notes", { action: "list", archive, passphrase });
             if (!listing || !Array.isArray(listing.notes) || !listing.notes.every(validNote) ||
@@ -131,20 +150,33 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
                   note.sha256 === item.note.sha256 && note.bytes === item.note.bytes))) {
               throw new Error("The archive no longer matches the reviewed notes.");
             }
-            await requireMissingMigrationDestinations(paths, (path) => invoke<unknown>("backend_brain_note", { path }));
+            const current = await planBackupNoteDestinations(planned, readDestination);
+            if (!matchesReviewedBackupPlan(batchPlan, current)) {
+              throw new Error("Destinations changed since review. Check them again.");
+            }
           } catch (error) {
             preflightError = error instanceof Error ? error.message : "The archive or destinations could not be checked.";
             throw error;
           }
         },
-        (item) => createVerified(item.note, item.destination, passphrase));
+        async (item) => {
+          const index = planned.indexOf(item);
+          if (batchPlan[index]?.status === "identical") {
+            const current = await planBackupNoteDestinations([item], readDestination);
+            if (!matchesReviewedBackupPlan([batchPlan[index]], current)) throw new Error("Destination changed.");
+            ++identical;
+          } else {
+            await createVerified(item.note, item.destination, passphrase);
+          }
+        });
       setBatch((items) => items.slice(result.completed));
+      setBatchPlan([]);
       if (result.stopped) {
         try { setLock(readBackupNoteLock(localStorage)); } catch { setUnreadable(true); }
         setNotice(preflightError
           ? `No notes were created. ${preflightError}`
           : `Stopped after ${result.completed} of ${planned.length} notes were verified. Remaining notes were not retried. Check any recovery lock and destinations before continuing.`);
-      } else setNotice(`Created and verified ${result.completed} new Brain notes.`);
+      } else setNotice(`Created and verified ${result.completed - identical} new Brain notes; ${identical} identical notes were kept unchanged.`);
     } catch { setNotice("Batch selection was invalid. No recovery was attempted."); }
     finally { setBusy(false); }
   }
@@ -158,7 +190,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
       } else {
         clearBackupNoteLock(localStorage, lock); setLock(undefined);
         setBatch((items) => items.filter((item) => item.destination.trim() !== lock.destination || item.note.sha256 !== lock.sha256));
-        setBatchConfirmed(false);
+        setBatchPlan([]); setBatchConfirmed(false);
         setNotice("Authenticated readback matched the archived note. Recovery is confirmed.");
       }
     } catch (error) {
@@ -174,7 +206,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     <fieldset disabled={busy}>
       <label>Encrypted archive path<input maxLength={400} value={archive} onChange={(event) => {
         setArchive(event.target.value); setNotes([]); setSelected(""); setPreview(undefined); setConfirmed(false);
-        setBatch([]); setBatchConfirmed(false); setNotice("");
+        setBatch([]); setBatchPlan([]); setBatchConfirmed(false); setNotice("");
       }} /></label>
       <label>Archive passphrase for each action<input ref={passwordRef} type="password" autoComplete="off" minLength={12} maxLength={1024} /></label>
       <button type="button" disabled={!connected || !archive.trim()} onClick={() => void list()}>Authenticate and list notes</button>
@@ -189,17 +221,19 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
         <button type="button" disabled={batch.length >= 10 || batch.some((item) => item.note.path === preview.path)} onClick={addToBatch}>Add reviewed note to batch</button></>}
       {batch.length > 0 && <section aria-label="Reviewed recovery batch">
         <h5>Reviewed notes for batch recovery</h5>
-        <p>Choose a unique new destination for each note. All destinations are checked before any create. Recovery stops at the first unverified outcome.</p>
+        <p>Choose a unique destination for each note. Identical notes can be kept unchanged. Different notes are never overwritten. Recovery stops at the first unverified outcome.</p>
         {batch.map((item, index) => <div key={item.note.path}>
           <label>{item.note.path} · new Brain destination<input maxLength={400} value={item.destination} onChange={(event) => {
             const value = event.target.value;
             setBatch((items) => items.map((entry, position) => position === index ? { ...entry, destination: value } : entry));
-            setBatchConfirmed(false);
+            setBatchPlan([]); setBatchConfirmed(false);
           }} /></label>
-          <button type="button" onClick={() => { setBatch((items) => items.filter((_, position) => position !== index)); setBatchConfirmed(false); }}>Remove from batch</button>
+          {batchPlan[index] && <p>Destination status · {batchPlan[index].status}</p>}
+          <button type="button" onClick={() => { setBatch((items) => items.filter((_, position) => position !== index)); setBatchPlan([]); setBatchConfirmed(false); }}>Remove from batch</button>
         </div>)}
-        <label className="checkbox-row"><input type="checkbox" checked={batchConfirmed} onChange={(event) => setBatchConfirmed(event.target.checked)} /> Create these reviewed notes at the listed new destinations</label>
-        <button type="button" disabled={!connected || !batchConfirmed || batch.some((item) => !item.destination.trim()) || !!lock || unreadable}
+        <button type="button" disabled={!connected || batch.some((item) => !item.destination.trim())} onClick={() => void reviewBatch()}>Check destinations</button>
+        <label className="checkbox-row"><input type="checkbox" checked={batchConfirmed} disabled={!batchPlan.length || batchPlan.some((entry) => entry.status === "different")} onChange={(event) => setBatchConfirmed(event.target.checked)} /> Create missing notes and keep identical notes unchanged</label>
+        <button type="button" disabled={!connected || !batchConfirmed || !batchPlan.length || batchPlan.some((entry) => entry.status === "different") || !!lock || unreadable}
           onClick={() => void restoreBatch()}>Recover and verify batch</button>
       </section>}
     </fieldset>

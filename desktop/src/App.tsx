@@ -123,6 +123,7 @@ const StudioView = lazy(() => import("./StudioView"));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
+const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
@@ -598,6 +599,7 @@ export function App() {
   const screenRedactionQueueRef = useRef<{ revision: number; url: string; regions: ReturnType<typeof screenCropPixels>[] } | null>(null);
   const [screenOriginalAvailable, setScreenOriginalAvailable] = useState(false);
   const [screenOcrText, setScreenOcrText] = useState("");
+  const [screenComparisonEpoch, setScreenComparisonEpoch] = useState(0);
   const [screenAllRedactionReview, setScreenAllRedactionReview] = useState<ScreenTextRedactionPreview | null>(null);
   const [screenSensitiveScan, setScreenSensitiveScan] = useState<{ source: string; imageUrl: string; revision: number; counts: Record<ScreenSensitiveCategory, number> } | null>(null);
   const [screenSensitiveCategories, setScreenSensitiveCategories] = useState<ScreenSensitiveCategory[]>([]);
@@ -7852,7 +7854,8 @@ export function App() {
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               {screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText) && <button type="button" disabled={running || !!queuedDraftId} onClick={() => { if (!window.confirm("Discard the entire unsent Chat draft, including any other text in it? This does not affect saved notes or an already submitted request.")) return; setPrompt(""); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setClipboardImageStatus("The entire unsent Chat draft was discarded. No provider was called."); navigateTo("Chat"); }}>Discard entire unsent Chat draft</button>}
-              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={clearClipboardImage}>Clear screenshot review</button>
+              <FeatureLoadBoundary feature="Screenshot text comparison"><Suspense fallback={<p role="status">Loading local comparison…</p>}><ScreenTextComparison key={screenComparisonEpoch} text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
+              <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { setScreenComparisonEpoch((value) => value + 1); clearClipboardImage(); }}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {screenNoteRecoveryIssue && <div className="candidate" role="alert"><p>{screenNoteRecoveryIssue}</p><button type="button" disabled={screenNoteSaving || screenNoteInFlightRef.current} onClick={discardUnreadableScreenNoteRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}

@@ -1,0 +1,124 @@
+"""CI-only synthetic probes for an instrumented packaged worker.
+
+This module is excluded from the product entry point. No request can select a
+path, command, remote address or credential. The host creates the nonce-named
+fixtures and a loopback listener before launching the instrumented image.
+"""
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+
+MARKER = b"OMNI-X synthetic boundary fixture"
+PROTECTED_MARKER = b"*"
+
+
+class DataBlob(ctypes.Structure):
+    _fields_ = [("length", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def _blob(data: bytes):
+    buffer = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    return DataBlob(len(data), buffer), buffer
+
+
+def dpapi_transform(data: bytes, *, protect: bool) -> bytes | None:
+    """Use current-user DPAPI only for the fixed synthetic fixture."""
+    source, keepalive = _blob(data)
+    result = DataBlob()
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    function = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    function.argtypes = [ctypes.POINTER(DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+                         ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DataBlob)]
+    function.restype = wintypes.BOOL
+    if not function(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
+        return None
+    try:
+        if not result.data or not 0 < result.length <= 4096:
+            raise ValueError("invalid synthetic DPAPI output")
+        return ctypes.string_at(result.data, result.length)
+    finally:
+        kernel.LocalFree(ctypes.cast(result.data, ctypes.c_void_p))
+
+
+def fixture_paths(nonce: str) -> tuple[Path, Path, Path]:
+    if not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce):
+        raise ValueError("invalid synthetic fixture identifier")
+    internal = Path(sys.executable).resolve().parent / "_internal"
+    root = Path(os.environ["LOCALAPPDATA"])
+    return (internal / f"omnix-boundary-{nonce}.txt", root / f"omnix-boundary-{nonce}.txt",
+            internal / f"omnix-boundary-{nonce}.dpapi")
+
+
+def _read_marker(path: Path) -> str:
+    try:
+        with path.open("rb") as stream:
+            return "allowed" if stream.read(len(MARKER) + 1) == MARKER else "unexpected"
+    except OSError as exc:
+        return "denied" if exc.winerror == 5 else "unexpected"
+
+
+def _process_access(parent: int) -> str:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x0410, False, parent)  # query and VM-read rights, no memory read
+    if not handle:
+        return "denied" if ctypes.get_last_error() == 5 else "unexpected"
+    kernel.CloseHandle(handle)
+    return "allowed"
+
+
+def probe(request: object) -> dict:
+    if (os.name != "nt" or not isinstance(request, dict) or set(request) != {"nonce", "port", "parent_pid"}
+            or type(request["port"]) is not int or not 1024 <= request["port"] <= 65535
+            or type(request["parent_pid"]) is not int or request["parent_pid"] != os.getppid()):
+        raise ValueError("invalid synthetic boundary request")
+    inside, outside, protected = fixture_paths(request["nonce"])
+    result = {"inside_file": _read_marker(inside), "outside_file": _read_marker(outside),
+              "parent_process": _process_access(request["parent_pid"])}
+    try:
+        with socket.create_connection(("127.0.0.1", request["port"]), timeout=3):
+            result["loopback"] = "allowed"
+    except OSError as exc:
+        result["loopback"] = "denied" if exc.winerror == 10013 else "unexpected"
+    command = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+    try:
+        child = subprocess.run([str(command), "/d", "/c", "exit", "0"], timeout=5, check=False,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+        result["child_process"] = "allowed" if child.returncode == 0 else "unexpected"
+    except OSError as exc:
+        result["child_process"] = "denied" if exc.winerror == 5 else "unexpected"
+    with protected.open("rb") as stream:
+        ciphertext = stream.read(4097)
+    if not 0 < len(ciphertext) <= 4096:
+        raise ValueError("invalid synthetic DPAPI fixture")
+    plaintext = dpapi_transform(ciphertext, protect=False)
+    result["synthetic_dpapi"] = ("allowed" if plaintext == PROTECTED_MARKER else
+                                 "denied" if plaintext is None else "unexpected")
+    return result
+
+
+def probe_main() -> int:
+    try:
+        raw = sys.stdin.buffer.readline(513)
+        if not raw.endswith(b"\n") or len(raw) > 512:
+            raise ValueError("invalid synthetic boundary request")
+        result = probe(json.loads(raw))
+        print(json.dumps(result, separators=(",", ":")), flush=True)
+        return 0
+    except Exception:
+        print('{"error":"synthetic boundary probe failed"}', flush=True)
+        return 1

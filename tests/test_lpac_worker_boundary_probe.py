@@ -1,0 +1,57 @@
+"""Unit controls for the opt-in CI-only probe. No network or credential access."""
+import os
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from scripts import check_packaged_worker_boundaries as runner
+from scripts import lpac_worker_boundary_probe as probe
+
+
+def test_probe_requires_hosted_explicit_gate(monkeypatch, tmp_path):
+    monkeypatch.delenv("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC", raising=False)
+    with pytest.raises(RuntimeError, match="explicit disposable hosted"):
+        runner.check_worker_boundaries(tmp_path)
+
+
+@pytest.mark.parametrize("nonce", ["../outside", "a" * 31, "A" * 32, "a" * 33, None])
+def test_fixture_identifier_cannot_select_paths(nonce):
+    with pytest.raises(ValueError, match="identifier"):
+        probe.fixture_paths(nonce)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only probe contracts")
+def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monkeypatch, tmp_path):
+    inside, outside, protected = (tmp_path / name for name in ("inside", "outside", "protected"))
+    inside.write_bytes(probe.MARKER)
+    protected.write_bytes(b"synthetic ciphertext")
+    monkeypatch.setattr(probe, "fixture_paths", lambda nonce: (inside, outside, protected))
+    original_read = probe._read_marker
+    monkeypatch.setattr(probe, "_read_marker", lambda path: "denied" if path == outside else original_read(path))
+    monkeypatch.setattr(probe, "_process_access", lambda pid: "denied")
+    monkeypatch.setattr(probe, "dpapi_transform", lambda data, *, protect: None)
+    denied = OSError("synthetic denial")
+    denied.winerror = 5
+    network_denied = OSError("synthetic denial")
+    network_denied.winerror = 10013
+    monkeypatch.setattr(probe.socket, "create_connection", Mock(side_effect=network_denied))
+    child = Mock(side_effect=denied)
+    monkeypatch.setattr(probe.subprocess, "run", child)
+    result = probe.probe({"nonce": "a" * 32, "port": 12345, "parent_pid": os.getppid()})
+    assert result == runner._ISOLATED
+    assert Path(child.call_args.args[0][0]).name == "cmd.exe"
+    assert child.call_args.args[0][1:] == ["/d", "/c", "exit", "0"]
+    assert not child.call_args.kwargs.get("shell", False)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only probe contracts")
+@pytest.mark.parametrize("changes", [{"port": 0}, {"port": True}, {"parent_pid": 0},
+                                     {"command": "ignored"}, {"nonce": "../outside"}])
+def test_invalid_requests_fail_before_any_os_probe(monkeypatch, changes):
+    process = Mock(side_effect=AssertionError("unexpected process access"))
+    monkeypatch.setattr(probe, "_process_access", process)
+    request = {"nonce": "a" * 32, "port": 12345, "parent_pid": os.getppid()} | changes
+    with pytest.raises(ValueError):
+        probe.probe(request)
+    process.assert_not_called()

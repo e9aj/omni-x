@@ -12,41 +12,27 @@ Add-Type -AssemblyName UIAutomationClient
 if (-not ('OmnixControlWindow' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class OmnixControlWindow {
   public delegate bool Callback(IntPtr hwnd, IntPtr data);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder title, int length);
   [DllImport("user32.dll")] public static extern bool EnumWindows(Callback callback, IntPtr data);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
-  public static bool HasVisibleWindow(int processId) {
-    bool found = false;
-    EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
-      uint owner;
-      GetWindowThreadProcessId(hwnd, out owner);
-      if (owner == (uint)processId && IsWindowVisible(hwnd)) { found = true; return false; }
-      return true;
-    }, IntPtr.Zero);
-    return found;
-  }
-  public static IntPtr Find(int processId) {
-    IntPtr result = IntPtr.Zero;
+  public static IntPtr[] VisibleWindows(int processId) {
+    var result = new List<IntPtr>();
     EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
       uint owner;
       GetWindowThreadProcessId(hwnd, out owner);
       if (owner != (uint)processId || !IsWindowVisible(hwnd)) return true;
-      var title = new StringBuilder(512);
-      GetWindowText(hwnd, title, title.Capacity);
-      if (title.ToString() != "OMNI-X WebView Control") return true;
-      result = hwnd;
-      return false;
+      result.Add(hwnd);
+      return result.Count < 33;
     }, IntPtr.Zero);
-    return result;
+    if (result.Count > 32) throw new InvalidOperationException("Too many control windows");
+    return result.ToArray();
   }
-  public static bool Close(int processId) {
-    IntPtr hwnd = Find(processId);
+  public static bool Close(IntPtr hwnd, int processId) {
     uint owner;
     GetWindowThreadProcessId(hwnd, out owner);
     return hwnd != IntPtr.Zero && owner == (uint)processId && IsWindowVisible(hwnd)
@@ -60,6 +46,7 @@ if (Test-Path -LiteralPath $root) { throw 'Control fixture already exists' }
 [void][IO.Directory]::CreateDirectory($root)
 $previousUdf = $env:WEBVIEW2_USER_DATA_FOLDER
 $process = $null
+$controlWindow = [IntPtr]::Zero
 $handles = @()
 $results = @()
 try {
@@ -75,26 +62,43 @@ try {
       $process = Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru
       $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, 'WebView control input')
+      $editType = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+      $condition = [System.Windows.Automation.AndCondition]::new($condition, $editType)
       $inputMs = $null
       $sawWindow = $false
       $sawAutomation = $false
       $sawEdit = $false
+      $controlWindow = [IntPtr]::Zero
       while ($timer.ElapsedMilliseconds -lt 90000) {
         if ($process.HasExited) { throw 'Control exited before exposing its input' }
-        if ([OmnixControlWindow]::HasVisibleWindow($process.Id)) { $sawWindow = $true }
-        $hwnd = [OmnixControlWindow]::Find($process.Id)
-        if ($hwnd -ne [IntPtr]::Zero) {
-          $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-          if ($window) { $sawAutomation = $true }
-          $input = if ($window) { $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition) } else { $null }
-          if ($input) { $sawEdit = $true }
-          if ($input -and $input.Current.IsEnabled) { $inputMs = $timer.ElapsedMilliseconds; break }
+        $windows = @([OmnixControlWindow]::VisibleWindows($process.Id))
+        if ($windows.Count) { $sawWindow = $true }
+        $readyWindows = @()
+        foreach ($hwnd in $windows) {
+          try {
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            if (-not $window) { continue }
+            $sawAutomation = $true
+            $inputs = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($inputs.Count -gt 0) { $sawEdit = $true }
+            if ($inputs.Count -eq 1 -and $inputs[0].Current.Name -ceq 'WebView control input' -and
+                $inputs[0].Current.IsEnabled -and -not $inputs[0].Current.IsOffscreen) { $readyWindows += $hwnd }
+          } catch [System.Windows.Automation.ElementNotAvailableException] { }
+        }
+        # Native captions are not an accessibility readiness signal. Require
+        # the exact enabled edit in one visible window of the spawned process.
+        if ($readyWindows.Count -gt 1) { throw 'Control input appeared in multiple owned windows' }
+        if ($readyWindows.Count -eq 1) {
+          $controlWindow = $readyWindows[0]
+          $inputMs = $timer.ElapsedMilliseconds
+          break
         }
         Start-Sleep -Milliseconds 100
       }
       if ($null -eq $inputMs) {
         $builderRecorded = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_builder_start_ms=' -Quiet)
-        throw "Control input unavailable within 90 seconds; visible=$sawWindow exact_window=$($hwnd -ne [IntPtr]::Zero) automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded"
+        throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded"
       }
       # Verify the owned WebView uses the synthetic directory after the probe.
       $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)
@@ -128,7 +132,7 @@ try {
       }
       $phase = Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value)
       $results += [pscustomobject]@{ round = $round; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms }
-      if (-not [OmnixControlWindow]::Close($process.Id) -or -not $process.WaitForExit(20000)) {
+      if (-not [OmnixControlWindow]::Close($controlWindow, $process.Id) -or -not $process.WaitForExit(20000)) {
         throw 'Control window did not close gracefully'
       }
       if ($process.ExitCode -ne 0) { throw 'Control exited unsuccessfully' }
@@ -159,7 +163,7 @@ try {
 } finally {
   try {
     if ($process -and -not $process.HasExited) {
-      if ([OmnixControlWindow]::Close($process.Id)) { [void]$process.WaitForExit(20000) }
+      if ($controlWindow -ne [IntPtr]::Zero -and [OmnixControlWindow]::Close($controlWindow, $process.Id)) { [void]$process.WaitForExit(20000) }
       if (-not $process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(5000) }
     }
   } finally {

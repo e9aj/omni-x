@@ -40,6 +40,19 @@ _GOAL_RECOVERY_PLANS = {
 }
 
 
+def _goal_dispatch_checkpoint(goal: dict) -> str:
+    """Bind a prepared prompt to the saved plan, excluding read-only job projections."""
+    steps = [{key: value for key, value in step.items()
+              if key not in {"task_state", "result_preview", "task_error", "_retry_restore", "_start_intent"}}
+             for step in goal["steps"]]
+    checkpoint = {key: goal.get(key) for key in (
+        "id", "objective", "state", "current_step", "updated", "priority", "workforce_id", "workforce_revision")}
+    criteria = goal.get("acceptance_criteria") if "acceptance_criteria" in goal else json.loads(goal["acceptance_json"])
+    checkpoint.update(steps=steps, criteria=criteria, paid_authorized=bool(goal.get("paid_authorized")))
+    return hashlib.sha256(json.dumps(checkpoint, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
 def _improved_specialist_prompt(source: dict, signal: str, shared_context: str) -> str | None:
     """Preserve the exact assignment and respect the existing execution limit."""
     original = source.get("prompt")
@@ -1924,7 +1937,7 @@ class Store:
 
     @_locked
     def queue_goal_step(self, ident: str, step_index: int, policy: dict, prompt: str | None = None,
-                        expected_step_id: str | None = None) -> str:
+                        expected_step_id: str | None = None, expected_checkpoint: str | None = None) -> str:
         """Atomically create the ordinary durable job and bind it to one goal step."""
         if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000 or _LEARNING_SECRET_MARKERS.search(prompt)):
             raise ValueError("goal milestone prompt is invalid or exceeds its bounded limit")
@@ -1947,6 +1960,11 @@ class Store:
                 raise ValueError("goal milestone changed; reload before queueing")
             if step["state"] != "pending" or step["job_id"]:
                 raise ValueError("goal milestone was already queued")
+            if expected_checkpoint is not None:
+                checkpoint = dict(row)
+                checkpoint["steps"] = steps
+                if _goal_dispatch_checkpoint(checkpoint) != expected_checkpoint:
+                    raise ValueError("goal checkpoint changed while preparing the task; reload before continuing")
             if int(step.get("attempts", 0)) >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
             if "_retry_restore" in step and not self._valid_goal_retry_marker_locked(ident, step):

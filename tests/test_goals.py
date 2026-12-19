@@ -2324,10 +2324,10 @@ def test_explicit_goal_start_reuses_step_queued_by_recovery_race(tmp_path, monke
         queue_step = store.queue_goal_step
         winning_job = None
 
-        def recovery_wins_queue(ident, step_index, policy, prompt=None, expected_step_id=None):
+        def recovery_wins_queue(ident, step_index, policy, prompt=None, expected_step_id=None, expected_checkpoint=None):
             nonlocal winning_job
-            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id)
-            return queue_step(ident, step_index, policy, prompt, expected_step_id)
+            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id, expected_checkpoint)
+            return queue_step(ident, step_index, policy, prompt, expected_step_id, expected_checkpoint)
 
         monkeypatch.setattr(store, "queue_goal_step", recovery_wins_queue)
         started = service.goal_action(goal["id"], "start")
@@ -2350,13 +2350,13 @@ def test_explicit_goal_start_reuses_step_completed_by_recovery_race(tmp_path, mo
         queue_step = store.queue_goal_step
         winning_job = None
 
-        def recovery_finishes_first(ident, step_index, policy, prompt=None, expected_step_id=None):
+        def recovery_finishes_first(ident, step_index, policy, prompt=None, expected_step_id=None, expected_checkpoint=None):
             nonlocal winning_job
-            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id)
+            winning_job = queue_step(ident, step_index, policy, prompt, expected_step_id, expected_checkpoint)
             assert store.claim_job(winning_job)
             assert store.finish_job(winning_job, "completed", result="synthetic evidence")
             store.advance_goal_after_completed_job(winning_job)
-            return queue_step(ident, step_index, policy, prompt, expected_step_id)
+            return queue_step(ident, step_index, policy, prompt, expected_step_id, expected_checkpoint)
 
         monkeypatch.setattr(store, "queue_goal_step", recovery_finishes_first)
         started = service.goal_action(goal["id"], "start")

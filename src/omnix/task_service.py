@@ -18,7 +18,7 @@ from typing import Callable
 from .config import Settings
 from .scheduling import parse_schedule
 from .runtime import AgentRuntime
-from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key
+from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key, _goal_dispatch_checkpoint
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .tools import call_with_optional_deadline
 from .worker_lock import WorkerLock
@@ -213,6 +213,7 @@ class TaskService:
                   "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
                   "request_budget_id": goal["id"]}
         step = goal["steps"][index]
+        checkpoint = _goal_dispatch_checkpoint(goal)
         recovery_instruction = step.get("recovery_instruction")
         recovery_suffix = ("\n\n" + recovery_instruction
                            if isinstance(recovery_instruction, str) and recovery_instruction else "")
@@ -247,7 +248,7 @@ class TaskService:
             policy["swarm_tasks"] = specialists
         try:
             task_id = self.store.queue_goal_step(goal["id"], index, policy, prompt=step_prompt,
-                                                 expected_step_id=step["id"])
+                                                 expected_step_id=step["id"], expected_checkpoint=checkpoint)
         except ValueError as error:
             if str(error) not in {"goal milestone was already queued", "goal is not ready to queue this milestone"}:
                 raise

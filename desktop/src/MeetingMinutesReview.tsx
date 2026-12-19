@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { extractMeetingMinutes, previewMeetingMinutesReconciliation, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
+import { MeetingFollowUpReview } from "./MeetingFollowUpReview";
 
-export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => void }) {
+export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Meeting minutes");
   const [source, setSource] = useState("");
   const [items, setItems] = useState<MinuteItem[]>([]);
@@ -48,8 +49,8 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     try {
       const exact = renderReviewedMeetingMinutes(title, items, source, transcript);
       if (!preview || preview !== exact) throw new Error("The review changed. Preview the minutes again.");
-      onStage(exact, title.trim());
-      setNotice("The minutes were offered to Studio as an unsaved draft. No note or task was created.");
+      const staged = onStage(exact, title.trim());
+      setNotice(staged ? "The minutes were staged in Studio as an unsaved draft. No note or task was created." : "Studio staging cancelled. The minutes remain here.");
     } catch (error) { setPreview(undefined); setNotice(String(error)); }
   }
   return <section className="candidate" aria-label="Local meeting minutes review">
@@ -79,6 +80,7 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
       <button type="button" disabled={!current || !items.some((item) => item.reviewed)} onClick={prepare}>Preview reviewed minutes</button>
       {preview && current && <><label>Exact unsaved minutes draft<textarea className="document-preview" readOnly rows={12} value={preview} /></label>
         <button type="button" onClick={stage}>Stage minutes in Studio</button></>}
+      <MeetingFollowUpReview title={title} items={items} source={source} current={transcript} onStage={onStage} />
     </>}
     <p role="status">{notice}</p>
   </section>;

@@ -7,6 +7,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
 }
 if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
 Add-Type -AssemblyName UIAutomationClient
+. (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
 if (-not ('OmnixControlWindow' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
@@ -19,6 +20,16 @@ public static class OmnixControlWindow {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder title, int length);
   [DllImport("user32.dll")] public static extern bool EnumWindows(Callback callback, IntPtr data);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+  public static bool HasVisibleWindow(int processId) {
+    bool found = false;
+    EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner == (uint)processId && IsWindowVisible(hwnd)) { found = true; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
   public static IntPtr Find(int processId) {
     IntPtr result = IntPtr.Zero;
     EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
@@ -64,17 +75,26 @@ try {
       $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, 'WebView control input')
       $inputMs = $null
+      $sawWindow = $false
+      $sawAutomation = $false
+      $sawEdit = $false
       while ($timer.ElapsedMilliseconds -lt 90000) {
         if ($process.HasExited) { throw 'Control exited before exposing its input' }
+        if ([OmnixControlWindow]::HasVisibleWindow($process.Id)) { $sawWindow = $true }
         $hwnd = [OmnixControlWindow]::Find($process.Id)
         if ($hwnd -ne [IntPtr]::Zero) {
           $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-          $input = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+          if ($window) { $sawAutomation = $true }
+          $input = if ($window) { $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition) } else { $null }
+          if ($input) { $sawEdit = $true }
           if ($input -and $input.Current.IsEnabled) { $inputMs = $timer.ElapsedMilliseconds; break }
         }
         Start-Sleep -Milliseconds 100
       }
-      if ($null -eq $inputMs) { throw 'Control input was unavailable within 90 seconds' }
+      if ($null -eq $inputMs) {
+        $builderRecorded = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_builder_start_ms=' -Quiet)
+        throw "Control input unavailable within 90 seconds; visible=$sawWindow exact_window=$($hwnd -ne [IntPtr]::Zero) automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded"
+      }
       # Verify the owned WebView uses the synthetic directory after the probe.
       $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)
       $owned = [Collections.Generic.HashSet[int]]::new()
@@ -88,9 +108,8 @@ try {
       $browser = @($processes | Where-Object { $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe' } | Where-Object {
         $id = [int]$_.ProcessId
         $detail = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property CommandLine
-        if (-not $detail -or $detail.CommandLine -notmatch '(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))') { return $false }
-        $candidate = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-        try { [IO.Path]::GetFullPath($candidate).TrimEnd('\') -ieq [IO.Path]::GetFullPath($udf).TrimEnd('\') } catch { $false }
+        if (-not $detail) { return $false }
+        Test-OmnixWebViewUserDataDirectory $detail.CommandLine $udf
       })
       if ($browser.Count -eq 0) { throw 'Control WebView data directory could not be verified' }
       foreach ($entry in $processes | Where-Object { $owned.Contains([int]$_.ProcessId) -and $_.Name -eq 'msedgewebview2.exe' }) {

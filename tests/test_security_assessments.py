@@ -2112,7 +2112,9 @@ def test_assessment_api_is_authenticated_and_never_executes_jobs(monkeypatch, tm
         if data is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(base + path, data=data, headers=headers, method=method)
-        return urllib.request.urlopen(request, timeout=3)
+        # This fixture verifies authorisation and exact results, not latency.
+        # Windows hosted runners can be heavily loaded during filesystem review.
+        return urllib.request.urlopen(request, timeout=15)
 
     try:
         with pytest.raises(urllib.error.HTTPError) as denied:

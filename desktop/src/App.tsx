@@ -150,6 +150,7 @@ const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
+const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -5533,6 +5534,18 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
   }
+  function stageImportedSkillRevision(source: SkillRevisionSnapshot, imported: LocalSkillFileReview): boolean {
+    if (source.name !== imported.name || !skills.some((item) => item.name === source.name && item.source === "omnix-custom" && item.installed)) return false;
+    if ((skillDraftName.trim() || skillDraftDescription.trim() || skillDraftInstructions.trim()) &&
+      !window.confirm("Replace the unsaved skill form with this reviewed revision? No skill will be created or enabled.")) return false;
+    setSkillRevisionSource(source);
+    setSkillCandidateSource(undefined); setSkillWorkflowSource(undefined);
+    setSkillDraftName(`${source.name.slice(0, 61).replace(/-+$/, "")}-v2`);
+    setSkillDraftDescription(imported.description); setSkillDraftInstructions(imported.instructions);
+    setSkillDraftSourceNotice(`Revision of ${source.name} · exact source SHA-256 ${source.sha256}. Review the imported text and request approval to create a separate disabled draft.`);
+    setSkillFileReview(undefined); setSkillFileStatus("Reviewed file staged as an unsaved revision. Nothing has been created or enabled.");
+    return true;
+  }
   function stageSkillRevision(review: NonNullable<typeof skillReview> | undefined = skillReview) {
     if (!review || !skills.some((item) => item.name === review.name && item.source === "omnix-custom" && item.installed)) return;
     const match = /^---\nname: ([a-z0-9]+(?:-[a-z0-9]+)*)\ndescription: ([^\n]+)\n---\n\n([\s\S]*)\n$/.exec(review.content);
@@ -8082,7 +8095,11 @@ export function App() {
               <p className="muted">Choose one instruction-only SKILL.md from this device. OMNI-X reads it in this window for review, copies its text into the editable draft form only when you choose Use, and creates nothing until separate backend approval. Package scripts and other files are not imported or executed. A created draft stays disabled.</p>
               <label>Choose local SKILL.md<input type="file" accept=".md,text/markdown,text/plain" aria-label="Choose local SKILL.md" onChange={(event) => void reviewSkillFile(event)} /></label>
               {skillFileStatus && <p role="status">{skillFileStatus}</p>}
-              {skillFileReview && <section className="candidate" aria-label="Review local skill file"><strong>{skillFileReview.name}</strong><p>{skillFileReview.description}</p><p className="muted">Untrusted instructions from the selected file. Review the full text before copying it to the draft form. This review grants no permissions.</p><pre className="skill-file-preview">{skillFileReview.instructions}</pre><button type="button" onClick={useReviewedSkillFile}>Use reviewed instructions in draft form</button><button type="button" onClick={() => { ++skillFileRevisionRef.current; setSkillFileReview(undefined); setSkillFileStatus("Local file review discarded."); }}>Discard file review</button></section>}
+              {skillFileReview && <section className="candidate" aria-label="Review local skill file"><strong>{skillFileReview.name}</strong><p>{skillFileReview.description}</p><p className="muted">Untrusted instructions from the selected file. Review the full text before copying it to the draft form. This review grants no permissions.</p><pre className="skill-file-preview">{skillFileReview.instructions}</pre>
+                {skills.some((item) => item.name === skillFileReview.name && item.source === "omnix-custom" && item.installed) && <FeatureLoadBoundary feature="Imported skill revision"><Suspense fallback={<p role="status">Loading revision comparison…</p>}><SkillImportedRevisionReview
+                  imported={skillFileReview} connected={status.connected} onStage={stageImportedSkillRevision}
+                /></Suspense></FeatureLoadBoundary>}
+                <button type="button" onClick={useReviewedSkillFile}>Use reviewed instructions in draft form</button><button type="button" onClick={() => { ++skillFileRevisionRef.current; setSkillFileReview(undefined); setSkillFileStatus("Local file review discarded."); }}>Discard file review</button></section>}
             </details>
             <details open={Boolean(skillDraftSourceNotice)}>
               <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : skillWorkflowSource ? "Create a reviewed workflow skill draft" : "Create a local skill draft"}</summary>

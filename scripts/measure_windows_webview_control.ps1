@@ -103,7 +103,10 @@ try {
           } catch [System.Windows.Automation.ElementNotAvailableException] { }
         }
         $builderRecorded = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_builder_start_ms=' -Quiet)
-        throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded $inputDiagnostic"
+        $pageStarted = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_page_started=true$' -Quiet)
+        $pageFinished = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_page_finished=true$' -Quiet)
+        $domReady = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_dom_ready=true$' -Quiet)
+        throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded page_started=$pageStarted page_finished=$pageFinished dom_ready=$domReady $inputDiagnostic"
       }
       # Verify the owned WebView uses the synthetic directory after the probe.
       $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)

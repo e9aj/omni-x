@@ -5,6 +5,21 @@ use std::io::Write;
 use std::time::Instant;
 use tauri::Manager;
 
+#[tauri::command]
+fn control_document_ready() {
+    println!("control_dom_ready=true");
+    let _ = std::io::stdout().flush();
+}
+
+fn log_page_load(event: tauri::webview::PageLoadEvent) {
+    let marker = match event {
+        tauri::webview::PageLoadEvent::Started => "control_page_started=true",
+        tauri::webview::PageLoadEvent::Finished => "control_page_finished=true",
+    };
+    println!("{marker}");
+    let _ = std::io::stdout().flush();
+}
+
 // Separate hosted experiment. Both modes use the same ordinary Tauri builder
 // and page. The background mode lets the native event loop resume during build.
 fn thread_comparison(threaded: bool) {
@@ -64,6 +79,8 @@ fn thread_comparison(threaded: bool) {
     assert!(parent.starts_with(root.canonicalize().expect("runner directory")));
     let launched = Instant::now();
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![control_document_ready])
+        .on_page_load(|_, payload| log_page_load(payload.event()))
         .setup(move |app| {
             let handle = app.handle().clone();
             if threaded {
@@ -193,6 +210,8 @@ fn main() {
     }
     let launched = Instant::now();
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![control_document_ready])
+        .on_page_load(|_, payload| log_page_load(payload.event()))
         .setup(move |app| {
             let started = Instant::now();
             #[cfg(windows)]

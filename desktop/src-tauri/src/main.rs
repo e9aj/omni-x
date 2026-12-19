@@ -1958,6 +1958,13 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_execution_preview(id: String) state {
+        if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid goal identifier".into()); }
+        request(&state, "GET", &format!("/v1/goals/{id}/execution-preview"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_goal_history_page(id: String, before: u64) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') || before == 0 || before > i64::MAX as u64 { return Err("invalid goal history request".into()); }
         request(&state, "GET", &format!("/v1/goals/{id}/history?before={before}"), None)
@@ -2944,6 +2951,7 @@ fn main() {
             backend_workforce_proposal_history,
             backend_goals,
             backend_goal_evidence_bindings,
+            backend_goal_execution_preview,
             backend_goal_history_page,
             backend_goal_create,
             backend_goal_suggest_milestones,

@@ -111,6 +111,46 @@ def test_goal_history_page_api_requires_auth_and_bounded_cursor(monkeypatch, tmp
         server.server_close()
 
 
+def test_goal_execution_preview_api_is_authenticated_and_does_not_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "goal-preview-fixture-token")
+    monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
+    server = DesktopServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        goal = server.tasks.store.create_goal("Inspect local fixture", ["Check saved result"],
+                                              request_limit=2, token_limit=1000)
+        url = f"http://127.0.0.1:{server.server_port}/v1/goals/{goal['id']}/execution-preview"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=2)
+        assert denied.value.code == 401
+        headers = {"Authorization": "Bearer goal-preview-fixture-token", "Origin": "tauri://localhost"}
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=2) as response:
+            preview = json.loads(response.read())["preview"]
+        assert preview["goal_id"] == goal["id"]
+        assert preview["step_id"] == goal["steps"][0]["id"]
+        assert preview["next_action"] == "review_and_start"
+        assert preview["request_allowance"] == {"limit": 2, "used": 0}
+        assert preview["token_allowance"] == {"limit": 1000, "reserved": 0,
+                                                "reported": 0, "unreported": 0}
+        assert preview["workforce"] is None
+        assert preview["paid_use_enabled_now"] is False
+        assert server.tasks.store.jobs(10) == []
+        assert server.tasks.store.get_goal(goal["id"])["state"] == "draft"
+        server.tasks.store.set_goal_state(goal["id"], "active")
+        server.tasks.store.set_goal_state(goal["id"], "paused")
+        assert server.tasks.store.reserve_token_budget(goal["id"], 1000)
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=2) as response:
+            exhausted = json.loads(response.read())["preview"]
+        assert exhausted["next_action"] == "review_exhausted_allowance"
+        assert exhausted["token_allowance"]["reserved"] == 1000
+        assert server.tasks.store.jobs(10) == []
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 @pytest.mark.parametrize("previous_state", ["draft", "paused"])
 def test_failed_goal_activation_restores_owner_state_and_does_not_replay(tmp_path, previous_state):
     store = Store(tmp_path / "goal-unqueued-activation.sqlite")

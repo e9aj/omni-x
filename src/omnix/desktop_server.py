@@ -458,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"goals": self.server.tasks.store.goals()})
         elif self.path.startswith("/v1/goals/"):
             parts = urlsplit(self.path).path.split("/")
-            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "history"}
+            if (len(parts) != 5 or parts[4] not in {"evidence-bindings", "recovery-proposal", "execution-preview", "history"}
                     or not re.fullmatch(r"[0-9a-f-]{36}", parts[3])):
                 self._json(404, {"error": "goal evidence binding not found"})
             else:
@@ -470,6 +470,8 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(200, self.server.tasks.store.goal_history_page(parts[3], int(cursor_values[0])))
                     elif parts[4] == "recovery-proposal":
                         self._json(200, {"proposal": self.server.tasks.goal_recovery_proposal(parts[3])})
+                    elif parts[4] == "execution-preview":
+                        self._json(200, {"preview": self.server.tasks.goal_execution_preview(parts[3])})
                     else:
                         self._json(200, {"goal_id": parts[3], "bindings":
                                          self.server.tasks.store.goal_evidence_bindings(parts[3])})

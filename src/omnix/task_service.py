@@ -377,6 +377,71 @@ class TaskService:
             raise KeyError("goal not found")
         return self.store.goal_recovery_proposal(goal_id, goal["current_step"])
 
+    def goal_execution_preview(self, goal_id: str) -> dict:
+        """Inspect a saved goal checkpoint without creating work or granting authority."""
+        goal = self.store.get_goal(goal_id)
+        if not goal:
+            raise KeyError("goal not found")
+        index = goal["current_step"]
+        steps = goal["steps"]
+        step = steps[index] if isinstance(index, int) and 0 <= index < len(steps) else None
+        request = goal.get("request_budget") or {}
+        token = goal.get("token_budget") or {}
+        allowance_exhausted = (isinstance(request.get("limit_count"), int)
+                               and isinstance(request.get("used"), int)
+                               and request["used"] >= request["limit_count"]) or (
+                                   isinstance(token.get("limit_count"), int)
+                                   and isinstance(token.get("reserved"), int)
+                                   and token["reserved"] >= token["limit_count"])
+        if goal["state"] in {"completed", "cancelled"}:
+            next_action = "finished"
+        elif step is None:
+            next_action = "review_checkpoint"
+        elif step.get("state") == "rejected":
+            next_action = "revise_milestone"
+        elif step.get("task_state") in {"failed", "cancelled"}:
+            next_action = "review_failed_task"
+        elif step.get("state") == "completed":
+            next_action = "review_result"
+        elif step.get("job_id"):
+            next_action = "wait_for_task"
+        elif allowance_exhausted:
+            next_action = "review_exhausted_allowance"
+        elif goal["state"] == "draft":
+            next_action = "review_and_start"
+        elif goal["state"] == "paused":
+            next_action = "review_and_resume"
+        else:
+            next_action = "await_queue"
+        workforce = None
+        if goal.get("workforce_id") or goal.get("workforce_revision"):
+            try:
+                team = self._validated_goal_workforce(goal.get("workforce_id"), goal.get("workforce_revision"))
+            except (KeyError, ValueError):
+                next_action = "review_workforce_binding"
+                team = None
+            if team:
+                workforce = {"id": goal["workforce_id"], "revision": goal["workforce_revision"],
+                             "specialist_count": len(team["tasks"]),
+                             "requested_tools": sorted({tool for member in team["tasks"]
+                                                      for tool in member.get("allowed_tools") or []})}
+        settings = self.settings_provider()
+        if not isinstance(settings, Settings):
+            raise RuntimeError("Current task policy is unavailable")
+        return {"goal_id": goal_id, "goal_state": goal["state"], "step_index": index,
+                "step_id": step.get("id") if step else None,
+                "step_state": step.get("state") if step else None,
+                "job_id": step.get("job_id") if step else None,
+                "next_action": next_action,
+                "request_allowance": {"limit": request.get("limit_count"), "used": request.get("used")},
+                "token_allowance": {"limit": token.get("limit_count"), "reserved": token.get("reserved"),
+                                    "reported": token.get("reported"), "unreported": token.get("unreported")},
+                "workforce": workforce,
+                "runtime_mode": settings.mode,
+                "paid_use_enabled_now": bool(goal.get("paid_authorized") and settings.allow_paid is True
+                                             and settings.mode != "FREE"),
+                "disclosure": "Read-only saved checkpoint. No task was created or executed. Current provider, tool, Guardian, budget and permission checks run again at execution; this preview is not approval or proof of completion."}
+
     def goal_action(self, goal_id: str, action: str, evidence: str = "", accepted_criteria: list[str] | None = None,
                     objective: str | None = None, acceptance_criteria: list[str] | None = None,
                     priority: str = "normal", request_limit: int = 20, token_limit: int = 100000,

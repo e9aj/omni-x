@@ -206,6 +206,12 @@ type GoalItem = { id: string; objective: string; acceptance_criteria: Array<{ id
 type GoalHistoryEvent = GoalItem["history"][number];
 type OlderGoalHistory = { events: GoalHistoryEvent[]; cursor: number | null; notice: string };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; failure_category: "cancelled" | "duplicate_criterion" | "deadline" | "not_recorded_started" | "execution_failed"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; proposal_sha256: string; next_step: string };
+type GoalExecutionPreview = { goal_id: string; goal_state: string; step_index: number; step_id: string | null; step_state: string | null; job_id: string | null; next_action: "finished" | "review_checkpoint" | "revise_milestone" | "review_failed_task" | "review_result" | "wait_for_task" | "review_exhausted_allowance" | "review_and_start" | "review_and_resume" | "await_queue" | "review_workforce_binding"; request_allowance: { limit: number; used: number }; token_allowance: { limit: number; reserved: number; reported: number; unreported: number }; workforce: { id: string; revision: string; specialist_count: number; requested_tools: string[] } | null; runtime_mode: string; paid_use_enabled_now: boolean; disclosure: string };
+function goalPreviewWorkforceMatches(preview: GoalExecutionPreview, goal: GoalItem): boolean {
+  return ((preview.workforce?.id ?? null) === (goal.workforce_id ?? null) &&
+          (preview.workforce?.revision ?? null) === (goal.workforce_revision ?? null)) ||
+    (preview.next_action === "review_workforce_binding" && preview.workforce === null && !!goal.workforce_id);
+}
 type GoalOrderReview = { goalId: string; currentStep: number; expectedStepIds: string[]; orderedFutureStepIds: string[] };
 type LearningReview = {
   id: string;
@@ -817,6 +823,9 @@ export function App() {
   const [goalOrderReview, setGoalOrderReview] = useState<GoalOrderReview | null>(null);
   const [goalOrderNotice, setGoalOrderNotice] = useState("");
   const [goalBindingReview, setGoalBindingReview] = useState<{ goalId: string; bindings: Array<{ step_index: number; step_id: string; status: "current" | "changed_or_missing" | "legacy_owner_evidence" | "not_accepted" }> } | null>(null);
+  const [goalExecutionPreview, setGoalExecutionPreview] = useState<GoalExecutionPreview | null>(null);
+  const [goalPreviewBusy, setGoalPreviewBusy] = useState<string | null>(null);
+  const [goalPreviewNotice, setGoalPreviewNotice] = useState<{ goalId: string; text: string } | null>(null);
   useEffect(() => {
     if (section !== "Tasks") { setGoalResultReview(null); setGoalResultExcerpt(""); setGoalRecoveryReview(null); setGoalRecoveryNote(""); }
   }, [section]);
@@ -4129,6 +4138,34 @@ export function App() {
     }
     finally { setGoalBusy(false); }
   }
+  async function loadGoalExecutionPreview(goal: GoalItem) {
+    if (!status.connected || goalPreviewBusy || goalBusy) return;
+    setGoalPreviewBusy(goal.id); setGoalExecutionPreview(null); setGoalPreviewNotice(null);
+    try {
+      const response = await invoke<{ preview: GoalExecutionPreview }>("backend_goal_execution_preview", { id: goal.id });
+      const preview = response?.preview;
+      const step = goal.steps[goal.current_step];
+      if (!preview || preview.goal_id !== goal.id || preview.goal_state !== goal.state ||
+          preview.step_index !== goal.current_step || preview.step_id !== (step?.id ?? null) ||
+          preview.step_state !== (step?.state ?? null) || preview.job_id !== (step?.job_id ?? null) ||
+          preview.request_allowance?.limit !== goal.request_budget?.limit_count ||
+          preview.request_allowance?.used !== goal.request_budget?.used ||
+          preview.token_allowance?.limit !== goal.token_budget?.limit_count ||
+          preview.token_allowance?.reserved !== goal.token_budget?.reserved ||
+          preview.token_allowance?.reported !== goal.token_budget?.reported ||
+          preview.token_allowance?.unreported !== goal.token_budget?.unreported ||
+          !goalPreviewWorkforceMatches(preview, goal) ||
+          (preview.workforce !== null && (!Number.isSafeInteger(preview.workforce?.specialist_count) || preview.workforce.specialist_count < 1 || preview.workforce.specialist_count > 3 || !Array.isArray(preview.workforce.requested_tools) || preview.workforce.requested_tools.length > 4 || !preview.workforce.requested_tools.every((tool) => ["read_file", "list_directory", "search_text", "write_file"].includes(tool)))) ||
+          !["finished", "review_checkpoint", "revise_milestone", "review_failed_task", "review_result", "wait_for_task", "review_exhausted_allowance", "review_and_start", "review_and_resume", "await_queue", "review_workforce_binding"].includes(preview.next_action) ||
+          !["FREE", "SMART", "PERFORMANCE"].includes(preview.runtime_mode) ||
+          typeof preview.paid_use_enabled_now !== "boolean" ||
+          typeof preview.disclosure !== "string" || preview.disclosure.length > 500) {
+        throw new Error("Saved Goal checkpoint changed during preview.");
+      }
+      setGoalExecutionPreview(preview);
+    } catch { setGoalPreviewNotice({ goalId: goal.id, text: "Goal preview could not be verified. Refresh the saved goal before using its controls." }); }
+    finally { setGoalPreviewBusy(null); }
+  }
   async function loadGoalRecovery(goal: GoalItem, step: GoalStep, stepIndex: number) {
     if (goalBusy || !step.job_id || !["failed", "cancelled"].includes(step.task_state ?? "")) return;
     setGoalBusy(true); setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice("");
@@ -6688,11 +6725,16 @@ export function App() {
                 const earlierHistory = olderGoalHistory[goal.id];
                 const displayedHistory = [...(earlierHistory?.events ?? []), ...(goal.history ?? [])].filter((event, index, all) => all.findIndex((item) => item.id === event.id) === index).sort((a, b) => a.id - b.id);
                 const mayHaveEarlierHistory = earlierHistory ? earlierHistory.cursor !== null : (goal.history?.length ?? 0) === 100;
+                const exactExecutionPreview = goalExecutionPreview?.goal_id === goal.id && goalExecutionPreview.goal_state === goal.state && goalExecutionPreview.step_index === goal.current_step && goalExecutionPreview.step_id === (step?.id ?? null) && goalExecutionPreview.step_state === (step?.state ?? null) && goalExecutionPreview.job_id === (step?.job_id ?? null) && goalExecutionPreview.request_allowance.limit === goal.request_budget?.limit_count && goalExecutionPreview.request_allowance.used === goal.request_budget?.used && goalExecutionPreview.token_allowance.limit === goal.token_budget?.limit_count && goalExecutionPreview.token_allowance.reserved === goal.token_budget?.reserved && goalExecutionPreview.token_allowance.reported === goal.token_budget?.reported && goalExecutionPreview.token_allowance.unreported === goal.token_budget?.unreported && goalPreviewWorkforceMatches(goalExecutionPreview, goal) ? goalExecutionPreview : null;
+                const previewActionText: Record<GoalExecutionPreview["next_action"], string> = { finished: "This goal has ended.", review_checkpoint: "Review the saved checkpoint.", revise_milestone: "Revise the rejected milestone before resuming.", review_failed_task: "Review the exact failed task and its possible effects.", review_result: "Review the saved result and record evidence.", wait_for_task: "Wait for the current task to settle.", review_exhausted_allowance: "The shared allowance is exhausted; review before creating a separate plan.", review_and_start: "Review the draft, then start explicitly if appropriate.", review_and_resume: "Review the paused milestone, then resume explicitly if appropriate.", await_queue: "The active milestone is awaiting queue recovery.", review_workforce_binding: "The pinned Workforce revision is unavailable; review the goal before proceeding." };
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · {completedMilestones} of {goal.steps.length} milestones executed · {awaitingEvidence} awaiting owner evidence</span>
                   {goal.workforce_id && <span aria-label={`Workforce: ${goal.workforce_name ?? "saved team"} · pinned revision ${goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance`}>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance reserved {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>
+                  <button type="button" disabled={!status.connected || goalBusy || Boolean(goalPreviewBusy)} onClick={() => void loadGoalExecutionPreview(goal)}>{goalPreviewBusy === goal.id ? "Checking saved milestone…" : "Preview next Goal action"}</button>
+                  {goalPreviewNotice?.goalId === goal.id && !goalPreviewBusy && <p role="alert">{goalPreviewNotice.text}</p>}
+                  {exactExecutionPreview && <section className="candidate" aria-label="Read-only Goal execution preview"><h4>Saved milestone preview</h4><p>{previewActionText[exactExecutionPreview.next_action]}</p><p>Milestone {exactExecutionPreview.step_index + 1} · provider attempts {exactExecutionPreview.request_allowance.used}/{exactExecutionPreview.request_allowance.limit} · estimated tokens reserved {exactExecutionPreview.token_allowance.reserved}/{exactExecutionPreview.token_allowance.limit}</p><p>Runtime mode when checked: {exactExecutionPreview.runtime_mode} · paid setting {exactExecutionPreview.paid_use_enabled_now ? "enabled for this goal when checked; model-specific controls still apply" : "off"}</p>{exactExecutionPreview.workforce && <p>Pinned native Workforce: {exactExecutionPreview.workforce.specialist_count} specialist{exactExecutionPreview.workforce.specialist_count === 1 ? "" : "s"} · requested tools: {exactExecutionPreview.workforce.requested_tools.join(", ") || "none"}. Every tool still requires its current permission check.</p>}<p className="muted">Read only. No task was created or executed. Provider, Guardian, budget and permission checks run again at execution; this preview is not approval or proof of completion.</p></section>}
                   {goal.state === "paused" && pendingMilestoneBlockedByAllowance && <p role="alert">Goal paused: {requestAllowanceExhausted && tokenAllowanceExhausted ? "provider attempts and estimated token allowance are exhausted" : requestAllowanceExhausted ? "provider attempts are exhausted" : "estimated token allowance is fully reserved"}. No next milestone was queued. Accepted evidence remains saved. Create a separately reviewed goal if further work is needed.</p>}
                   <details aria-label="Goal execution history"><summary>Execution history · {displayedHistory.length} loaded events{mayHaveEarlierHistory ? " · older events may exist" : ""}</summary>{displayedHistory.length ? <ol>{displayedHistory.map((event) => <li key={event.id}>{new Date(event.created * 1000).toLocaleString()} · {event.detail}</li>)}</ol> : <p className="muted">No execution events yet.</p>}{mayHaveEarlierHistory && <button type="button" disabled={!status.connected || Boolean(goalHistoryBusy)} onClick={() => void loadEarlierGoalHistory(goal)}>{goalHistoryBusy === goal.id ? "Loading earlier history…" : "Load earlier saved events"}</button>}{earlierHistory?.notice && <p role="status">{earlierHistory.notice}</p>}<small>History stores lifecycle events, not prompts, outputs or evidence text. Earlier pages are read only and do not resume a goal.</small></details>
                   {goal.steps.some((item) => item.state === "accepted") && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void reviewGoalBindings(goal)}>Check saved evidence links</button>}

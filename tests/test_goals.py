@@ -626,6 +626,30 @@ def test_changed_prior_goal_result_blocks_later_acceptance_without_erasing_evide
         store.db.close()
 
 
+def test_goal_restart_pauses_before_dispatch_if_prior_result_binding_changed(tmp_path):
+    store = Store(tmp_path / "goal-restart-evidence.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store,
+                          executor=lambda _prompt, _session: "synthetic")
+    try:
+        goal = store.create_goal("Review two results", ["Check first result", "Check second result"])
+        store.set_goal_state(goal["id"], "active")
+        first = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+        assert store.finish_job(first, "completed", result="First saved synthetic result")
+        store.advance_goal_after_completed_job(first)
+        accept_saved(store, goal["id"], 0, "Owner checked first result", goal["steps"][0]["criterion_ids"])
+        with store.db:
+            store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("Changed synthetic result", first))
+        service._recover_goal_execution()
+        saved = store.get_goal(goal["id"])
+        assert saved["state"] == "paused"
+        assert saved["steps"][1]["job_id"] is None
+        assert any(item["kind"] == "goal_continuation_blocked" for item in saved["history"])
+        assert len(store.jobs(10)) == 1
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_legacy_goal_rebind_api_requires_auth_and_exact_review_fields(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "legacy-goal-rebind-fixture-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))

@@ -435,3 +435,5 @@ RISK-079 validation follow-up — High, open. Exact 40773494 passed Security but
 RISK-079 follow-up — High, open. Exact 857c0e6 native protected access passed but provider, Guardian and protocol checks failed. A protected working-directory comparison is pending. Restricted execution remains disabled. No ACL, network, process or credential restrictions were relaxed.
 
 RISK-079 measurement follow-up — High, open. The shared accessibility observer strengthens both startup probes. It does not change application isolation or establish actual worker readiness. The protected working-directory experiment remains pending hosted validation.
+
+Startup performance follow-up — Medium, open. Deferred workflow validation and diagnostic comparison reduce initial assets by 3,194 bytes. No provider access, data permissions or security policy changed. Hosted cold accessible-input timing remains unverified.

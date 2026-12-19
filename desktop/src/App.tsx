@@ -49,9 +49,9 @@ import type { WorkforceProposalHistory } from "./workforce-proposal-history";
 import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
 import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review";
-import { reviewDescriptionDraft, ReviewedDescriptionDraft, useReviewedDescriptionDraft } from "./workflow-description-review";
+import type { ReviewedDescriptionDraft } from "./workflow-description-review";
 import { exactSearchRecord } from "./exact-search-record";
-import { compareLocalDiagnostics, LocalDiagnostics } from "./diagnostics-comparison";
+import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 
 type BackendStatus = {
@@ -158,6 +158,7 @@ const LearningRatingCorrection = lazy(() => import("./LearningRatingCorrection")
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
 const DiagnosticsExportReview = lazy(() => import("./DiagnosticsExportReview"));
+const DiagnosticsComparison = lazy(() => import("./DiagnosticsComparison"));
 const WorkspaceProfileUpdate = lazy(() => import("./WorkspaceProfileUpdate").then((module) => ({ default: module.WorkspaceProfileUpdate })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
@@ -6048,17 +6049,24 @@ export function App() {
     setWorkflowDrafting(true);
     setWorkflowDescriptionReview(null);
     try {
-      const draft = reviewDescriptionDraft(description, await invoke<unknown>("backend_workflow_from_description", { description }));
+      const [review, response] = await Promise.all([
+        import("./workflow-description-review"),
+        invoke<unknown>("backend_workflow_from_description", { description }),
+      ]);
+      const draft = review.reviewDescriptionDraft(description, response);
       if (revision !== workflowDescriptionRevision.current) return;
       setWorkflowDescriptionReview(draft);
       setModelsError(undefined);
     } catch (error) { if (revision === workflowDescriptionRevision.current) setModelsError(String(error)); }
     finally { setWorkflowDrafting(false); }
   }
-  function useDescriptionWorkflowDraft() {
+  async function useDescriptionWorkflowDraft() {
     if (!workflowDescriptionReview) return;
+    const revision = workflowDescriptionRevision.current;
     try {
-      const draft = useReviewedDescriptionDraft(workflowDescriptionReview, workflowDescription);
+      const review = await import("./workflow-description-review");
+      if (revision !== workflowDescriptionRevision.current) return;
+      const draft = review.useReviewedDescriptionDraft(workflowDescriptionReview, workflowDescription);
       const hasEditorContent = Boolean(selectedWorkflowId) || workflowName !== "My workflow" || workflowNodes.length > 1 || workflowNodes.some((node) => node.payload?.prompt?.trim() || node.payload?.text?.trim());
       if (hasEditorContent && !window.confirm("Replace the current workflow editor with these reviewed unsaved steps?")) return;
       loadWorkflowDefinition({ id: "", name: draft.name, definition: { nodes: draft.definition.nodes.map((node, index) => ({ ...node, x: 40 + (index % 3) * 180, y: 40 + Math.floor(index / 3) * 110 })) } });
@@ -8536,7 +8544,10 @@ export function App() {
                 <button type="button" disabled={!status.connected || diagnosticsBusy} onClick={() => void refreshDiagnostics()}>{diagnosticsBusy ? "Checking…" : "Refresh diagnostics"}</button>
                 {diagnosticsError && <p role="alert">{diagnosticsError}</p>}
                 {diagnostics && <><p className="muted" role="status">Captured {new Date(diagnostics.captured_at * 1000).toLocaleString()} · runtime {diagnostics.version}</p><dl><div><dt>Database quick check</dt><dd>{diagnostics.database_check}</dd></div><div><dt>Queued jobs</dt><dd>{diagnostics.queued_jobs}</dd></div><div><dt>Running jobs</dt><dd>{diagnostics.running_jobs}</dd></div><div><dt>Active goals</dt><dd>{diagnostics.active_goals}</dd></div><div><dt>Queued messages needing review</dt><dd>{diagnostics.queue_items_needing_review}</dd></div></dl><FeatureLoadBoundary feature="Diagnostic export review"><Suspense fallback={<p role="status">Loading export review...</p>}><DiagnosticsExportReview snapshot={diagnostics} /></Suspense></FeatureLoadBoundary></>}
-                {previousDiagnostics && diagnostics && (() => { const comparison = compareLocalDiagnostics(previousDiagnostics, diagnostics); return <section className="candidate" aria-label="Compare local diagnostic captures"><h4>Since the previous check</h4><p className="muted">{new Date(comparison.earlier_at * 1000).toLocaleString()} → {new Date(comparison.later_at * 1000).toLocaleString()}{comparison.version_changed ? " · runtime version changed" : ""}</p><p>Database quick check: {comparison.database_before} → {comparison.database_after}</p><dl>{comparison.counts.map((item) => <div key={item.key}><dt>{({ queued_jobs: "Queued jobs", running_jobs: "Running jobs", active_goals: "Active goals", queue_items_needing_review: "Queued messages needing review" })[item.key]}</dt><dd>{item.earlier} → {item.later} ({item.change > 0 ? "+" : ""}{item.change})</dd></div>)}</dl><p className="muted">These are two local count snapshots. A change does not prove that work completed, failed or improved.</p>{diagnostics.queue_items_needing_review > 0 && <button type="button" onClick={() => navigateTo("Tasks", "Task Queue")}>Review queued messages</button>}{diagnostics.active_goals > 0 && <button type="button" onClick={() => navigateTo("Agents", "Mission Control")}>Review active goals</button>}<button type="button" onClick={() => setPreviousDiagnostics(undefined)}>Clear comparison</button></section>; })()}
+                {previousDiagnostics && diagnostics && <FeatureLoadBoundary feature="Diagnostics comparison"><Suspense fallback={<p role="status">Loading diagnostics comparison…</p>}>
+                  <DiagnosticsComparison previous={previousDiagnostics} current={diagnostics} onClear={() => setPreviousDiagnostics(undefined)}
+                    onReviewQueue={() => navigateTo("Tasks", "Task Queue")} onReviewGoals={() => navigateTo("Agents", "Mission Control")} />
+                </Suspense></FeatureLoadBoundary>}
               </section>
             </div> : <div className="settings-workbench">
               <section><h3>Runtime preferences</h3>

@@ -849,3 +849,7 @@ Exact 857c0e6 Windows Desktop failed. Its trace mapped and unloaded Python, and 
 ### Shared Windows accessible-input measurement
 
 The hosted product and minimal WebView control probes now use the same unique, exact-name, enabled, onscreen, keyboard-focusable Edit or Document check. PowerShell 7 required an explicit UIAutomationTypes load for ControlType in local reproduction. Eleven focused Python checks and synthetic observer checks passed. Hosted timing and the three-second target remain unverified.
+
+### Deferred workflow and diagnostic review
+
+Workflow description validation and the diagnostics comparison now load when requested. The existing review validation and draft revision checks remain in place. A same-checkout production asset comparison against eff418e reduced initial JS/CSS from 812,662 to 809,468 bytes and gzip from 221,659 to 220,791 bytes. Typecheck, build and the prior checkpoint's frontend tests passed. These asset figures do not establish a cold WebView improvement.

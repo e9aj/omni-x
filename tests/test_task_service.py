@@ -9,7 +9,8 @@ from pathlib import Path
 
 from omnix.config import Settings
 from omnix.store import Store
-from omnix.task_service import TaskService
+from omnix.task_service import TaskService, _task_policy
+import json
 from omnix.task_service import _idle_wait_timeout
 from omnix.tools import ToolRegistry
 
@@ -19,7 +20,7 @@ def test_queued_specialist_policy_intersects_current_permissions_and_model(tmp_p
                         max_cost_usd=5.0, tool_policy="ask", free_models=["first-free", "second-free"])
     current = Settings(**original.__dict__)
     service = TaskService(original, Store(tmp_path / "policy-ceiling.sqlite3"), tmp_path, settings_provider=lambda: current)
-    row = {"policy_json": '{"mode":"FREE","allow_paid":false,"max_cost_usd":0,"tool_policy":"deny","specialist_model":"first-free"}'}
+    row = {"policy_json": json.dumps({**_task_policy(original), "mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": "deny", "specialist_model": "first-free"})}
     try:
         # Later permissive settings cannot broaden a queued deny/FREE policy.
         current.tool_policy = "allow"
@@ -32,7 +33,7 @@ def test_queued_specialist_policy_intersects_current_permissions_and_model(tmp_p
             service._job_settings(row)
         current.free_models = ["first-free"]
         current.tool_policy = "deny"
-        permissive = {"policy_json": '{"mode":"SMART","allow_paid":true,"max_cost_usd":5,"tool_policy":"allow","specialist_model":"first-free"}'}
+        permissive = {"policy_json": json.dumps({**_task_policy(original), "tool_policy": "allow", "specialist_model": "first-free"})}
         current.mode = "FREE"
         result = service._job_settings(permissive)
         assert result.mode == "FREE" and not result.allow_paid and result.tool_policy == "deny"
@@ -88,7 +89,7 @@ def test_running_job_rechecks_revoked_tool_and_model_policy(monkeypatch, tmp_pat
             observations.append((self.tools.policy_guard(), self.router.route_guard(route)))
             return "fixture", "session"
     monkeypatch.setattr("omnix.task_service.AgentRuntime", FakeRuntime)
-    row = {"prompt": "fixture", "parent_job_id": None, "policy_json": '{"mode":"FREE","allow_paid":false,"max_cost_usd":0,"tool_policy":"ask","specialist_model":"first-free"}'}
+    row = {"prompt": "fixture", "parent_job_id": None, "policy_json": json.dumps({**_task_policy(initial), "specialist_model": "first-free"})}
     try:
         assert service._run_omnix_job(row, threading.Event(), "fixture") == ("fixture", "session")
         assert observations == [(True, True), (False, True), (False, False)]
@@ -119,7 +120,7 @@ def test_background_task_cannot_inherit_chatgpt_plan_confirmation(monkeypatch, t
         "prompt": "synthetic background task",
         "parent_job_id": None,
         "session_id": None,
-        "policy_json": '{"mode":"SMART","allow_paid":true,"max_cost_usd":1,"tool_policy":"ask"}',
+        "policy_json": json.dumps(_task_policy(settings)),
     }
     try:
         result = service._run_omnix_job(row, threading.Event(), "fixture-job")
@@ -393,7 +394,7 @@ def test_delegated_children_are_isolated_and_aggregate_status(tmp_path: Path):
 def test_delegation_is_persisted_before_worker_starts(tmp_path: Path, monkeypatch):
     store = Store(tmp_path / "atomic-delegation.sqlite3")
     service = TaskService(Settings(), store, tmp_path)
-    parent = store.create_job("parent")
+    parent = service.enqueue("parent", start_worker=False)
     observed = []
 
     def inspect_on_start():
@@ -453,7 +454,7 @@ def test_late_worker_result_does_not_reverse_child_cancellation(tmp_path: Path):
 
     store = Store(tmp_path / "cancel-running-child.sqlite3")
     service = TaskService(Settings(), store, tmp_path, executor=execute)
-    parent = store.create_job("parent")
+    parent = service.enqueue("parent", start_worker=False)
     try:
         child, = service.delegate(parent, [{"role": "researcher", "prompt": "work"}])
         assert started.wait(5)
@@ -637,13 +638,13 @@ def test_delegation_inherits_policy_and_aggregates_results(tmp_path: Path):
     db = tmp_path / "aggregate.sqlite3"
     settings = Settings(mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="deny")
     service = TaskService(settings, Store(db), tmp_path, executor=lambda prompt, session: "tool-result:" + prompt)
-    parent = service.store.create_job("parent", policy={"mode": "FREE", "allow_paid": False, "max_cost_usd": 0.0, "tool_policy": "deny"})
+    parent = service.enqueue("parent", start_worker=False)
     with service.store._lock:
         service.store.db.execute("UPDATE jobs SET state='running' WHERE id=?", (parent,)); service.store.db.commit()
     children = service.delegate(parent, [{"role": "research", "prompt": "approved read"}, {"role": "verify", "prompt": "verify"}])
     for child in children:
         wait_for(service, child, "completed")
-        assert service.store.job(child)["policy_json"] == '{"allow_paid": false, "max_cost_usd": 0.0, "mode": "FREE", "tool_policy": "deny"}'
+        assert json.loads(service.store.job(child)["policy_json"]) == _task_policy(settings)
     result = service.aggregate(parent)
     assert result["state"] == "completed"
     assert service.store.job(parent)["state"] == "completed"
@@ -671,7 +672,7 @@ def test_end_to_end_schedule_background_delegate_tool_restart(tmp_path: Path):
         else:
             time.sleep(.05)
     assert scheduled and (workspace / "result.txt").read_text() == "completed"
-    parent = service.store.create_job("parent", policy={"mode": "FREE", "allow_paid": False, "max_cost_usd": 0.0, "tool_policy": "ask"})
+    parent = service.enqueue("parent", start_worker=False)
     with service.store._lock:
         service.store.db.execute("UPDATE jobs SET state='running' WHERE id=?", (parent,)); service.store.db.commit()
     child = service.delegate(parent, [{"role": "specialist", "prompt": "analysis"}])[0]
@@ -687,8 +688,7 @@ def test_native_runtime_executes_delegated_child(monkeypatch, tmp_path: Path):
     db = tmp_path / "native-child.sqlite3"
     service = TaskService(Settings(mode="FREE", allow_paid=False, max_cost_usd=0.0), Store(db), tmp_path, max_workers=1)
     service._run_omnix_job = lambda row, cancel, job_id: ("native child verified", None)
-    parent = service.store.create_job("parent", policy={"mode": "FREE", "allow_paid": False,
-                                                         "max_cost_usd": 0.0, "tool_policy": "deny"})
+    parent = service.enqueue("parent", start_worker=False)
     child = service.delegate(parent, [{"role": "specialist", "prompt": "child task"}])[0]
     assert wait_for(service, child, "completed")["result"] == "native child verified"
     assert service.store.delegations(parent)[0]["state"] == "completed"

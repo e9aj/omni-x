@@ -3179,7 +3179,7 @@ class Store:
             return self.db.execute('DELETE FROM workforce WHERE id=?', (ident,)).rowcount == 1
 
     @_locked
-    def create_swarm_job(self, tasks: list[dict], request_limit: int, token_limit: int, tool_policy: str, *, external_allowed: bool = False) -> str:
+    def create_swarm_job(self, tasks: list[dict], request_limit: int, token_limit: int, tool_policy: str, *, external_allowed: bool = False, settings_binding: dict | None = None) -> str:
         """Atomically create a queued group and its two shared allowances."""
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 3:
             raise ValueError('invalid specialist tasks')
@@ -3190,6 +3190,8 @@ class Store:
         budget_id, job_id, now = str(uuid.uuid4()), str(uuid.uuid4()), time.time()
         policy = {"mode": "FREE", "allow_paid": False, "max_cost_usd": 0, "tool_policy": tool_policy,
                   "request_budget_id": budget_id, "swarm_tasks": tasks, "external_allowed": external_allowed}
+        if settings_binding is not None:
+            policy["settings_binding"] = settings_binding
         encoded = json.dumps(policy, sort_keys=True)
         with self.db:
             self.db.execute('INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)', (budget_id, request_limit, now))
@@ -3544,11 +3546,27 @@ class Store:
             return cur.rowcount
 
     @_locked
-    def create_schedule(self, prompt: str, schedule: str, kind: str, next_run_at: float, workflow_id: str | None = None) -> str:
+    def create_schedule(self, prompt: str, schedule: str, kind: str, next_run_at: float, workflow_id: str | None = None, *, task_policy: dict | None = None) -> str:
         with self._lock:
             ident = str(uuid.uuid4()); now = time.time()
-            self.db.execute("INSERT INTO schedules(prompt,schedule,kind,next_run_at,last_run_at,enabled,missed_runs,created,updated,workflow_id,id) VALUES (?,?,?,?,NULL,1,0,?,?,?,?)", (prompt, schedule, kind, next_run_at, now, now, workflow_id, ident))
-            self.db.commit(); return ident
+            with self.db:
+                self.db.execute("INSERT INTO schedules(prompt,schedule,kind,next_run_at,last_run_at,enabled,missed_runs,created,updated,workflow_id,id) VALUES (?,?,?,?,NULL,1,0,?,?,?,?)", (prompt, schedule, kind, next_run_at, now, now, workflow_id, ident))
+                if task_policy is not None:
+                    self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                        ("schedule:" + ident, "scheduled_task_policy_v1", json.dumps(task_policy, sort_keys=True), now))
+            return ident
+
+    @_locked
+    def scheduled_task_policy(self, schedule_id: str) -> dict | None:
+        rows = self.db.execute("SELECT detail FROM events WHERE task_id=? AND kind=? LIMIT 2",
+            ("schedule:" + schedule_id, "scheduled_task_policy_v1")).fetchall()
+        if len(rows) != 1:
+            return None
+        try:
+            policy = json.loads(rows[0]["detail"])
+        except (ValueError, TypeError):
+            return None
+        return policy if isinstance(policy, dict) else None
 
     @_locked
     def due_schedules(self, now: float) -> list[dict]:

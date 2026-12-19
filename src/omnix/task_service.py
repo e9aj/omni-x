@@ -6,12 +6,15 @@ The service does not open an external scheduler or agent-owned store.
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 import re
 import sqlite3
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -21,7 +24,35 @@ from .runtime_factory import create_agent_runtime as AgentRuntime
 from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key, _goal_dispatch_checkpoint
 from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .callback_contract import call_with_optional_deadline
+from .runtime_policy import install_runtime_guards
 from .worker_lock import WorkerLock
+
+
+def _settings_binding(settings: Settings) -> dict:
+    """Bind routing without persisting endpoint URLs or credentials."""
+    def identifier(value):
+        return isinstance(value, str) and 0 < len(value) <= 200 and not re.search(r"[\x00-\x1f\x7f]", value)
+    if (not isinstance(settings, Settings) or not identifier(settings.provider) or not identifier(settings.model)
+            or not isinstance(settings.base_url, str) or not isinstance(settings.nemotron_local_endpoint, str)
+            or len(settings.base_url) > 4096 or len(settings.nemotron_local_endpoint) > 4096
+            or not isinstance(settings.free_models, list) or len(settings.free_models) > 2000
+            or not all(identifier(model) for model in settings.free_models)
+            or not isinstance(settings.mode, str) or settings.mode not in {"FREE", "SMART", "PERFORMANCE"}
+            or not isinstance(settings.tool_policy, str) or settings.tool_policy not in {"deny", "ask", "allow"} or type(settings.allow_paid) is not bool
+            or type(settings.max_cost_usd) not in (int, float) or not math.isfinite(settings.max_cost_usd)
+            or settings.max_cost_usd < 0):
+        raise RuntimeError("Current task policy is unavailable")
+    endpoint = json.dumps([settings.base_url, settings.nemotron_local_endpoint if settings.provider == "nemotron-local" else ""],
+                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return {"version": 1, "provider": settings.provider, "model": settings.model,
+            "endpoint_sha256": hashlib.sha256(endpoint).hexdigest(),
+            "free_models": list(dict.fromkeys(settings.free_models))}
+
+
+def _task_policy(settings: Settings) -> dict:
+    binding = _settings_binding(settings)
+    return {"mode": settings.mode, "allow_paid": settings.allow_paid, "max_cost_usd": settings.max_cost_usd,
+            "tool_policy": settings.tool_policy, "settings_binding": binding}
 
 
 def _parse_schedule(value: str) -> tuple[str, float, float | None]:
@@ -126,7 +157,8 @@ class TaskService:
 
     def schedule(self, prompt: str, schedule: str, *, start_worker: bool = True) -> str:
         kind, first, _ = _parse_schedule(schedule)
-        ident = self.store.create_schedule(prompt, schedule, kind, first)
+        ident = self.store.create_schedule(prompt, schedule, kind, first,
+                                           task_policy=_task_policy(self.settings_provider()))
         if start_worker:
             self.start(); self._wake.set()
         return ident
@@ -209,9 +241,9 @@ class TaskService:
         if goal["state"] != "active" or not 0 <= index < len(goal["steps"]):
             raise ValueError("goal has no runnable milestone")
         settings = self.settings_provider()
-        policy = {"mode": settings.mode, "allow_paid": settings.allow_paid is True and goal["paid_authorized"] is True,
-                  "max_cost_usd": settings.max_cost_usd, "tool_policy": settings.tool_policy,
-                  "request_budget_id": goal["id"]}
+        policy = _task_policy(settings)
+        policy.update(allow_paid=settings.allow_paid is True and goal["paid_authorized"] is True,
+                      request_budget_id=goal["id"])
         step = goal["steps"][index]
         checkpoint = _goal_dispatch_checkpoint(goal)
         recovery_instruction = step.get("recovery_instruction")
@@ -689,6 +721,8 @@ class TaskService:
             kind, next_due, _recurrence = _parse_schedule(row["schedule"])
             if kind == "once" and next_due <= time.time():
                 raise ValueError("this one-time schedule has elapsed; create a new schedule instead")
+            if not row.get("workflow_id"):
+                self._scheduled_task_policy(schedule_id)
             changed = self.store.set_schedule_enabled(schedule_id, True, next_due)
             state = "enabled"
             self.start()
@@ -702,14 +736,21 @@ class TaskService:
 
     def enqueue(self, prompt: str, parent_job_id: str | None = None, deadline_seconds: float | None = None, *, delegation_role: str | None = None, require_running_parent: bool = False, start_worker: bool = True, specialist_policy: dict | None = None) -> str:
         deadline = time.time() + deadline_seconds if deadline_seconds else None
-        policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid, "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
+        policy = _task_policy(self.settings_provider()) if not parent_job_id else None
         if parent_job_id:
             parent = self.store.job(parent_job_id)
-            if parent and parent.get("policy_json"):
-                policy = json.loads(parent["policy_json"])
+            if not parent or not parent.get("policy_json"):
+                raise ValueError("Parent task policy is unavailable")
+            policy = json.loads(parent["policy_json"])
+            if not isinstance(policy, dict) or not isinstance(policy.get("settings_binding"), dict):
+                raise ValueError("Parent task policy is unavailable")
         if specialist_policy is not None:
             if not parent_job_id or "swarm_tasks" not in policy:
                 raise ValueError("specialist policy requires a swarm parent")
+            if (not isinstance(specialist_policy, dict) or set(specialist_policy) - {
+                    "specialist_tools", "specialist_model", "specialist_connection_id", "agent_id",
+                    "workforce_id", "workforce_name", "workforce_revision"}):
+                raise ValueError("Invalid specialist policy")
             policy.update(specialist_policy)
             policy.pop("swarm_tasks", None)
             # Goal ownership binds exactly one root job to one criterion.
@@ -803,10 +844,12 @@ class TaskService:
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("workforce name must contain 1 to 100 characters")
         self._validate_specialists(tasks, shared_context)
+        settings = self.settings_provider()
+        _settings_binding(settings)
         for item in tasks:
             if item.get("connection_id"):
                 self._external_specialist_connection(item["connection_id"])
-            elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+            elif item.get("model") and (settings.provider != "omniroute" or item["model"] not in settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
     def save_workforce(self, name, tasks, shared_context=""):
         self._validate_workforce(name, tasks, shared_context)
@@ -871,6 +914,8 @@ class TaskService:
     def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         self._validate_specialists(tasks, shared_context)
+        settings = self.settings_provider()
+        binding = _settings_binding(settings)
         team = None
         if workforce_id is not None or workforce_revision is not None:
             if not isinstance(workforce_id, str) or not isinstance(workforce_revision, str) or len(workforce_id) != 36 or len(workforce_revision) != 64:
@@ -895,7 +940,7 @@ class TaskService:
         for item in tasks:
             if item.get("connection_id"):
                 self._external_specialist_connection(item["connection_id"])
-            elif item.get("model") and (self.settings.provider != "omniroute" or item["model"] not in self.settings.free_models):
+            elif item.get("model") and (settings.provider != "omniroute" or item["model"] not in settings.free_models):
                 raise ValueError("specialist model must be a configured free OmniRoute model")
         if team:
             tasks = [{**item, "workforce_id": workforce_id, "workforce_name": team["name"],
@@ -908,7 +953,8 @@ class TaskService:
             tasks = [{**item, "prompt": f"Shared task context (user supplied):\n{shared_context.strip()}\n\nSpecialist assignment:\n{item['prompt']}"} for item in tasks]
             if any(len(item["prompt"]) > 10000 for item in tasks):
                 raise ValueError("shared context and assignment exceed 10000 characters")
-        job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, self.settings.tool_policy, external_allowed=external_allowed)
+        job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, settings.tool_policy,
+            external_allowed=external_allowed, settings_binding=binding)
         self.start(); self._wake.set()
         return job_id
 
@@ -1331,8 +1377,7 @@ class TaskService:
                         if run_id:
                             self.start_workflow(row["workflow_id"], run_id=run_id)
                     else:
-                        policy = {"mode": self.settings.mode, "allow_paid": self.settings.allow_paid,
-                                  "max_cost_usd": self.settings.max_cost_usd, "tool_policy": self.settings.tool_policy}
+                        policy = self._scheduled_task_policy(row["id"])
                         # Schedule advancement and insertion of the durable
                         # queued task are a single SQLite transaction. A
                         # restart therefore recovers this queued occurrence
@@ -1341,7 +1386,9 @@ class TaskService:
                             self._wake.set()
                 except Exception as exc:
                     self.store.event("schedule:" + row["id"], "schedule_error", str(exc))
-                    self.store.advance_schedule(row["id"], None, now)
+                    # A changed or unbound authority must never fire again
+                    # until the owner reviews and recreates the schedule.
+                    self.store.set_schedule_enabled(row["id"], False)
             # Keep priority decisions in SQLite until a worker slot is free.
             # Submitting the entire durable queue to ThreadPoolExecutor would
             # hide later high-priority goals behind its unbounded FIFO backlog.
@@ -1454,30 +1501,54 @@ class TaskService:
             with self._inflight_lock: self._inflight.discard(job_id)
             self._wake.set()
 
+    def _scheduled_task_policy(self, schedule_id: str) -> dict:
+        policy = self.store.scheduled_task_policy(schedule_id)
+        if policy is None:
+            raise RuntimeError("Schedule settings binding unavailable; create a new schedule")
+        # Capture the intersection at firing as well as checking it again at
+        # dispatch. Later permission expansion cannot broaden this occurrence.
+        effective = self._job_settings({"policy_json": json.dumps(policy)})
+        return _task_policy(effective)
+
     def _job_settings(self, row: dict) -> Settings:
         policy = json.loads(row.get("policy_json") or "{}")
         current = self.settings_provider()
-        if not isinstance(current, Settings):
-            raise RuntimeError("Current task policy is unavailable")
-        if current.provider != self.settings.provider or current.base_url != self.settings.base_url:
+        latest = _settings_binding(current)
+        binding = policy.get("settings_binding") if isinstance(policy, dict) else None
+        if (not isinstance(binding, dict) or set(binding) != {"version", "provider", "model", "endpoint_sha256", "free_models"}
+                or type(binding.get("version")) is not int or binding["version"] != 1
+                or not isinstance(binding.get("free_models"), list) or len(binding["free_models"]) > 2000
+                or not all(isinstance(model, str) and 0 < len(model) <= 200 and not re.search(r"[\x00-\x1f\x7f]", model)
+                           for model in binding["free_models"])
+                or len(set(binding["free_models"])) != len(binding["free_models"])):
+            raise RuntimeError("Task settings binding unavailable; queue the task again")
+        if any(binding.get(key) != latest[key] for key in ("provider", "model", "endpoint_sha256")):
             raise RuntimeError("Provider configuration changed; queue the task again")
-        queued_mode = policy.get("mode", self.settings.mode)
-        queued_tool = policy.get("tool_policy", self.settings.tool_policy)
-        tool_policy = "deny" if queued_tool not in {"ask", "allow"} or current.tool_policy not in {"ask", "allow"} else "ask" if "ask" in {queued_tool, current.tool_policy} else "allow"
-        safe_mode = queued_mode if queued_mode in {"FREE", "SMART", "PERFORMANCE"} and current.mode in {"SMART", "PERFORMANCE"} else "FREE"
+        modes = {"FREE": 0, "SMART": 1, "PERFORMANCE": 2}
+        tools = {"deny": 0, "ask": 1, "allow": 2}
+        queued_mode, queued_tool = policy.get("mode"), policy.get("tool_policy")
+        cost = policy.get("max_cost_usd")
+        if (not isinstance(queued_mode, str) or queued_mode not in modes
+                or not isinstance(queued_tool, str) or queued_tool not in tools
+                or type(policy.get("allow_paid")) is not bool or type(cost) not in (int, float)
+                or not math.isfinite(cost) or cost < 0):
+            raise RuntimeError("Task settings policy unavailable; queue the task again")
+        safe_mode = min((queued_mode, current.mode), key=modes.get)
+        tool_policy = min((queued_tool, current.tool_policy), key=tools.get)
         values = {"mode": safe_mode,
                   "allow_paid": safe_mode != "FREE" and policy.get("allow_paid", False) is True and current.allow_paid is True,
-                  "max_cost_usd": min(policy.get("max_cost_usd", 0.0), current.max_cost_usd),
+                  "max_cost_usd": min(cost, current.max_cost_usd),
                   "tool_policy": tool_policy,
-                  "free_models": [model for model in self.settings.free_models if model in current.free_models]}
-        if policy.get("specialist_model"):
+                  "free_models": [model for model in binding["free_models"] if model in current.free_models]}
+        if policy.get("specialist_model") and not policy.get("specialist_connection_id"):
             if current.provider != "omniroute" or policy["specialist_model"] not in values["free_models"]:
                 raise RuntimeError("Selected specialist model is no longer authorised")
             values["model"] = policy["specialist_model"]
-        return Settings(**{**self.settings.__dict__, **values})
+        return replace(current, **values)
 
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
         policy = json.loads(row.get("policy_json") or "{}")
+        effective = self._job_settings(row)
         if not row.get("parent_job_id") and policy.get("swarm_tasks"):
             if not policy.get("request_budget_id"):
                 raise RuntimeError("swarm request budget unavailable")
@@ -1510,32 +1581,13 @@ class TaskService:
             return json.dumps(result, sort_keys=True), None
         runtime_store = Store(self.store.path)
         try:
-            effective = self._job_settings(row)
             runtime = AgentRuntime(effective, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
                                    allowed_tools=policy.get("specialist_tools"),
                                    strict_model=bool(policy.get("specialist_model")),
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
-            def current_policy() -> Settings | None:
-                try:
-                    return self._job_settings(row)
-                except (RuntimeError, OSError, TypeError, ValueError):
-                    return None
-            def tool_permitted() -> bool:
-                latest = current_policy()
-                return latest is not None and latest.tool_policy in {"ask", "allow"}
-            def route_permitted(route) -> bool:
-                latest = current_policy()
-                if latest is None or (latest.mode, latest.allow_paid, latest.max_cost_usd) != (effective.mode, effective.allow_paid, effective.max_cost_usd):
-                    return False
-                if latest.mode == "FREE" and route.provider == "omniroute":
-                    return route.model in latest.free_models
-                return True
-            if hasattr(runtime, "tools"):
-                runtime.tools.policy_guard = tool_permitted
-            if hasattr(runtime, "router"):
-                runtime.router.route_guard = route_permitted
+            install_runtime_guards(runtime, effective, lambda: self._job_settings(row))
             result, session_id = runtime.run(row["prompt"], row.get("session_id"))
             if row.get("parent_job_id") and policy.get("specialist_tools") != []:
                 with runtime_store._lock:

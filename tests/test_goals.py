@@ -695,13 +695,14 @@ def test_restart_pauses_malformed_goal_json_without_hiding_next_page(monkeypatch
 
 
 def test_goal_specialists_share_budget_without_inheriting_root_step_claim(tmp_path):
+    from omnix.task_service import _task_policy
     store = Store(tmp_path / "goal-specialist-claim.sqlite")
     service = TaskService(Settings(), store=store)
     try:
         goal = store.create_goal("synthetic goal root", ["review"])
         store.set_goal_state(goal["id"], "active")
         parent = store.queue_goal_step(goal["id"], 0, {
-            "request_budget_id": goal["id"], "swarm_tasks": [{"prompt": "review"}],
+            **_task_policy(service.settings), "request_budget_id": goal["id"], "swarm_tasks": [{"prompt": "review"}],
         })
         assert store.claim_job(parent)
         child = service.enqueue("synthetic specialist task", parent_job_id=parent,

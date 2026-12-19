@@ -67,3 +67,12 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Review an unpaid paused Goal allowance increase and resume separately. Check that paid and tool permissions remain unchanged.
 - [ ] Stage Guardian finding metadata into the unsent task editor and confirm no target is contacted.
 - [ ] Record actual-worker isolation and comparable cold/warm measurements. Keep restricted execution disabled until all boundaries pass.
+
+### Current acceptance additions
+
+- [ ] Review a changed manual Goal result and confirm prior evidence remains in history without resuming the goal.
+- [ ] Compare Workforce outcomes after rollback and check unavailable or insufficient samples remain labelled.
+- [ ] Review retained skill revisions and stage a separate disabled draft.
+- [ ] Save a migration selection plan, reopen the exact export and confirm all review marks require renewal.
+- [ ] Undo and redo screenshot text changes, clear history and verify the image and saved copies remain unchanged.
+- [ ] Run strict packaged acceptance and actual-worker isolation checks on the exact head. Keep restricted execution disabled until all boundaries pass.

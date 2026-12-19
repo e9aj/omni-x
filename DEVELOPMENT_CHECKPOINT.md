@@ -1623,3 +1623,7 @@ The full local Python suite at d9bc3c4 passed 1,337 tests with 56 skipped. Rust 
 ### 19 December 2026 - governed journey checkpoint
 
 Local ae22fcc includes reviewed Studio local file and matrix transfer, scoped instructions, multi-note queue references, migration batch recovery, Guardian metadata-only task drafts and bounded unpaid Goal allowance review. Full exact-head validation is in progress. The hosted WebView timing split and fixed LPAC activation controls remain experiments. Restricted execution stays disabled.
+
+### 19 December 2026 - review, recovery and startup checkpoint
+
+Remote bc02a79 contains local Workforce rollback monitoring, skill revision history, Goal evidence re-review, screenshot text history and migration selection recovery. The Windows matrix harness checks exact focus before each bounded key and requires exact readback. Actual LPAC isolation and strict packaged acceptance remain open. Full local validation at 4722090 passed 1,412 Python tests (56 skipped), 74 frontend tests, Rust 26 passed (one ignored), Clippy, the production build and Bandit. Later changes have focused validation. No release is approved.

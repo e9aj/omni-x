@@ -2,7 +2,7 @@ import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, Point
 import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { requireWorkforceOutcomeReview, type WorkforceOutcomeReview } from "./workforce-outcome-review";
+import type { WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
@@ -5358,6 +5358,7 @@ export function App() {
           typeof value.source_is_current !== "boolean" || value.policy_changed !== false || value.provenance !== "exact_saved_revision_and_deterministic_proposal_no_execution") {
         throw new Error("The exact saved instruction comparison changed. Refresh the proposal before reviewing it.");
       }
+      const { requireWorkforceOutcomeReview } = await import("./workforce-outcome-review");
       setWorkforceProposalComparison({ ...value, outcome_review: requireWorkforceOutcomeReview(value.outcome_review, proposal.applied_revision ?? null, proposal.id) });
     } catch (error) { setWorkforceLearningStatus(String(error)); }
     finally { setWorkforceComparisonBusy(false); }

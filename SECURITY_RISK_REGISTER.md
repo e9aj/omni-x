@@ -417,3 +417,11 @@ RISK-076 - Medium, open: the Guardian timeline exposes fixed activity labels and
 RISK-077 - High, open: actual packaged Python workers still lack proven LPAC isolation. A fixed dependency-free activation control and separate WebView timing control are hosted diagnostics only. A successful control cannot establish product filesystem, network, process or credential boundaries. Restricted execution remains disabled.
 
 RISK-078 - Medium, open: scoped instruction and Goal allowance reviews are local, revision-bound owner actions. Instructions are staged only as unsent ordinary text, and unpaid allowance increases do not resume work or alter provider and tool permissions. Studio imports and exports may contain private text; review before choosing a local destination. Guardian handoff excludes titles, targets and evidence. Packaged acceptance remains unverified.
+
+### RISK-079 - High, open: actual Windows worker isolation
+
+Exact fc58ddd Windows Desktop failed both actual packaged workers. The original Python DLL was denied in LPAC; a manifest-free experimental core loaded on the host but workers still failed at a bundle/bootstrap stage. bc02a79 adds fixed diagnostic categories. The standalone fixture passed, which does not prove the product worker boundary. Keep restricted execution disabled pending actual filesystem, network, process and credential adversarial evidence. No product runtime was replaced.
+
+### RISK-080 - Medium, open: temporary screenshot text history
+
+Undo can restore private text removed during review. History is bounded to ten changes per direction, held in window memory, cleared on manual editing or screenshot replacement, and explicitly clearable. It is not persisted or sent to a provider. Existing staged or saved copies remain unchanged. Packaged acceptance remains unverified.

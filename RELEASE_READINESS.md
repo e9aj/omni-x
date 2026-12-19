@@ -689,3 +689,7 @@ The [current requirement-by-requirement audit](docs/COMPLETION_AUDIT.md) superse
 ### 19 December 2026 governed journey checkpoint
 
 Local checkpoint ae22fcc includes reviewed Studio file and matrix transfer, scoped instruction versions, bounded Brain queue attachments, migration recovery, Guardian task drafts and unpaid Goal allowance review. These local journeys require packaged acceptance. Exact 0c0a0e1 Security passed; CI and Windows Desktop were in progress at review. Production LPAC and OS-cold startup remain unproven. No release is approved.
+
+### 19 December 2026 - readiness remains blocked
+
+Exact fc58ddd passed CI and Security and failed Windows Desktop. Both actual LPAC workers failed, and strict packaged smoke failed a matrix score readback. The bounded diagnostics and focus correction await exact-head hosted results. Fresh-profile measurements do not establish OS-cold startup. No production release, spending or restricted execution is approved.

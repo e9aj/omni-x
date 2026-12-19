@@ -793,3 +793,11 @@ The screenshot file parser now loads on explicit file selection. A same-checkout
 The local checkpoint adds reviewed Studio Markdown and matrix transfer, six scoped instruction versions with unsent Chat staging, bounded multi-note queue references, read-only migration batch recovery, metadata-only Guardian task drafts and reviewed unpaid Goal allowance increases. Each action requires explicit review and preserves existing records. The hosted WebView control splits environment creation from builder time. A fixed dependency-free LPAC activation control adds no grants. Neither control proves production isolation.
 
 Exact c719463 Python passed 1,376 tests with 56 skipped. Rust passed 26 with one ignored and Clippy passed. Focused new tests and the frontend build passed at ae22fcc. Exact 0c0a0e1 Security passed; CI and Windows Desktop were in progress at review. Packaged acceptance, actual worker boundaries and OS-cold startup remain unverified. No dependencies, paid routes or external testing were enabled.
+
+## IMP-155 - local review recovery and measured startup assets
+
+The batch adds matched post-rollback Workforce monitoring (b42ba66), retained local skill revision review (52a435f), owner-reviewed changed Goal evidence binding (1a72236), temporary screenshot text undo/redo (61b36d2), and local migration selection-plan recovery (774df4d). None activates tools or resumes work. Windows matrix selection now verifies exact focus and readback (5e2e159). Hosted LPAC diagnostics distinguish archive opening, extraction and Python bootstrap (bc02a79).
+
+Exact 4722090 passed 1,412 Python tests with 56 skipped, 74 frontend tests, the production build, 26 Rust tests with one ignored, Clippy and the full Python security scan. Focused tests and builds passed for the later feature batches. Exact fc58ddd CI and Security passed; Windows Desktop failed strict smoke and actual LPAC workers. Its experimental manifest-free core passed the host control but actual workers returned a bundle/bootstrap failure. Exact bc02a79 diagnostics await hosted evidence.
+
+Deferring the Workforce outcome validator until review is requested reduced initial production JS/CSS from 823,957 to 816,720 bytes and from 224,446 to 222,738 gzip bytes in the same bc02a79 checkout and build. This measures assets only; cold input and WebView creation require separate measurement.

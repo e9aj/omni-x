@@ -48,3 +48,9 @@ Checkpoint `ae22fcc`, 19 December 2026. This is a source and test evidence revie
 | INTEL-05 Token and resource optimisation | Partially implemented | [Governor tests](../tests/test_governor.py) and [cron benchmark](../scripts/benchmark_cron_search.py) cover deterministic local improvements. Live token savings and OS-cold startup remain unmeasured. |
 
 No release is approved. Require exact-head CI, Security and strict packaged Windows results, actual worker boundary proof, and owner review of remaining high risks.
+
+### 19 December 2026 - follow-up evidence
+
+INTEL-01 remains partially implemented. Matched post-rollback comparisons now use verified saved lineage and recorded route/tool/model cohorts. INTEL-02 remains partially implemented. A changed manual result can be re-reviewed against the exact settled goal-owned task without resuming. PRODUCT-01 adds temporary text-change recovery. PRODUCT-03 adds bounded selection-plan recovery without saved conversation content or review receipts. PRODUCT-07 adds retained local skill revision lineage and disabled-draft staging. Focused tests passed; current packaged journeys remain unverified.
+
+P0-05 remains blocked for production isolation. P0-06 remains unproved for OS-cold input. The same-checkout asset comparison reduced initial JS/CSS by 7,237 bytes; it does not measure WebView creation. Exact fc58ddd Windows Desktop failed while CI and Security passed. Its fresh-profile input samples were 980, 1,175 and 933 ms and reused-profile samples were 1,034, 927 and 938 ms. OS caches were uncontrolled. Strict smoke failed matrix score readback and the separate WebView control could not establish its exact window. The focus correction awaits packaged validation.

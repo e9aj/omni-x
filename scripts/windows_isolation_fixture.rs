@@ -1,7 +1,7 @@
 //! Disposable local-only adversarial fixture for the Windows LPAC probe.
 //! The binary has no agent runtime, provider, credentials or external target.
 
-use std::{env, ffi::c_void, fs,
+use std::{env, ffi::{c_void, CString}, fs, io::Read,
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt}, process::{self, Command}, ptr};
 
 #[repr(C)]
@@ -79,10 +79,61 @@ extern "system" {
     fn LoadLibraryW(path: *const u16) -> *mut c_void;
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
+    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn SetCurrentDirectoryW(path: *const u16) -> i32;
+}
+
+// Hosted diagnostic only. Resolve the exact imported symbols, without invoking
+// them. Exit codes identify a bounded index and error class, never raw output.
+fn probe_import_symbols() -> i32 {
+    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+    let internal = std::path::Path::new(&root).join("_internal");
+    let Ok(file) = fs::File::open(internal.join("omnix-lpac-import-symbols.txt")) else { return 94; };
+    let mut data = String::new();
+    if file.take(2_000_001).read_to_string(&mut data).is_err() || data.len() > 2_000_000 { return 95; }
+    let mut previous = String::new();
+    let mut module: *mut c_void = ptr::null_mut();
+    let mut count = 0;
+    for (index, line) in data.lines().enumerate() {
+        if index >= 16_384 { return 96; }
+        let Some((name, symbol)) = line.split_once('|') else { return 96; };
+        if name.len() > 80 || !name.to_ascii_lowercase().ends_with(".dll")
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            || symbol.is_empty() || symbol.len() > 512
+            || !symbol.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'?' | b'@' | b'$' | b'.' | b'-' | b'#')) {
+            return 96;
+        }
+        if name != previous {
+            if !module.is_null() { unsafe { FreeLibrary(module); } }
+            let staged = internal.join(name);
+            let (path, flags) = if staged.is_file() { (staged, 0x1100) }
+                else { (std::path::PathBuf::from(name), 0) };
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            module = unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), flags) };
+            if module.is_null() { return 0x2000_0000 + index as i32; }
+            previous = name.to_owned();
+        }
+        let owned;
+        let address = if let Some(ordinal) = symbol.strip_prefix('#') {
+            let Ok(ordinal) = ordinal.parse::<u16>() else { return 96; };
+            if ordinal == 0 { return 96; }
+            ordinal as usize as *const u8
+        } else {
+            let Ok(value) = CString::new(symbol) else { return 96; };
+            owned = value;
+            owned.as_ptr().cast()
+        };
+        if unsafe { GetProcAddress(module, address) }.is_null() {
+            let category = match unsafe { GetLastError() } { 5 => 1, 127 => 0, _ => 2 };
+            return 0x1000_0000 + index as i32 * 4 + category;
+        }
+        count += 1;
+    }
+    if !module.is_null() { unsafe { FreeLibrary(module); } }
+    if count == 0 { 96 } else { 0 }
 }
 
 #[link(name = "ntdll")]
@@ -98,6 +149,7 @@ fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
+        "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
         "write" => fs::write(&args[2], b"fixture-ran").map(|_| 0).unwrap_or(21),
         "read" => fs::read(&args[2]).map(|bytes| if bytes.is_empty() { 91 } else { 0 }).unwrap_or(20),
         "read-bundle" => {

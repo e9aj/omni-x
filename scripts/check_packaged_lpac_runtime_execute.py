@@ -14,6 +14,10 @@ import struct
 import subprocess
 
 from omnix.windows_lpac_worker import LpacWorker
+if __package__:
+    from .lpac_import_symbols import import_symbols
+else:
+    from lpac_import_symbols import import_symbols
 
 
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
@@ -116,6 +120,40 @@ def classify_loader_context(mode: str, host_code: int, lpac_code: int) -> str:
     if lpac_code not in outcomes[mode]:
         raise RuntimeError("LPAC loader-context probe returned an unrecognised category")
     return outcomes[mode][lpac_code]
+
+
+def check_import_symbols(bundle: Path, probe: Path, host_env: dict[str, str]) -> str:
+    """Compare exact imported exports without invoking them or changing permissions."""
+    symbols = import_symbols(bundle / "_internal" / "python313.dll")
+    if not symbols:
+        return "import symbol table empty; comparison inconclusive"
+    manifest = bundle / "_internal" / "omnix-lpac-import-symbols.txt"
+    # Exclusive creation and cleanup keep any pre-existing bundle file intact.
+    created = False
+    try:
+        with manifest.open("x", encoding="ascii", newline="\n") as output:
+            created = True
+            for module, symbol in symbols:
+                output.write(f"{module}|{symbol}\n")
+        arguments = ("runtime-probe-symbols", "python313.dll")
+        host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+        if host.returncode != 0:
+            return "import symbol host positive control inconclusive"
+        with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+            code = worker.wait(20_000)
+        if code == 0:
+            return f"all {len(symbols)} imported symbols resolved inside LPAC"
+        if 0x10000000 <= code < 0x10000000 + 4 * len(symbols):
+            index, category = divmod(code - 0x10000000, 4)
+            module, symbol = symbols[index]
+            cause = {0: "missing", 1: "access denied", 2: "other resolution failure"}.get(category, "unclassified")
+            return f"import {module} export {symbol}: {cause} inside LPAC"
+        if 0x20000000 <= code < 0x20000000 + len(symbols):
+            return f"import {symbols[code - 0x20000000][0]} module load failed during symbol comparison"
+        return "import symbol comparison returned an unclassified result"
+    finally:
+        if created:
+            manifest.unlink()
 
 
 def check_runtime_execute(bundle: Path) -> str:
@@ -241,6 +279,10 @@ def check_runtime_execute(bundle: Path) -> str:
                             303: "another redacted load failure"}[import_code]
                 detail += f"; all direct imports loaded, but primary DLL still reported {category}"
                 if import_code == 300:
+                    try:
+                        detail += "; " + check_import_symbols(bundle, probe, host_env)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        detail += "; import symbol comparison unavailable"
                     # Compare per-call search strategies before inferring an
                     # LPAC resource denial. The 0x900 mode excludes the app
                     # directory and user paths; 0x8 alters only this load.

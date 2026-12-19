@@ -52,6 +52,33 @@ def _goal_criterion_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _valid_goal_checkpoint_shape(steps: object, criteria: object, cursor: object) -> bool:
+    """Validate structural links before a persisted active goal can run again."""
+    if (not isinstance(cursor, int) or isinstance(cursor, bool)
+            or not isinstance(steps, list) or not isinstance(criteria, list)
+            or not 1 <= len(steps) == len(criteria) <= 10 or not 0 <= cursor < len(steps)):
+        return False
+    step_ids: set[str] = set()
+    criterion_ids: set[str] = set()
+    for step, criterion in zip(steps, criteria):
+        if not isinstance(step, dict) or not isinstance(criterion, dict):
+            return False
+        step_id, criterion_id = step.get("id"), criterion.get("id")
+        if (not isinstance(step_id, str) or not step_id or step_id in step_ids
+                or not isinstance(criterion_id, str) or not criterion_id or criterion_id in criterion_ids
+                or not isinstance(criterion.get("text"), str) or not criterion["text"].strip()
+                or step.get("criterion_ids") != [criterion_id]
+                or not isinstance(step.get("prompt"), str) or not step["prompt"].strip()
+                or step.get("state") not in {"pending", "running", "completed", "accepted", "rejected"}
+                or (step.get("job_id") is not None and not isinstance(step["job_id"], str))
+                or isinstance(step.get("attempts"), bool) or not isinstance(step.get("attempts"), int)
+                or not 0 <= step["attempts"] <= 3):
+            return False
+        step_ids.add(step_id)
+        criterion_ids.add(criterion_id)
+    return True
+
+
 def _locked(method):
     """Serialise complete operations on stores sharing the same database path."""
     @wraps(method)
@@ -1224,7 +1251,7 @@ class Store:
         for row in rows:
             try:
                 batch.append(self.get_goal(row["id"]))
-            except (json.JSONDecodeError, TypeError):
+            except (json.JSONDecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
                 # Preserve the database cursor so a malformed JSON checkpoint
                 # cannot hide later goals in this or the next recovery page.
                 # The service will pause this exact active goal before any job.
@@ -1251,8 +1278,8 @@ class Store:
                 acceptance = json.loads(row["acceptance_json"])
             except (TypeError, ValueError) as exc:
                 raise ValueError("goal milestone checkpoint is invalid; owner review required") from exc
-            cursor = int(row["current_step"])
-            if not isinstance(steps, list) or not isinstance(acceptance, list) or not 0 <= cursor < len(steps):
+            cursor = row["current_step"]
+            if not _valid_goal_checkpoint_shape(steps, acceptance, cursor):
                 raise ValueError("goal milestone checkpoint is invalid; owner review required")
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
@@ -1379,8 +1406,7 @@ class Store:
             except (TypeError, ValueError):
                 steps = None
                 acceptance = None
-            if (isinstance(steps, list) and isinstance(acceptance, list)
-                    and 0 <= expected_cursor < len(steps)):
+            if _valid_goal_checkpoint_shape(steps, acceptance, expected_cursor):
                 return False
             now = time.time()
             self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active' AND current_step=?",

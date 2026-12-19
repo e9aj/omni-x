@@ -362,6 +362,8 @@ def test_restart_pauses_invalid_goal_cursor_without_blocking_other_goals(monkeyp
         assert resumed["steps"][0]["job_id"] is not None
         with pytest.raises(ValueError, match="milestone checkpoint is invalid"):
             recovered.set_goal_state(broken["id"], "active")
+        with pytest.raises(ValueError, match="milestone checkpoint is invalid"):
+            service.goal_action(broken["id"], "resume")
         service._recover_goal_execution()
         assert [event["kind"] for event in recovered.get_goal(broken["id"])["history"]].count(
             "goal_checkpoint_invalid") == 1
@@ -371,8 +373,14 @@ def test_restart_pauses_invalid_goal_cursor_without_blocking_other_goals(monkeyp
         recovered.db.close()
 
 
-@pytest.mark.parametrize("damaged_column", ["steps_json", "acceptance_json"])
-def test_restart_pauses_malformed_goal_json_without_hiding_next_page(monkeypatch, tmp_path, damaged_column):
+@pytest.mark.parametrize("damaged_column,value", [
+    ("steps_json", "{"), ("acceptance_json", "{"),
+    ("steps_json", "{}"), ("steps_json", '["not-a-step"]'),
+    ("steps_json", "[{}]"), ("acceptance_json", "{}"),
+    ("acceptance_json", '[{"id":"wrong","text":"Check fixture"}]'),
+    ("current_step", "not-an-integer"),
+])
+def test_restart_pauses_malformed_goal_json_without_hiding_next_page(monkeypatch, tmp_path, damaged_column, value):
     path = tmp_path / "goal-invalid-json.sqlite"
     store = Store(path)
     goals = [store.create_goal(f"Review local fixture {index}", [f"Check fixture {index}"])
@@ -381,9 +389,8 @@ def test_restart_pauses_malformed_goal_json_without_hiding_next_page(monkeypatch
         store.set_goal_state(goal["id"], "active")
     broken = min(goals, key=lambda goal: goal["id"])
     with store.db:
-        query = ("UPDATE goals SET steps_json=? WHERE id=?" if damaged_column == "steps_json"
-                 else "UPDATE goals SET acceptance_json=? WHERE id=?")
-        store.db.execute(query, ("{", broken["id"]))
+        assert damaged_column in {"steps_json", "acceptance_json", "current_step"}
+        store.db.execute(f"UPDATE goals SET {damaged_column}=? WHERE id=?", (value, broken["id"]))
     store.db.close()
 
     recovered = Store(path)

@@ -308,7 +308,12 @@ class TaskService:
                         pass
 
     def _recover_one_goal(self, goal: dict) -> None:
-        index = int(goal.get("current_step", -1))
+        index = goal.get("current_step", -1)
+        if not isinstance(index, int) or isinstance(index, bool):
+            self.store.pause_invalid_goal_cursor(goal["id"], index)
+            return
+        if self.store.pause_invalid_goal_cursor(goal["id"], index):
+            return
         steps = goal.get("steps") or []
         if not 0 <= index < len(steps):
             self.store.pause_invalid_goal_cursor(goal["id"], index)
@@ -340,7 +345,10 @@ class TaskService:
         # distinguishes this from a first, untouched milestone.
         # Require another explicit Resume rather than dispatching a
         # retry from startup recovery.
-        index = int(goal.get("current_step", -1))
+        index = goal.get("current_step", -1)
+        if not isinstance(index, int) or isinstance(index, bool):
+            self.store.pause_invalid_goal_cursor(goal["id"], index)
+            return
         steps = goal.get("steps") or []
         current = steps[index] if 0 <= index < len(steps) else None
         if current and current.get("state") == "pending" and not current.get("job_id"):
@@ -481,6 +489,12 @@ class TaskService:
                     raise KeyError("goal not found")
                 if goal["state"] not in {"draft", "paused", "active"}:
                     raise ValueError("goal cannot be started in its current state")
+                cursor = goal.get("current_step")
+                if (not isinstance(cursor, int) or isinstance(cursor, bool)
+                        or not isinstance(goal.get("steps"), list)
+                        or not 0 <= cursor < len(goal["steps"])
+                        or not isinstance(goal["steps"][cursor], dict)):
+                    raise ValueError("goal milestone checkpoint is invalid; owner review required")
                 if goal["steps"][goal["current_step"]].get("state") == "rejected":
                     raise ValueError("rejected milestone requires an owner-reviewed revision before resuming")
                 current = goal["steps"][goal["current_step"]]

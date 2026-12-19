@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
-from omnix.document_intelligence import DocumentError, DocumentExtractor, review_clipboard_png
+from omnix.document_intelligence import DocumentError, DocumentExtractor, local_ocr_prerequisites, review_clipboard_png
 
 
 def test_extracts_text_and_docx_without_leaving_workspace(tmp_path: Path):
@@ -78,6 +78,23 @@ def test_ocr_is_disabled_by_default_for_images(tmp_path: Path):
     (tmp_path / "scan.png").write_bytes(b"not-an-image")
     with pytest.raises(DocumentError, match="OCR is disabled"):
         DocumentExtractor(tmp_path).extract("scan.png")
+
+
+def test_local_ocr_prerequisite_check_is_read_only_and_does_not_claim_execution(monkeypatch):
+    from omnix import document_intelligence
+    looked_up = []
+    available = {"PIL", "pytesseract"}
+    monkeypatch.setattr(document_intelligence.importlib.util, "find_spec",
+                        lambda name: looked_up.append(name) or (object() if name in available else None))
+    monkeypatch.setattr(document_intelligence.shutil, "which", lambda name: None)
+    missing_engine = local_ocr_prerequisites()
+    assert missing_engine == {"pillow": True, "pytesseract": True, "tesseract_executable": False,
+                              "status": "missing_engine", "manual_transcription": True}
+    assert looked_up == ["PIL", "pytesseract"]
+    monkeypatch.setattr(document_intelligence.shutil, "which", lambda name: "synthetic-present" if name == "tesseract" else None)
+    assert local_ocr_prerequisites()["status"] == "detected"
+    available.clear()
+    assert local_ocr_prerequisites()["status"] == "missing_python_packages"
 
 
 def test_explicit_clipboard_png_review_is_bounded_and_does_not_store_image(monkeypatch, tmp_path: Path):

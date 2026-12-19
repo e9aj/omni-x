@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import os
+import shutil
 import base64
 import binascii
 import zipfile
@@ -29,6 +30,23 @@ _MANIFEST_REVIEW_EXTENSIONS = {".toml"}
 
 class DocumentError(ValueError):
     pass
+
+
+def local_ocr_prerequisites() -> dict[str, object]:
+    """Detect optional local OCR prerequisites without importing or running them."""
+    def installed(module: str) -> bool:
+        try:
+            return importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError, AttributeError):
+            return False
+
+    pillow = installed("PIL")
+    pytesseract = installed("pytesseract")
+    engine = shutil.which("tesseract") is not None
+    status = ("detected" if pillow and pytesseract and engine else
+              "missing_python_packages" if not pillow or not pytesseract else "missing_engine")
+    return {"pillow": pillow, "pytesseract": pytesseract, "tesseract_executable": engine,
+            "status": status, "manual_transcription": True}
 
 
 class DocumentExtractor:

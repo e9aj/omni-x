@@ -85,6 +85,33 @@ def test_clipboard_screenshot_ocr_requires_auth_and_returns_only_review_text(mon
         thread.join(5)
 
 
+def test_screen_ocr_prerequisites_are_owner_requested_and_authenticated(monkeypatch):
+    from omnix import document_intelligence
+
+    monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
+    calls = []
+    expected = {"pillow": False, "pytesseract": False, "tesseract_executable": False,
+                "status": "missing_python_packages", "manual_transcription": True}
+    monkeypatch.setattr(document_intelligence, "local_ocr_prerequisites", lambda: calls.append(1) or expected)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/screen/ocr/prerequisites"
+    try:
+        assert calls == []
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=3)
+        assert denied.value.code == 401 and calls == []
+        request = urllib.request.Request(url, headers={"Origin": "tauri://localhost", "Authorization": "Bearer unit-test-token"})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read()) == {"prerequisites": expected}
+        assert calls == [1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_recent_sessions_are_authenticated_bounded_and_do_not_expose_messages(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "unit-test-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))

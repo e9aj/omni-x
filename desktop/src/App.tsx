@@ -14,6 +14,7 @@ import { redactScreenImagePixels } from "./screen-image-redaction";
 import { ScreenImageHistory } from "./screen-image-history";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, safeScreenImageInputError, screenImageHeaderDimensions, validateScreenImageDimensions, validateSelectedScreenImage } from "./screen-image-input";
 import { applyScreenOcrReview, requireScreenOcrResult } from "./screen-ocr";
+import { parseScreenOcrPrerequisites, screenOcrPrerequisiteMessage, type ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
 import { redactScreenTextSelection } from "./screen-redaction";
 import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
 import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
@@ -626,6 +627,9 @@ export function App() {
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
   const [screenOcrBusy, setScreenOcrBusy] = useState(false);
+  const [screenOcrPrerequisites, setScreenOcrPrerequisites] = useState<ScreenOcrPrerequisites | null>(null);
+  const [screenOcrPrerequisiteStatus, setScreenOcrPrerequisiteStatus] = useState("");
+  const [screenOcrPrerequisiteBusy, setScreenOcrPrerequisiteBusy] = useState(false);
   const [screenNotePath, setScreenNotePath] = useState("imports/reviewed-screenshot.md");
   const [screenNoteSaving, setScreenNoteSaving] = useState(false);
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
@@ -1594,6 +1598,21 @@ export function App() {
     setScreenNoteSavedPath("");
     setScreenNoteVerifiedContent("");
     setClipboardImageStatus(`Applied the reviewed ${review.width} × ${review.height} local image. ${screenImageHistoryRef.current.canRestore ? "The source can be restored." : "The forgotten source cannot be restored in this window."} ${review.blob.size <= 700_000 ? "The output meets the OCR input size limit; local OCR still requires an installed engine." : "The output still exceeds the OCR input size limit; you can try a smaller preview or transcribe manually."} Nothing was saved or sent.`);
+  }
+
+  async function checkScreenOcrPrerequisites() {
+    if (!status.connected || screenOcrPrerequisiteBusy) return;
+    setScreenOcrPrerequisiteBusy(true);
+    setScreenOcrPrerequisiteStatus("Checking optional local OCR prerequisites…");
+    try {
+      const response = await invoke<{ prerequisites: unknown }>("backend_screen_ocr_prerequisites");
+      const prerequisites = parseScreenOcrPrerequisites(response?.prerequisites);
+      setScreenOcrPrerequisites(prerequisites);
+      setScreenOcrPrerequisiteStatus(screenOcrPrerequisiteMessage(prerequisites));
+    } catch {
+      setScreenOcrPrerequisites(null);
+      setScreenOcrPrerequisiteStatus("Local OCR prerequisites could not be checked. You can still transcribe the reviewed image manually; an OCR attempt remains optional.");
+    } finally { setScreenOcrPrerequisiteBusy(false); }
   }
 
   async function reviewScreenshotTextLocally() {
@@ -7506,6 +7525,8 @@ export function App() {
               {clipboardPreview && <pre aria-label={`Clipboard preview: ${clipboardPreview}`}>{clipboardPreview}{clipboardTruncated ? "\n\n[Preview truncated at 20,000 characters]" : ""}</pre>}
               <h4>Review a screenshot</h4>
               <p className="muted">Copy a screenshot yourself or choose a local PNG, JPEG or WebP image. OMNI-X never captures the screen automatically. The image stays in this window. Transcribe visible text yourself or use optional local OCR, which needs Pillow, pytesseract and a local Tesseract installation. Edit or redact the text before using it. It reaches a provider only if you review the Chat draft and press Send.</p>
+              <button type="button" disabled={!status.connected || screenOcrPrerequisiteBusy} onClick={() => void checkScreenOcrPrerequisites()}>{screenOcrPrerequisiteBusy ? "Checking local OCR…" : screenOcrPrerequisites || screenOcrPrerequisiteStatus ? "Recheck local OCR prerequisites" : "Check local OCR prerequisites"}</button>
+              {screenOcrPrerequisiteStatus && <p className="muted" role="status" aria-live="polite">{screenOcrPrerequisiteStatus}</p>}
               <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               <label>Choose screenshot file (8 MB maximum)<input type="file" accept="image/png,image/jpeg,image/webp" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy} onChange={(event) => void reviewSelectedScreenshotFile(event)} /></label>
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>

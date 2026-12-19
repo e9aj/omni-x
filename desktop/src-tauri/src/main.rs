@@ -1617,6 +1617,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_screen_ocr_prerequisites() state {
+        request(&state, "GET", "/v1/screen/ocr/prerequisites", None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_history(
         path: String,
     ) state {
@@ -2989,6 +2995,7 @@ fn main() {
             backend_brain_create,
             backend_brain_attachments,
             backend_screen_clipboard_ocr,
+            backend_screen_ocr_prerequisites,
             backend_brain_history,
             backend_brain_history_version,
             backend_brain_from_session,

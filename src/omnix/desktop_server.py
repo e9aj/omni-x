@@ -577,6 +577,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"integrations": [self.server.integration_payload(item) for item in self.server.integrations.list()]})
         elif self.path == "/v1/voice/capabilities":
             self._json(200, {"capabilities": VoiceService().capabilities()})
+        elif self.path == "/v1/screen/ocr/prerequisites":
+            from .document_intelligence import local_ocr_prerequisites
+            self._json(200, {"prerequisites": local_ocr_prerequisites()})
         elif self.path == "/v1/voice/devices":
             service = VoiceService(permission=self.server.approvals.request)
             self._json(200, {"devices": service.devices()})

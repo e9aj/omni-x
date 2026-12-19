@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { compareMigrationRecovery, type MigrationRecoveryComparison as Comparison } from "./migration-recovery-comparison";
 import type { UnconfirmedMigrationNote } from "./migration-recovery";
+import MigrationDifferenceReview from "./MigrationDifferenceReview";
 
 export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
@@ -35,6 +36,7 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
     <p className="muted">Inspect the original export above and select the conversation used for this import. The exact reviewed content and the existing note must both match their recorded fingerprints. This comparison does not release the lock or change either note.</p>
     <button type="button" disabled={disabled || busy || !available} onClick={() => void compare()}>{busy ? "Verifying locally…" : "Compare selected original conversation"}</button>
     {result && <>
+      <MigrationDifferenceReview key={result.existingSha256} original={result.expected} existing={result.existing} />
       <label>Original reviewed import<textarea className="document-preview" readOnly value={result.expected} /></label>
       <label>Existing Brain note<textarea className="document-preview" readOnly value={result.existing} /></label>
       <button type="button" onClick={() => { setResult(undefined); setNotice("Comparison cleared from this view."); }}>Clear comparison</button>

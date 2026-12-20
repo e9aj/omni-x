@@ -5,7 +5,9 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
       (Test-Path -LiteralPath $fullPath)) { throw 'Profile export fixture must be a new file inside RUNNER_TEMP' }
   Refresh-DesktopWindow
   $ownerProcess = $window.Current.ProcessId
-  Invoke-DesktopButton $controlName -ForcePointer
+  # The export opens a native modal. Activate only the exact focused button,
+  # once, so a stale WebView pointer rectangle cannot target another action.
+  Invoke-ExactFocusedDesktopButton $controlName
   $root = [System.Windows.Automation.AutomationElement]::RootElement
   $dialog = $null
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
@@ -20,7 +22,17 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
     if ($dialog) { break }
     Start-Sleep -Milliseconds 100
   }
-  if (-not $dialog) { throw 'The owned profile save dialog did not open' }
+  if (-not $dialog) {
+    $noticeClass = 'unavailable'
+    foreach ($case in @(
+      @{ text = 'Profile export could not be confirmed'; kind = 'export_error' },
+      @{ text = 'Profile export cancelled'; kind = 'cancelled' },
+      @{ text = 'Exported'; kind = 'completed_without_dialog' }
+    )) {
+      try { if (Find-DesktopTextContaining $case.text 1) { $noticeClass = $case.kind; break } } catch { }
+    }
+    throw "The owned profile save dialog did not open: notice_class=$noticeClass activation=$script:LastDesktopButtonActivation"
+  }
   $dialogHandle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
   if ($dialogHandle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
     throw 'The profile save dialog does not own foreground'

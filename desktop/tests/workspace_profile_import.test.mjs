@@ -18,7 +18,7 @@ const appearance = { theme: 'dark', density: 'comfortable', fontSize: 14, sideba
 const portable = { version: 1, name: 'Portable workspace', appearance, sidebarCollapsed: true, communication: 'concise', reasoning: 'low' };
 
 test('exports only portable preferences and requires an exact reviewed source before create-only import', () => {
-  const exported = exportableWorkspaceProfile({ ...portable, provider: 'paid-provider', model: 'paid-model', workforceId: 'private-team', brainNotePath: 'private.md' });
+  const exported = exportableWorkspaceProfile({ ...portable, appearance: { ...appearance, legacyPath: 'private-path' }, provider: 'paid-provider', model: 'paid-model', workforceId: 'private-team', brainNotePath: 'private.md' });
   assert.deepEqual(exported, portable);
   const raw = JSON.stringify(exported);
   const review = reviewWorkspaceProfileImport(raw, ['Existing'], 1);

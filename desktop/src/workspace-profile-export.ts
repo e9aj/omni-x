@@ -8,10 +8,12 @@ export function exportableWorkspaceProfile(item: {
   communication?: PortableWorkspaceProfile["communication"];
   reasoning?: PortableWorkspaceProfile["reasoning"];
 }): PortableWorkspaceProfile {
+  const { theme, density, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion, accent } = item.appearance;
   return {
     version: 1,
     name: item.name,
-    appearance: { ...item.appearance },
+    // Saved preferences can contain legacy or unrecognised fields at runtime.
+    appearance: { theme, density, fontSize, sidebarWidth, contextWidth, contextVisible, reducedMotion, accent },
     sidebarCollapsed: item.sidebarCollapsed,
     communication: item.communication ?? "balanced",
     reasoning: item.reasoning ?? "standard",

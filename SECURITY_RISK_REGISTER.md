@@ -862,3 +862,7 @@ P0-06 remains open. Interleaved measurements reduce time-order bias while leavin
 ### 20 December 2026 - Review of imported findings
 
 Guardian report inspection uses the exact backend-previewed SHA-256 and bounded rule metadata. It excludes raw messages, code and paths from the new display. Import continues to recheck the digest and current authorisation. Source claims remain unverified. P0-05 and P0-06 retain their existing open status pending hosted evidence.
+
+### 20 December 2026 - Deferred pin recovery and migration worklists
+
+The deferred pin read remains read-only and pin edits stay disabled until a valid snapshot is available. The migration worklist is unencrypted metadata and requires explicit review before saving a new file. P0-06 remains open until comparable hosted startup measurements establish any effect. Production LPAC restrictions remain disabled.

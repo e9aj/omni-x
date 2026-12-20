@@ -7,7 +7,7 @@ import type { ModelInfo } from "./model-view-types";
 import type { ProfilePreferences } from "./profile-settings-types";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
-import { scheduleWorkspaceFrame } from "./startup-frame";
+import { scheduleDeferredWorkspaceWork, scheduleWorkspaceFrame } from "./startup-frame";
 import { loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
 import { Suspense, lazy, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { FeatureLoadBoundary } from "./FeatureLoadBoundary";
@@ -696,10 +696,25 @@ export function App() {
   const [temporaryChatStatus, setTemporaryChatStatus] = useState("");
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [initialPins] = useState(() => readPinnedConversations(() => localStorage));
-  const pinnedSnapshot = useRef(initialPins);
-  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(initialPins?.ids ?? []);
-  const [pinnedStorageError, setPinnedStorageError] = useState(!initialPins);
+  const [booting, setBooting] = useState(true);
+  const pinnedSnapshot = useRef<ReturnType<typeof readPinnedConversations>>(null);
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>([]);
+  const [pinsLoaded, setPinsLoaded] = useState(false);
+  const [pinnedStorageError, setPinnedStorageError] = useState(false);
+  useEffect(() => {
+    if (booting) return;
+    return scheduleDeferredWorkspaceWork(
+      callback => window.requestAnimationFrame(callback), frame => window.cancelAnimationFrame(frame),
+      callback => window.setTimeout(callback, 0), timer => window.clearTimeout(timer),
+      () => {
+        const loaded = readPinnedConversations(() => localStorage);
+        pinnedSnapshot.current = loaded;
+        setPinnedSessionIds(loaded?.ids ?? []);
+        setPinnedStorageError(!loaded);
+        setPinsLoaded(true);
+      },
+    );
+  }, [booting]);
   const [pinnedLimitNotice, setPinnedLimitNotice] = useState(false);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [sessionsRefresh, setSessionsRefresh] = useState(0);
@@ -780,7 +795,6 @@ export function App() {
   const streamTextRef = useRef("");
   const [streamStatus, setStreamStatus] = useState("");
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
-  const [booting, setBooting] = useState(true);
   const [chatStartupReady, setChatStartupReady] = useState(false);
   // Defer read-only conversation hydration until the existing accessible-input
   // frame. Other sections can still request their data immediately.
@@ -7563,6 +7577,7 @@ export function App() {
   function reloadPinnedConversations() {
     const loaded = readPinnedConversations(() => localStorage);
     pinnedSnapshot.current = loaded;
+    setPinsLoaded(true);
     setPinnedStorageError(!loaded);
     if (loaded) setPinnedSessionIds(loaded.ids);
   }
@@ -7571,7 +7586,7 @@ export function App() {
     const title = item.title || "Untitled conversation";
     return <div className="recent-session-row" key={item.id}>
       <button type="button" className={`recent-session${item.id === sessionId ? " active" : ""}`} title={title} onClick={() => { navigateTo("Chat", "Chat"); void openSession(item.id); }}><Icon name="chat" size={15} /><span>{title}</span></button>
-      <button type="button" className="recent-session-pin" disabled={pinnedStorageError} aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
+      <button type="button" className="recent-session-pin" disabled={!pinsLoaded || pinnedStorageError} aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
     </div>;
   };
   const screenCropOutline = screenCropOutlineStyle();

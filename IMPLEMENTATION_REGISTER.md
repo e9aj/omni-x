@@ -1428,3 +1428,9 @@ The hosted startup experiment interleaves three fresh and reused-profile product
 Guardian now offers a local, digest-bound, paginated view of reported rules and severities before importing Bandit or SARIF findings. The preview excludes messages and source paths. The two focused frontend tests and TypeScript passed. Skill selection review shows other enabled name matches without loading their instructions. Seven focused Python tests and TypeScript passed. Goal sensitive-evidence pause tests also cover stale digests and repeated calls.
 
 The exact bf1350b full Python and frontend build validations are running in a separate checkout. Hosted validation is pending. These checks do not establish production LPAC isolation.
+
+### 20 December 2026 - Deferred startup work
+
+Pinned-conversation storage is now read after a workspace frame and a subsequent task. Pin editing remains disabled until the read completes, and storage failures retain the existing recovery controls. Three scheduler tests and TypeScript passed. This removes one synchronous bounded storage read from initial render. The effect on accessible-input latency has not been measured.
+ 
+Migration also exports a reviewed worklist of skipped and truncated source positions with fixed reasons and the source fingerprint. The save rechecks the source coverage and excludes titles and conversation text. Focused tests and TypeScript passed.

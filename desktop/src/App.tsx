@@ -45,7 +45,8 @@ import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { SECURITY_NEXT_ACTIONS, type SecurityFinding, type SecurityAssessment, type SecurityNextAction, type SecurityRemediationWorklist } from "./security-types";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
-import { matchesPlainQueueHead, planPlainQueueBatch, samePlainQueuePlan } from "./queue-dispatch-plan";
+import { planPlainQueueBatch, samePlainQueuePlan } from "./queue-dispatch-plan";
+import { matchesReviewedQueueHead, type ReviewedQueueEntry } from "./queue-reviewed-batch";
 import { isQueuedTextFile, matchesQueuedTextFiles, readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment, type SelectedQueueTextFile } from "./queued-note-attachment";
 import { readQueueAttachmentSource } from "./queue-attachment-source";
 import type { MigrationBatchItem, MigrationReviewReceipt } from "./migration-batch";
@@ -122,6 +123,7 @@ const GoalModelOutline = lazy(() => import("./GoalModelOutline"));
 const ConnectionCompatibilityReview = lazy(() => import("./ConnectionCompatibilityReview").then((module) => ({ default: module.ConnectionCompatibilityReview })));
 const ConnectionCatalogueReview = lazy(() => import("./ConnectionCatalogueReview"));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
+const QueueProtectedBatchReview = lazy(() => import("./QueueProtectedBatchReview"));
 const QueueLocalTextImport = lazy(() => import("./QueueLocalTextImport"));
 const QueueSendReconciliation = lazy(() => import("./QueueSendReconciliation"));
 const WorkforceLearningDashboard = lazy(() => import("./WorkforceLearningDashboard"));
@@ -740,7 +742,7 @@ export function App() {
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
-  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; policySha256: string; items: Array<{ id: string; content: string }>; stopBeforeAttachment: boolean } | null>(null);
+  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; policySha256: string; items: ReviewedQueueEntry[]; stopBeforeAttachment: boolean } | null>(null);
   const queueStartLockRef = useRef(false);
   const queueSubmitSequenceRef = useRef(0);
   const queueSubmitRef = useRef<{ revision: number; sessionId: string; id: string; content: string; automatic: boolean } | null>(null);
@@ -2831,14 +2833,40 @@ export function App() {
     } finally { queueRevisionSavingRef.current = false; setQueueRevisionSaving(false); }
   }
 
-  function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false) {
+  function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false, reviewed?: ReviewedQueueEntry) {
     if (queueStartLockRef.current || !sessionId) return;
+    if (reviewed && !matchesReviewedQueueHead(item, reviewed)) return;
+    if (item.attachment && !reviewed) return;
     queueStartLockRef.current = true;
     const revision = ++queueSubmitSequenceRef.current;
-    queueSubmitRef.current = { revision, sessionId, id: item.id, content: item.content, automatic: automaticContinuation };
-    setPrompt(item.content);
+    const draft = reviewed?.draft ?? item.content;
+    if (item.attachment) setQueuedNoteReview({ itemId: item.id, draft, attachment: item.attachment });
+    queueSubmitRef.current = { revision, sessionId, id: item.id, content: draft, automatic: automaticContinuation };
+    setPrompt(draft);
     setQueuedDraftId(item.id);
     setQueueSubmitRevision(revision);
+  }
+
+  function startReviewedProtectedBatch(entries: ReviewedQueueEntry[], policy: { provider: string; model: string; mode: string; queue_policy_sha256?: string }) {
+    if (prompt.trim() || queuedDraftIdRef.current) {
+      setQueueDraftError("Send or clear the current composer draft before starting this batch. Nothing was sent.");
+      return;
+    }
+    if (!sessionId || sessionIdRef.current !== sessionId || runningRef.current || queueStartLockRef.current || !status.connected ||
+        policy.mode !== "FREE" || policy.provider === "chatgpt" || !/^[a-f0-9]{64}$/.test(policy.queue_policy_sha256 ?? "") ||
+        !entries.length || entries.length > 5 || !entries.every((entry, index) => matchesReviewedQueueHead(queuedMessages[index], entry))) {
+      setQueueDraftError("The displayed queue or policy changed. Refresh and review the batch again. Nothing was sent.");
+      return;
+    }
+    autoContinueQueueRef.current = true;
+    setAutoContinueQueue(true);
+    autoQueueRemainingRef.current = entries.length;
+    autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model,
+      policySha256: policy.queue_policy_sha256!, items: entries, stopBeforeAttachment: false };
+    providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
+    setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
+    setQueueDraftError("");
+    stageQueuedMessage(queuedMessages[0], true, entries[0]);
   }
 
   useEffect(() => {
@@ -2917,7 +2945,7 @@ export function App() {
         }
         const authorised = plan.items;
         if (!authorised.length || authorised[0].id !== head.id || authorised[0].content !== head.content) throw new Error("The queued batch could not be authorised against the current FIFO order.");
-        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, policySha256: policy.queue_policy_sha256!, items: authorised, stopBeforeAttachment: plan.boundary === "attachment" };
+        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, policySha256: policy.queue_policy_sha256!, items: authorised.map(item => ({ ...item, draft: item.content })), stopBeforeAttachment: plan.boundary === "attachment" };
         autoQueueRemainingRef.current = authorised.length;
       } else {
         autoQueueBatchRef.current = null;
@@ -3258,7 +3286,7 @@ export function App() {
                 const next = current.queue?.[0];
                 const authorised = batch.items[0];
                 publishQueuedMessages(current.queue ?? []);
-                if (!matchesPlainQueueHead(next, authorised)) {
+                if (!matchesReviewedQueueHead(next, authorised)) {
                   autoQueueRemainingRef.current = 0;
                   autoQueueBatchRef.current = null;
                   setQueueDraftError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
@@ -3266,7 +3294,7 @@ export function App() {
                 }
                 setModelsError(undefined);
                 setPendingQueueContinuation(undefined);
-                stageQueuedMessage(next, true);
+                stageQueuedMessage(next, true, authorised);
               } catch {
                 stopQueueContinuation();
                   setQueueDraftError("Automatic queue continuation stopped; the next item remains saved. Check the connection before trying again.");
@@ -7615,7 +7643,11 @@ export function App() {
                 setAutoContinueQueue(enabled);
                 if (!enabled) stopQueueContinuation();
               }} /> After I start the FIFO head, continue through up to five unchanged plain messages before the first attachment or review boundary (Strict Free only)</label>
-              {queuedMessages.some((item) => item.attachment) && <p className="muted">Automatic continuation stops before an attachment. Open and review each attached item before sending it explicitly.</p>}
+              {queuedMessages.some((item) => item.attachment) && <p className="muted">Plain-message continuation stops before attachments. Protected file copies can join a separately reviewed Strict Free batch. Live Brain references still require an individual review and send.</p>}
+              {sessionId && queuedMessages.some(item => isQueuedTextFile(item.attachment)) && <Suspense fallback={<p role="status">Loading protected batch review…</p>}>
+                <QueueProtectedBatchReview sessionId={sessionId} disabled={running || sessionLoading || !status.connected}
+                  onStart={startReviewedProtectedBatch} />
+              </Suspense>}
               {autoContinueQueue && <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>}
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>

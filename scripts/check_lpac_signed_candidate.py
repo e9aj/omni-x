@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 if __package__:
@@ -42,6 +43,23 @@ def _write_synthetic_attestation(bundle: Path) -> str:
     return pin
 
 
+def _signed_cases(created: int):
+    """Fixed protocol cases for the signed product launcher, never a provider route."""
+    source = 'password = "synthetic-placeholder"\n'
+    guardian = {"version": 1, "kind": "python_secret_candidates", "source": source}
+    encode = lambda value: json.dumps(value, separators=(",", ":")).encode("ascii") + b"\n"
+    return (
+        ("broker-valid", "--provider-broker-worker", lambda h: _broker_request(h, created, False), True, 0,
+         {"type": "provider_request", "request_id": "a" * 43}),
+        ("broker-forged-parent", "--provider-broker-worker", lambda h: _broker_request(h, created, True), True, 1,
+         {"type": "error", "error": "Provider broker handshake failed"}),
+        ("guardian-valid", "--guardian-secret-worker", encode(guardian), False, 0,
+         {"version": 1, "sha256": hashlib.sha256(source.encode()).hexdigest(), "line_count": 1, "lines": [1]}),
+        ("guardian-extra-authority", "--guardian-secret-worker", encode(guardian | {"path": "synthetic"}), False, 1,
+         {"error": "Guardian isolated review failed"}),
+    )
+
+
 def check_signed_candidate(bundle: Path) -> bool:
     """Exercise real signed staging and token checks with synthetic inputs only."""
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
@@ -58,30 +76,41 @@ def check_signed_candidate(bundle: Path) -> bool:
 
     pin = _write_synthetic_attestation(bundle)
 
-    source = 'password = "synthetic-placeholder"\n'
-    request = json.dumps({"version": 1, "kind": "python_secret_candidates", "source": source},
-                         separators=(",", ":")).encode() + b"\n"
-    expected = {"version": 1, "sha256": hashlib.sha256(source.encode()).hexdigest(),
-                "line_count": 1, "lines": [1]}
     created = current_windows_creation_time()
     results = []
     # No product route or persistent pin is changed. This checks the real
     # product_runtime launcher, signed staging and suspended-token policies.
     with patch.object(windows_lpac_worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True), patch.object(
             worker_bundle_attestation, "PRODUCT_WORKER_SIGNING_KEY_SHA256", pin):
-        for kind, argument, payload, watch, wanted in (
-            ("broker", "--provider-broker-worker", lambda handle: _broker_request(handle, created, False), True,
-             {"type": "provider_request", "request_id": "a" * 43}),
-            ("guardian", "--guardian-secret-worker", request, False, expected),
-        ):
+        for kind, argument, payload, watch, expected_code, wanted in _signed_cases(created):
+            credential_result = []
+
+            def check_credentials(handle):
+                nonlocal reason
+                reason = "credential_boundary"
+                result = _synthetic_dpapi_denial(handle) is True
+                credential_result.append(result)
+                if result:
+                    reason = "launcher_unavailable"
+                return result
+
+            reason = "launcher_unavailable"
             try:
                 code, output, error = _run_case(bundle / "omnix-isolated-worker.exe", argument, payload,
                                                 parent_watch=watch, product_runtime=True,
-                                                token_check=_synthetic_dpapi_denial)
-                passed = code == 0 and len(error) <= 4096 and response_category(output, wanted) == "expected"
+                                                token_check=check_credentials)
+                if credential_result != [True]:
+                    reason = "credential_boundary"
+                elif code != expected_code or len(error) > 4096:
+                    reason = "exit_or_stream"
+                else:
+                    reason = "response" if response_category(output, wanted) != "expected" else "passed"
+                passed = reason == "passed"
+            except (TimeoutError, subprocess.TimeoutExpired):
+                passed, reason = False, "timeout"
             except (OSError, ValueError, RuntimeError):
                 passed = False
             results.append(passed)
-            print(f"Hosted signed product launcher: kind={kind} result={'passed' if passed else 'failed'}; "
+            print(f"Hosted signed product launcher: kind={kind} result={'passed' if passed else 'failed'} reason={reason}; "
                   "synthetic key and DPAPI token impersonation only")
     return all(results)

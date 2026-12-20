@@ -54,11 +54,18 @@ def test_signed_launcher_requires_actual_token_credential_check(monkeypatch, tmp
 
     def run_case(executable, argument, payload, **kwargs):
         assert kwargs["product_runtime"] is True
-        assert kwargs["token_check"] is credential_check
         assert worker.PRODUCT_LPAC_RUNTIME_VERIFIED is True
         assert attestation.PRODUCT_WORKER_SIGNING_KEY_SHA256 == "a" * 64
         if not kwargs["token_check"](argument):
             raise ValueError("credential access observed")
+        if callable(payload):
+            forged = json.loads(payload(42))["parent_created"] != 123
+            if forged:
+                return 1, json.dumps({"type": "error", "error": "Provider broker handshake failed"}).encode(), b""
+            response = {"type": "provider_request", "request_id": "a" * 43}
+            return 0, json.dumps(response).encode(), b""
+        if "path" in json.loads(payload):
+            return 1, json.dumps({"error": "Guardian isolated review failed"}).encode(), b""
         if argument == "--provider-broker-worker":
             response = {"type": "provider_request", "request_id": "a" * 43}
         else:
@@ -70,6 +77,20 @@ def test_signed_launcher_requires_actual_token_credential_check(monkeypatch, tmp
     monkeypatch.setattr(candidate, "_synthetic_dpapi_denial", credential_check)
     monkeypatch.setattr(candidate, "_run_case", run_case)
     assert candidate.check_signed_candidate(bundle) is credential_denied
-    assert checks == ["--provider-broker-worker", "--guardian-secret-worker"]
+    assert checks == ["--provider-broker-worker", "--provider-broker-worker",
+                      "--guardian-secret-worker", "--guardian-secret-worker"]
     assert worker.PRODUCT_LPAC_RUNTIME_VERIFIED is False
     assert attestation.PRODUCT_WORKER_SIGNING_KEY_SHA256 is None
+
+
+def test_signed_cases_bind_rejections_to_fixed_inputs():
+    from scripts.check_lpac_signed_candidate import _signed_cases
+
+    cases = {name: (argument, payload, watch, code, expected)
+             for name, argument, payload, watch, code, expected in _signed_cases(123)}
+    assert set(cases) == {"broker-valid", "broker-forged-parent", "guardian-valid", "guardian-extra-authority"}
+    assert cases["broker-valid"][2:4] == (True, 0)
+    assert cases["broker-forged-parent"][2:4] == (True, 1)
+    extra = cases["guardian-extra-authority"]
+    assert json.loads(extra[1])["path"] == "synthetic"
+    assert extra[3] == 1

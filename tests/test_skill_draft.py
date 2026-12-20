@@ -367,7 +367,15 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
                                         "outcome_sha256": fresh["source_outcome_sha256"]})
         server.approvals.request = lambda action: approvals.append(action) or True
         with send(payload) as response:
-            created = json.load(response)["skill"]
+            result = json.load(response)
+            created = result["skill"]
+        assert result["provenance_recorded"] is True
+        from omnix.skill_candidate_provenance import workflow_candidate_history
+        provenance = workflow_candidate_history(store, created["name"])
+        assert provenance["workflow_id"] == workflow_id
+        assert provenance["definition_sha256"] == fresh["source_workflow_sha256"]
+        with urllib.request.urlopen(urllib.request.Request(url.replace("/skills/draft", f"/skills/{created['name']}/inspect"), headers=headers), timeout=5) as response:
+            assert json.load(response)["workflow_provenance"] == provenance
         assert created["name"] == fresh["name"] and created["installed"] is True and created["enabled"] is False
         assert workflow_id in approvals[-1] and fresh["source_workflow_sha256"] in approvals[-1]
         assert "private new result" not in json.dumps(created)

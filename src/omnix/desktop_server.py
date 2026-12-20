@@ -772,7 +772,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if not name or len(name) > 120 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ." for char in name):
                     raise ValueError("invalid skill name")
-                self._json(200, self.server.skills.inspect(name))
+                snapshot = self.server.skills.inspect(name)
+                from .skill_candidate_provenance import workflow_candidate_history
+                if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) and len(name) <= 64:
+                    snapshot["workflow_provenance"] = workflow_candidate_history(self.server.tasks.store, name)
+                self._json(200, snapshot)
             except KeyError:
                 self._json(404, {"error": "unknown skill"})
             except (ValueError, OSError, UnicodeError):
@@ -2391,7 +2395,22 @@ class Handler(BaseHTTPRequestHandler):
                             f"{action}; reviewed workflow source {workflow_source['workflow_id']} definition SHA-256 {workflow_source['sha256']} outcomes SHA-256 {workflow_source['outcome_sha256']}")
                 record = self.server.skills.create_draft(body["name"], body["description"], body["instructions"],
                                                          approve, source_check=source_check)
-                self._json(200, {"skill": self.server.skill_payload(record)})
+                recorded = False
+                if "source_workflow" in body:
+                    import sqlite3
+                    from .skill_candidate_provenance import workflow_candidate_detail
+                    try:
+                        snapshot = self.server.skills.inspect(record.name)
+                        expected = f"---\nname: {body['name']}\ndescription: {body['description'].strip()}\n---\n\n{body['instructions'].strip()}\n"
+                        if snapshot["content"] != expected or len(snapshot["manifest"]["files"]) != 1:
+                            raise ValueError("Created skill changed before provenance recording.")
+                        detail = workflow_candidate_detail(workflow_source["workflow_id"], workflow_source["sha256"],
+                                                           workflow_source["outcome_sha256"], snapshot["sha256"])
+                        self.server.tasks.store.record_skill_event(record.name, "workflow-candidate-created", detail)
+                        recorded = True
+                    except (ValueError, OSError, sqlite3.Error):
+                        pass  # The disabled draft already exists. Never repeat its creation.
+                self._json(200, {"skill": self.server.skill_payload(record), **({"provenance_recorded": recorded} if "source_workflow" in body else {})})
             elif self.path == "/v1/skills/draft-revision":
                 import sqlite3
                 from .skill_revision_history import revision_detail

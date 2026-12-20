@@ -165,6 +165,7 @@ const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
+const SkillWorkflowProvenance = lazy(() => import("./SkillWorkflowProvenance"));
 const SkillSelectionReview = lazy(() => import("./SkillSelectionReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const SkillLocalInstall = lazy(() => import("./SkillLocalInstall"));
@@ -6415,12 +6416,14 @@ export function App() {
     try {
       const result = skillRevisionSource
         ? await invoke<{ skill: SkillItem; lineage_recorded: boolean }>("backend_skill_draft_revision", { sourceName: skillRevisionSource.name, sourceSha256: skillRevisionSource.sha256, name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions })
-        : await invoke<{ skill: SkillItem }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null, sourceWorkflow: skillWorkflowSource ?? null });
+        : await invoke<{ skill: SkillItem; provenance_recorded?: boolean }>("backend_skill_draft", { name: skillDraftName.trim(), description: skillDraftDescription.trim(), instructions: skillDraftInstructions, sourceWorkforce: skillCandidateSource ?? null, sourceWorkflow: skillWorkflowSource ?? null });
       setSkills((items) => [result.skill, ...items.filter((item) => item.name !== result.skill.name)]);
       setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions("");
       setSkillDraftSourceNotice(""); setSkillRevisionSource(undefined); setSkillCandidateSource(undefined); setSkillWorkflowSource(undefined);
       setModelsError(skillRevisionSource && !("lineage_recorded" in result && result.lineage_recorded)
-        ? "The disabled draft was created, but its revision history could not be recorded. Review the saved skill before trying again." : undefined);
+        ? "The disabled draft was created, but its revision history could not be recorded. Review the saved skill before trying again."
+        : skillWorkflowSource && !("provenance_recorded" in result && result.provenance_recorded)
+          ? "The disabled draft was created, but its workflow source could not be recorded. Review the saved skill before trying again." : undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setSkillDraftSaving(false); }
   }
@@ -8734,6 +8737,7 @@ export function App() {
             </p>
             {skillReview && <FeatureLoadBoundary feature="Skill package changes"><Suspense fallback={<p role="status">Loading package changes…</p>}>
               <SkillPackageDriftReview value={skillReview.review_drift} currentDigest={skillReview.sha256} />
+              <SkillWorkflowProvenance review={skillReview} />
             </Suspense></FeatureLoadBoundary>}
             {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><p className="skill-manifest-digest" role="status" aria-label={`Package manifest SHA-256 ${skillReview.sha256}`}>Package manifest SHA-256 <code>{skillReview.sha256}</code></p><p className="muted">The manifest hashes every regular file in this package. Binary, large and excess text files are listed but not displayed. Packages that declare external dependencies or link to sibling/remote skills are blocked. Skill scripts are not executed. Instructions are untrusted, and this review does not provide runtime isolation; natural-language references cannot be exhaustively checked.</p>{Boolean(skillReview.external_skill_references?.length) && <p className="muted">Blocked external skill references: {skillReview.external_skill_references?.join(", ")}</p>}<pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details>{skills.some((item) => item.name === skillReview.name && item.source === "omnix-custom" && item.installed) && <button type="button" onClick={() => stageSkillRevision()}>Stage separate revision</button>}<button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}

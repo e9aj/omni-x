@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buildGoalOutlineFile, parseGoalOutlineFile, previousGoalOutline, GOAL_OUTLINE_FILE_LIMIT, type GoalOutline, type GoalOutlineUndo } from "./goal-outline-file";
+import { saveReviewedJson } from "./save-reviewed-json";
 
 export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, onRestore, exportOnly = false }: {
   objective: string; criteria: string; disabled: boolean; onStage: (outline: GoalOutline) => void;
@@ -9,7 +10,9 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
   const [confirmed, setConfirmed] = useState(false);
   const [undo, setUndo] = useState<GoalOutlineUndo>();
   const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const generation = useRef(0);
+  useEffect(() => () => { generation.current++; }, []);
   const snapshot = JSON.stringify([objective, criteria]);
   const latest = useRef(snapshot);
   latest.current = snapshot;
@@ -33,11 +36,20 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
       setPreview({ kind: "import", json, value, before }); setNotice("");
     } catch (error) { if (generation.current === token) setNotice(error instanceof Error ? error.message : "Unable to read outline."); }
   }
-  function download() {
-    if (!preview || preview.kind !== "export" || !current || !confirmed) return;
-    const url = URL.createObjectURL(new Blob([preview.json], { type: "application/json" }));
-    const link = document.createElement("a"); link.href = url; link.download = "omnix-goal-outline.json"; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000); reset(); setNotice("Reviewed outline download requested.");
+  async function save() {
+    if (!preview || preview.kind !== "export" || !current || !confirmed || saving) return;
+    const token = generation.current;
+    setSaving(true); setNotice("");
+    try {
+      const saved = await saveReviewedJson("goal-outline", preview.json);
+      if (generation.current !== token) return;
+      reset();
+      setNotice(saved ? "Reviewed outline saved to the selected new local file." : "Save cancelled. No file was created.");
+    } catch {
+      if (generation.current === token) {
+        reset(); setNotice("The outline save could not be confirmed. Check the selected location before retrying.");
+      }
+    } finally { setSaving(false); }
   }
   function stage() {
     if (!preview || preview.kind !== "import" || !current || !confirmed || undo) return;
@@ -51,7 +63,7 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
   }
   return <details className="candidate" open={exportOnly || undefined}><summary>{exportOnly ? "Export saved goal outline" : "Transfer a local goal outline"}</summary>
     <p>Files contain the objective and criteria only. They may contain private information. Permissions, budgets, agents and execution history are excluded.</p>
-    <fieldset disabled={disabled}><legend>Local outline file</legend>
+    <fieldset disabled={disabled || saving}><legend>Local outline file</legend>
       <button type="button" onClick={exportPreview}>Preview outline export</button>
       {!exportOnly && <label>Choose an OMNI-X outline JSON file<input type="file" accept=".json,application/json" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ""; void choose(file);
@@ -62,7 +74,7 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
           <p>Selected outline replaces the current unsaved outline and resets priority, allowances and agent selection to defaults. Paid inference remains off.</p></>}
         <label>Exact outline JSON<textarea readOnly rows={8} value={preview.json} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed the full outline and its private information</label>
-        {preview.kind === "export" ? <button type="button" disabled={!confirmed} onClick={download}>Download reviewed outline</button> :
+        {preview.kind === "export" ? <button type="button" disabled={!confirmed || saving} onClick={() => void save()}>{saving ? "Saving reviewed outline…" : "Save reviewed outline"}</button> :
           <button type="button" disabled={!confirmed || Boolean(undo)} onClick={stage}>Stage reviewed outline</button>}
       </>}
       {preview && <button type="button" onClick={reset}>Discard outline review</button>}

@@ -31,7 +31,27 @@ RESULTS = {
     83: "other_loader_error", 84: "activation_error", 85: "image_format_error",
     86: "invalid_parameter", 87: "signature_error", 93: "stage_unavailable",
     97: "unexpected_image", 98: "identity_unverified", 99: "directory_setup_failed",
+    88: "resource_data_missing", 89: "resource_type_missing",
+    90: "resource_name_missing", 91: "resource_language_missing",
 }
+
+ACTCTX_RESULTS = RESULTS | {0: "context_created"}
+
+
+def probe_variants(compiler: str, bundle: Path):
+    """Compile separate fixed probes; neither variant accepts runtime arguments."""
+    for label, cfg, results in (("load", [], RESULTS), ("actctx", ["--cfg", "actctx_probe"], ACTCTX_RESULTS)):
+        probe = bundle / f"omnix-lpac-native-{label}-probe.exe"
+        if probe.exists():
+            raise ValueError("unexpected probe identity")
+        compiled = subprocess.run([compiler, "-O", "--edition=2021", *cfg, "-C", "panic=abort", "-C",
+                                   "default-linker-libraries=no", "-C", "link-arg=/ENTRY:mainCRTStartup",
+                                   "-C", "link-arg=/SUBSYSTEM:CONSOLE", str(SOURCE), "-o", str(probe)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
+        if compiled.returncode != 0 or not probe.is_file():
+            raise ValueError("native probe compilation failed")
+        verify_probe_imports(probe)
+        yield label, probe, results
 
 
 def verify_probe_imports(executable: Path) -> None:
@@ -64,27 +84,18 @@ def run() -> None:
     with tempfile.TemporaryDirectory(prefix="omnix-lpac-native-load-", dir=temporary) as folder:
         bundle = Path(folder) / "bundle"
         copy_bundle(BUNDLE, bundle, executable_name="omnix-isolated-worker.exe")
-        probe = bundle / "omnix-lpac-native-load-probe.exe"
-        if probe.exists():
-            raise ValueError("unexpected probe identity")
-        compiled = subprocess.run([compiler, "-O", "--edition=2021", "-C", "panic=abort", "-C",
-                                   "default-linker-libraries=no", "-C", "link-arg=/ENTRY:mainCRTStartup",
-                                   "-C", "link-arg=/SUBSYSTEM:CONSOLE", str(SOURCE), "-o", str(probe)],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
-        if compiled.returncode != 0 or not probe.is_file():
-            raise ValueError("native probe compilation failed")
-        verify_probe_imports(probe)
         host_env = {"SystemRoot": system, "WINDIR": system, "PATH": str(Path(system) / "System32")}
-        host = subprocess.run([str(probe)], env=host_env, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=15, check=False)
-        if host.returncode != 0:
-            raise ValueError("native host positive control failed")
-        print("LPAC native Python load: host=loaded")
-        with LpacWorker(probe, (), stage_bundle=True, immutable_runtime=True) as worker:
-            code = worker.wait(15_000)
-        if code not in RESULTS:
-            raise ValueError("native LPAC result unavailable")
-        print(f"LPAC native Python load: protected={RESULTS[code]}")
+        for label, probe, results in probe_variants(compiler, bundle):
+            host = subprocess.run([str(probe)], env=host_env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=15, check=False)
+            if host.returncode != 0:
+                raise ValueError("native host positive control failed")
+            print(f"LPAC native Python {label}: host={results[0]}")
+            with LpacWorker(probe, (), stage_bundle=True, immutable_runtime=True) as worker:
+                code = worker.wait(15_000)
+            if code not in results:
+                raise ValueError("native LPAC result unavailable")
+            print(f"LPAC native Python {label}: protected={results[code]}")
 
 
 if __name__ == "__main__":

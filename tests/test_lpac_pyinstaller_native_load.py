@@ -56,11 +56,15 @@ def test_fixed_native_probe_compares_host_and_immutable_lpac(tmp_path, monkeypat
     monkeypatch.setattr(probe.subprocess, "run", run)
     monkeypatch.setattr(probe, "LpacWorker", Worker)
     probe.run()
-    worker = next(call for call in calls if call[0] == "worker")
-    assert worker[2:] == ((), {"stage_bundle": True, "immutable_runtime": True})
-    assert len(calls[-2][1]) == 1
+    workers = [call for call in calls if call[0] == "worker"]
+    assert len(workers) == 2
+    assert all(worker[2:] == ((), {"stage_bundle": True, "immutable_runtime": True}) for worker in workers)
+    compiles = [call[1] for call in calls if call[0] == "run" and call[1][0] == "rustc"]
+    assert len(compiles) == 2
+    assert "--cfg" not in compiles[0] and ("--cfg", "actctx_probe") == compiles[1][3:5]
     assert any(call[0] == "imports" for call in calls)
-    assert "host=loaded" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "load: host=loaded" in output and "actctx: host=context_created" in output
     assert list(tmp_path.iterdir()) == []
 
 
@@ -73,6 +77,9 @@ def test_native_fixture_uses_fixed_target_and_single_upstream_load():
     assert body.count("LoadLibraryExW(") == 1
     assert "#![no_std]" in source and "#![no_main]" in source
     assert '#[link(name = "kernel32")]' in source
+    assert "CreateActCtxW(&context)" in body and "ReleaseActCtx(handle)" in body
+    assert "flags: 8" in body and "2usize as *const u16" in body
+    assert "ActivateActCtx" not in source
 
 
 @pytest.mark.parametrize("imports,delay,accepted", [

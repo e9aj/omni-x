@@ -1390,3 +1390,7 @@ The file-dialog harness now resolves a unique documented native filename edit wh
 ### 20 December 2026 - Loopback test transport evidence
 
 The exact 97a4dfe local Python run recorded 2674 passed, 51 skipped and one failure. Windows aborted a read-only synthetic Brain search connection with WinError 10053 before an HTTP status was received. The preceding a7e7960 full run passed 2675 tests with 51 skipped. The fixture now permits up to three attempts only for that specific pre-response Windows abort. Every HTTP assertion remains required. Nine focused tests passed. The 730b905 hosted CI and Security workflows passed.
+
+### 20 December 2026 - Native activation-context comparison
+
+The hosted-only native probe now compares the fixed Python DLL load with a separate creation and release of its embedded activation context. It never activates the context or changes worker permissions. Both probes linked locally with kernel32-only imports and 11 focused tests passed. The earlier File I/O trace showed matching DLL read completions and no decisive loader error. The hosted comparison remains unverified; production isolation stays disabled.

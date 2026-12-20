@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from omnix.config import Settings
 import pytest
 
-from omnix.discovery import _is_explicitly_free, _verified_free_catalogue, choose_free_model, discover_omniroute, selected_free_models
+from omnix.discovery import _is_explicitly_free, _verified_free_catalogue, as_omniroute_settings, choose_free_model, discover_omniroute, selected_free_models
 
 
 class DiscoveryHandler(BaseHTTPRequestHandler):
@@ -26,7 +26,7 @@ def test_discovery_only_selects_explicitly_free_models():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        settings = Settings(base_url=f"http://127.0.0.1:{server.server_port}/v1", request_timeout_seconds=2)
+        settings = Settings(provider="omniroute", base_url=f"http://127.0.0.1:{server.server_port}/v1", request_timeout_seconds=2)
         result = discover_omniroute(settings)
         assert result.reachable is True
         assert [model["id"] for model in result.free_models] == ["free-coder"]
@@ -86,7 +86,7 @@ def test_discovery_does_not_forward_credentials_on_redirect(monkeypatch):
     thread.start()
     monkeypatch.setattr("omnix.discovery.get_secret", lambda _: "synthetic-test-credential")
     try:
-        result = discover_omniroute(Settings(base_url=f"http://127.0.0.1:{server.server_port}/v1"))
+        result = discover_omniroute(Settings(provider="omniroute", base_url=f"http://127.0.0.1:{server.server_port}/v1"))
         assert not result.reachable
         assert received == ["/v1/models"]
         assert "synthetic-test-credential" not in str(result)
@@ -100,6 +100,28 @@ def test_discovery_does_not_forward_credentials_on_redirect(monkeypatch):
                                       "https://example.invalid/v1?token=secret"])
 def test_invalid_discovery_endpoint_does_not_read_credentials(monkeypatch, endpoint):
     monkeypatch.setattr("omnix.discovery.get_secret", lambda _: pytest.fail("credential accessed"))
-    result = discover_omniroute(Settings(base_url=endpoint))
+    result = discover_omniroute(Settings(provider="omniroute", base_url=endpoint))
     assert not result.reachable
     assert "secret" not in str(result)
+
+
+def test_gateway_discovery_never_inherits_another_providers_endpoint(monkeypatch):
+    from omnix import pinned_http
+
+    calls = []
+
+    class Transport:
+        def __init__(self, url, hosts, timeout):
+            calls.append((url, hosts))
+
+        def request(self, *_args, **_kwargs):
+            return 200, b'{"data": []}'
+
+    monkeypatch.setattr(pinned_http, "PinnedHTTP", Transport)
+    monkeypatch.setattr("omnix.discovery.get_secret", lambda _: "synthetic-fixture")
+    other = Settings(provider="openai", base_url="https://other.example.invalid/v1")
+    assert discover_omniroute(other).reachable
+    assert calls == [("http://127.0.0.1:20128/v1/models", ("127.0.0.1",))]
+    assert as_omniroute_settings(other).base_url == ""
+    gateway = Settings(provider="omniroute", base_url="http://127.0.0.1:23456/v1")
+    assert as_omniroute_settings(gateway).base_url == gateway.base_url

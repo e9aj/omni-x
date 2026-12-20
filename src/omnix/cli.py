@@ -16,7 +16,7 @@ from .providers import PROVIDERS, ProviderError
 from .runtime import AgentRuntime
 from .secrets import set_secret
 from .secrets import get_secret, delete_secret, has_secret
-from .discovery import discover_omniroute, choose_free_model
+from .discovery import as_omniroute_settings, discover_omniroute, choose_free_model
 from .store import Store
 from .task_service import TaskService
 
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "onboard":
-        settings = replace(load_settings(), mode="FREE", provider="omniroute")
+        settings = replace(as_omniroute_settings(load_settings()), mode="FREE")
         discovery = discover_omniroute(settings)
         selected = choose_free_model(discovery, "agent tool calling")
         if selected is None:
@@ -439,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     settings = load_settings()
     if args.command in {"run", "chat"} and not (get_secret({"openai":"OPENAI_API_KEY","groq":"GROQ_API_KEY","cerebras":"CEREBRAS_API_KEY","gemini":"GEMINI_API_KEY","mistral":"MISTRAL_API_KEY","openrouter":"OPENROUTER_API_KEY","together":"TOGETHER_API_KEY","deepseek":"DEEPSEEK_API_KEY","anthropic":"ANTHROPIC_API_KEY","omniroute":"OMNIROUTE_API_KEY"}.get(settings.provider, "")) or __import__("os").environ.get({"openai":"OPENAI_API_KEY","groq":"GROQ_API_KEY","cerebras":"CEREBRAS_API_KEY","gemini":"GEMINI_API_KEY","mistral":"MISTRAL_API_KEY","openrouter":"OPENROUTER_API_KEY","together":"TOGETHER_API_KEY","deepseek":"DEEPSEEK_API_KEY","anthropic":"ANTHROPIC_API_KEY"}.get(settings.provider, ""))):
-        candidate = replace(settings, mode="FREE", provider="omniroute")
+        candidate = replace(as_omniroute_settings(settings), mode="FREE")
         discovery = discover_omniroute(candidate)
         selected = choose_free_model(discovery, "agent tool calling")
         if selected:

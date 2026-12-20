@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from .config import Settings
-from .discovery import Discovery, _valid_model_id, discover_omniroute
+from .discovery import Discovery, _valid_model_id, as_omniroute_settings, discover_omniroute
 from .hermes_bridge import extract_tool_calls
 from .providers import ModelClient, ProviderError
 from .store import Store
@@ -18,7 +18,7 @@ class ModelProbe:
     """Bounded, evidence-producing probes for explicitly free OmniRoute models."""
 
     def __init__(self, settings: Settings, store: Store | None = None):
-        self.settings = replace(settings)
+        self.settings = as_omniroute_settings(settings)
         self.store = store or Store()
         self._verified_models: frozenset[str] = frozenset()
         self._tool_models: frozenset[str] = frozenset()

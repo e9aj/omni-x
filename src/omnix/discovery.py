@@ -5,7 +5,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 import time
 from urllib.parse import urlsplit, urlunsplit
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .config import Settings
@@ -21,6 +21,12 @@ class Discovery:
     free_models: list[dict[str, Any]]
     latency_ms: float | None = None
     error: str | None = None
+
+
+def as_omniroute_settings(settings: Settings) -> Settings:
+    """Never carry another provider's endpoint into gateway credential scope."""
+    return replace(settings, provider="omniroute",
+                   base_url=settings.base_url if settings.provider == "omniroute" else "")
 
 
 def _is_explicitly_free(model: dict[str, Any]) -> bool:
@@ -61,6 +67,7 @@ def _verified_free_catalogue(models: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def discover_omniroute(settings: Settings) -> Discovery:
+    settings = as_omniroute_settings(settings)
     base = (settings.base_url or "http://127.0.0.1:20128/v1").rstrip("/")
     started = time.perf_counter()
     try:

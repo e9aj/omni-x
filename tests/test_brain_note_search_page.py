@@ -13,6 +13,37 @@ from omnix.brain_note_listing import extended_note_listing
 from omnix.desktop_server import Handler
 
 
+def _open_read_only_search(request):
+    # Windows can abort a loopback connection before any HTTP status arrives.
+    # This fixture only submits a read-only search. A real HTTP error, timeout
+    # or any other transport error still fails the test immediately.
+    for attempt in range(3):
+        try:
+            return urllib.request.urlopen(request, timeout=3)
+        except ConnectionAbortedError as exc:
+            if getattr(exc, "winerror", None) != 10053 or attempt == 2:
+                raise
+
+
+def test_read_only_search_retries_only_windows_connection_abort(monkeypatch):
+    attempts = []
+    def open_fixture(request, timeout):
+        attempts.append(request)
+        if len(attempts) < 3:
+            error = ConnectionAbortedError("synthetic loopback abort")
+            error.winerror = 10053
+            raise error
+        return "response"
+    monkeypatch.setattr(urllib.request, "urlopen", open_fixture)
+    assert _open_read_only_search("synthetic") == "response"
+    assert len(attempts) == 3
+    def other_error(request, timeout):
+        raise ConnectionAbortedError("other failure")
+    monkeypatch.setattr(urllib.request, "urlopen", other_error)
+    with pytest.raises(ConnectionAbortedError):
+        _open_read_only_search("synthetic")
+
+
 class FixtureVault:
     def __init__(self, contents):
         self.contents = contents
@@ -94,10 +125,10 @@ def test_authenticated_page_reads_only_synthetic_vault(tmp_path, monkeypatch):
     headers = {"Origin": "tauri://localhost", "Content-Type": "application/json"}
     try:
         with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(urllib.request.Request(url, data=payload, headers=headers), timeout=3)
+            _open_read_only_search(urllib.request.Request(url, data=payload, headers=headers))
         assert error.value.code == 401
         headers["Authorization"] = "Bearer synthetic-token"
-        with urllib.request.urlopen(urllib.request.Request(url, data=payload, headers=headers), timeout=3) as response:
+        with _open_read_only_search(urllib.request.Request(url, data=payload, headers=headers)) as response:
             result = json.load(response)
         assert result["writes_performed"] is False
         assert [item["path"] for item in result["results"]] == ["current.md"]
@@ -105,7 +136,7 @@ def test_authenticated_page_reads_only_synthetic_vault(tmp_path, monkeypatch):
         missing = tmp_path / "missing-vault"
         monkeypatch.setenv("OMNIX_VAULT_DIR", str(missing))
         with pytest.raises(urllib.error.HTTPError):
-            urllib.request.urlopen(urllib.request.Request(url, data=payload, headers=headers), timeout=3)
+            _open_read_only_search(urllib.request.Request(url, data=payload, headers=headers))
         assert not missing.exists()
     finally:
         server.shutdown()

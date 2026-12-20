@@ -93,7 +93,8 @@ def test_diagnostics_never_return_raw_output():
     assert details == {"bootstrap_module": "pyimod03_ctypes", "bootstrap_error": "importerror",
                        "bootstrap_winerror": "126", "bootstrap_extension": "_ctypes",
                        "bootstrap_site": "unavailable", "bootstrap_missing": "unavailable",
-                       "bootstrap_extension_cause": "unavailable"}
+                       "bootstrap_extension_cause": "unavailable",
+                       "bootstrap_operation": "unavailable", "bootstrap_capture": "unavailable"}
     assert set(diagnostic_bootstrap_details(b'"bootstrap_module": "private"').values()) == {"unavailable"}
 
 

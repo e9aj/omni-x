@@ -15,8 +15,11 @@ def _bootstrap_details(sample: str) -> tuple[str, str, str, str]:
     if module == "unavailable":
         return module, "unavailable", "unavailable", "unavailable"
     errors = ("permissionerror", "modulenotfounderror", "importerror", "oserror",
-              "runtimeerror", "valueerror", "systemerror", "filenotfounderror")
-    matches = re.findall(r"(?m)^\s*([a-z]+error):", sample)
+              "runtimeerror", "valueerror", "systemerror", "filenotfounderror",
+              "keyerror", "attributeerror", "typeerror", "indexerror", "nameerror",
+              "unboundlocalerror", "assertionerror", "recursionerror", "eoferror",
+              "unicodedecodeerror", "unicodeencodeerror", "syntaxerror", "memoryerror")
+    matches = re.findall(r"(?m)^\s*([a-z]+(?:error|exception)):", sample)
     error = next((name for name in reversed(matches) if name in errors), "unavailable")
     winerror = re.search(r"\[winerror (\d{1,5})\]", sample)
     number = winerror.group(1) if winerror and winerror.group(1) in {
@@ -36,11 +39,43 @@ def _bootstrap_context(sample: str) -> tuple[str, str]:
         "pyimod03_ctypes.py": "ctypes_hook", "pyimod04_pywin32.py": "win32_hook",
         "pyiboot01_bootstrap.py": "boot_script", "omnix_backend_entry.py": "backend_entry",
         "provider_worker.py": "provider_worker", "guardian_isolated_worker.py": "guardian_worker",
+        "<frozen importlib._bootstrap>": "importlib_bootstrap",
+        "<frozen importlib._bootstrap_external>": "importlib_external",
+        "<frozen zipimport>": "zipimport",
     }
     last = frames[-1].replace("\\", "/").rsplit("/", 1)[-1] if frames else ""
     site = sites.get(last, "other" if frames else "unavailable")
     missing = re.search(r"no module named ['\"](_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust)['\"]", sample)
     return site, missing.group(1) if missing else "unavailable"
+
+
+def _bootstrap_operation(sample: str) -> str:
+    """Return only a known final traceback operation, never a frame or path."""
+    if "pyimod" not in sample:
+        return "unavailable"
+    frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line \d+(?:, in ([^\r\n]{1,80}))?', sample)
+    if not frames:
+        return "unavailable"
+    filename, operation = frames[-1]
+    basename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    known_frames = {
+        "<frozen importlib._bootstrap>", "<frozen importlib._bootstrap_external>",
+        "<frozen zipimport>", "pyimod01_archive.py", "pyimod02_importers.py",
+        "pyimod03_ctypes.py", "pyimod04_pywin32.py", "pyiboot01_bootstrap.py",
+    }
+    if basename not in known_frames:
+        return "unavailable"
+    operations = {
+        "<module>": "module", "__init__": "init", "install": "install",
+        "find_spec": "find_spec", "_find_spec": "find_spec",
+        "_find_and_load": "find_and_load", "_find_and_load_unlocked": "find_and_load_unlocked",
+        "_load_unlocked": "load_unlocked", "exec_module": "exec_module",
+        "create_module": "create_module", "get_code": "get_code", "get_data": "get_data",
+        "_get_spec": "get_spec", "_path_isfile": "path_isfile", "_path_stat": "path_stat",
+        "_compile_bytecode": "compile_bytecode", "_call_with_frames_removed": "call_with_frames_removed",
+        "_setup": "setup", "_install": "install",
+    }
+    return operations.get(operation, "unavailable")
 
 
 def _extension_load_cause(sample: str) -> str:
@@ -125,6 +160,8 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "bootstrap_winerror": bootstrap_winerror, "bootstrap_extension": bootstrap_extension,
             "bootstrap_extension_cause": _extension_load_cause(sample),
             "bootstrap_site": bootstrap_site, "bootstrap_missing": bootstrap_missing,
+            "bootstrap_operation": _bootstrap_operation(sample),
+            "bootstrap_capture": "at_limit" if len(stderr) >= _MAX_CAPTURE else "below_limit",
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,
             "exit_hex": f"0x{exit_code & 0xFFFFFFFF:08x}"}

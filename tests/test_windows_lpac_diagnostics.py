@@ -90,3 +90,29 @@ def test_extension_load_reason_is_fixed_and_never_returns_private_text(reason, e
     assert result["bootstrap_extension_cause"] == expected
     assert "private" not in str(result)
     assert classify_lpac_boot(b"unrelated private text", b"", 1, "exit")["bootstrap_extension_cause"] == "unavailable"
+
+
+@pytest.mark.parametrize("exception", ["KeyError", "AttributeError", "TypeError", "IndexError", "NameError",
+                                        "UnboundLocalError", "AssertionError", "UnicodeDecodeError"])
+def test_frozen_importlib_bootstrap_classifies_only_fixed_operations(exception):
+    private = b"private-sensitive-value"
+    trace = (b'  File "pyimod02_importers.py", line 12, in exec_module\n'
+             b'  File "<frozen importlib._bootstrap_external>", line 101, in get_code\n'
+             + exception.encode() + b": " + private)
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_site"] == "importlib_external"
+    assert result["bootstrap_operation"] == "get_code"
+    assert result["bootstrap_error"] == exception.lower()
+    assert result["bootstrap_capture"] == "below_limit"
+    assert private.decode() not in str(result)
+
+
+def test_unknown_bootstrap_frames_and_capture_limit_do_not_expose_content():
+    trace = (b'  File "pyimod02_importers.py", line 12, in exec_module\n'
+             b'  File "C:\\private\\secret.py", line 1, in private_operation\n'
+             b'PrivateError: private-value\n' + b"x" * 4096)
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_site"] == "other"
+    assert result["bootstrap_operation"] == result["bootstrap_error"] == "unavailable"
+    assert result["bootstrap_capture"] == "at_limit"
+    assert "private" not in str(result) and "secret" not in str(result)

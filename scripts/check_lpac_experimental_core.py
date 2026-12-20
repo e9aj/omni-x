@@ -154,11 +154,13 @@ def diagnostic_bootstrap_details(output: bytes) -> dict[str, str]:
     """Read only fixed labels produced by the worker diagnostic."""
     allowed = {
         "bootstrap_module": rb"pyimod01_archive|pyimod02_importers|pyimod03_ctypes|pyimod04_pywin32",
-        "bootstrap_error": rb"permissionerror|modulenotfounderror|importerror|oserror|runtimeerror|valueerror|systemerror|filenotfounderror",
+        "bootstrap_error": rb"permissionerror|modulenotfounderror|importerror|oserror|runtimeerror|valueerror|systemerror|filenotfounderror|keyerror|attributeerror|typeerror|indexerror|nameerror|unboundlocalerror|assertionerror|recursionerror|eoferror|unicodedecodeerror|unicodeencodeerror|syntaxerror|memoryerror",
         "bootstrap_winerror": rb"2|3|5|32|126|127|193|1114|14000|14001",
         "bootstrap_extension": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib",
         "bootstrap_extension_cause": rb"access_denied|module_not_found|procedure_not_found|dll_initialisation_failed|bad_image_format|unclassified",
-        "bootstrap_site": rb"archive|importer|ctypes_hook|win32_hook|boot_script|backend_entry|provider_worker|guardian_worker|other",
+        "bootstrap_site": rb"archive|importer|ctypes_hook|win32_hook|boot_script|backend_entry|provider_worker|guardian_worker|importlib_bootstrap|importlib_external|zipimport|other",
+        "bootstrap_operation": rb"module|init|install|find_spec|find_and_load|find_and_load_unlocked|load_unlocked|exec_module|create_module|get_code|get_data|get_spec|path_isfile|path_stat|compile_bytecode|call_with_frames_removed|setup",
+        "bootstrap_capture": rb"at_limit|below_limit",
         "bootstrap_missing": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust",
     }
     result = {}
@@ -197,9 +199,19 @@ def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
         "loadlibrary_cause": {"access_denied", "module_not_found", "dll_initialisation_failed", "bad_image_format", "unclassified", "unavailable"},
         "bundle_cause": {"archive_extract", "archive_open", "python_bootstrap", "unavailable"},
         "bootstrap_module": {"pyimod01_archive", "pyimod02_importers", "pyimod03_ctypes", "pyimod04_pywin32", "unavailable"},
+        "bootstrap_error": {"permissionerror", "modulenotfounderror", "importerror", "oserror",
+                            "runtimeerror", "valueerror", "systemerror", "filenotfounderror",
+                            "keyerror", "attributeerror", "typeerror", "indexerror", "nameerror",
+                            "unboundlocalerror", "assertionerror", "recursionerror", "eoferror",
+                            "unicodedecodeerror", "unicodeencodeerror", "syntaxerror", "memoryerror", "unavailable"},
+        "bootstrap_winerror": {"2", "3", "5", "32", "126", "127", "193", "1114", "14000", "14001", "unavailable"},
         "bootstrap_extension": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "unavailable"},
         "bootstrap_extension_cause": {"access_denied", "module_not_found", "procedure_not_found", "dll_initialisation_failed", "bad_image_format", "unclassified", "unavailable"},
-        "bootstrap_site": {"archive", "importer", "ctypes_hook", "win32_hook", "boot_script", "backend_entry", "provider_worker", "guardian_worker", "other", "unavailable"},
+        "bootstrap_site": {"archive", "importer", "ctypes_hook", "win32_hook", "boot_script", "backend_entry", "provider_worker", "guardian_worker", "importlib_bootstrap", "importlib_external", "zipimport", "other", "unavailable"},
+        "bootstrap_operation": {"module", "init", "install", "find_spec", "find_and_load", "find_and_load_unlocked",
+                                "load_unlocked", "exec_module", "create_module", "get_code", "get_data", "get_spec",
+                                "path_isfile", "path_stat", "compile_bytecode", "call_with_frames_removed", "setup", "unavailable"},
+        "bootstrap_capture": {"at_limit", "below_limit"},
         "bootstrap_missing": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "_cffi_backend", "_sqlite3", "cryptography", "cryptography.hazmat.bindings._rust", "unavailable"},
     }
     prefixes = {b"Immutable provider boot categories: ": "provider", b"Immutable Guardian boot categories: ": "guardian"}

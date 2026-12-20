@@ -18,6 +18,7 @@ export type CouncilResult = {
     latency_ms: number;
     input_tokens: number;
     output_tokens: number;
+    usage_reported: boolean;
     error?: string | null;
   }>;
 };
@@ -131,7 +132,7 @@ export function CouncilView({
                     </strong>
                     <span>
                       {Math.round(candidate.latency_ms)}ms ·{" "}
-                      {candidate.input_tokens + candidate.output_tokens} tokens
+                      {candidate.usage_reported ? `${candidate.input_tokens + candidate.output_tokens} reported tokens` : "Token usage unavailable"}
                     </span>
                     {candidate.error && <small>{candidate.error}</small>}
                     {candidate.content && <details><summary>Compare this model response</summary><pre>{candidate.content}{candidate.content_truncated ? "\n\n[Response preview truncated at 20,000 characters]" : ""}</pre></details>}

@@ -16,6 +16,7 @@ from .config import Settings
 from .routing import Route, Router
 from .providers import PROVIDERS, verified_zero_price_route
 from .model_ranking import evidence_rank
+from .usage_evidence import reported_usage
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
 
@@ -48,6 +49,7 @@ class Candidate:
     latency_ms: float = 0.0
     estimated_cost: float = 0.0
     error: str | None = None
+    usage_reported: bool = False
     order: int = field(default=0, repr=False)
 
 
@@ -61,6 +63,14 @@ class CouncilResult:
     latency_ms: float
     errors: list[str]
     selection_basis: str = "explicit"
+
+
+def record_council_usage(store, task_id: str, candidate: Candidate) -> None:
+    """Preserve incomplete usage evidence without inventing a zero-token call."""
+    if candidate.usage_reported:
+        store.record_usage(task_id, candidate.provider, candidate.model, candidate.input_tokens, candidate.output_tokens, 0.0)
+    else:
+        store.event(task_id, "provider_usage_unavailable", "Council request did not report a complete token count")
 
 
 class CouncilService:
@@ -172,18 +182,26 @@ class CouncilService:
             for future in as_completed(futures, timeout=max(0.1, config.timeout_seconds)):
                 candidate = future.result()
                 candidates.append(candidate)
-                if self.usage_recorder:
-                    self.usage_recorder(candidate)
         except FuturesTimeoutError:
-            for future in futures:
-                future.cancel()
-            candidates.extend(Candidate(ref.provider, ref.model, error="CouncilTimeout", order=index)
-                              for index, (ref, future) in enumerate(zip(refs, futures)) if not future.done())
+            completed = {candidate.order for candidate in candidates}
+            for index, (ref, future) in enumerate(zip(refs, futures)):
+                if index in completed:
+                    continue
+                if future.done() and not future.cancelled():
+                    candidates.append(future.result())
+                else:
+                    future.cancel()
+                    # A running provider may finish later. Its usage is unknown
+                    # at this checkpoint and must never be counted as zero.
+                    candidates.append(Candidate(ref.provider, ref.model, error="CouncilTimeout", order=index))
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         # Preserve the user's configured model order. Completion speed and
         # lexical properties are not evidence that one answer is more correct.
         candidates.sort(key=lambda item: item.order)
+        if self.usage_recorder:
+            for candidate in candidates:
+                self.usage_recorder(candidate)
         successful = [item for item in candidates if not item.error and item.content.strip()]
         answer = self._synthesise(successful)
         return CouncilResult(answer, candidates, config.mode,
@@ -213,9 +231,13 @@ class CouncilService:
                 raise ValueError("Council provider returned a different model route")
             message = ((result.get("choices") or [{}])[0].get("message") or {})
             candidate.content = str(message.get("content") or "")
-            usage = result.get("usage") or {}
-            candidate.input_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
-            candidate.output_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0)
+            usage = result.get("usage")
+            if isinstance(usage, dict) and "prompt_tokens" not in usage and "completion_tokens" not in usage:
+                usage = {"prompt_tokens": usage.get("input_tokens"), "completion_tokens": usage.get("output_tokens")}
+            tokens = reported_usage(usage)
+            if tokens is not None:
+                candidate.input_tokens, candidate.output_tokens = tokens
+                candidate.usage_reported = True
             candidate.provider, candidate.model = route.provider, route.model
         except Exception as exc:  # isolate one model failure from the Council
             candidate.error = type(exc).__name__ + ": " + str(exc)[:300]

@@ -2266,7 +2266,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, CouncilService(settings, model_health_provider=self.server.tasks.store.model_health).preview(config))
 
     def _council(self, body: dict[str, Any]) -> None:
-        from .council import CouncilConfig, CouncilService, ModelRef
+        from .council import CouncilConfig, CouncilService, ModelRef, record_council_usage
         prompt = body.get("prompt")
         mode = body.get("mode", "standard")
         raw_models = body.get("models", [])
@@ -2319,7 +2319,7 @@ class Handler(BaseHTTPRequestHandler):
             source_links = "\n\nSources retrieved by OMNI-X:\n" + "\n".join(f"[{item['reference']}] {item['url']}" for item in sources) if sources else ""
             store.add_message(result_session, "assistant", result.answer + source_links)
             for candidate in result.candidates:
-                store.record_usage(task_id, candidate.provider, candidate.model, candidate.input_tokens, candidate.output_tokens, 0.0)
+                record_council_usage(store, task_id, candidate)
                 store.event(task_id, "council_candidate", json.dumps({"provider": candidate.provider, "model": candidate.model, "latency_ms": candidate.latency_ms, "error": "provider request failed" if candidate.error else None}, sort_keys=True))
             store.event(task_id, "council_completed", json.dumps({"mode": result.mode, "latency_ms": result.latency_ms, "errors": result.errors, "selection_basis": result.selection_basis}, sort_keys=True))
             store.update_task(task_id, "completed")

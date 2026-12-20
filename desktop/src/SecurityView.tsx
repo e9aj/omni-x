@@ -20,6 +20,7 @@ import GuardianFindingCorrection from "./GuardianFindingCorrection";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
 import GuardianWorklistTaskDraft from "./GuardianWorklistTaskDraft";
 import { GuardianRetestNote } from "./GuardianRetestNote";
+import GuardianRiskQueue from "./GuardianRiskQueue";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -262,6 +263,14 @@ export default function SecurityView({
             </form>
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
+              <GuardianRiskQueue assessments={securityAssessments} selectedId={securityAssessmentId}
+                disabled={!status.connected || securityBusy} onRefresh={() => refreshSecurityAssessments()}
+                onFocus={focusSecurityFinding} onSelect={(id) => {
+                  setSecurityAssessmentId(id); setSecurityReportPreview(null); setSecurityWorklist(null);
+                  setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null);
+                  setSecurityClosureAcknowledged(false); setSecurityRenewalNote("");
+                  setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false);
+                }} />
               <button type="button" disabled={!status.connected || securityBusy} onClick={() => void refreshSecurityAssessments().catch((error) => setSecurityNotice(String(error)))}>Refresh assessment records</button>
               {securityAssessments.length === 0 ? <p className="muted">No local security assessments have been recorded.</p> : <label>Selected assessment<select aria-label="Selected security assessment" value={securityAssessmentId} onChange={(event) => { setSecurityAssessmentId(event.target.value); setSecurityReportPreview(null); setSecurityWorklist(null); setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null); setSecurityClosureAcknowledged(false); setSecurityRenewalNote(""); setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false); }}>{securityAssessments.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.state} · {item.findings.length} findings</option>)}</select></label>}
               {selectedSecurityAssessment && <>

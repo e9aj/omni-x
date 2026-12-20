@@ -2664,9 +2664,13 @@ def test_owner_replans_failed_and_future_milestones_without_resetting_budget_or_
         with pytest.raises(ValueError, match="credential"):
             service.goal_action(goal["id"], "replan", step_index=1, expected_step_id=future["id"],
                                 expected_job_id=None, revised_criterion="api_key=synthetic-secret")
-        revised_future = service.goal_action(goal["id"], "replan", step_index=1,
-            expected_step_id=future["id"], expected_job_id=None,
-            revised_criterion="Verify the saved local result")["goal"]
+        criterion = "Verify the saved local result"
+        note = "Verify the saved local result before proceeding."
+        review = service.goal_action(goal["id"], "preview_future_revision", step_index=1,
+            expected_step_id=future["id"], revised_criterion=criterion, owner_note=note)["review"]
+        revised_future = service.goal_action(goal["id"], "save_future_revision", step_index=1,
+            expected_step_id=future["id"], revised_criterion=criterion, owner_note=note,
+            proposal_sha256=review["review_sha256"])["goal"]
         assert revised_future["steps"][0]["id"] == current["id"]
         assert revised_future["steps"][1]["id"] != future["id"]
         assert revised_future["steps"][1]["criterion_ids"] != future["criterion_ids"]

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { GoalDependencyAddition } from "./GoalDependencyAddition";
 import { GoalFailedCheckReview } from "./GoalFailedCheckReview";
 import { GoalDependencyImpact } from "./GoalDependencyImpact";
+import { GoalFutureRevision } from "./GoalFutureRevision";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number; depends_on?: string[];
   automatic_json_check?: object;
@@ -45,6 +46,7 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
     <h4>Review future milestones</h4>
     <p className="muted">Only untouched, unreferenced future work can be archived while paused. Completed evidence and budgets remain unchanged.</p>
     {state === "paused" && <GoalDependencyImpact steps={steps} />}
+    {state === "paused" && <GoalFutureRevision goalId={goalId} cursor={cursor} steps={steps} connected={connected} onSaved={onSaved} />}
     <GoalDependencyAddition goalId={goalId} state={state} cursor={cursor} steps={steps} connected={connected} onSaved={onSaved} />
     {state === "paused" && <>
       {candidates.length > 0 ? <>

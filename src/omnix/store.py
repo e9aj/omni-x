@@ -467,8 +467,23 @@ class Store:
             raise ValueError("goal unstarted reservation changed; owner review required")
 
     @_locked
+    def goal_future_revision_review(self, ident: str, index: int, step_id: str, criterion: str, note: str) -> dict:
+        from .goal_future_revision import future_revision_review
+        goal = self.get_goal(ident)
+        if not goal:
+            raise KeyError("goal not found")
+        row = self.db.execute("SELECT steps_json FROM goals WHERE id=?", (ident,)).fetchone()
+        steps = json.loads(row["steps_json"])
+        if (type(index) is not int or not isinstance(steps, list) or not 0 <= index < len(steps)
+                or not isinstance(steps[index], dict)
+                or any(steps[index].get(key) is not None for key in ("_start_intent", "_retry_restore"))):
+            raise ValueError("the future milestone has an unsettled checkpoint")
+        return future_revision_review(goal, index, step_id, criterion, note)
+
+    @_locked
     def replan_goal_step(self, ident: str, step_index: int, expected_step_id: str,
-                         expected_job_id: str | None, revised_criterion: str) -> dict:
+                         expected_job_id: str | None, revised_criterion: str,
+                         *, review_sha256: str | None = None, owner_note: str | None = None) -> dict:
         """Revise one unaccepted milestone after an owner reviews the live checkpoint.
 
         Prior jobs remain in the audit ledger. Neither shared allowance nor
@@ -533,6 +548,17 @@ class Store:
             if any(_goal_criterion_key(item["text"]) == _goal_criterion_key(revised_criterion)
                    for item in criteria if item["id"] != old_criterion_id):
                 raise ValueError("goal acceptance criteria must be distinct to avoid duplicate work")
+            review = None
+            if step_index > cursor:
+                if row["state"] != "paused":
+                    raise ValueError("pause the goal before revising a future milestone")
+                if not isinstance(review_sha256, str) or not isinstance(owner_note, str):
+                    raise ValueError("preview and confirm the future revision before saving")
+                review = self.goal_future_revision_review(ident, step_index, expected_step_id, revised_criterion, owner_note)
+                if review["review_sha256"] != review_sha256:
+                    raise ValueError("goal plan changed; preview the future revision again")
+            elif review_sha256 is not None or owner_note is not None:
+                raise ValueError("review applies only to untouched future milestones")
             new_criterion_id = str(uuid.uuid4())
             criteria = [{"id": new_criterion_id, "text": revised_criterion.strip()} if item["id"] == old_criterion_id else item for item in criteria]
             prior_jobs = step.get("prior_job_ids", [])
@@ -556,6 +582,14 @@ class Store:
             })
             step.pop("automatic_json_check", None)  # a revised criterion requires a new owner decision
             step.pop("recovery_review", None)
+            if review:
+                history = step.get("future_revision_history", [])
+                if not isinstance(history, list) or len(history) >= 3:
+                    raise ValueError("goal future revision history is invalid")
+                step["future_revision_history"] = [*history, {
+                    "previous_step_id": expected_step_id, "previous_criterion": review["previous_criterion"],
+                    "owner_note": review["owner_note"], "review_sha256": review["review_sha256"],
+                }]
             if expected_job_id:
                 step["recovery_instruction"] = (
                     ("The earlier completed output did not pass owner review. " if was_rejected else

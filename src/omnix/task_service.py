@@ -670,6 +670,16 @@ class TaskService:
             goal = self.store.rebind_legacy_goal_step(goal_id, step_index, expected_step_id,
                 expected_job_id, result_sha256, result_excerpt)
             return {"goal": goal, "task_id": None, "continued": False}
+        if action == "preview_future_revision":
+            review = self.store.goal_future_revision_review(goal_id, step_index, expected_step_id,
+                                                            revised_criterion, owner_note)
+            return {"review": review}
+        if action == "save_future_revision":
+            if not isinstance(proposal_sha256, str) or not isinstance(owner_note, str):
+                raise ValueError("an exact future revision review is required")
+            goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id, None, revised_criterion,
+                                               review_sha256=proposal_sha256, owner_note=owner_note)
+            return {"goal": goal, "task_id": None, "continued": False}
         if action == "replan":
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)

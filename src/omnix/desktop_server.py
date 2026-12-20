@@ -1923,6 +1923,15 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         result_sha256=body["result_sha256"], result_excerpt=body["result_excerpt"])
+                elif action in {"preview_future_revision", "save_future_revision"}:
+                    required = {"action", "step_index", "expected_step_id", "revised_criterion", "owner_note"}
+                    if action == "save_future_revision":
+                        required.add("proposal_sha256")
+                    if set(body) != required:
+                        raise ValueError("goal future revision fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], revised_criterion=body["revised_criterion"],
+                        owner_note=body["owner_note"], proposal_sha256=body.get("proposal_sha256"))
                 elif action == "replan":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "revised_criterion"}:
                         raise ValueError("goal replan fields are invalid")

@@ -25,7 +25,11 @@ def test_reviewed_prerequisite_survives_reordering_replan_and_restart(tmp_path):
             store.reorder_goal_future(goal["id"], 0, order, [ids[1], ids[2], prerequisite])
         reordered = store.reorder_goal_future(goal["id"], 0, order, [prerequisite, ids[1], ids[2]])
         assert reordered["state"] == "paused"
-        revised = store.replan_goal_step(goal["id"], 1, prerequisite, None, "Check source attribution and dates")
+        criterion = "Check source attribution and dates"
+        note = "Include the date of each source in the review."
+        review = store.goal_future_revision_review(goal["id"], 1, prerequisite, criterion, note)
+        revised = store.replan_goal_step(goal["id"], 1, prerequisite, None, criterion,
+                                         review_sha256=review["review_sha256"], owner_note=note)
         revised_id = revised["steps"][1]["id"]
         assert revised_id != prerequisite
         assert revised["steps"][3]["depends_on"] == [revised_id]

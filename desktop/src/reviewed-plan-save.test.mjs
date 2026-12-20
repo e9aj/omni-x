@@ -117,6 +117,7 @@ test("PNG receipt requires separate consent and a current screenshot", async () 
     "./screen-png-export": { encodeReviewedScreenPng: async () => source.blob, screenExportSourceMatches: (a, b) => a === b },
     "./screen-png-receipt": { createScreenPngReceipt: async () => receipt },
     "./ScreenPngReadback": {},
+    "./ScreenPngRegionReview": {},
     "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); return false; } },
   });
   const render = () => view.render({ source, readCurrent: () => current, disabled: false, lineage: null });

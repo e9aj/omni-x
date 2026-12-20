@@ -4,6 +4,7 @@ import { WorkforceTrialRatingCorrection } from "./WorkforceTrialRatingCorrection
 import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
 import { WorkforceTrialResultDifference } from "./WorkforceTrialResultDifference";
 import { WorkforceCorroboration } from "./WorkforceCorroboration";
+import { WorkforceTrialResultPages } from "./WorkforceTrialResultPages";
 
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
@@ -15,12 +16,12 @@ type Status = { state: string; trial_id?: string; provider?: string; model?: str
   can_retire?: boolean; rating_corrections?: number; history?: Array<{ trial_id: string; state: string; retired: boolean; sides: Record<Side, Measurement> }> };
 type Retirement = { trial_id: string; snapshot_sha256: string; attempt_count: number; max_attempts: number;
   summary: Status };
-type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> };
+type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> | null; result_lengths: Record<Side, number> };
 type Tradeoff = "quality" | "duration" | "tokens";
-type Approval = { review: { review_sha256: string; evidence_sha256: string; trial_id: string;
+type Approval = { review: { review_sha256: string; evidence_sha256: string; trial_id: string; snapshot_sha256: string;
   ratings: Record<Side, number>; observed_tradeoffs: Tradeoff[];
   measurements: Record<Side, Pick<Measurement, "duration_seconds" | "reported_tokens">>;
-  corroboration?: { state: "rated" | "retired"; ratings?: Record<Side, number> } }; results: Record<Side, string> };
+  corroboration?: { state: "rated" | "retired"; ratings?: Record<Side, number> } }; results: Record<Side, string> | null; result_lengths: Record<Side, number> };
 const sides: Side[] = ["baseline", "candidate"];
 const tradeoffs: Tradeoff[] = ["quality", "duration", "tokens"];
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -36,6 +37,8 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
   const [retirement, setRetirement] = useState<Retirement>();
   const [retireConfirmed, setRetireConfirmed] = useState(false);
   const [approval, setApproval] = useState<Approval>();
+  const [resultsReady, setResultsReady] = useState(false);
+  const [approvalResultsReady, setApprovalResultsReady] = useState(false);
   const [approvalConfirmed, setApprovalConfirmed] = useState(false);
   const [acknowledged, setAcknowledged] = useState<Tradeoff[]>([]);
   const [busy, setBusy] = useState(false);
@@ -71,18 +74,19 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
   }
   async function previewApproval() {
     const a = await request<Approval>({ action: "approval_preview" });
-    if (!digest(a.review.review_sha256) || !digest(a.review.evidence_sha256) ||
-        a.review.trial_id !== status?.trial_id || !sides.every(s => typeof a.results[s] === "string") ||
+    if (!digest(a.review.review_sha256) || !digest(a.review.evidence_sha256) || !digest(a.review.snapshot_sha256) ||
+        a.review.trial_id !== status?.trial_id || !(a.results ? sides.every(s => typeof a.results?.[s] === "string") :
+          sides.every(s => Number.isSafeInteger(a.result_lengths?.[s]) && a.result_lengths[s] >= 0 && a.result_lengths[s] <= 64000)) ||
         !Array.isArray(a.review.observed_tradeoffs) ||
         JSON.stringify(a.review.observed_tradeoffs) !== JSON.stringify(tradeoffs.filter(t => a.review.observed_tradeoffs.includes(t))) ||
         !sides.every(s => a.review.measurements?.[s] && ["duration_seconds", "reported_tokens"].every(k => {
           const v = a.review.measurements[s][k as "duration_seconds" | "reported_tokens"];
           return v === null || typeof v === "number" && Number.isFinite(v) && v >= 0;
         }))) throw new Error();
-    setApproval(a); setApprovalConfirmed(false); setAcknowledged([]);
+    setApproval(a); setApprovalResultsReady(false); setApprovalConfirmed(false); setAcknowledged([]);
   }
   async function approve() {
-    if (!approval || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))) return;
+    if (!approval || !approvalConfirmed || !approval.results && !approvalResultsReady || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))) return;
     const result = await request<{ state: string }>({ action: "approve", review_sha256: approval.review.review_sha256, confirmed: true,
       acknowledged_tradeoffs: approval.review.observed_tradeoffs.filter(t => acknowledged.includes(t)) });
     if (result.state !== "approved") throw new Error();
@@ -92,11 +96,12 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
   }
   async function inspect() {
     const r = await request<Review>({ action: "review" });
-    if (!digest(r.snapshot_sha256) || !sides.every(s => typeof r.results[s] === "string")) throw new Error();
-    setReview(r); setRatings({ baseline: 0, candidate: 0 }); setRated(false);
+    if (!digest(r.snapshot_sha256) || !(r.results ? sides.every(s => typeof r.results?.[s] === "string") :
+        sides.every(s => Number.isSafeInteger(r.result_lengths?.[s]) && r.result_lengths[s] >= 0 && r.result_lengths[s] <= 64000))) throw new Error();
+    setReview(r); setResultsReady(false); setRatings({ baseline: 0, candidate: 0 }); setRated(false);
   }
   async function save() {
-    if (!review || !rated || !sides.every(s => ratings[s] >= 1 && ratings[s] <= 5)) return;
+    if (!review || !rated || !review.results && !resultsReady || !sides.every(s => ratings[s] >= 1 && ratings[s] <= 5)) return;
     const s = await request<Status>({ action: "rate", snapshot_sha256: review.snapshot_sha256, ratings, confirmed: true });
     setStatus(s); setReview(undefined); setRated(false);
     setNotice("Quality ratings recorded. Approval and application remain separate.");
@@ -171,8 +176,10 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
     </div>}
     {approval && <section aria-label="Controlled trial approval">
       <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>
-      {sides.map(s => <div key={s}><h6>{s} result · {approval.review.ratings[s]}/5</h6><pre>{approval.results[s]}</pre></div>)}
-      <WorkforceTrialResultDifference source={approval.results.baseline} proposed={approval.results.candidate} />
+      {approval.results ? <>{sides.map(s => <div key={s}><h6>{s} result · {approval.review.ratings[s]}/5</h6><pre>{approval.results?.[s]}</pre></div>)}
+        <WorkforceTrialResultDifference source={approval.results.baseline} proposed={approval.results.candidate} /></> :
+        <WorkforceTrialResultPages key={approval.review.snapshot_sha256} proposalId={proposalId} snapshot={approval.review.snapshot_sha256}
+          lengths={approval.result_lengths} onReady={() => setApprovalResultsReady(true)} />}
       <table><thead><tr><th>Version</th><th>Elapsed time</th><th>Reported tokens</th></tr></thead>
         <tbody>{sides.map(s => <tr key={s}><th>{s}</th>
           <td>{approval.review.measurements[s].duration_seconds?.toFixed(2) ?? "Unavailable"} s</td>
@@ -189,7 +196,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <p>Proposal evidence <code>{approval.review.evidence_sha256}</code></p>
       <label><input type="checkbox" checked={approvalConfirmed} disabled={busy} onChange={e => setApprovalConfirmed(e.target.checked)} />
         I approve this proposal using the reviewed trial evidence.</label>
-      <button type="button" disabled={busy || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))} onClick={() => void run(approve)}>Approve proposal</button>
+      <button type="button" disabled={busy || !approvalConfirmed || !approval.results && !approvalResultsReady || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))} onClick={() => void run(approve)}>Approve proposal</button>
       <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]); }}>Cancel approval</button>
     </section>}
     {status?.state === "rated" && <WorkforceCorroboration proposalId={proposalId} onChanged={() => {
@@ -204,15 +211,17 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <button type="button" disabled={busy} onClick={() => { setRetirement(undefined); setRetireConfirmed(false); }}>Cancel retirement</button>
     </section>}
     {review && <div>
-      <WorkforceTrialResultDifference source={review.results.baseline} proposed={review.results.candidate} />
-      {sides.map(s => <div key={s}><h6>{s} result</h6><pre>{review.results[s]}</pre>
+      {review.results ? <WorkforceTrialResultDifference source={review.results.baseline} proposed={review.results.candidate} /> :
+        <WorkforceTrialResultPages key={review.snapshot_sha256} proposalId={proposalId} snapshot={review.snapshot_sha256}
+          lengths={review.result_lengths} onReady={() => setResultsReady(true)} />}
+      {sides.map(s => <div key={s}><h6>{s} result</h6>{review.results && <pre>{review.results[s]}</pre>}
         <label>Quality rating for {s} <select value={ratings[s]} disabled={busy} onChange={e =>
           setRatings(old => ({ ...old, [s]: Number(e.target.value) }))}>
           <option value={0}>Select rating</option>{[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
         </select></label></div>)}
       <label><input type="checkbox" checked={rated} disabled={busy} onChange={e => setRated(e.target.checked)} />
         I reviewed these exact results.</label>
-      <button type="button" disabled={busy || !rated || sides.some(s => !ratings[s])} onClick={() => void run(save)}>Record quality ratings</button>
+      <button type="button" disabled={busy || !rated || !review.results && !resultsReady || sides.some(s => !ratings[s])} onClick={() => void run(save)}>Record quality ratings</button>
     </div>}
     <p role="status">{notice}</p>
   </section>;

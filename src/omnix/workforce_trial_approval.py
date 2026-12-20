@@ -113,8 +113,6 @@ def validate_applied_trial_binding(store, proposal):
 
 def review_or_approve_trial(store, ident, body):
     from .workforce_trial import _hash
-    from .store import _LEARNING_SECRET_MARKERS
-
     action = body.get("action") if isinstance(body, dict) else None
     if (action == "approval_preview" and set(body) != {"action"}
             or action == "approve" and (set(body) not in ({"action", "review_sha256", "confirmed"},
@@ -130,6 +128,10 @@ def review_or_approve_trial(store, ident, body):
         review = trial_approval_review(store, proposal)
         if not review or store._current_improvement_evidence(proposal) != proposal["evidence"]:
             raise ValueError("The proposal or trial evidence changed; review again")
+        _, receipt, _ = lineage(store, ident)
+        from .workforce_trial import _summarise_receipt
+        from .workforce_trial_result_pages import result_material
+        material = result_material(store, _summarise_receipt(store, receipt), review["snapshot_sha256"])
         if action == "approve":
             if body["review_sha256"] != review["review_sha256"]:
                 raise ValueError("The controlled trial review changed")
@@ -139,12 +141,4 @@ def review_or_approve_trial(store, ident, body):
                 ident, "approved", review["evidence_sha256"], trial_review_sha256=review["review_sha256"],
                 trial_tradeoff_acknowledgements=review["observed_tradeoffs"])
             return {"state": result["state"]}
-        _, receipt, _ = lineage(store, ident)
-        results = {}
-        for side, job_id in receipt["jobs"].items():
-            row = store.db.execute("SELECT result FROM jobs WHERE id=?", (job_id,)).fetchone()
-            value = row["result"] if row else None
-            if not isinstance(value, str) or len(value) > 4000 or _LEARNING_SECRET_MARKERS.search(value):
-                raise ValueError("A trial result cannot be safely displayed")
-            results[side] = value
-        return {"review": review, "results": results}
+        return {"review": review, **material}

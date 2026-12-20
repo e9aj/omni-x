@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CorroborationRatingCorrection } from "./CorroborationRatingCorrection";
+import { WorkforceTrialResultPages } from "./WorkforceTrialResultPages";
 
 type Side = "baseline" | "candidate";
 type Pair = Record<Side, number>;
@@ -17,6 +18,8 @@ export function WorkforceCorroboration({ proposalId, onChanged }: { proposalId: 
   const [testCase, setTestCase] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [results, setResults] = useState<Record<Side, string>>();
+  const [pages, setPages] = useState<{ snapshot: string; lengths: Record<Side, number> }>();
+  const [pagesReady, setPagesReady] = useState(false);
   const [ratings, setRatings] = useState<Pair>({ baseline: 0, candidate: 0 });
   const [reviewed, setReviewed] = useState(false);
   const [retiring, setRetiring] = useState(false);
@@ -29,12 +32,12 @@ export function WorkforceCorroboration({ proposalId, onChanged }: { proposalId: 
     setBusy(true); setNotice("");
     try { await action(); }
     catch {
-      setPlan(undefined); setResults(undefined); setConfirmed(false); setReviewed(false); setRetiring(false);
+      setPlan(undefined); setResults(undefined); setPages(undefined); setPagesReady(false); setConfirmed(false); setReviewed(false); setRetiring(false);
       setNotice("The corroboration or its evidence changed. Refresh and review again.");
     } finally { setBusy(false); }
   }
   async function refresh() {
-    setStatus(await request<Status>("status")); setPlan(undefined); setResults(undefined);
+    setStatus(await request<Status>("status")); setPlan(undefined); setResults(undefined); setPages(undefined); setPagesReady(false);
     setConfirmed(false); setReviewed(false); setRetiring(false);
   }
   async function preview() {
@@ -49,26 +52,28 @@ export function WorkforceCorroboration({ proposalId, onChanged }: { proposalId: 
     await refresh(); setNotice("Two additional tool-free requests were queued. No instruction was applied.");
   }
   async function inspect() {
-    const r = await request<Status & { results: Record<Side, string> }>("review");
-    if (!digest(r.snapshot_sha256) || !sides.every(s => typeof r.results[s] === "string")) throw new Error();
-    setStatus(r); setResults(r.results); setRatings({ baseline: 0, candidate: 0 }); setReviewed(false); setRetiring(false);
+    const r = await request<Status & { results: Record<Side, string> | null; result_lengths: Record<Side, number> }>("review");
+    if (!digest(r.snapshot_sha256) || !(r.results ? sides.every(s => typeof r.results?.[s] === "string") :
+      sides.every(s => Number.isSafeInteger(r.result_lengths?.[s]) && r.result_lengths[s] >= 0 && r.result_lengths[s] <= 64000))) throw new Error();
+    setStatus(r); setResults(r.results ?? undefined); setPages(r.results ? undefined : { snapshot: r.snapshot_sha256!, lengths: r.result_lengths });
+    setPagesReady(false); setRatings({ baseline: 0, candidate: 0 }); setReviewed(false); setRetiring(false);
   }
   async function rate() {
-    if (!status?.snapshot_sha256 || !reviewed || !sides.every(s => ratings[s] >= 1 && ratings[s] <= 5)) return;
+    if (!status?.snapshot_sha256 || !reviewed || pages && !pagesReady || !sides.every(s => ratings[s] >= 1 && ratings[s] <= 5)) return;
     setStatus(await request<Status>("rate", { snapshot_sha256: status.snapshot_sha256, ratings, confirmed: true }));
-    setResults(undefined); setReviewed(false);
+    setResults(undefined); setPages(undefined); setPagesReady(false); setReviewed(false);
     setNotice("Ratings recorded. Proposal approval and application remain separate.");
   }
   async function retire() {
     if (!retiring || !status?.snapshot_sha256) return;
     setStatus(await request<Status>("retire", { snapshot_sha256: status.snapshot_sha256, confirmed: true }));
-    setRetiring(false); setResults(undefined);
+    setRetiring(false); setResults(undefined); setPages(undefined);
     setNotice("Corroboration retired. Its usage remains recorded; no new work was started.");
   }
   async function previewRetirement() {
     const r = await request<Status>("retire_preview");
     if (!digest(r.snapshot_sha256) || !["settled", "rated"].includes(r.state)) throw new Error();
-    setStatus(r); setRetiring(true); setResults(undefined);
+    setStatus(r); setRetiring(true); setResults(undefined); setPages(undefined);
   }
   return <section className="candidate" aria-label="Independent trial corroboration">
     <h5>Optional second test case</h5>
@@ -96,14 +101,16 @@ export function WorkforceCorroboration({ proposalId, onChanged }: { proposalId: 
       </>}
       {status.ratings && <p>Quality · source {status.ratings.baseline}/5 · proposed {status.ratings.candidate}/5</p>}
     </div>}
-    {results && <div>
-      {sides.map(s => <div key={s}><h6>{s} result</h6><pre>{results[s]}</pre>
+    {(results || pages) && <div>
+      {pages && <WorkforceTrialResultPages key={pages.snapshot} proposalId={proposalId} snapshot={pages.snapshot}
+        lengths={pages.lengths} corroboration onReady={() => setPagesReady(true)} />}
+      {sides.map(s => <div key={s}><h6>{s} result</h6>{results && <pre>{results[s]}</pre>}
         {status?.state !== "rated" && <label>Quality for {s} <select disabled={busy} value={ratings[s]} onChange={e => setRatings(old => ({ ...old, [s]: Number(e.target.value) }))}>
           <option value={0}>Select rating</option>{[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
         </select></label>}</div>)}
       {status?.state !== "rated" && <>
         <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e => setReviewed(e.target.checked)} /> I reviewed both exact results.</label>
-        <button type="button" disabled={busy || !reviewed || sides.some(s => !ratings[s])} onClick={() => void run(rate)}>Record second-case ratings</button>
+        <button type="button" disabled={busy || !reviewed || !!pages && !pagesReady || sides.some(s => !ratings[s])} onClick={() => void run(rate)}>Record second-case ratings</button>
       </>}
       {status?.state === "rated" && status.ratings && <CorroborationRatingCorrection
         key={JSON.stringify(status.ratings)} proposalId={proposalId} current={status.ratings} onRecorded={async () => {

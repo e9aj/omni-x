@@ -208,7 +208,6 @@ def _summary(store, ident):
 
 def workforce_trial(service, ident, body):
     """Local review operations. Only an explicitly confirmed start queues work."""
-    from .store import _LEARNING_SECRET_MARKERS
     ident = _identifier(ident)
     if not isinstance(body, dict):
         raise ValueError("Invalid trial request")
@@ -238,28 +237,27 @@ def workforce_trial(service, ident, body):
     if action == "comparison" and set(body) == {"action"}:
         from .workforce_trial_comparison import trial_comparison
         return trial_comparison(service.store, ident)
-    if action not in {"status", "review", "rate"}:
+    if action not in {"status", "review", "rate", "result_page"}:
         raise ValueError("Explicit trial review is required")
     store = service.store
     with store._lock:
         summary = _summary(store, ident)
         if action == "status" and set(body) == {"action"}:
             return summary
-        if action not in {"review", "rate"} or not summary.get("sides") or summary["state"] == "retired":
+        if action not in {"review", "rate", "result_page"} or not summary.get("sides") or summary["state"] == "retired":
             raise ValueError("No completed trial is available")
         if any(s["state"] != "completed" or not s["result_sha256"] or s["reported_tokens"] is None
                for s in summary["sides"].values()):
             raise ValueError("Both trial results and reported usage are required for comparison")
         snapshot = _hash({k: summary[k] for k in ("trial_id", "review_sha256", "sides")})
+        from .workforce_trial_result_pages import result_material
+        if action == "result_page":
+            if (set(body) != {"action", "snapshot_sha256", "side", "offset"}
+                    or body["side"] not in ("baseline", "candidate")):
+                raise ValueError("Invalid trial result page.")
+            return result_material(store, summary, body["snapshot_sha256"], body["side"], body["offset"])
         if action == "review" and set(body) == {"action"}:
-            results = {}
-            for side, info in summary["sides"].items():
-                row = store.db.execute("SELECT result FROM jobs WHERE id=?", (info["job_id"],)).fetchone()
-                value = row["result"] if row else None
-                if not isinstance(value, str) or len(value) > 4000 or _LEARNING_SECRET_MARKERS.search(value):
-                    raise ValueError("A trial result cannot be safely displayed")
-                results[side] = value
-            return {"summary": summary, "snapshot_sha256": snapshot, "results": results}
+            return {"summary": summary, **result_material(store, summary, snapshot)}
         if (action != "rate" or set(body) != {"action", "snapshot_sha256", "ratings", "confirmed"}
                 or body["confirmed"] is not True or body["snapshot_sha256"] != snapshot
                 or not isinstance(body["ratings"], dict) or set(body["ratings"]) != {"baseline", "candidate"}
@@ -270,6 +268,7 @@ def workforce_trial(service, ident, body):
             current = _summary(store, ident)
             if current.get("ratings") is not None or _hash({k: current[k] for k in ("trial_id", "review_sha256", "sides")}) != snapshot:
                 raise ValueError("Trial results changed or were already rated")
+            result_material(store, current, snapshot)
             detail = {"snapshot_sha256": snapshot, "ratings": body["ratings"]}
             store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'workforce_trial_rated',?,?)",
                              (current["trial_id"], json.dumps(detail, sort_keys=True), time.time()))

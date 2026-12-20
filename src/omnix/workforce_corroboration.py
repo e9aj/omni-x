@@ -172,7 +172,6 @@ def validate_corroboration_job(service, row, effective):
 
 def workforce_corroboration(service, ident, body):
     from .workforce_trial import REQUEST_LIMIT, TOKEN_LIMIT
-    from .store import _LEARNING_SECRET_MARKERS
     from .task_service import _task_policy
     from .goal_allowance_review import _quiescent_worker
     from dataclasses import replace
@@ -187,9 +186,11 @@ def workforce_corroboration(service, ident, body):
         "status": {"action"}, "preview": {"action", "test_case"},
         "start": {"action", "test_case", "review_sha256", "confirmed"},
         "review": {"action"}, "rate": {"action", "snapshot_sha256", "ratings", "confirmed"},
+        "result_page": {"action", "snapshot_sha256", "side", "offset"},
         "retire_preview": {"action"}, "retire": {"action", "snapshot_sha256", "confirmed"},
     }
     if (not isinstance(action, str) or action not in fields or set(body) != fields[action]
+            or action == "result_page" and body["side"] not in ("baseline", "candidate")
             or "confirmed" in body and body["confirmed"] is not True
             or any(not isinstance(body[k], str) or not re.fullmatch(r"[0-9a-f]{64}", body[k])
                    for k in ("review_sha256", "snapshot_sha256") if k in body)):
@@ -267,24 +268,22 @@ def workforce_corroboration(service, ident, body):
                     from .workforce_corroboration_rating import corroboration_rating_history
                     history = corroboration_rating_history(store, ident, records["rated"])
                     result.update(ratings=history["ratings"], rating_corrections=history["corrections"])
-                if action in {"review", "rate"}:
-                    if state not in ({"settled", "rated"} if action == "review" else {"settled"}) or not complete:
+                if action in {"review", "rate", "result_page"}:
+                    if state not in ({"settled"} if action == "rate" else {"settled", "rated"}) or not complete:
                         raise ValueError("Both completed results and reported usage are required.")
                     if state == "rated" and records["rated"].get("snapshot_sha256") != snapshot:
                         raise ValueError("Rated corroboration evidence changed.")
                     proposal, primary = _primary(store, ident)
                     if proposal["state"] != "pending" or receipt["primary_review_sha256"] != primary["review_sha256"]:
                         raise ValueError("The primary trial or proposal changed.")
+                    _verify_receipt(store, receipt, proposal)
+                    from .workforce_trial_result_pages import result_material
                     if action == "review":
-                        results = {}
-                        for side, job in receipt["jobs"].items():
-                            row = store.db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()
-                            value = row["result"] if row else None
-                            if not isinstance(value, str) or len(value) > 4000 or _LEARNING_SECRET_MARKERS.search(value):
-                                raise ValueError("A corroboration result cannot be safely displayed.")
-                            results[side] = value
-                        result["results"] = results
+                        result.update(result_material(store, summary, snapshot))
+                    elif action == "result_page":
+                        result = result_material(store, summary, body["snapshot_sha256"], body["side"], body["offset"])
                     else:
+                        result_material(store, summary, snapshot)
                         ratings = body["ratings"]
                         if (not isinstance(ratings, dict) or set(ratings) != {"baseline", "candidate"}
                                 or any(type(v) is not int or not 1 <= v <= 5 for v in ratings.values())

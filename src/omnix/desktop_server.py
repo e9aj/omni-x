@@ -222,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT})
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -260,7 +260,9 @@ class Handler(BaseHTTPRequestHandler):
                     # establish account pricing, trial eligibility or billing.
                     discovered = ModelClient(settings).list_models()
                     from .nemotron_catalogue import catalogue_models
-                    models = catalogue_models(settings.provider, discovered)
+                    from .nemotron_endpoint import local_nemotron_wire_model
+                    local_model = local_nemotron_wire_model(settings) if settings.provider == "nemotron-local" else None
+                    models = catalogue_models(settings.provider, discovered, **({"local_model": local_model} if local_model else {}))
                     self._json(200, {"reachable": True, "error": None,
                                      "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                                      "provider": settings.provider, "selected": settings.model,
@@ -939,18 +941,34 @@ class Handler(BaseHTTPRequestHandler):
                                  "model": settings.model, "provider": settings.provider,
                                  "mode": settings.mode, "allow_paid": settings.allow_paid})
             elif self.path == "/v1/provider/nemotron-local/endpoint":
-                from .nemotron_endpoint import validate_nemotron_endpoint
+                from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, validate_nemotron_alias, validate_nemotron_endpoint
                 body = self._body()
-                if set(body) != {"endpoint"}:
+                if set(body) not in ({"endpoint"}, {"endpoint", "alias", "confirmed"}):
                     raise ValueError("local Nemotron endpoint request is invalid")
                 endpoint = validate_nemotron_endpoint(body["endpoint"])
                 settings = load_settings()
                 if settings.provider != "nemotron-local" or settings.mode == "FREE":
                     raise ValueError("select local Nemotron outside Strict Free before saving its endpoint")
+                if "alias" in body:
+                    if body["confirmed"] is not True or endpoint != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT):
+                        raise ValueError("review the alias for the current local endpoint before saving")
+                    alias = body["alias"]
+                    if not isinstance(alias, str):
+                        raise ValueError("local Nemotron model alias is invalid")
+                    if alias:
+                        validate_nemotron_alias(alias)
+                    settings.nemotron_local_alias = alias
+                    settings.nemotron_local_alias_endpoint = endpoint if alias else ""
+                elif endpoint != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT):
+                    settings.nemotron_local_alias = ""
+                    settings.nemotron_local_alias_endpoint = ""
                 settings.nemotron_local_endpoint = endpoint
                 settings.base_url = endpoint
                 save_settings(settings)
-                self._json(200, {"endpoint": endpoint, "saved": True, "connected": False})
+                response = {"endpoint": endpoint, "saved": True, "connected": False}
+                if "alias" in body:
+                    response["alias"] = settings.nemotron_local_alias
+                self._json(200, response)
             elif self.path == "/v1/provider/credentials":
                 body = self._body()
                 from .providers import PROVIDERS

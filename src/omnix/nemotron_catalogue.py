@@ -5,7 +5,7 @@ from typing import Any
 from .providers import NVIDIA_NEMOTRON_MODEL
 
 
-def catalogue_models(provider: str, discovered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def catalogue_models(provider: str, discovered: list[dict[str, Any]], *, local_model: str = NVIDIA_NEMOTRON_MODEL) -> list[dict[str, Any]]:
     """Return bounded display metadata; catalogue claims never establish price or access.
 
     A local service may serve a smaller context or disable its reasoning parser.
@@ -17,7 +17,7 @@ def catalogue_models(provider: str, discovered: list[dict[str, Any]]) -> list[di
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             continue
         ident = item["id"]
-        reviewed = ident == NVIDIA_NEMOTRON_MODEL
+        reviewed = ident == (local_model if local else NVIDIA_NEMOTRON_MODEL)
         if local and not reviewed:
             continue
         context = None
@@ -37,6 +37,8 @@ def catalogue_models(provider: str, discovered: list[dict[str, Any]]) -> list[di
         capabilities = ({"function_calling": False, "reasoning": True, "streaming": True,
                          "structured_output": False, "text_input": True, "text_output": True}
                         if reviewed and not local else {})
-        models.append({"id": ident, "owned_by": owner, "free": False,
+        if local and ident != NVIDIA_NEMOTRON_MODEL:
+            owner = "Owner-declared alias (identity unverified)"
+        models.append({"id": NVIDIA_NEMOTRON_MODEL if local else ident, "owned_by": owner, "free": False,
                        "context_length": context, "capabilities": capabilities})
     return models

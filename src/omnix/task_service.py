@@ -42,8 +42,16 @@ def _settings_binding(settings: Settings) -> dict:
             or type(settings.max_cost_usd) not in (int, float) or not math.isfinite(settings.max_cost_usd)
             or settings.max_cost_usd < 0):
         raise RuntimeError("Current task policy is unavailable")
-    endpoint = json.dumps([settings.base_url, settings.nemotron_local_endpoint if settings.provider == "nemotron-local" else ""],
-                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    route = [settings.base_url, settings.nemotron_local_endpoint if settings.provider == "nemotron-local" else ""]
+    if settings.provider == "nemotron-local":
+        from .nemotron_endpoint import local_nemotron_wire_model
+        try:
+            wire_model = local_nemotron_wire_model(settings)
+        except ValueError:
+            raise RuntimeError("Current task policy is unavailable") from None
+        if settings.nemotron_local_alias:
+            route.append(wire_model)
+    endpoint = json.dumps(route, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return {"version": 1, "provider": settings.provider, "model": settings.model,
             "endpoint_sha256": hashlib.sha256(endpoint).hexdigest(),
             "free_models": list(dict.fromkeys(settings.free_models))}

@@ -202,12 +202,14 @@ class ModelClient:
         self.settings = settings
         self.provider = PROVIDERS[settings.provider]
         self.local_nemotron_endpoint = None
+        self.local_nemotron_model = NVIDIA_NEMOTRON_MODEL
         if self.provider.name == "nemotron-local":
-            from .nemotron_endpoint import validate_nemotron_endpoint
+            from .nemotron_endpoint import local_nemotron_wire_model, validate_nemotron_endpoint
             if settings.model != NVIDIA_NEMOTRON_MODEL:
                 raise ProviderError("Local Nemotron requires the reviewed model")
             try:
                 self.local_nemotron_endpoint = validate_nemotron_endpoint(settings.base_url or settings.nemotron_local_endpoint or self.provider.base_url)
+                self.local_nemotron_model = local_nemotron_wire_model(settings)
                 if settings.nemotron_local_endpoint and settings.nemotron_local_endpoint != self.local_nemotron_endpoint:
                     raise ValueError("local Nemotron endpoint settings disagree")
             except ValueError as exc:
@@ -256,7 +258,7 @@ class ModelClient:
             self._require_inference_admission()
         expected = self.local_nemotron_endpoint + ("/models" if body is None else "/chat/completions")
         if (url != expected or headers or (body is not None and
-                (not isinstance(body, dict) or body.get("model") != NVIDIA_NEMOTRON_MODEL or
+                (not isinstance(body, dict) or body.get("model") != self.local_nemotron_model or
                  any(key in body for key in ("tools", "tool_choice", "functions", "function_call"))))):
             raise ProviderError("Local Nemotron transport requires its approved loopback endpoint without credentials")
 
@@ -279,7 +281,7 @@ class ModelClient:
         """Check the configured local catalogue before sending conversation content."""
         if self.provider.name == "nemotron-local":
             self._require_inference_admission()
-            if not any(item["id"] == self.settings.model for item in self.list_models()):
+            if not any(item["id"] == self.local_nemotron_model for item in self.list_models()):
                 raise ProviderError("The local service does not list the reviewed Nemotron model; no conversation was sent")
 
     def _base_url(self) -> str:
@@ -304,7 +306,7 @@ class ModelClient:
         url = self._base_url().rstrip("/") + "/chat/completions"
         if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
-        body: dict[str, Any] = {"model": self.settings.model, "messages": messages}
+        body: dict[str, Any] = {"model": self.local_nemotron_model if self.provider.name == "nemotron-local" else self.settings.model, "messages": messages}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
@@ -344,7 +346,7 @@ class ModelClient:
             url = _validate_http_url(url)
         if self.provider.name in {"nvidia", "nemotron-local"}:
             messages = _nvidia_text_messages(messages)
-        body: dict[str, Any] = {"model": self.settings.model, "messages": messages, "stream": True}
+        body: dict[str, Any] = {"model": self.local_nemotron_model if self.provider.name == "nemotron-local" else self.settings.model, "messages": messages, "stream": True}
         # OpenAI documents a final usage-only chunk when this option is set.
         # Other compatible endpoints may reject the option, so leave them unchanged.
         if self.provider.name == "openai" and not self.settings.base_url:

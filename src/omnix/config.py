@@ -41,6 +41,8 @@ class Settings:
     model: str = "gpt-4o-mini"
     base_url: str = ""
     nemotron_local_endpoint: str = ""
+    nemotron_local_alias: str = ""
+    nemotron_local_alias_endpoint: str = ""
     mode: str = "SMART"
     max_steps: int = 8
     tool_policy: str = "ask"
@@ -63,7 +65,8 @@ def config_path() -> Path:
 
 
 def _validate_local_nemotron_settings(settings: Settings) -> None:
-    from .nemotron_endpoint import validate_nemotron_endpoint
+    from .nemotron_endpoint import local_nemotron_wire_model, validate_nemotron_endpoint
+    local_nemotron_wire_model(settings)
     if not isinstance(settings.nemotron_local_endpoint, str):
         raise ValueError("local Nemotron endpoint setting is invalid")
     if settings.nemotron_local_endpoint:

@@ -1418,11 +1418,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_set_nemotron_local_endpoint(endpoint: String) state {
-        if endpoint.len() > 80 || !endpoint.starts_with("http://") {
+    backend_set_nemotron_local_endpoint(endpoint: String, alias: Option<String>, confirmed: Option<bool>) state {
+        if endpoint.len() > 80 || !endpoint.starts_with("http://") || alias.as_ref().is_some_and(|value| value.len() > 200) {
             return Err("local Nemotron endpoint is invalid".into());
         }
-        request(&state, "POST", "/v1/provider/nemotron-local/endpoint", Some(json!({"endpoint": endpoint})))
+        let body = match alias {
+            Some(alias) => json!({"endpoint": endpoint, "alias": alias, "confirmed": confirmed.unwrap_or(false)}),
+            None => json!({"endpoint": endpoint}),
+        };
+        request(&state, "POST", "/v1/provider/nemotron-local/endpoint", Some(body))
     }
 }
 

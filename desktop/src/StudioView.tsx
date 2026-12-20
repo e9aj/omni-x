@@ -10,6 +10,7 @@ import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
 import { StudioMatrixImport } from "./StudioMatrixImport";
 import { StudioMatrixCarry } from "./StudioMatrixCarry";
+import { StudioMatrixChanges } from "./StudioMatrixChanges";
 import { StudioMatrixBrain } from "./StudioMatrixBrain";
 import { StudioLocalMarkdown } from "./StudioLocalMarkdown";
 import { StudioDraftCheckpoints } from "./StudioDraftCheckpoints";
@@ -138,6 +139,7 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
               <StudioMatrixThreshold matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(criterion, scores) => editMatrixCriterion(criterion, { scores })} />
               <StudioMatrixExport matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} />
+              <StudioMatrixChanges matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} onStage={stageLocalDraft} />
               <StudioMatrixCarry matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(next) => setMatrixCriteria(next.criteria)} />
               <StudioMatrixImport disabled={matrixSaving || matrixLoading} onStage={stageStudioMatrix} />

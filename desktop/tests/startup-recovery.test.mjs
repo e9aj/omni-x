@@ -31,7 +31,8 @@ async function createTestServer(eager = false) {
       if (!id.replaceAll("\\", "/").endsWith("/src/App.tsx")) return;
       const anchor = "export function App() {";
       assert.ok(code.includes(anchor));
-      return code.replace(anchor, `${anchor}\n  loadScreenRecovery(() => localStorage); loadStudioRecovery(() => localStorage); loadMigrationRecovery(() => localStorage);`);
+      return `import { readMigrationRecovery as eagerReadMigrationRecovery } from "./migration-recovery";\n` +
+        code.replace(anchor, `${anchor}\n  loadScreenRecovery(() => localStorage); loadStudioRecovery(() => localStorage); loadMigrationRecovery(() => localStorage, eagerReadMigrationRecovery);`);
     } }] : [] });
   servers.push(server);
   return server;
@@ -40,6 +41,7 @@ async function createTestServer(eager = false) {
 try {
   const server = await createTestServer();
   const helpers = await server.ssrLoadModule("/src/startup-recovery.ts");
+  const migrationRecovery = await server.ssrLoadModule("/src/migration-recovery.ts");
   assert.equal(helpers.recoveryFeature("Chat", "Chat"), null);
   assert.equal(helpers.recoveryFeature("Tools & Skills", "Browser"), null);
   assert.equal(helpers.recoveryFeature("Tools & Skills", "Hands"), "screen");
@@ -51,7 +53,7 @@ try {
   assert.deepEqual(reads, [keys[0]]);
   values.set(keys[2], "invalid");
   reads = [];
-  const migration = helpers.loadMigrationRecovery(() => storage);
+  const migration = helpers.loadMigrationRecovery(() => storage, migrationRecovery.readMigrationRecovery);
   assert.ok(migration.plan.issue);
   assert.equal(migration.conversation.issue, "");
   assert.equal(migration.markdown.issue, "");
@@ -60,7 +62,7 @@ try {
   const unavailable = () => { throw Error("storage getter denied"); };
   assert.ok(helpers.loadScreenRecovery(unavailable).issue);
   assert.ok(helpers.loadStudioRecovery(unavailable).issue);
-  const blocked = helpers.loadMigrationRecovery(unavailable);
+  const blocked = helpers.loadMigrationRecovery(unavailable, migrationRecovery.readMigrationRecovery);
   assert.ok(blocked.plan.issue && blocked.conversation.issue && blocked.markdown.issue);
   assert.equal(values.get(keys[2]), "invalid");
   values.clear();

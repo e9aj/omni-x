@@ -1,7 +1,6 @@
 import { readScreenNoteRecovery } from "./screen-note-recovery";
 import { readMatrixRecovery } from "./studio-matrix-recovery";
 import { readMigrationSelectionPlan } from "./migration-selection-plan";
-import { readMigrationRecovery } from "./migration-recovery";
 import { readMarkdownRecovery } from "./markdown-migration-recovery";
 
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -30,7 +29,7 @@ export function loadStudioRecovery(storage: StorageProvider) {
     "Matrix recovery metadata could not be read. New matrix saves are paused.");
 }
 
-export function loadMigrationRecovery(storage: StorageProvider) {
+export function loadMigrationRecovery(storage: StorageProvider, readMigrationRecovery: typeof import("./migration-recovery").readMigrationRecovery) {
   return {
     plan: readSafely(() => readMigrationSelectionPlan(storage()), null,
       "Saved selection plan could not be read. Clear it explicitly before saving another."),

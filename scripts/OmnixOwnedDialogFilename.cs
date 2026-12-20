@@ -58,14 +58,24 @@ public static class OmnixOwnedDialogFilename
             !string.Equals(ClassName(edit), "Edit", StringComparison.OrdinalIgnoreCase) ||
             (style & 0x40000000) == 0 || (style & (0x0800 | 0x0020)) != 0) return false; // WS_CHILD, ES_READONLY, ES_PASSWORD
         // Common dialog edt1 (1152), or the Edit child of cmb13 (1148).
+        if (GetDlgCtrlID(edit) == 1152) return true;
+        // Explorer dialogs can nest the edit inside a ComboBox and a
+        // ComboBoxEx32. Only the documented filename combo may anchor it.
         var parent = GetAncestor(edit, 1); // GA_PARENT
-        return IsFilenameControl(GetDlgCtrlID(edit), GetDlgCtrlID(parent), ClassName(parent));
+        for (int depth = 0; parent != IntPtr.Zero && parent != dialog && depth < 4; depth++)
+        {
+            if (GetWindowThreadProcessId(parent, out var parentPid) == 0 || parentPid != pid) return false;
+            if (IsFilenameControl(GetDlgCtrlID(edit), GetDlgCtrlID(parent), ClassName(parent))) return true;
+            parent = GetAncestor(parent, 1);
+        }
+        return false;
     }
 
     public static bool IsFilenameControl(int editId, int parentId, string parentClass)
     {
         return editId == 1152 || (parentId == 1148 &&
-            string.Equals(parentClass, "ComboBox", StringComparison.OrdinalIgnoreCase));
+            (string.Equals(parentClass, "ComboBox", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(parentClass, "ComboBoxEx32", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static IntPtr FindEdit(IntPtr dialog, uint pid)

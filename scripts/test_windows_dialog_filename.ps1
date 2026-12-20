@@ -99,6 +99,7 @@ if (-not ('OmnixOwnedDialogFilename' -as [type])) {
 }
 if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1152, 0, '')) { throw 'Documented edt1 rejected' }
 if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'ComboBox')) { throw 'Filename combo edit rejected' }
+if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'ComboBoxEx32')) { throw 'Nested filename combo rejected' }
 if ([OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'Other') -or
     [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1153, 'ComboBox') -or
     [OmnixOwnedDialogFilename]::SetVerified([IntPtr]::Zero, [IntPtr]::Zero, 'Save', 'synthetic.json')) {

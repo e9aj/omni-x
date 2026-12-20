@@ -28,6 +28,8 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
   const checkReview = (state === "active" || state === "paused") && current?.state === "completed" &&
     current.job_id && current.automatic_json_check ? <GoalFailedCheckReview key={`${goalId}:${current.id}:${current.job_id}`}
       goalId={goalId} index={cursor} stepId={current.id} jobId={current.job_id} connected={connected} onSaved={onSaved} /> : null;
+  if (state === "draft") return <GoalDependencyAddition goalId={goalId} state={state} cursor={cursor}
+    steps={steps} connected={connected} onSaved={onSaved} />;
   if (state !== "paused" && !archive.length) return <>{treeReview}{checkReview}</>;
 
   async function update(id: string, restore: boolean) {

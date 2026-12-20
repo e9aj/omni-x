@@ -407,6 +407,24 @@ class Store:
                 raise KeyError("goal not found")
             if row["state"] != "draft":
                 raise ValueError("only an unstarted draft goal can be modified")
+            saved_steps = json.loads(row["steps_json"])
+            if not isinstance(saved_steps, list) or any(
+                    not isinstance(step, dict) or step.get("depends_on") for step in saved_steps):
+                raise ValueError("Remove reviewed draft dependencies before replacing the draft plan.")
+            # Retain reviews of removed draft links when replacing the plan.
+            archived = saved_steps[0].get("prior_draft_dependency_reviews", []) if saved_steps else []
+            if not isinstance(archived, list):
+                raise ValueError("draft dependency history is invalid")
+            archived = list(archived)
+            for old_step in saved_steps:
+                reviews = old_step.get("dependency_add_reviews", [])
+                if not isinstance(reviews, list) or any(not isinstance(item, dict) for item in reviews):
+                    raise ValueError("draft dependency history is invalid")
+                archived.extend({"target_step_id": old_step["id"], "review": item} for item in reviews)
+            if len(archived) > 100:
+                raise ValueError("draft dependency history exceeds the review limit")
+            if archived:
+                steps[0]["prior_draft_dependency_reviews"] = archived
             budget = self.db.execute("SELECT used FROM request_budgets WHERE id=?", (ident,)).fetchone()
             token_budget = self.db.execute("SELECT reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
             if not budget or budget["used"] or not token_budget or token_budget["reserved"]:
@@ -879,13 +897,18 @@ class Store:
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
-            if not row or row["state"] != "paused":
+            if not row or row["state"] not in {"draft", "paused"}:
                 raise ValueError("pause the goal before removing a dependency")
             steps, criteria = json.loads(row["steps_json"]), json.loads(row["acceptance_json"])
             cursor = row["current_step"]
             if (not _valid_goal_checkpoint_shape(steps, criteria, cursor) or cursor != expected_current_step
                     or [step["id"] for step in steps] != expected_step_ids):
                 raise ValueError("goal dependency checkpoint changed; reload before editing")
+            if row["state"] == "draft" and (cursor != 0 or any(
+                    step["state"] != "pending" or step.get("job_id") is not None or step["attempts"] != 0
+                    or any(step.get(key) for key in ("evidence", "accepted_at", "prior_job_ids", "_start_intent", "_retry_restore"))
+                    for step in steps)):
+                raise ValueError("only an untouched draft can lose a dependency")
             if target_step_id not in expected_step_ids:
                 raise ValueError("goal dependency target changed; reload before editing")
             position = expected_step_ids.index(target_step_id)

@@ -57,6 +57,7 @@ def test_reviewed_edge_is_bound_to_checkpoint_and_survives_restart(tmp_path):
 
 def test_dependency_order_and_untouched_target_are_enforced(store):
     goal = make_goal(store)
+    goal = store.set_goal_state(goal["id"], "active")
     with pytest.raises(ValueError, match="Pause"):
         goal_dependency_add(store, goal["id"], request(goal, 0, 2))
     goal = store.set_goal_state(goal["id"], "paused")
@@ -65,6 +66,82 @@ def test_dependency_order_and_untouched_target_are_enforced(store):
             goal_dependency_add(store, goal["id"], request(goal, source, target))
     with pytest.raises(ValueError, match="fields"):
         goal_dependency_add(store, goal["id"], request(goal, 0, 2, reason="api_key=synthetic-secret"))
+
+
+def test_draft_links_are_reviewed_and_must_be_removed_before_replacing_plan(store):
+    from omnix.goal_plan_fence import goal_dependency_edit_fence
+
+    goal = make_goal(store, 3)
+    service = TaskService(Settings(), store=store, executor=lambda *_args: pytest.fail("No dispatch"))
+    try:
+        body = request(goal, 0, 2)
+        with goal_dependency_edit_fence(service, goal["id"]):
+            review = goal_dependency_add(store, goal["id"], body)["review"]
+        with goal_dependency_edit_fence(service, goal["id"]):
+            saved = goal_dependency_add(store, goal["id"], body | {
+                "action": "save", "review_sha256": review["review_sha256"], "confirmed": True})["goal"]
+        assert saved["state"] == "draft" and saved["steps"][2]["depends_on"] == [goal["steps"][0]["id"]]
+        assert saved["request_budget"] == goal["request_budget"] and saved["token_budget"] == goal["token_budget"]
+        with pytest.raises(ValueError, match="Remove reviewed draft dependencies"):
+            store.modify_goal_draft(goal["id"], "Changed objective", ["First", "Second"], "normal", 10, 5000)
+        with goal_dependency_edit_fence(service, goal["id"]):
+            removed = store.remove_goal_dependency(goal["id"], 0, [s["id"] for s in saved["steps"]],
+                                                   saved["steps"][2]["id"], saved["steps"][2]["depends_on"],
+                                                   saved["steps"][0]["id"])
+        assert removed["state"] == "draft" and not removed["steps"][2]["depends_on"]
+        edited = store.modify_goal_draft(goal["id"], "Changed objective", ["First", "Second"], "normal", 10, 5000)
+        archived = edited["steps"][0]["prior_draft_dependency_reviews"]
+        assert archived[0]["review"]["review_sha256"] == review["review_sha256"]
+        assert not any(step["job_id"] for step in edited["steps"])
+    finally:
+        service.close()
+
+
+def test_draft_link_preview_cannot_save_after_start_or_with_charged_budget(store):
+    goal = make_goal(store, 3)
+    body = request(goal, 0, 2)
+    review = goal_dependency_add(store, goal["id"], body)["review"]
+    with store.db:
+        store.db.execute("UPDATE request_budgets SET used=1 WHERE id=?", (goal["id"],))
+    with pytest.raises(ValueError, match="untouched draft"):
+        goal_dependency_add(store, goal["id"], body | {
+            "action": "save", "review_sha256": review["review_sha256"], "confirmed": True})
+    store.set_goal_state(goal["id"], "active")
+    with pytest.raises(ValueError, match="Pause"):
+        goal_dependency_add(store, goal["id"], body)
+
+
+def test_draft_links_survive_restart_and_are_used_in_evidence_handoff(tmp_path):
+    path = tmp_path / "draft-links.sqlite"
+    store = Store(path)
+    goal = make_goal(store, 5)
+    body = request(goal, 0, 4)
+    review = goal_dependency_add(store, goal["id"], body)["review"]
+    other = request(goal, 1, 4)
+    other_review = goal_dependency_add(store, goal["id"], other)["review"]
+    goal_dependency_add(store, goal["id"], body | {"action": "save", "review_sha256": review["review_sha256"], "confirmed": True})
+    with pytest.raises(ValueError, match="checkpoint changed"):
+        goal_dependency_add(store, goal["id"], other | {"action": "save", "review_sha256": other_review["review_sha256"], "confirmed": True})
+    store.db.close()
+    store = Store(path)
+    try:
+        restored = store.get_goal(goal["id"])
+        assert restored["state"] == "draft" and restored["steps"][4]["depends_on"] == [goal["steps"][0]["id"]]
+        store.set_goal_state(goal["id"], "active")
+        for index in range(4):
+            job_id = store.queue_goal_step(goal["id"], index, {"request_budget_id": goal["id"]})
+            assert store.claim_job(job_id)
+            result = f"Exact synthetic evidence for milestone {index + 1}"
+            assert store.finish_running_job(job_id, "completed", result=result)
+            store.advance_goal_after_completed_job(job_id)
+            step = store.get_goal(goal["id"])["steps"][index]
+            store.accept_goal_step(goal["id"], index, "Owner reviewed synthetic evidence.", step["criterion_ids"],
+                                   expected_step_id=step["id"], expected_job_id=job_id,
+                                   result_sha256=hashlib.sha256(result.encode()).hexdigest(), result_excerpt=result)
+        handoff = json.loads(store.goal_prior_evidence_context(goal["id"], 4).split("\n")[-1])
+        assert handoff[0]["milestone"] == 1 and handoff[0]["explicit_prerequisite"] is True
+    finally:
+        store.db.close()
 
 
 def test_explicit_old_prerequisite_is_included_in_bounded_handoff(store):

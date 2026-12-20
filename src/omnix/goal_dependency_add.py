@@ -1,4 +1,4 @@
-"""Owner-reviewed dependency edges for untouched future Goal milestones."""
+"""Owner-reviewed dependency edges for untouched Goal milestones."""
 import hashlib
 import json
 import re
@@ -32,12 +32,21 @@ def goal_dependency_add(store, goal_id, body):
         db.execute("BEGIN IMMEDIATE" if save else "BEGIN")
         try:
             row = db.execute("SELECT * FROM goals WHERE id=?", (goal_id,)).fetchone()
-            if not row or row["state"] != "paused":
+            if not row or row["state"] not in {"draft", "paused"}:
                 raise ValueError("Pause the goal before reviewing a dependency.")
             steps, criteria = json.loads(row["steps_json"]), json.loads(row["acceptance_json"])
             cursor = row["current_step"]
             if not _valid_goal_checkpoint_shape(steps, criteria, cursor):
                 raise ValueError("The saved goal checkpoint is invalid.")
+            if row["state"] == "draft":
+                budgets = db.execute(
+                    "SELECT r.used,t.reserved FROM request_budgets r JOIN token_budgets t ON t.id=r.id WHERE r.id=?",
+                    (goal_id,)).fetchone()
+                if (cursor != 0 or not budgets or budgets["used"] or budgets["reserved"] or any(
+                        step["state"] != "pending" or step.get("job_id") is not None or step["attempts"] != 0
+                        or any(step.get(key) for key in ("evidence", "accepted_at", "prior_job_ids", "_start_intent", "_retry_restore"))
+                        for step in steps)):
+                    raise ValueError("Only an untouched draft can receive dependencies.")
             ids = [step["id"] for step in steps]
             source, target = body["source_step_id"], body["target_step_id"]
             if source not in ids or target not in ids or not ids.index(source) < ids.index(target) or ids.index(target) <= cursor:
@@ -83,7 +92,7 @@ def goal_dependency_add(store, goal_id, body):
                 db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?",
                            (json.dumps(steps, ensure_ascii=False), now, goal_id))
                 db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_dependency_added',?,?)",
-                           (goal_id, f"Owner linked {source} before {target}; no work dispatched", now))
+                           (goal_id, f"Owner linked {source} before {target}; review {review['review_sha256']}; no work dispatched", now))
             db.commit()
         except Exception:
             db.rollback()

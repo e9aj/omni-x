@@ -1,4 +1,4 @@
-"""Fence paused Goal dependency edits against live worker ownership."""
+"""Fence draft or paused Goal dependency edits against live worker ownership."""
 from contextlib import contextmanager
 import json
 import re
@@ -19,7 +19,7 @@ def goal_dependency_edit_fence(service, goal_id):
     with service._goal_activation_lock, _quiescent_worker(service), service.store._lock:
         db = service.store.db
         row = db.execute("SELECT state,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone()
-        if not row or row["state"] != "paused":
+        if not row or row["state"] not in {"draft", "paused"}:
             raise ValueError("Pause the goal before reviewing dependencies.")
         try:
             steps = json.loads(row["steps_json"])
@@ -35,6 +35,11 @@ def goal_dependency_edit_fence(service, goal_id):
                     roots.append(step["job_id"])
             if (any(not isinstance(root, str) or not re.fullmatch(r"[0-9a-f-]{36}", root) for root in roots)
                     or len(set(roots)) != len(roots)):
+                raise ValueError
+            if row["state"] == "draft" and (roots or any(
+                    step.get("state") != "pending" or step.get("attempts") != 0
+                    or any(step.get(key) for key in ("evidence", "accepted_at", "_start_intent", "_retry_restore"))
+                    for step in steps)):
                 raise ValueError
         except (AttributeError, TypeError, ValueError):
             raise ValueError("The saved goal task history is invalid.") from None

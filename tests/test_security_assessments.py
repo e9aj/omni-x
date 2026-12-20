@@ -1767,8 +1767,8 @@ def test_remediation_worklist_guides_only_current_saved_review_actions():
     plan = {"owner": "private team", "plan": "private plan", "due_date": "2027-01-01"}
     findings = [finding("new", "open"), finding("needs-plan", "triaged"), finding("approve", "triaged", plan),
                 finding("legacy", "remediation_approved"),
-                finding("stale", "remediation_approved", plan | {"verification_note": "old", "verification_current": False}),
-                finding("current", "remediation_approved", plan | {"verification_note": "checked", "verification_current": True}),
+                finding("stale", "remediation_approved", plan | {"verification_note": "old", "verification_current": False, "approval_current": True}),
+                finding("current", "remediation_approved", plan | {"verification_note": "checked", "verification_current": True, "approval_current": True}),
                 finding("due", "accepted", acceptance={"review_due_date": "2026-12-19"}),
                 finding("later", "accepted", acceptance={"review_due_date": "2027-01-01"})]
     assessment = {"id": "fixture", "state": "active", "findings": findings}

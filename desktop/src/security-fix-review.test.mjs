@@ -10,7 +10,7 @@ const { securityFixReviewSnapshot, securityFixReviewMatches } = module.exports;
 const assessment = { id: "assessment", state: "active" };
 const finding = { id: "finding", assessment_id: "assessment", state: "remediation_approved", updated: 10,
   title: "Synthetic", severity: "medium", target: "workspace://current", summary: "Summary", recommendation: "Review",
-  remediation: { owner: "Team", due_date: null, plan: "Plan", verification_note: "Local fixture passed", verification_current: true, updated: 9 } };
+  remediation: { owner: "Team", due_date: null, plan: "Plan", verification_note: "Local fixture passed", verification_current: true, approval_current: true, updated: 9 } };
 const snapshot = securityFixReviewSnapshot(assessment, finding);
 assert.ok(snapshot);
 assert.equal(securityFixReviewMatches(snapshot, assessment, finding), true);
@@ -23,6 +23,8 @@ assert.equal(securityFixReviewSnapshot(assessment, { ...finding, state: "triaged
 for (const outcome of ["fail", "inconclusive"]) {
   assert.equal(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome } }), null);
 }
-assert.ok(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass" } }));
+assert.ok(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass", after_plan_approval: true } }));
 assert.equal(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass", after_plan_approval: false } }), null);
+assert.equal(securityFixReviewSnapshot(assessment, { ...finding, remediation: { ...finding.remediation, approval_current: false } }), null);
+assert.equal(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass" } }), null);
 console.log("Guardian fix review checks passed");

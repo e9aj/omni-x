@@ -1052,9 +1052,18 @@ class Store:
         remediation_history = {}
         previous_remediation = {}
         latest_due_change_reason = {}
+        approved_plans = {}
+        changed_approved_plans = set()
         for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_remediation_updated' ORDER BY id", (ident,)):
             detail = json.loads(event["detail"])
             finding_id = event["finding_id"]
+            approval_id = latest_approval.get(finding_id)
+            if approval_id is not None:
+                if event["id"] < approval_id:
+                    approved_plans[finding_id] = detail
+                elif finding_id not in approved_plans or any(
+                        detail.get(key) != approved_plans[finding_id].get(key) for key in ("owner", "due_date", "plan")):
+                    changed_approved_plans.add(finding_id)
             previous = previous_remediation.get(finding_id)
             changes = (["initial_record"] if previous is None else
                        [key for key in ("owner", "due_date", "plan", "verification_note")
@@ -1069,7 +1078,10 @@ class Store:
             previous_remediation[finding_id] = detail
             latest_remediation[finding_id] = dict(detail, due_change_reason=latest_due_change_reason.get(finding_id), updated=event["created"],
                                                   verification_current=event["id"] > max(latest_triage.get(finding_id, 0),
-                                                      latest_retest[finding_id]["id"] if finding_id in latest_retest else 0))
+                                                      latest_retest[finding_id]["id"] if finding_id in latest_retest else 0),
+                                                  approval_current=bool(approved_plans.get(finding_id, {}).get("owner")
+                                                      and approved_plans.get(finding_id, {}).get("plan")
+                                                      and finding_id not in changed_approved_plans))
         latest_acceptance = {}
         for event in self.db.execute("SELECT finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind IN ('finding_risk_accepted','finding_risk_reviewed') ORDER BY id", (ident,)):
             detail = json.loads(event["detail"])

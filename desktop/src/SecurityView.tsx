@@ -70,7 +70,7 @@ type SecurityViewProps = {
   saveSecurityRemediation: (event: FormEvent<HTMLFormElement>, item: SecurityAssessment, finding: SecurityFinding) => Promise<void>;
   saveSecurityRemediationWorklist: (item: SecurityAssessment) => Promise<void>;
   SECURITY_NEXT_ACTIONS: Record<SecurityNextAction, string>;
-  securityActionFilter: "triage" | "prepare_plan" | "approve_plan" | "review_approval" | "record_verification" | "review_fix" | "review_risk" | "monitor_risk" | "closed_record" | "all";
+  securityActionFilter: SecurityNextAction | "all";
   securityAssessmentId: string;
   securityAssessments: SecurityAssessment[];
   securityAuthAttested: boolean;
@@ -106,7 +106,7 @@ type SecurityViewProps = {
   securityTitle: string;
   securityWorklist: { updated: number; data: SecurityRemediationWorklist; } | null;
   selectedSecurityAssessment: SecurityAssessment | undefined;
-  setSecurityActionFilter: Dispatch<SetStateAction<"triage" | "prepare_plan" | "approve_plan" | "review_approval" | "record_verification" | "review_fix" | "review_risk" | "monitor_risk" | "closed_record" | "all">>;
+  setSecurityActionFilter: Dispatch<SetStateAction<SecurityNextAction | "all">>;
   setSecurityAssessmentId: Dispatch<SetStateAction<string>>;
   setSecurityAuthAttested: Dispatch<SetStateAction<boolean>>;
   setSecurityAuthExpiry: Dispatch<SetStateAction<string>>;

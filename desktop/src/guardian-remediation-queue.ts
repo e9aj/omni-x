@@ -39,7 +39,8 @@ export function guardianRemediationQueue(assessments: SecurityAssessment[], now:
       const action: SecurityNextAction = a.state === "closed" ? "closed_record" :
         f.state === "open" ? "triage" : f.state === "triaged" ?
           r?.owner && r.plan ? "approve_plan" : "prepare_plan" :
-          !r?.owner || !r.plan ? "review_approval" :
+          !r?.owner || !r.plan || r.approval_current !== true ? "review_approval" :
+          f.latest_retest && (f.latest_retest.outcome !== "pass" || f.latest_retest.after_plan_approval !== true) ? "review_retest" :
           r.verification_note && r.verification_current === true ? "review_fix" : "record_verification";
       rows.push({ assessmentId: a.id, assessmentUpdated: a.updated, assessmentTitle: a.title,
         findingId: f.id, findingUpdated: f.updated, findingTitle: f.title, severity: f.severity, timing, due, action });

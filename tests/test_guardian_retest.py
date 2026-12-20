@@ -153,3 +153,58 @@ def test_passing_retest_must_follow_current_plan_approval(tmp_path):
             store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])
     finally:
         store.db.close()
+
+def test_worklist_routes_changed_plans_and_nonpassing_or_stale_retests(tmp_path):
+    from omnix.security_assessments import remediation_worklist
+
+    store, aid, finding = approved_finding(tmp_path)
+    try:
+        def action():
+            return remediation_worklist(store.security_assessment(aid))["items"][0]["next_action"]
+
+        def save_plan(current, plan, note=None):
+            note = note or f"New owner verification {current['updated']}"
+            return store.record_security_remediation(aid, current["id"], {
+                "owner": "Fixture team", "due_date": None, "plan": plan,
+                "verification_note": note, "expected_updated": current["updated"],
+            })
+
+        assert finding["remediation"]["approval_current"]
+        failed = record_retest(store, aid, finding["id"], body(finding))
+        fresh_note = save_plan(failed, "Synthetic plan")
+        assert action() == "review_retest"
+        passed = record_retest(store, aid, finding["id"], body(fresh_note) | {"outcome": "pass"})
+        verified = save_plan(passed, "Synthetic plan")
+        assert action() == "review_fix"
+        # Simulate an older installation with a plan edit after approval.
+        # The current write API already blocks such edits.
+        def legacy_plan(current, plan):
+            with store.db:
+                event = store.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? "
+                    "AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1",
+                    (aid, finding["id"])).fetchone()
+                detail = json.loads(event["detail"]) | {"plan": plan}
+                stamp = current["updated"] + 1
+                store.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) "
+                    "VALUES (?,?,'finding_remediation_updated',?,?)", (aid, finding["id"], json.dumps(detail), stamp))
+                store.db.execute("UPDATE security_assessment_findings SET updated=? WHERE id=?", (stamp, finding["id"]))
+                store.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (stamp, aid))
+            return store.security_assessment(aid)["findings"][0]
+        changed = legacy_plan(verified, "Changed synthetic plan")
+        assert not changed["remediation"]["approval_current"]
+        assert action() == "review_approval"
+        reverted = legacy_plan(changed, "Synthetic plan")
+        assert not reverted["remediation"]["approval_current"]
+        assert action() == "review_approval"
+        with pytest.raises(ValueError, match="plan changed"):
+            store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", reverted["updated"])
+        triaged = store.transition_security_finding(aid, finding["id"], "triaged", "remediation_approved", reverted["updated"])
+        approved = store.transition_security_finding(aid, finding["id"], "remediation_approved", "triaged", triaged["updated"])
+        assert approved["remediation"]["approval_current"]
+        assert action() == "review_retest"
+        retested = record_retest(store, aid, finding["id"], body(approved) | {"outcome": "pass"})
+        assert action() == "record_verification"
+        save_plan(retested, "Synthetic plan")
+        assert action() == "review_fix"
+    finally:
+        store.db.close()

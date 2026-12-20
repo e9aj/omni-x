@@ -1863,8 +1863,14 @@ def remediation_worklist(assessment: dict, *, as_of: date | None = None) -> dict
         elif finding["state"] == "triaged":
             action = "approve_plan" if remediation and remediation.get("owner") and remediation.get("plan") else "prepare_plan"
         else:
-            if not remediation or not remediation.get("owner") or not remediation.get("plan"):
+            if (not remediation or not remediation.get("owner") or not remediation.get("plan")
+                    or remediation.get("approval_current") is not True):
                 action = "review_approval"
+            elif finding.get("latest_retest") and (
+                    not isinstance(finding["latest_retest"], dict)
+                    or finding["latest_retest"].get("outcome") != "pass"
+                    or finding["latest_retest"].get("after_plan_approval") is not True):
+                action = "review_retest"
             else:
                 action = ("review_fix" if remediation.get("verification_note")
                           and remediation.get("verification_current") is True else "record_verification")

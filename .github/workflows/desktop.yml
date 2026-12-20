@@ -1664,6 +1664,14 @@ jobs:
           OMNIX_LPAC_DIAGNOSTIC_APPROVED: '1'
           OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
         run: python scripts/lpac_isolated_loader_trace.py
+      - name: Compare native PyInstaller Python loading inside hosted LPAC
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_no_dll_manifest_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-no-dll-manifest-experiment]'))) }}
+        shell: pwsh
+        timeout-minutes: 4
+        env:
+          OMNIX_LPAC_NATIVE_LOAD_DIAGNOSTIC: '1'
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
+        run: python scripts/check_lpac_pyinstaller_native_load.py
       - name: Compare packaged workers with disposable manifest-only DLL copies
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-surgical-manifest]') }}
         shell: pwsh

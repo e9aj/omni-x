@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,6 +10,10 @@ from omnix.brain import MarkdownVault
 from omnix.portable_backup import create_encrypted_export, stage_encrypted_export
 
 PASSWORD = "synthetic recovery passphrase"
+requires_private_staging = pytest.mark.skipif(
+    os.name == "nt" and sys.version_info < (3, 13),
+    reason="Private Windows staging requires Python 3.13",
+)
 
 
 def fixture(tmp_path, count=3):
@@ -28,6 +34,7 @@ def fixture(tmp_path, count=3):
     return database, vault.root, stage, body
 
 
+@requires_private_staging
 def test_diagnosis_reports_only_expected_entries_without_writing(tmp_path):
     database, vault, stage, body = fixture(tmp_path)
     (stage / "omnix.sqlite3").write_bytes(b"incomplete")
@@ -45,6 +52,7 @@ def test_diagnosis_reports_only_expected_entries_without_writing(tmp_path):
     assert before == {str(p): p.read_bytes() for p in stage.rglob("*") if p.is_file()}
 
 
+@requires_private_staging
 def test_pagination_rejects_changed_stage_and_wrong_password(tmp_path):
     database, vault, stage, body = fixture(tmp_path, 52)
     for path in (stage / "Brain/notes").glob("*.md"):
@@ -62,6 +70,7 @@ def test_pagination_rejects_changed_stage_and_wrong_password(tmp_path):
         diagnose_backup_stage({**body, "passphrase": "wrong synthetic password"}, database, vault)
 
 
+@requires_private_staging
 def test_rejects_live_redirected_and_missing_directories_without_creating(tmp_path):
     database, vault, stage, body = fixture(tmp_path)
     for target in (database.parent, vault, tmp_path / "missing"):
@@ -80,6 +89,7 @@ def test_rejects_live_redirected_and_missing_directories_without_creating(tmp_pa
     assert link.is_symlink()
 
 
+@requires_private_staging
 def test_rejects_hard_links_and_unbounded_requests(tmp_path):
     database, vault, stage, body = fixture(tmp_path)
     for extra in ({"offset": True}, {"offset": 51}, {"unexpected": True},
@@ -95,6 +105,7 @@ def test_rejects_hard_links_and_unbounded_requests(tmp_path):
     assert result["notes"]["unavailable"] == 1
 
 
+@requires_private_staging
 def test_missing_note_directory_is_never_created(tmp_path):
     database, vault, stage, body = fixture(tmp_path)
     folder = stage / "Brain/notes"
@@ -104,3 +115,21 @@ def test_missing_note_directory_is_never_created(tmp_path):
     result = diagnose_backup_stage(body, database, vault)
     assert result["notes"]["missing"] == 3
     assert not folder.exists()
+
+
+@pytest.mark.parametrize("version", [(3, 11), (3, 12)])
+def test_unsupported_windows_staging_rejected_before_archive_or_writes(tmp_path, monkeypatch, version):
+    import omnix.portable_backup as backup
+
+    def unexpected_verification(*args):
+        pytest.fail("Unsupported Windows staging must reject before reading the archive")
+
+    # Replace only the module's references, keeping pytest and pathlib on the
+    # real host platform.
+    monkeypatch.setattr(backup, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(backup, "sys", SimpleNamespace(version_info=version))
+    monkeypatch.setattr(backup, "_verified_contents", unexpected_verification)
+    destination = tmp_path / "stage"
+    with pytest.raises(RuntimeError, match="private Windows staging requires Python 3.13 or newer"):
+        backup.stage_encrypted_export(tmp_path / "archive.omx", destination, PASSWORD)
+    assert not destination.exists()

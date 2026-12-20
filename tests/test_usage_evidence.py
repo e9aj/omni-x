@@ -9,6 +9,7 @@ from omnix.providers import ProviderError
 from omnix.routing import Route, Router
 from omnix.runtime import AgentRuntime
 from omnix.store import Store
+from omnix.task_service import _settings_binding
 from omnix.usage_evidence import USAGE_EVIDENCE_INDEXES, reported_usage, unreported_usage_tasks
 from omnix.workforce_matched_comparison import _groups
 
@@ -31,7 +32,8 @@ def test_incomplete_turn_excludes_entire_task_from_matched_evidence(tmp_path):
         specialist = team["tasks"][0]
         parent = store.create_job("Synthetic parent")
         policy = {"specialist_tools": [], "specialist_model": None, "specialist_connection_id": None,
-                  "workforce_id": team_id, "workforce_revision": team["revision"], "agent_id": specialist["agent_id"]}
+                  "workforce_id": team_id, "workforce_revision": team["revision"], "agent_id": specialist["agent_id"],
+                  "settings_binding": _settings_binding(Settings())}
         prompt = "Shared task context (user supplied):\nSynthetic task\n\nSpecialist assignment:\n" + specialist["prompt"]
         partial, complete = [store.create_job(prompt, parent_job_id=parent, delegation_role="Reviewer", policy=policy)
                              for _ in range(2)]

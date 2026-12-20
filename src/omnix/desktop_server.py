@@ -1623,6 +1623,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "retest-inspection":
                     from .guardian_retest_inspection import inspect_retest
                     self._json(200, inspect_retest(self._store(), assessment_id, parts[6], self._body()))
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "risk-inspection":
+                    from .guardian_risk_inspection import inspect_risk_decision
+                    self._json(200, inspect_risk_decision(self._store(), assessment_id, parts[6], self._body()))
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "correction":
                     self._json(200, {"finding": self._store().correct_security_finding(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "history":

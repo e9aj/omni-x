@@ -158,3 +158,11 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Reopen a saved PNG region receipt with the original image and a changed image. Confirm only the matching image passes fresh pixel checks.
 - [ ] Preview a selective Guardian report using synthetic findings. Review optional disclosures before saving and confirm changed findings invalidate the preview.
 - [ ] Require actual packaged LPAC boundary evidence and strict foreground acceptance. Record uninstrumented cold and warm input timings separately from any ETW trace.
+
+### 20 December 2026 - pending isolation and startup acceptance
+
+- [ ] Review the exact-head CI, Security and Windows Desktop results after hosted jobs complete. Record the SHA and run links.
+- [ ] Confirm the actual packaged provider and Guardian workers pass filesystem, network, process and credential boundary tests before enabling restricted execution.
+- [ ] Review comparable process-cold and warm samples, including hidden WebView creation and accessible input. Record runner conditions and any uncontrolled OS caches.
+- [ ] Repeat packaged Brain Save, selective import, profile import/export, Markdown import and shutdown/restart acceptance. Record any foreground interference.
+- [ ] Keep release approval separate. Preserve the pre-migration database backup if restoring a prior version.

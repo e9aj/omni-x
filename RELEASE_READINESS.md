@@ -797,3 +797,9 @@ Focused synthetic tests pass for unverified, failed and renewed tool evidence. E
 ### 20 December 2026 - tool evidence migration gate
 
 Focused tests verify legacy flags cannot authorise tool dispatch, the backup passes integrity checks, and a new successful probe restores eligibility. Rollback requires preserving the live database and using the verified pre-migration backup at a new path if needed. No deployment is authorised.
+
+### 20 December 2026 - scoped evidence checkpoint
+
+**Not release-ready.** Local validation at `cf7d8d6` passed 2,156 Python tests, with 50 skipped and one native Windows isolation test deselected for hosted execution. All 373 frontend tests, typecheck, production build, 33 Rust tests (one ignored), Clippy and the complete pinned Bandit scan passed. Rust used compile-only bundle configuration. Later commits need their own exact-head validation.
+
+The [647b678 Windows run](https://github.com/e9aj/omni-x/actions/runs/50589656420) failed packaged acceptance. Its redacted trace mapped and unmapped the Python DLL. Direct imports and file execute access passed, and the manifest-removed diagnostic copy loaded, while the original activation context was denied. The exact Windows policy cause is unproven. Restricted execution remains disabled. One process-cold sample reported 6,861 ms to chat input and 6,392 ms to the hidden builder. Other runs varied substantially, and OS caches were uncontrolled. The three-second target remains unverified. No deployment or release is authorised.

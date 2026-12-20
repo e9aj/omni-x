@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import GuardianRetestInspection from "./GuardianRetestInspection";
+import GuardianRiskInspection from "./GuardianRiskInspection";
 import { FINDING_HISTORY_LABELS, parseFindingHistory, type FindingHistoryPage } from "./guardian-finding-history";
 
 export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled }: {
@@ -38,6 +39,9 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
         {event.due_change_reason_recorded && " · due-date change reason recorded"}
         {event.kind === "finding_retest_recorded" && event.outcome && <GuardianRetestInspection
           assessmentId={assessmentId} findingId={findingId} updated={updated} eventId={event.id} outcome={event.outcome} disabled={disabled} />}
+        {(event.kind === "finding_risk_accepted" || event.kind === "finding_risk_reviewed") && <GuardianRiskInspection
+          assessmentId={assessmentId} findingId={findingId} updated={updated} eventId={event.id} kind={event.kind}
+          created={event.created} due={event.review_due_date} disabled={disabled} />}
       </li>)}</ol> : <p>No per-finding decisions are recorded. Imported or locally generated findings may lack a creation event.</p>}
       {page.next_before !== null && <button type="button" disabled={disabled || busy} onClick={() => void load(page.next_before)}>Load older decisions</button>}
     </>}

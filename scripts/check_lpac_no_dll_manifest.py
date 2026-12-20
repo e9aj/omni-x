@@ -13,7 +13,8 @@ import subprocess
 
 try:
     from .check_lpac_experimental_core import digest, host_load_control
-    from .check_lpac_candidate_boundaries import check_candidate_rejections, check_instrumented_candidate, verify_copy_identity
+    from .check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
+                                                report_boundary_failure, verify_copy_identity)
     from .check_lpac_python_pe import inspect_python_pe
     from .cleanup_lpac_cpython_experiment import _checked
     from .run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -21,7 +22,8 @@ try:
     from .verify_packaged_isolated_worker import verify_archive
 except ImportError:
     from check_lpac_experimental_core import digest, host_load_control
-    from check_lpac_candidate_boundaries import check_candidate_rejections, check_instrumented_candidate, verify_copy_identity
+    from check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
+                                               report_boundary_failure, verify_copy_identity)
     from check_lpac_python_pe import inspect_python_pe
     from cleanup_lpac_cpython_experiment import _checked
     from run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -130,13 +132,18 @@ def main() -> None:
     previous = os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC")
     try:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
-        try:
-            isolated_ok = check_candidate(isolated_copy, packaged=True)
-            check_candidate_rejections(isolated_copy)
-            check_instrumented_candidate(boundary)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            print("Experimental no-DLL-manifest isolated controls: unavailable")
-            isolated_ok = False
+        isolated_ok = True
+        for stage, check in (
+            ("candidate", lambda: check_candidate(isolated_copy, packaged=True)),
+            ("rejections", lambda: check_candidate_rejections(isolated_copy)),
+            ("instrumented", lambda: check_instrumented_candidate(boundary)),
+        ):
+            try:
+                if check() is False:
+                    isolated_ok = False
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                report_boundary_failure(stage, error)
+                isolated_ok = False
     finally:
         if previous is None:
             os.environ.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)

@@ -104,3 +104,11 @@ P1-07, P1-09, P1-10, PRODUCT-01, PRODUCT-08 and PRODUCT-09 remain Partially impl
 [Windows run 50575141851](https://github.com/e9aj/omni-x/actions/runs/50575141851) failed actual protected workers despite passing the native fixture. The source-built Python/socket comparison did not establish isolation. [Run 50575701493](https://github.com/e9aj/omni-x/actions/runs/50575701493) identified `_ctypes` loader execution as the next failure after the disposable bootstrap changes. A fixed-image hosted comparison now distinguishes core loading from `_ctypes` loading. It remains diagnostic only.
 
 Local changes extend paged visible-message migration, metadata-only backup-plan recovery, saved Screen PNG inspection and Council routing evidence. Smart fallback no longer guesses model IDs at other providers. The protected worker resolves Windows system directories through native APIs. Exact packaged acceptance and OS-cold startup remain unverified. Restricted execution stays disabled.
+
+### 20 December 2026 - evidence supplement
+
+P0-05 remains Blocked. [The f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468) failed actual protected worker boot. Product rejection checks and candidate bundle identity passed, but instrumented boundary proof did not complete. Signed inventory validation is implemented locally with synthetic tests and no provisioned production key.
+
+P0-06 remains Blocked for OS-cold input. [The asset measurement](../desktop/scripts/measure-startup-recovery-split.mjs) confirms deferred conversation recovery and 1,212 fewer initial gzip-9 JavaScript bytes across clean cf8da6a and dcf3f17 builds. This does not measure WebView or accessible input.
+
+INTEL-01 remains Partially implemented with [historical reconsideration](../src/omnix/workforce_reconsideration_inbox.py). INTEL-03 remains Partially implemented with [protected text reconciliation](../src/omnix/queued_send_reconciliation.py). PRODUCT-03 and PRODUCT-06 remain Partially implemented with deferred local recovery and Studio checkpoints. Current packaged acceptance remains outstanding.

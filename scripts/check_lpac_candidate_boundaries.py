@@ -13,11 +13,11 @@ import subprocess
 
 try:
     from .check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
-    from .check_packaged_worker_boundaries import _host_environment, check_worker_boundaries
+    from .check_packaged_worker_boundaries import _host_environment, boundary_failure, check_worker_boundaries
     from .verify_packaged_isolated_worker import bundle_fingerprints
 except ImportError:
     from check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
-    from check_packaged_worker_boundaries import _host_environment, check_worker_boundaries
+    from check_packaged_worker_boundaries import _host_environment, boundary_failure, check_worker_boundaries
     from verify_packaged_isolated_worker import bundle_fingerprints
 
 
@@ -84,10 +84,19 @@ def check_instrumented_candidate(bundle: Path) -> None:
     try:
         for key in keys:
             os.environ[key] = "1"
-        check_worker_boundaries(bundle, immutable_runtime=True)
+        try:
+            check_worker_boundaries(bundle, immutable_runtime=True)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
+            raise boundary_failure("instrumented", error) from None
     finally:
         for key, value in previous.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def report_boundary_failure(stage: str, error: Exception) -> None:
+    failure = boundary_failure(stage, error)
+    print(f"Experimental no-DLL-manifest isolated controls: unavailable "
+          f"stage={failure.stage} reason={failure.reason}")

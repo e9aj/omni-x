@@ -1142,3 +1142,9 @@ The historical Workforce inbox reuses the existing digest-bound reconsideration 
 Goal outline import supports guarded text-only undo. Studio checkpoints retain the previous unsaved draft. Interrupted protected-text queue sends can be reconciled against the exact saved exchange without replay. Feature recovery journals load on entry and retain blocked states if storage is unavailable.
 
 The offline worker inventory verifier binds staged files to an independently pinned Ed25519 key. No production key is provisioned and the restricted execution gate remains off. A signature establishes file identity and does not establish isolation.
+
+### 20 December 2026 - deferred Brain recovery and isolation follow-up
+
+Conversation recovery now loads when Brain opens. The feature remains gated until its module and local recovery checks complete, with a retry on module failure. Clean production builds at cf8da6a and dcf3f17 measured 747,684 and 742,760 initial JavaScript bytes, or 207,381 and 206,169 gzip-9 bytes. The [measurement tool](desktop/scripts/measure-startup-recovery-split.mjs) excludes WebView and runtime timing. OS-cold performance remains unverified.
+
+The [f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468) failed. Candidate bundle identity and five exact product protocol rejection checks passed, but actual worker boot and instrumented boundary controls did not pass. Restricted execution remains disabled.

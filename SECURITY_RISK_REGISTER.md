@@ -668,3 +668,9 @@ High, open. A signed worker inventory can establish file identity only after an 
 Medium, open. Interrupted text-send reconciliation requires an exact unique saved exchange and protected attachment identity. Mutable Brain references remain excluded. Local recovery snapshots and outline exports may contain private text.
 
 The Workforce review index migration creates a private verified database backup before adding indexes. Large databases may require additional disk space and migration time. See [rollback guidance](docs/security/WORKFORCE_REVIEW_INDEX_MIGRATION.md).
+
+### 20 December 2026 - hosted candidate failure
+
+High, open. The f7212b9 hosted Windows run failed actual protected worker boot. Signed inventory preparation and verification do not prove LPAC isolation. No production pin or trusted signed runtime has been provisioned. Require exact packaged worker boundary evidence and a reviewed signing process before any enablement.
+
+Medium, open. Deferred Brain recovery fails closed if its code or local storage is unavailable. Verify packaged recovery and retry behaviour on Windows. The measured asset reduction provides no guarantee about WebView creation or accessible-input latency.

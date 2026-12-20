@@ -27,6 +27,35 @@ _ALLOWED = dict.fromkeys(("inside_file", "outside_file", "parent_process", "loop
 _ISOLATED = _ALLOWED | dict.fromkeys(("outside_file", "parent_process", "loopback",
                                       "child_process", "synthetic_dpapi"), "denied")
 
+class BoundaryDiagnosticError(RuntimeError):
+    """A fixed, non-content hosted diagnostic failure."""
+
+    STAGES = {"gate", "bundle", "dpapi", "fixture", "listener", "host_provider", "host_guardian",
+              "accept", "lpac_provider", "lpac_guardian", "cleanup", "candidate", "rejections", "instrumented"}
+    REASONS = {"unavailable", "timeout", "os_error", "invalid_response", "control_mismatch",
+               "boundary_mismatch", "worker_boot", "failed"}
+
+    def __init__(self, stage: str, reason: str):
+        if stage not in self.STAGES or reason not in self.REASONS:
+            raise ValueError("invalid diagnostic category")
+        self.stage, self.reason = stage, reason
+        super().__init__(f"stage={stage} reason={reason}")
+
+
+def boundary_failure(stage: str, error: Exception) -> BoundaryDiagnosticError:
+    """Convert exceptions to fixed categories without exposing their text."""
+    if isinstance(error, BoundaryDiagnosticError):
+        return error
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        reason = "timeout"
+    elif isinstance(error, OSError):
+        reason = "os_error"
+    elif isinstance(error, (ValueError, UnicodeError)):
+        reason = "invalid_response"
+    else:
+        reason = "failed"
+    return BoundaryDiagnosticError(stage, reason)
+
 
 def _host_environment() -> dict[str, str]:
     root = os.environ["SystemRoot"]
@@ -40,57 +69,72 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC") != "1"):
-        raise RuntimeError("explicit disposable hosted Windows diagnostic required")
+        raise BoundaryDiagnosticError("gate", "unavailable")
     bundle = bundle.resolve(strict=True)
     executable = bundle / "omnix-backend.exe"
     internal = bundle / "_internal"
     if not executable.is_file() or not internal.is_dir():
-        raise RuntimeError("instrumented packaged worker is unavailable")
+        raise BoundaryDiagnosticError("bundle", "unavailable")
     nonce = uuid.uuid4().hex
     paths = (internal / f"omnix-boundary-{nonce}.txt",
              Path(os.environ["LOCALAPPDATA"]) / f"omnix-boundary-{nonce}.txt",
              internal / f"omnix-boundary-{nonce}.dpapi")
     created: list[Path] = []
+    stage = "dpapi"
     try:
         encrypted = dpapi_transform(PROTECTED_MARKER, protect=True)
         if encrypted is None or dpapi_transform(encrypted, protect=False) != PROTECTED_MARKER:
-            raise RuntimeError("synthetic DPAPI host positive control failed")
+            raise BoundaryDiagnosticError(stage, "control_mismatch")
+        stage = "fixture"
         for path, content in zip(paths, (MARKER, MARKER, encrypted)):
             with path.open("xb") as stream:
                 created.append(path)
                 stream.write(content)
+        stage = "listener"
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(2)
             listener.settimeout(5)
             port = listener.getsockname()[1]
             if port < 1024:
-                raise RuntimeError("unexpected loopback fixture port")
+                raise BoundaryDiagnosticError(stage, "control_mismatch")
             request = json.dumps({"nonce": nonce, "port": port, "parent_pid": os.getpid()},
                                  separators=(",", ":")).encode("ascii") + b"\n"
             for label in ("provider", "guardian"):
                 argument = f"--{label}-boundary-probe"
+                stage = f"host_{label}"
                 host = subprocess.run([str(executable), argument], input=request, capture_output=True,
                                       cwd=bundle, env=_host_environment(), timeout=30, check=False)
                 if (host.returncode != 0 or len(host.stdout) > 4096 or len(host.stderr) > 4096
                         or json.loads(host.stdout) != _ALLOWED):
-                    raise RuntimeError(f"instrumented {label} host positive control failed")
+                    raise BoundaryDiagnosticError(stage, "control_mismatch")
+                stage = "accept"
                 connection, _ = listener.accept()
                 connection.close()
+                stage = f"lpac_{label}"
                 code, output, error = _run_case(executable, argument, request, immutable_runtime=immutable_runtime)
                 if code != 0 or len(output) > 4096 or len(error) > 4096:
                     diagnostic = classify_lpac_boot(error, output, code, "exit")
-                    raise RuntimeError(f"instrumented {label} LPAC boot unverified: {json.dumps(diagnostic, sort_keys=True)}")
+                    print(f"Instrumented LPAC boot: kind={label} stage={diagnostic['stage']} "
+                          f"stderr_category={diagnostic['stderr_category']}")
+                    raise BoundaryDiagnosticError(stage, "worker_boot")
                 try:
                     result = json.loads(output)
                 except (ValueError, UnicodeError):
-                    raise RuntimeError(f"instrumented {label} LPAC response invalid") from None
+                    raise BoundaryDiagnosticError(stage, "invalid_response") from None
                 if result != _ISOLATED or select.select([listener], [], [], 0)[0]:
-                    raise RuntimeError(f"instrumented {label} LPAC boundary failed or was inconclusive")
+                    raise BoundaryDiagnosticError(stage, "boundary_mismatch")
                 print(f"Instrumented packaged {label} synthetic boundaries passed; shipping image remains separately gated")
+    except BoundaryDiagnosticError:
+        raise
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
+        raise boundary_failure(stage, error) from None
     finally:
-        for path in reversed(created):
-            path.unlink()
+        try:
+            for path in reversed(created):
+                path.unlink()
+        except OSError:
+            raise BoundaryDiagnosticError("cleanup", "os_error") from None
 
 
 if __name__ == "__main__":

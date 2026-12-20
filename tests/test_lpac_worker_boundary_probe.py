@@ -11,7 +11,7 @@ from scripts import lpac_worker_boundary_probe as probe
 
 def test_probe_requires_hosted_explicit_gate(monkeypatch, tmp_path):
     monkeypatch.delenv("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC", raising=False)
-    with pytest.raises(RuntimeError, match="explicit disposable hosted"):
+    with pytest.raises(runner.BoundaryDiagnosticError, match="stage=gate reason=unavailable"):
         runner.check_worker_boundaries(tmp_path)
 
 

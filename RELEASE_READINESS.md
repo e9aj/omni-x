@@ -819,3 +819,11 @@ Reviewed local Goal, Voice, Screen and migration transfers add no automatic exec
 The source-built LPAC candidate and native phase experiment were requested in the [f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468). Its hosted result was pending at this checkpoint. Production isolation and OS-cold accessible input under three seconds remain unproved.
 
 Workforce review indexes are additive and use the existing verified pre-migration backup. [Migration and rollback guidance](docs/security/WORKFORCE_REVIEW_INDEX_MIGRATION.md) explains data preservation. No deployment, release or paid inference is authorised.
+
+### 20 December 2026 - hosted candidate and clean startup comparison
+
+**Not release-ready.** [Windows run 50598587468](https://github.com/e9aj/omni-x/actions/runs/50598587468) at f7212b9 failed packaged smoke, worker boot and isolation checks. Candidate identities and five product protocol rejection checks passed, while actual worker boot and the instrumented boundary checks remained unverified. Fixed-category diagnostics are being improved. Native WebView control medians were 6 ms environment / 299 ms controller for fresh data and 6 ms / 290 ms for reused data. These controls ran separately from the product and do not establish the cause of product delay.
+
+Clean builds at cf8da6a and dcf3f17 measured 4,924 fewer initial JavaScript bytes and 1,212 fewer gzip-9 bytes after deferring conversation recovery. This is an asset measurement, not an OS-cold startup result. Exact 7e38af1 passed 2,206 Python tests with 50 skipped and one native test deselected, 399 frontend tests and the production build. Later commits require their own validation.
+
+Production worker signing, isolation, full packaged acceptance and the three-second OS-cold target remain open. No release or deployment is authorised. Revert individual source commits for rollback and retain verified database backups.

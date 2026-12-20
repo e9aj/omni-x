@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import check_lpac_candidate_boundaries as candidate
+from scripts import check_packaged_worker_boundaries as boundaries
 
 
 def test_bundle_identity_accepts_only_explicit_runtime_replacements(tmp_path):
@@ -79,3 +80,35 @@ def test_synthetic_opt_ins_restored_on_failure(tmp_path, monkeypatch):
         candidate.check_instrumented_candidate(tmp_path)
     assert candidate.os.environ["OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC"] == "previous"
     assert "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC" not in candidate.os.environ
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (OSError("private path"), "os_error"),
+    (TimeoutError("private path"), "timeout"),
+    (ValueError("private response"), "invalid_response"),
+    (RuntimeError("private response"), "failed"),
+])
+def test_boundary_failure_reports_only_fixed_categories(error, reason, capsys):
+    candidate.report_boundary_failure("instrumented", error)
+    assert capsys.readouterr().out == (
+        f"Experimental no-DLL-manifest isolated controls: unavailable stage=instrumented reason={reason}\n")
+    with pytest.raises(ValueError):
+        boundaries.BoundaryDiagnosticError("private path", reason)
+
+
+def test_boundary_failure_preserves_precise_fixed_stage(capsys):
+    failure = boundaries.BoundaryDiagnosticError("dpapi", "control_mismatch")
+    candidate.report_boundary_failure("instrumented", failure)
+    assert capsys.readouterr().out.endswith("stage=dpapi reason=control_mismatch\n")
+
+
+def test_dpapi_failure_stops_before_fixture_creation(monkeypatch, tmp_path):
+    (tmp_path / "omnix-backend.exe").write_bytes(b"synthetic")
+    (tmp_path / "_internal").mkdir()
+    monkeypatch.setattr(boundaries, "os", SimpleNamespace(name="nt", environ={
+        "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+        "OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC": "1", "LOCALAPPDATA": str(tmp_path)}))
+    monkeypatch.setattr(boundaries, "dpapi_transform", lambda *_a, **_kw: None)
+    with pytest.raises(boundaries.BoundaryDiagnosticError, match="stage=dpapi reason=control_mismatch"):
+        boundaries.check_worker_boundaries(tmp_path, immutable_runtime=True)
+    assert list((tmp_path / "_internal").iterdir()) == []

@@ -158,6 +158,7 @@ const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
 const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((module) => ({ default: module.MeetingMinutesReview })));
 const VoiceTranscriptMergeReview = lazy(() => import("./VoiceTranscriptMergeReview").then((module) => ({ default: module.VoiceTranscriptMergeReview })));
+const VoiceTranscriptFileReview = lazy(() => import("./VoiceTranscriptFileReview").then((module) => ({ default: module.VoiceTranscriptFileReview })));
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
@@ -7555,6 +7556,10 @@ export function App() {
                 onDiscard={() => setVoiceTranscriptReview(null)} />
             </Suspense>
             <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving || voiceBusy} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
+            <Suspense fallback={<p role="status">Loading local transcript file review…</p>}>
+              <VoiceTranscriptFileReview title={voiceMeetingTitle} transcript={voiceText} disabled={voiceBusy || voiceMeetingSaving || !!voiceTranscriptReview}
+                onRestore={value => { setVoiceMeetingTitle(value.title); updateVoiceTranscript(value.transcript); setVoiceTranscriptStatus("Local transcript updated. Nothing was sent or saved."); }} />
+            </Suspense>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">
               <h3>Prepare meeting drafts</h3>

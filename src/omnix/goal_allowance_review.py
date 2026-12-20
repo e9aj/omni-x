@@ -63,14 +63,25 @@ def _review_locked(service, goal_id, request_limit, token_limit, reason):
         jobs = store.db.execute(
             "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id IN (SELECT value FROM json_each(?)) "
             "UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id LIMIT 129) "
-            "SELECT jobs.id,jobs.state,jobs.updated,jobs.parent_job_id FROM jobs JOIN tree ON jobs.id=tree.id ORDER BY jobs.id", (json.dumps(sorted(roots)),)).fetchall()
+            "SELECT jobs.id,jobs.state,jobs.updated,jobs.parent_job_id, "
+            "CASE WHEN length(jobs.policy_json)<=1000000 THEN jobs.policy_json END AS policy_json, "
+            "CASE WHEN length(jobs.result)<=1000000 THEN jobs.result END AS result, "
+            "CASE WHEN length(jobs.error)<=1000000 THEN jobs.error END AS error, "
+            "(coalesce(length(jobs.policy_json),0)>1000000 OR coalesce(length(jobs.result),0)>1000000 "
+            "OR coalesce(length(jobs.error),0)>1000000) AS oversized "
+            "FROM jobs JOIN tree ON jobs.id=tree.id ORDER BY jobs.id", (json.dumps(sorted(roots)),)).fetchall()
         if len(jobs) > 128:
             raise ValueError("The goal task tree exceeds the allowance review limit.")
+        if any(job["oversized"] for job in jobs):
+            raise ValueError("The goal task evidence exceeds the allowance review limit.")
         if not roots.issubset({job["id"] for job in jobs}):
             raise ValueError("The saved goal task history is incomplete.")
         if any(job["state"] not in {"completed", "failed", "cancelled"} or job["id"] in service._inflight for job in jobs):
             raise ValueError("Wait for the goal task tree to settle before reviewing an allowance.")
-        task_binding = [dict(job) for job in jobs]
+        task_binding = [{**{key: job[key] for key in ("id", "state", "updated", "parent_job_id")},
+                         "content_sha256": hashlib.sha256(json.dumps(
+                             [job["policy_json"], job["result"], job["error"]], ensure_ascii=False).encode()).hexdigest()}
+                        for job in jobs]
     request = store.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (goal_id,)).fetchone()
     token = store.db.execute("SELECT limit_count,reserved,reported,unreported FROM token_budgets WHERE id=?", (goal_id,)).fetchone()
     if not request or not token or any(type(v) is not int or v < 0 for v in (*request, *token)):

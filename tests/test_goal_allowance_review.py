@@ -152,6 +152,20 @@ def test_settled_task_change_invalidates_allowance_review(paused_goal):
     assert store.get_goal(goal_id)["request_budget"]["limit_count"] == 2
 
 
+def test_settled_content_change_invalidates_review_even_with_same_timestamp(paused_goal):
+    store, service, goal_id = paused_goal
+    store.set_goal_state(goal_id, "active")
+    job = service._queue_goal_step(store.get_goal(goal_id))
+    assert store.claim_job(job)
+    store.stop_goal(goal_id, "paused")
+    preview = goal_allowance_request(service, request(goal_id))
+    with store.db:
+        store.db.execute("UPDATE jobs SET error=? WHERE id=?", ("Changed local result", job))
+    with pytest.raises(ValueError, match="changed"):
+        goal_allowance_request(service, save_request(preview))
+    assert store.get_goal(goal_id)["request_budget"]["limit_count"] == 2
+
+
 def test_preview_survives_restart_only_for_unchanged_checkpoint(tmp_path):
     path = tmp_path / "restart.sqlite"
     store = Store(path)

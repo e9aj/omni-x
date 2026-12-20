@@ -486,8 +486,17 @@ class Store:
                 or step["attempts"] >= 3):
             raise ValueError("a current owner rejection and remaining revision allowance are required")
         job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
-        if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
+        empty_review = False
+        if job and job["state"] == "completed" and "empty_result_review_sha256" in reviews[-1]:
+            result = job["result"]
+            empty_review = ((result is None or isinstance(result, str) and len(result) <= 100_000 and not result.strip())
+                            and reviews[-1].get("empty_result_sha256") == hashlib.sha256(
+                                json.dumps(result, ensure_ascii=False).encode()).hexdigest())
+        if not job or job["state"] != "completed" or (not empty_review and
+                (not isinstance(job["result"], str) or not job["result"].strip())):
             raise ValueError("the rejected milestone result is unavailable")
+        if "empty_result_review_sha256" in reviews[-1] and not empty_review:
+            raise ValueError("the reviewed empty result changed")
         assigned = step.get("criterion_ids")
         matching = [item for item in criteria if isinstance(item, dict) and isinstance(assigned, list) and item.get("id") in assigned]
         reason = reviews[-1].get("reason")
@@ -582,10 +591,16 @@ class Store:
             if step_index == cursor and step.get("state") == "running" and not expected_job_id:
                 raise ValueError("current milestone task binding is missing")
             if expected_job_id:
-                job = self.db.execute("SELECT state FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
+                job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
                 allowed_job_states = {"completed"} if step.get("state") == "rejected" else {"failed", "cancelled"}
                 if not job or job["state"] not in allowed_job_states:
                     raise ValueError("current milestone task must settle before replanning")
+                reviews = step.get("review_rejections", [])
+                if (step.get("state") == "rejected" and isinstance(reviews, list) and reviews
+                        and isinstance(reviews[-1], dict) and "empty_result_review_sha256" in reviews[-1]):
+                    if (reviews[-1].get("job_id") != expected_job_id or reviews[-1].get("empty_result_sha256") !=
+                            hashlib.sha256(json.dumps(job["result"], ensure_ascii=False).encode()).hexdigest()):
+                        raise ValueError("the reviewed empty result changed; review the milestone again")
                 active = self.db.execute(
                     "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
                     "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
@@ -2278,7 +2293,8 @@ class Store:
         """Advance a started goal's execution cursor after its exact job settles successfully."""
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            job = self.db.execute("SELECT state,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
+            job = self.db.execute("SELECT state,policy_json,CASE WHEN length(result)<=100000 THEN result END AS result, "
+                                  "coalesce(length(result),0) AS result_length FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not job or job["state"] != "completed":
                 return None
             try:
@@ -2298,6 +2314,17 @@ class Store:
             step = steps[index]
             if step.get("job_id") != job_id:
                 return None
+            if (index == row["current_step"] and step.get("state") in {"running", "completed"}
+                    and job["result_length"] <= 100000 and (job["result"] is None or not job["result"].strip())):
+                # A completed job without text cannot be accepted or cited.
+                # Pause durably without changing the job or dispatching a retry.
+                step["state"] = "completed"
+                now = time.time()
+                self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=? AND state='active'",
+                                (json.dumps(steps, ensure_ascii=False), now, goal_id))
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_empty_result_paused',?,?)",
+                                (goal_id, f"Milestone {index + 1} returned no usable result; owner review required", now))
+                return self.get_goal(goal_id)
             if step.get("state") == "running":
                 step["state"] = "completed"
                 # A completed provider job is not acceptance evidence. Keep the

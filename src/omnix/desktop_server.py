@@ -2217,6 +2217,15 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         proposal_sha256=body["proposal_sha256"], owner_note=body["owner_note"])
+                elif action in {"preview_empty_result", "reject_empty_result"}:
+                    required = {"action", "step_index", "expected_step_id", "expected_job_id"}
+                    if action == "reject_empty_result":
+                        required.add("proposal_sha256")
+                    if set(body) != required:
+                        raise ValueError("goal empty-result review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
+                        expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
+                        proposal_sha256=body.get("proposal_sha256"))
                 elif action == "reject":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "rejection_reason"}:
                         raise ValueError("goal rejection fields are invalid")

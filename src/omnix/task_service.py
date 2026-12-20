@@ -610,6 +610,10 @@ class TaskService:
         goal = self.store.get_goal(goal_id)
         if not goal:
             raise KeyError("goal not found")
+        if action in {"preview_empty_result", "reject_empty_result"}:
+            from .goal_empty_result_review import empty_result_review
+            return empty_result_review(self, goal_id, action, step_index, expected_step_id,
+                                       expected_job_id, proposal_sha256)
         if action in {"preview_resume", "reviewed_resume"}:
             from .goal_reviewed_resume import reviewed_goal_resume
             return reviewed_goal_resume(self, goal_id, action, proposal_sha256)

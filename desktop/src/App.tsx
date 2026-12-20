@@ -173,6 +173,7 @@ const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ def
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
 const GoalDispatchWindow = lazy(() => import("./GoalDispatchWindow"));
+const GoalEmptyResultReview = lazy(() => import("./GoalEmptyResultReview"));
 const GoalAllowanceReview = lazy(() => import("./GoalAllowanceReview"));
 const GoalEvidenceRepair = lazy(() => import("./GoalEvidenceRepair"));
 const GoalRecoveryInspection = lazy(() => import("./GoalRecoveryInspection"));
@@ -8305,6 +8306,9 @@ export function App() {
                       {Boolean(item.review_rejections?.length) && <p role="note">Previous owner rejection: {item.review_rejections?.at(-1)?.reason}</p>}
                       {waitingForEvidence && <div>
                         <strong>Review the result against the assigned acceptance criterion</strong>
+                        {index === goal.current_step && item.job_id && ["active", "paused"].includes(goal.state) && <FeatureLoadBoundary feature="Missing result review"><Suspense fallback={<p role="status">Loading missing result review…</p>}><GoalEmptyResultReview
+                          key={`${goal.id}:${item.id}:${item.job_id}`} goalId={goal.id} stepId={item.id} jobId={item.job_id} index={index}
+                          connected={status.connected && !goalBusy} onSaved={() => void refreshSavedGoals()} /></Suspense></FeatureLoadBoundary>}
                         {goal.acceptance_criteria.filter((criterion) => item.criterion_ids.includes(criterion.id)).map((criterion) => <label key={criterion.id}><input type="checkbox" checked={selectedCriteria.includes(criterion.id)} onChange={(event) => setGoalSelectedCriteria((values) => ({ ...values, [reviewKey]: event.currentTarget.checked ? [...selectedCriteria, criterion.id] : selectedCriteria.filter((id) => id !== criterion.id) }))} /> {criterion.text}</label>)}
                         <label>Evidence observed<textarea rows={2} maxLength={2000} value={goalEvidence[reviewKey] ?? ""} onChange={(event) => setGoalEvidence((values) => ({ ...values, [reviewKey]: event.target.value }))} placeholder="Record what you checked in the task result" /></label>
                         <p className="muted">Load the exact completed task result and cite a literal excerpt before accepting this milestone. Your written evidence and selected criterion are saved with a digest binding to that result.</p>

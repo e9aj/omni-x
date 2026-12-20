@@ -16,7 +16,7 @@ from .providers import PROVIDERS, ProviderError
 from .runtime import AgentRuntime
 from .secrets import set_secret
 from .secrets import get_secret, delete_secret, has_secret
-from .discovery import as_omniroute_settings, discover_omniroute, choose_free_model
+from .discovery import _valid_model_id, as_omniroute_settings, discover_omniroute, choose_free_model
 from .store import Store
 from .task_service import TaskService
 
@@ -240,10 +240,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  status: {discovery.error}")
         print(f"  explicitly verified free models: {len(discovery.free_models)}")
         for model in discovery.free_models:
-            caps = model.get("capabilities") or {}
-            pricing = model.get("pricing") or {}
-            auth = model.get("authentication") or model.get("auth") or "gateway credential"
-            print(f"  usable in FREE mode: {model.get('id')} | upstream={model.get('owned_by', 'unknown')} | tools={bool(caps.get('tool_calling'))} | context={model.get('context_length', 'unknown')} | pricing={pricing or 'free catalogue'} | auth={auth}")
+            caps = model.get("capabilities")
+            caps = caps if isinstance(caps, dict) else {}
+            upstream = model.get("owned_by")
+            context = model.get("context_length")
+            print(f"  usable in FREE mode: {model.get('id')} | upstream={upstream if _valid_model_id(upstream) else 'unknown'} | tools={caps.get('tool_calling') is True} | context={context if type(context) is int and 0 <= context <= 1_000_000_000 else 'unknown'} | pricing=free catalogue")
         for name, provider in PROVIDERS.items():
             if name == "omniroute":
                 continue

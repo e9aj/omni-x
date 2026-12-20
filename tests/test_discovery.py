@@ -57,6 +57,16 @@ def test_free_catalogue_rejects_ambiguous_and_invalid_identifiers():
     assert _verified_free_catalogue(models) == [models[-1]]
 
 
+def test_model_ranking_ignores_malformed_metadata():
+    from omnix.discovery import Discovery
+
+    rows = [{"id": "bad", "capabilities": ["tool_calling"], "context_length": "not a number"},
+            {"id": "good", "capabilities": {"tool_calling": True}, "context_length": 4000},
+            {"id": "invalid\nname", "capabilities": {"tool_calling": True}}]
+    assert choose_free_model(Discovery("fixture", True, False, rows, rows), "code") == rows[1]
+    assert choose_free_model(Discovery("fixture", True, False, rows, [rows[2]])) is None
+
+
 def test_free_selection_refreshes_exact_gateway_catalogue(monkeypatch):
     from omnix.discovery import Discovery
 

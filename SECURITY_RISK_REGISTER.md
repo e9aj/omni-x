@@ -523,3 +523,9 @@ A numeric loopback address does not prove a service is free or local-only. Local
 High risk remains open for production Windows worker isolation. The corrected diagnostic paths in 3b4b511 require hosted validation. Restricted execution remains disabled. The three-second packaged cold-start target remains unverified.
 
 Ambiguous or malformed gateway model identifiers are excluded from the free catalogue. Probes use the latest verified catalogue and direct Strict Free inference rejects unverified routes. Gateway pricing still depends on the configured service reporting accurately. Skill selection avoids hashing unrelated packages while rechecking selected packages against their approved manifests. No new dependencies, credential access or external inference were used for validation.
+
+### 20 December 2026 - hosted loader evidence and credential scope
+
+High - Exact 5050832 failed actual packaged worker loading in LPAC. The socket extension and Python core were denied in native LPAC probes, while selected system imports loaded. The precise cause remains unproven. Restricted execution remains disabled. The hosted fresh-directory startup samples were under three seconds but do not establish OS-cold performance.
+
+A gateway discovery request could inherit another provider's endpoint while using the gateway credential. Discovery now clears that endpoint unless the configured provider is OmniRoute. Synthetic transport tests verify the destination. No live credentials or inference were used for validation.

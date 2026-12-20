@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 import time
+import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 from dataclasses import dataclass, replace
 from typing import Any
@@ -55,7 +56,8 @@ def _is_explicitly_free(model: dict[str, Any]) -> bool:
 
 def _valid_model_id(value: Any) -> bool:
     return (isinstance(value, str) and 0 < len(value) <= 200 and value == value.strip()
-            and not any(ord(char) < 32 or ord(char) == 127 for char in value))
+            and not any(unicodedata.category(char).startswith("C") or unicodedata.category(char) in {"Zl", "Zp"}
+                        for char in value))
 
 
 def _verified_free_catalogue(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -118,19 +120,22 @@ def selected_free_models(settings: Settings, selected: str) -> list[str]:
 
 
 def choose_free_model(discovery: Discovery, task: str = "general") -> dict[str, Any] | None:
-    if not discovery.free_models:
+    candidates = [model for model in discovery.free_models if isinstance(model, dict) and _valid_model_id(model.get("id"))]
+    if not candidates:
         return None
     terms = set(task.lower().split())
     def score(model: dict[str, Any]) -> tuple[int, int]:
         model_id = str(model.get("id", "")).lower()
-        capabilities = model.get("capabilities") or {}
+        capabilities = model.get("capabilities")
+        capabilities = capabilities if isinstance(capabilities, dict) else {}
         capability_score = sum(2 for word in terms if word in model_id)
-        if capabilities.get("tool_calling"):
+        if capabilities.get("tool_calling") is True:
             capability_score += 5
-        if capabilities.get("reasoning"):
+        if capabilities.get("reasoning") is True:
             capability_score += 1
-        if "code" in terms and capabilities.get("tool_calling"):
+        if "code" in terms and capabilities.get("tool_calling") is True:
             capability_score += 3
-        context = int(model.get("context_length", 0) or 0)
+        context = model.get("context_length")
+        context = context if type(context) is int and 0 <= context <= 1_000_000_000 else 0
         return capability_score, context
-    return max(discovery.free_models, key=score)
+    return max(candidates, key=score)

@@ -957,3 +957,11 @@ Loopback catalogue discovery remains available in non-FREE mode. Inference now r
 Skill discovery now filters package names before hashing and exact-name inspection avoids rechecking unrelated packages. Selected packages still undergo full manifest and content verification. Five alternating synthetic samples with 16 packages measured median 559.0 ms for the previous full scan and 7.7 ms for targeted selection, with 288 and 3 package snapshots respectively. Outputs matched. Repeat with scripts/benchmark_skill_context.py. This is a local synthetic context-selection benchmark.
 
 Model probes now require a freshly discovered, unambiguous free catalogue entry, use catalogue capabilities and bound output to 64 tokens. Direct provider inference enforces Strict Free for both streaming and complete requests. Focused provider and skill tests passed. Exact 46cef62 passed 1,714 Python tests with 47 skipped and frontend typecheck, build and tests. Exact fb82136 hosted validation is pending.
+
+### 20 December 2026 - hosted startup and gateway follow-up
+
+Exact 5050832 passed Security and failed Windows Desktop. CI Linux jobs passed and Windows CI jobs were still running at review. Actual packaged provider and Guardian workers failed during Python loading. The fixed native socket probe loaded on the host and was denied in LPAC. Selected system dependencies loaded in both contexts. This does not establish the precise loader cause. A disposable manifest discriminator is being validated separately.
+
+Three hosted product samples with fresh user-data directories measured accessible input at 963, 1,175 and 1,121 ms, median 1,121 ms. Reused-directory samples were 1,090, 956 and 896 ms, median 956 ms. OS caches, antivirus and runner load were uncontrolled. These samples do not establish OS-cold performance. Exact 27d8acf passed 1,726 Python tests with 47 skipped.
+
+Gateway discovery now clears a different provider's endpoint before using the gateway credential. Ranking ignores malformed capability and context metadata. Focused discovery and probe tests and the medium/high Bandit gate passed.

@@ -133,6 +133,30 @@ def test_missing_response_identity_cannot_be_inferred_from_requested_route(setti
         store.db.close()
 
 
+def test_provider_failure_marks_usage_unknown_and_cannot_be_replayed(settings, tmp_path, monkeypatch):
+    from omnix.providers import ProviderError
+    store = Store(tmp_path / "outline.sqlite")
+    calls = []
+    class Router:
+        def __init__(self, selected):
+            pass
+        def complete(self, messages, **kwargs):
+            calls.append(1)
+            raise ProviderError("Synthetic timeout")
+    monkeypatch.setattr("omnix.goal_model_outline.Router", Router)
+    try:
+        review = preview_outline(settings, "Review the local report")
+        with pytest.raises(ValueError, match="bounded outline request failed"):
+            generate_outline(settings, store, review["objective"], review["review_token"], True)
+        with pytest.raises(ValueError, match="expired or changed"):
+            generate_outline(settings, store, review["objective"], review["review_token"], True)
+        assert calls == [1]
+        kinds = {row[0] for row in store.db.execute("SELECT kind FROM events")}
+        assert {"provider_usage_unavailable", "goal_outline_failed"} <= kinds
+    finally:
+        store.db.close()
+
+
 @contextmanager
 def local_gateway(free):
     requests = []
@@ -170,6 +194,11 @@ def local_gateway(free):
 def test_real_router_checks_local_catalogue_before_one_tool_free_request(settings, tmp_path, monkeypatch, free):
     monkeypatch.setattr("omnix.discovery.get_secret", lambda *_: None)
     monkeypatch.setattr("omnix.providers.get_secret", lambda *_: None)
+    monkeypatch.setattr("omnix.provider_process.get_secret", lambda *_: None)
+    monkeypatch.delenv("OMNIROUTE_API_KEY", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     store = Store(tmp_path / "outline.sqlite")
     try:

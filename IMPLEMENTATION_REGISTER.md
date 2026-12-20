@@ -1122,3 +1122,7 @@ The owner-confirmed Strict Free tool probe is bounded to one completion without 
 ### 20 December 2026 - reviewed Goal outline drafting
 
 The optional Goal form action previews the exact objective, selected Strict Free gateway and model before one confirmed, tool-free request. The response is validated as distinct editable criteria and never creates or starts a goal. Reviews expire and cannot be replayed. Focused tests cover binding, invalid output, replay, missing usage and changed response identity.
+
+### 20 December 2026 - reviewed product and startup batch
+
+Goal outline requests now use the existing owned provider transport with an absolute deadline, one-shot consent and exact returned-model verification. Local gateway fixtures verify free catalogue admission, no tools, one completion, and refusal when pricing changes. Failure records incomplete usage. Screen OCR requires separate result review; long-message recovery reconstructs the exact selected passage from numeric metadata and pinned export hashes. Workspace profiles load on Appearance demand, with a synthetic SSR check showing zero initial profile reads versus one previously. This does not establish WebView cold-start improvement. Guardian historical plan inspection remains read-only.

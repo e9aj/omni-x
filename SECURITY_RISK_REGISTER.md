@@ -650,3 +650,7 @@ Medium, open. Tool-probe evidence is bound to the configured endpoint digest and
 ### 20 December 2026 - Goal outline request boundary
 
 Medium, open. An owner-confirmed objective is sent to the selected gateway after a fresh free-catalogue check. The request supplies no tools and has a bounded output limit. Audit records omit the objective; usage is recorded only when reported. A gateway may change upstream behaviour without changing its address. No goal is started by drafting.
+
+### 20 December 2026 - product review boundaries
+
+Medium, open. Goal outline drafting sends the explicitly reviewed objective to the configured Strict Free gateway. It uses no tools, permits no automatic replay, checks the returned model identity and records only reported usage. Gateway price and identity assertions remain dependent on the configured service. Screen OCR and migration recovery require exact local review; historical Guardian plans are read-only. Production LPAC worker loading and packaged acceptance remain unproven.

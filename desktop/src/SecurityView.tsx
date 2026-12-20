@@ -5,6 +5,7 @@ import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
+import { GuardianSelectedReport } from "./GuardianSelectedReport";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { SecurityPlanReview } from "./SecurityPlanReview";
@@ -358,6 +359,7 @@ export default function SecurityView({
                   <GuardianFindingComparison key={`finding-comparison-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} assessments={securityAssessments} disabled={!status.connected || securityBusy} onFocus={focusSecurityFinding} />
                   <GuardianCoverageComparison key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} assessments={securityAssessments} disabled={!status.connected || securityBusy} />
                   <SavedAssessmentSarifExport key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} disabled={!status.connected || securityBusy} />
+                  <GuardianSelectedReport key={`selected-report-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} disabled={!status.connected || securityBusy} />
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void previewSecurityReport(selectedSecurityAssessment)}>Preview redacted Markdown report</button>
                   <button type="button" disabled={!status.connected || securityBusy} onClick={() => void reviewSecurityRemediation(selectedSecurityAssessment)}>Review remediation worklist</button>
                   {securityWorklist?.data.assessment_id === selectedSecurityAssessment.id && securityWorklist.updated === selectedSecurityAssessment.updated && <section className="candidate" aria-label="Remediation worklist">

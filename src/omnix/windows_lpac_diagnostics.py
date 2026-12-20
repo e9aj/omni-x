@@ -13,8 +13,12 @@ _IMPORT_TARGETS = {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_
                    "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing",
                    "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes"}
 _PROBE_MARKERS = {"import_os", "import_io", "import_frozen", "import_thread", "import_archive",
-                  "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install"}
-_PROBE_TARGETS = {"_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select"}
+                  "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install",
+                  "top_path", "top_state", "top_condition", "top_definition",
+                  "class_finder", "class_loader", "class_resource", "class_entrypoint"}
+_PROBE_TARGETS = {"_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select",
+                  "os", "io", "ntpath", "stat", "importlib", "pathlib", "collections", "encodings", "types",
+                  "enum", "typing", "warnings", "functools", "zipimport", "tokenize", "pyimod01_archive"}
 _PROBE_REASONS = {"dll_load", "missing_module", "missing_symbol", "unclassified"}
 
 

@@ -24,6 +24,32 @@ except ImportError:
     from check_lpac_ctypes_manifest import check_ctypes_manifest
 
 
+def verify_embedded_importer(executable: Path, source: Path, reader_factory=None) -> None:
+    """Check the locally built archive contains the fixed instrumentation markers."""
+    if reader_factory is None:
+        from PyInstaller.archive.readers import CArchiveReader
+        reader_factory = CArchiveReader
+    reader = reader_factory(str(executable))
+    entry = reader.toc.get("pyimod02_importers")
+    if not entry or len(entry) != 5 or entry[4] != "m" or not 0 < entry[1] <= 2_000_000 or not 0 < entry[2] <= 2_000_000:
+        raise ValueError("instrumented importer archive entry is unavailable")
+    # The archive is produced by this job from the pinned local tool, and the
+    # entry is bounded before extraction. The code is inspected without execution.
+    payload = reader.extract("pyimod02_importers")
+    if len(payload) != entry[2]:
+        raise ValueError("instrumented importer archive size is invalid")
+    expected = compile(source.read_bytes(), "pyimod02_importers.py", "exec", dont_inherit=True, optimize=0)
+    markers = (b"OMNIX_LPAC_IMPORTER_PROBE:", b"OMNIX_LPAC_IMPORTER_ERROR:",
+               b"class_finder", b"class_loader", b"class_resource", b"class_entrypoint")
+    if not all(marker.decode("ascii") in repr(expected.co_consts) for marker in markers[2:]):
+        raise ValueError("instrumented importer source is invalid")
+    # PyInstaller rewrites code filenames and marshal reference flags, so
+    # byte-for-byte comparison is unreliable. Inspect fixed markers without
+    # deserialising or executing the archive's code.
+    if not all(marker in payload for marker in markers):
+        raise ValueError("instrumented importer was not embedded")
+
+
 def prepare_worker_variant(root: Path, source: Path, environment: dict[str, str]) -> Path:
     """Prepare the same verified diagnostic image variant used by the worker comparison.
 
@@ -87,6 +113,9 @@ def main() -> int:
             print("LPAC importer probe: diagnostic build unavailable")
         else:
             source = root / "dist" / "omnix-backend"
+            verify_embedded_importer(source / "omnix-backend.exe",
+                                     root / "tool" / "PyInstaller" / "loader" / "pyimod02_importers.py")
+            print("LPAC importer probe: embedded instrumentation verified")
             bundle = prepare_worker_variant(root, source, dict(os.environ))
             check_env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(bundle), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
             success = check_host_and_protected_workers(bundle, check_env, "instrumented-importer")

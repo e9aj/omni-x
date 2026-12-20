@@ -23,6 +23,10 @@ on:
         description: Compare fixed packaged Python dependencies under hosted LPAC
         type: boolean
         default: false
+      lpac_importer_trace:
+        description: Trace fixed bootstrap failure sites in a disposable hosted build
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -1680,7 +1684,7 @@ jobs:
           OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC: '1'
         run: python scripts/run_lpac_socket_dependencies.py
       - name: Experimental instrumented pinned LPAC importer
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_dependency_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-dependency-experiment]'))) }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && (inputs.lpac_dependency_experiment || inputs.lpac_importer_trace)) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[lpac-dependency-experiment]') || contains(github.event.head_commit.message, '[lpac-importer-trace]')))) }}
         shell: pwsh
         timeout-minutes: 12
         env:

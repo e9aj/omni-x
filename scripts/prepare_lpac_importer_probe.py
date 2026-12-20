@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import textwrap
 
 try:
     from .cleanup_lpac_cpython_experiment import _checked
@@ -18,7 +19,9 @@ except ImportError:
 PIN = "6.22.3"
 SOURCE_SHA256 = "33e786adc20d247cc5acf02eaa021f8629f30b8d3d5bf8a1e651088cca132eef"
 MARKERS = frozenset(("import_os", "import_io", "import_frozen", "import_thread", "import_archive",
-                     "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install"))
+                     "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install",
+                     "top_path", "top_state", "top_condition", "top_definition",
+                     "class_finder", "class_loader", "class_resource", "class_entrypoint"))
 _IMPORTS = {"os": "import_os", "io": "import_io", "_frozen_importlib": "import_frozen",
             "_thread": "import_thread", "pyimod01_archive": "import_archive"}
 _METHODS = {("PyiFrozenFinder", "find_spec"): "finder_lookup",
@@ -40,7 +43,9 @@ def _omnix_probe_mark(label):
 
 def _omnix_probe_error(error):
     try:
-        names = ("_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select")
+        names = ("_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select",
+                 "os", "io", "ntpath", "stat", "importlib", "pathlib", "collections", "encodings", "types",
+                 "enum", "typing", "warnings", "functools", "zipimport", "tokenize", "pyimod01_archive")
         name = getattr(error, "name", None)
         message = str(error).lower()
         target = next((item for item in names if name == item or ("while importing " + item + ":") in message), "unavailable")
@@ -68,6 +73,40 @@ def _omnix_probe_wrap(label):
 '''
 
 
+def _instrument_top_level(source: str) -> str:
+    """Attribute import failures in executable module-level statements."""
+    lines = source.splitlines(keepends=True)
+    edits = []
+    classes = {"PyiFrozenFinder": "class_finder", "PyiFrozenLoader": "class_loader",
+               "PyiFrozenResourceReader": "class_resource", "PyiFrozenEntryPointLoader": "class_entrypoint"}
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            segment = "".join(lines[node.lineno - 1:node.end_lineno])
+            label = "top_path" if "_TOP_LEVEL_DIRECTORY" in segment else "top_state"
+        elif isinstance(node, ast.If):
+            label = "top_condition"
+        elif isinstance(node, ast.ClassDef):
+            label = classes.get(node.name)
+            if label is None:
+                raise ValueError("unexpected pinned importer class")
+        elif isinstance(node, ast.FunctionDef) and not node.name.startswith("_omnix_probe_"):
+            label = "top_definition"
+        else:
+            continue
+        first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])]) - 1
+        body = "".join(lines[first:node.end_lineno])
+        replacement = ("try:\n" + textwrap.indent(body, "    ") +
+                       "\nexcept ImportError as _omnix_top_error:\n"
+                       "    _omnix_probe_error(_omnix_top_error)\n"
+                       f'    _omnix_probe_mark("{label}")\n    raise\n')
+        edits.append((first, node.end_lineno, replacement))
+    for first, last, replacement in reversed(edits):
+        lines[first:last] = [replacement]
+    result = "".join(lines)
+    ast.parse(result)
+    return result
+
+
 def instrument_source(source: str) -> str:
     """Insert fixed markers around only the pinned importer's relevant operations."""
     tree = ast.parse(source)
@@ -83,7 +122,9 @@ def instrument_source(source: str) -> str:
             if name in _IMPORTS:
                 imports.add(name)
                 original = "".join(lines[node.lineno - 1:node.end_lineno])
-                replacement = f'try:\n    {original}except ImportError:\n    _omnix_probe_mark("{_IMPORTS[name]}")\n    raise\n'
+                replacement = (f'try:\n    {original}except ImportError as _omnix_import_error:\n'
+                               f'    _omnix_probe_error(_omnix_import_error)\n'
+                               f'    _omnix_probe_mark("{_IMPORTS[name]}")\n    raise\n')
                 edits.append((node.lineno - 1, node.end_lineno, replacement))
         candidates = [(node.name, child) for child in node.body if isinstance(child, ast.FunctionDef)] if isinstance(node, ast.ClassDef) else [("", node)]
         for owner, function in candidates:
@@ -98,8 +139,7 @@ def instrument_source(source: str) -> str:
     for first, last, replacement in sorted(edits, reverse=True):
         lines[first:last] = [replacement]
     result = "".join(lines)
-    ast.parse(result)
-    return result
+    return _instrument_top_level(result)
 
 
 def prepare_package(destination: Path) -> None:

@@ -1,5 +1,7 @@
 """Synthetic tests for the hosted-only importer instrumentation."""
 import hashlib
+import marshal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -23,6 +25,8 @@ class PyiFrozenLoader:
         return self.get_code()
     def get_code(self):
         raise ImportError("private detail")
+class PyiFrozenResourceReader:
+    pass
 class PyiFrozenEntryPointLoader:
     def get_code(self):
         raise ImportError("private detail")
@@ -62,6 +66,57 @@ def test_instrumentation_reports_only_allowlisted_native_import_cause(monkeypatc
     assert invalid["bootstrap_probe_target"] == invalid["bootstrap_probe_reason"] == "unavailable"
 
 
+@pytest.mark.parametrize(("statement", "marker"), [
+    ("_TOP_LEVEL_DIRECTORY = fail()", "top_path"),
+    ("if fail():\n    pass", "top_condition"),
+    ("class PyiFrozenResourceReader:\n    fail()", "class_resource"),
+    ("def extra(value=fail()):\n    pass", "top_definition"),
+])
+def test_top_level_failure_is_attributed_without_private_text(monkeypatch, capsys, statement, marker):
+    import sys
+    monkeypatch.setitem(sys.modules, "pyimod01_archive", SimpleNamespace())
+    source = SOURCE + "\n" + statement + "\n"
+
+    def fail():
+        raise ImportError("private path and details", name="ntpath")
+
+    with pytest.raises(ImportError):
+        exec(compile(probe.instrument_source(source), "synthetic.py", "exec"), {"fail": fail})
+    output = capsys.readouterr().err
+    assert "private" not in output
+    result = classify_lpac_boot(output.encode(), b"", 1, "exit")
+    assert result["bootstrap_probe_marker"] == marker
+    assert result["bootstrap_probe_target"] == "ntpath"
+    assert marker in probe.MARKERS
+
+
+def test_embedded_importer_requires_fixed_instrumentation_markers(tmp_path):
+    source = tmp_path / "pyimod02_importers.py"
+    source.write_text(probe.instrument_source(SOURCE), encoding="utf-8")
+    expected = compile(source.read_bytes(), "pyimod02_importers.py", "exec", dont_inherit=True)
+
+    class Reader:
+        def __init__(self, _filename):
+            self.toc = {"pyimod02_importers": (0, len(payload), len(payload), 0, "m")}
+
+        def extract(self, _name):
+            return payload
+
+    payload = marshal.dumps(expected)
+    runner.verify_embedded_importer(tmp_path / "fixture.exe", source, Reader)
+    payload = marshal.dumps(compile("pass", "other.py", "exec"))
+    with pytest.raises(ValueError, match="not embedded"):
+        runner.verify_embedded_importer(tmp_path / "fixture.exe", source, Reader)
+
+    class OversizedReader(Reader):
+        def __init__(self, filename):
+            super().__init__(filename)
+            self.toc["pyimod02_importers"] = (0, 2_000_001, 10, 0, "m")
+
+    with pytest.raises(ValueError, match="archive entry"):
+        runner.verify_embedded_importer(tmp_path / "fixture.exe", source, OversizedReader)
+
+
 def test_copy_requires_pin_and_preserves_original(tmp_path, monkeypatch):
     package = tmp_path / "installed" / "PyInstaller"
     loader = package / "loader" / "pyimod02_importers.py"
@@ -87,6 +142,18 @@ def test_probe_requires_hosted_opt_in(monkeypatch, capsys):
     monkeypatch.delenv("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC", raising=False)
     assert runner.main() == 1
     assert "hosted opt-in required" in capsys.readouterr().out
+
+
+def test_importer_trace_workflow_is_explicitly_opt_in():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    assert 'lpac_importer_trace:\n' in workflow
+    input_block = workflow.split("      lpac_importer_trace:\n", 1)[1].split("\n  pull_request:", 1)[0]
+    assert "default: false" in input_block
+    step = workflow.split("      - name: Experimental instrumented pinned LPAC importer\n", 1)[1].split("\n      - ", 1)[0]
+    assert "runner.environment == 'github-hosted'" in step
+    assert "github.event_name == 'workflow_dispatch' && (inputs.lpac_dependency_experiment || inputs.lpac_importer_trace)" in step
+    assert "github.event_name == 'push'" in step and "'[lpac-importer-trace]'" in step
+    assert "run: python scripts/run_lpac_importer_probe.py" in step
 
 
 def test_worker_variant_prepares_only_owned_copies_in_order(tmp_path, monkeypatch):

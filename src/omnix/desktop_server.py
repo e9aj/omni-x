@@ -306,6 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "selected": settings.model, "mode": settings.mode, "models": []})
                 return
             from .discovery import discover_omniroute
+            from .gateway_admission_review import review_gateway_admission
             from .model_evidence import model_probe_evidence
             from .model_probe_scope import gateway_probe_label, gateway_probe_scope
             discovery = discover_omniroute(settings)
@@ -318,7 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                       for item in discovery.models if isinstance(item, dict) and isinstance(item.get("id"), str)
                       and 0 < len(item["id"]) <= 200]
             self._json(200, {"reachable": discovery.reachable, "error": discovery.error, "latency_ms": discovery.latency_ms,
-                             "provider": settings.provider, "selected": settings.model, "mode": settings.mode, "models": models})
+                             "provider": settings.provider, "selected": settings.model, "mode": settings.mode, "models": models,
+                             "gateway_admission": review_gateway_admission(settings, discovery)})
         elif self.path == "/v1/brain/notes":
             self._json(200, {"notes": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_notes()})
         elif self.path == "/v1/brain/graph":

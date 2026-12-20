@@ -8,12 +8,13 @@ const ModelProbeEvidence = lazy(() => import("./ModelProbeEvidence").then((modul
 const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
 const NemotronReadinessReview = lazy(() => import("./NemotronReadinessReview"));
 const ModelRoutingPreview = lazy(() => import("./ModelRoutingPreview"));
+const GatewayAdmissionReview = lazy(() => import("./GatewayAdmissionReview"));
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type ModelsViewProps = {
   Boundary: ComponentType<{ children: ReactNode; feature?: string }>;
   status: { connected: boolean }; provider: string; model: string; routingMode: string;
-  models: ModelInfo[]; modelsError?: string; modelsLoading: boolean;
+  models: ModelInfo[]; modelsError?: string; modelsLoading: boolean; gatewayAdmission?: unknown;
   providerCredentialState: Record<string, { stored_locally: boolean }>; nvidiaCredentialMessage?: string;
   setProvider: Setter<string>; setModel: Setter<string>; setRoutingMode: Setter<string>;
   setModels: Setter<ModelInfo[]>; setModelsError: Setter<string | undefined>; setModelsRefresh: Setter<number>;
@@ -21,7 +22,7 @@ type ModelsViewProps = {
 };
 
 export default function ModelsView({
-  Boundary, status, provider, model, routingMode, models, modelsError, modelsLoading, providerCredentialState,
+  Boundary, status, provider, model, routingMode, models, modelsError, modelsLoading, gatewayAdmission, providerCredentialState,
   nvidiaCredentialMessage, setProvider, setModel, setRoutingMode, setModels, setModelsError,
   setModelsRefresh, setNvidiaCredentialMessage, setProviderCredentialRefresh,
 }: ModelsViewProps) {
@@ -93,8 +94,13 @@ export default function ModelsView({
             <p className="muted">
               This screen discovers local gateway models or models exposed for the selected ChatGPT account. Other configured API providers remain outside this desktop selector. Strict Free selects only verified free models; account-funded plan usage is a separate route.
             </p>
-            {provider === "omniroute" && <p className="muted">Select a free catalogue entry to refresh the gateway's saved free-model list for routing. Saved probe evidence comes from the explicit <code>omnix models probe</code> command. Probing sends synthetic requests through the configured gateway. Refreshing this list does not run probes.</p>}
+            {provider === "omniroute" && <p className="muted">Select a different free catalogue entry to update the gateway's saved free-model list for routing. Refresh models reads the current catalogue without changing the saved selection or running probes. Saved probe evidence comes from the explicit <code>omnix models probe</code> command. Probing sends synthetic requests through the configured gateway.</p>}
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
+            {provider === "omniroute" && status.connected && !modelsLoading && gatewayAdmission !== undefined && (
+              <Boundary feature="Gateway admission review"><Suspense fallback={<p role="status">Loading catalogue review…</p>}>
+                <GatewayAdmissionReview snapshot={gatewayAdmission} selected={model} />
+              </Suspense></Boundary>
+            )}
             <Suspense fallback={<p role="status">Loading routing review…</p>}>
               <ModelRoutingPreview key={JSON.stringify([provider, model, routingMode])} connected={status.connected} />
             </Suspense>
@@ -123,7 +129,8 @@ export default function ModelsView({
                 {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Catalogue capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
                 {provider === "omniroute" && item.free && <Suspense fallback={<small>Loading local probe evidence…</small>}><ModelProbeEvidence evidence={item.local_probe} /></Suspense>}
                 {provider === "omniroute" && routingMode === "FREE" && item.free && item.capabilities.tool_calling === true && item.tool_probe_scope && item.tool_probe_gateway && <ModelToolProbe model={item.id} scope={item.tool_probe_scope} gateway={item.tool_probe_gateway} connected={status.connected} onComplete={() => setModelsRefresh(value => value + 1)} />}
-                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (["nvidia", "nemotron-local"].includes(provider) && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
+                {model === item.id && provider === "omniroute" && <small>Selected</small>}
+                {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (["nvidia", "nemotron-local"].includes(provider) && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && !(provider === "omniroute" && model === item.id) && (
                   <button
                     disabled={!status.connected}
                       onClick={() => {
@@ -133,7 +140,7 @@ export default function ModelsView({
                         .catch((error) => setModelsError(String(error)));
                       }}
                   >
-                    {model === item.id ? provider === "omniroute" ? "Selected · refresh free status" : "Selected" : "Select"}
+                    {model === item.id ? "Selected" : "Select"}
                   </button>
                 )}
                 {provider === "nvidia" && item.id !== "nvidia/nemotron-3-ultra-550b-a55b" && <small>Catalogue entry only. This model's hosted inference contract has not been reviewed, so it cannot be selected here.</small>}

@@ -803,6 +803,7 @@ export function App() {
   const [tasksError, setTasksError] = useState<string>();
   const [modelsRefresh, setModelsRefresh] = useState(0);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [gatewayAdmission, setGatewayAdmission] = useState<unknown>();
   const [notes, setNotes] = useState<BrainNote[]>([]);
   const [brainProjectFilter, setBrainProjectFilter] = useState("All projects");
   const [selectedNote, setSelectedNote] = useState("");
@@ -2444,10 +2445,12 @@ export function App() {
     if ((section !== "Models" && !(section === "Settings" && settingsTab === "Profile")) || !status.connected) return;
     let current = true;
     setModelsLoading(true);
-    void invoke<{ models: ModelInfo[]; error?: string }>("backend_models")
+    setGatewayAdmission(undefined);
+    void invoke<{ models: ModelInfo[]; error?: string; gateway_admission?: unknown }>("backend_models")
       .then((result) => {
         if (!current) return;
         setModels(requireList<ModelInfo>(result?.models, "models"));
+        setGatewayAdmission(result.gateway_admission);
         setModelsError(result.error);
       })
       .catch((error) => { if (current) setModelsError(String(error)); })
@@ -7868,7 +7871,7 @@ export function App() {
             status, running, runCouncil, temporarySession,
           }} /></Suspense></FeatureLoadBoundary>
         ) : section === "Models" ? (
-          <FeatureLoadBoundary feature="Models"><Suspense fallback={<p role="status">Loading models...</p>}><ModelsView Boundary={FeatureLoadBoundary} {...{ status, provider, model, routingMode, models, modelsError, modelsLoading, providerCredentialState, nvidiaCredentialMessage, setProvider, setModel, setRoutingMode, setModels, setModelsError, setModelsRefresh, setNvidiaCredentialMessage, setProviderCredentialRefresh }} /></Suspense></FeatureLoadBoundary>
+          <FeatureLoadBoundary feature="Models"><Suspense fallback={<p role="status">Loading models...</p>}><ModelsView Boundary={FeatureLoadBoundary} {...{ status, provider, model, routingMode, models, modelsError, modelsLoading, gatewayAdmission, providerCredentialState, nvidiaCredentialMessage, setProvider, setModel, setRoutingMode, setModels, setModelsError, setModelsRefresh, setNvidiaCredentialMessage, setProviderCredentialRefresh }} /></Suspense></FeatureLoadBoundary>
         ) : section === "Voice" ? (
           <FeatureLoadBoundary feature="Voice"><Suspense fallback={<p role="status">Loading voice tools…</p>}>
             <VoicePanel {...{

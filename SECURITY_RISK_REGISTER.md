@@ -702,3 +702,9 @@ High, open. The hosted trace at 85745e7 showed Python image mapping followed by 
 The [Markdown workspace](desktop/src/MarkdownKnowledgeWorkspace.tsx) and its recovery and review tools load when the workspace opens. Import confirmation, destination locks and recovery readiness remain enforced. A same-host production build comparison against 5f64807 measured 691,470 versus 686,518 initial JavaScript bytes and 195,079 versus 193,873 bytes with Node default gzip. This measures assets only and does not establish cold WebView startup. A focused rendering test checks the initial locked state.
 
 Exact 1a797fcd passed 2,318 Python tests with 50 skipped and one Windows-native test reserved for hosted validation. Bandit reported no medium or high findings. The production worker boundary and three-second cold target remain unverified.
+
+### 20 December 2026 — deferred appearance workspace
+
+[Appearance settings](desktop/src/AppearanceWorkspace.tsx) now load on entry, including local profile import, export, update and custom instructions. The original source-match confirmation and readiness checks remain in place. Focused rendering tests verify locked profiles and invalidation of stale import reviews. The packaged accessibility test still checks the same notice and now verifies the lazy workspace is mounted.
+
+Same-host production builds at fc3d2c6 and the deferred revision measured 686,518 versus 678,769 initial JavaScript bytes, or 193,873 versus 192,272 bytes with Node default gzip. This is an asset-size measurement, not a cold WebView result. [Security passed at fc3d2c6](https://github.com/e9aj/omni-x/actions/runs/50610477757); exact CI and Windows results were pending at review.

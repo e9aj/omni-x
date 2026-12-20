@@ -59,8 +59,11 @@ def test_packaged_guardian_requires_preview_and_acknowledged_closure():
 
 def test_workspace_profile_notice_has_an_accessible_name():
     ui = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    workspace = (ROOT / "desktop/src/AppearanceWorkspace.tsx").read_text(encoding="utf-8")
     journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
-    assert '<p role="status" aria-label={workspaceProfileNotice}>{workspaceProfileNotice}</p>' in ui
+    assert 'lazy(() => import("./AppearanceWorkspace"))' in ui
+    assert '<AppearanceWorkspace' in ui
+    assert '<p role="status" aria-label={workspaceProfileNotice}>{workspaceProfileNotice}</p>' in workspace
     assert "Find-DesktopTextContaining -fragment $appliedNotice" in journey
     assert 'No agent or workflow was executed.' in ui
 

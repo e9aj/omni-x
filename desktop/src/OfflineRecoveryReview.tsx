@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { classifyRecoveryCheck, recoveryGuidance, type RecoveryCheckResult } from "./offline-recovery";
+import OfflineDraftExport from "./OfflineDraftExport";
 
-export default function OfflineRecoveryReview({ connected, onCheck }: {
+export default function OfflineRecoveryReview({ connected, onCheck, draft }: {
   connected: boolean;
   onCheck: () => Promise<boolean | undefined>;
+  draft?: string;
 }) {
   const [result, setResult] = useState<RecoveryCheckResult>();
   const [busy, setBusy] = useState(false);
@@ -21,6 +23,7 @@ export default function OfflineRecoveryReview({ connected, onCheck }: {
     <summary>Local connection recovery</summary>
     <p className="muted">Use this checklist to review the local connection. The check only requests runtime health. It does not restart processes, change settings or contact a model provider.</p>
     {!connected && <p>Keep this window open if you have an unsent draft. Drafts may be lost when the window closes.</p>}
+    {!connected && draft && <OfflineDraftExport draft={draft} />}
     <label><input type="checkbox" checked={draftReviewed} onChange={(event) => setDraftReviewed(event.target.checked)} /> I have reviewed any unsent text and preserved it separately if needed.</label>
     <button type="button" disabled={busy} onClick={() => void check()}>{busy ? "Checking local connection…" : "Check local connection"}</button>
     <p role="status" aria-live="polite">{result === "unknown" ? recoveryGuidance(result) : connected ? recoveryGuidance("connected") : result === "unavailable" ? recoveryGuidance(result) : "The runtime is currently unavailable."}</p>

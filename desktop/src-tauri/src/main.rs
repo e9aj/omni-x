@@ -3,6 +3,7 @@
 mod screen_png_export;
 mod local_file_export;
 mod workspace_profile_export;
+mod unsent_draft_export;
 #[cfg(windows)]
 mod startup_io;
 #[cfg(windows)]
@@ -4117,6 +4118,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             screen_png_export::save_reviewed_screen_png,
             workspace_profile_export::save_workspace_profile_export,
+            unsent_draft_export::save_unsent_chat_draft,
             local_resource_metrics,
             frontend_ready,
             frontend_chat_ready,

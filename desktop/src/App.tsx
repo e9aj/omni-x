@@ -7334,7 +7334,8 @@ export function App() {
         )}
         {!booting && (!status.connected || (section === "Settings" && settingsTab === "Diagnostics")) && (
           <FeatureLoadBoundary feature="Local connection recovery"><Suspense fallback={<p role="status">Loading local recovery…</p>}>
-            <OfflineRecoveryReview connected={status.connected} onCheck={refreshStatus} />
+            <OfflineRecoveryReview connected={status.connected} onCheck={refreshStatus}
+              draft={section === "Chat" && !temporarySession && !queuedDraftId && !queuedTextFiles.length ? prompt : undefined} />
           </Suspense></FeatureLoadBoundary>
         )}
         {modelsError && section !== "Models" && (

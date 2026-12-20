@@ -1325,8 +1325,10 @@ class TaskService:
     def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None,
                      execution_policy: dict | None = None) -> dict:
         from .workflow import WorkflowError, WorkflowRunner
+        from .workflow_proactive import WorkflowRunAlreadyBound
 
         run_id = run_id or self.store.start_workflow_run(workflow_id)
+        claimed = False
         cancel = cancel or threading.Event()
         stop = _WorkflowStop(cancel)
         policy_row = None
@@ -1359,15 +1361,19 @@ class TaskService:
         try:
             definition = self._saved_workflow(workflow_id)
             policy = self._workflow_execution_policy(workflow_id, definition, execution_policy)
+            self.store.bind_workflow_run_revision(run_id, workflow_id, policy["workflow_revision"])
+            claimed = True
             policy_row = {"policy_json": json.dumps(policy)}
             steps = self._workflow_steps(definition["definition"])
             result = runner.run(steps, cancel=stop)
             if not self.store.finish_workflow_run(run_id, "completed", result):
                 raise WorkflowError("workflow already reached a terminal state")
             return {"run_id": run_id, "state": "completed", "result": result}
+        except WorkflowRunAlreadyBound:
+            raise
         except Exception as exc:
             state = "cancelled" if cancel.is_set() else "failed"
-            self.store.finish_workflow_run(run_id, state, error=str(exc))
+            self.store.finish_workflow_run(run_id, state, error=str(exc), only_unbound=not claimed)
             raise
         finally:
             runner.close()

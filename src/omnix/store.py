@@ -3550,12 +3550,24 @@ class Store:
         return ident
 
     @_locked
-    def finish_workflow_run(self, run_id: str, state: str, result: dict | None = None, error: str | None = None) -> bool:
+    def bind_workflow_run_revision(self, run_id: str, workflow_id: str, revision: str) -> None:
+        from .workflow_proactive import bind_workflow_run
+        bind_workflow_run(self.db, run_id, workflow_id, revision)
+
+    @_locked
+    def finish_workflow_run(self, run_id: str, state: str, result: dict | None = None, error: str | None = None,
+                            *, only_unbound: bool = False) -> bool:
         if state not in {"completed", "failed", "cancelled"}:
             raise ValueError("workflow terminal state is invalid")
-        with self._lock:
-            changed = self.db.execute("UPDATE workflow_runs SET state=?, result_json=?, error=?, finished=? WHERE id=? AND state='running'", (state, json.dumps(result, sort_keys=True) if result is not None else None, error, time.time(), run_id)).rowcount == 1
-            self.db.commit()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if only_unbound and self.db.execute(
+                    "SELECT 1 FROM events WHERE task_id=? AND kind='workflow_run_revision_bound' LIMIT 1", (run_id,)).fetchone():
+                return False
+            now = time.time()
+            changed = self.db.execute("UPDATE workflow_runs SET state=?, result_json=?, error=?, finished=? WHERE id=? AND state='running'", (state, json.dumps(result, sort_keys=True) if result is not None else None, error, now, run_id)).rowcount == 1
+            if changed and state == "failed":
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'workflow_run_failed','failed',?)", (run_id, now))
             return changed
 
     @_locked

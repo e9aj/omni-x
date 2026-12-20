@@ -2087,9 +2087,13 @@ blocking_backend_command! {
     backend_proactive_assistance(request_body: Value) state {
         let valid = request_body.as_object().is_some_and(|body| {
             match body.get("action").and_then(Value::as_str) {
-                Some("list") => body.len() == 1,
-                Some("consent") => body.len() == 2 && body.get("enabled").and_then(Value::as_bool).is_some(),
-                Some("review" | "dismiss") => body.len() == 2 && body.get("event_id").and_then(Value::as_u64)
+                Some("list" | "dismissed" | "workflow_list" | "workflow_dismissed") => body.len() == 1 ||
+                    (body.len() == 2 && body.get("before").is_some_and(|value| value.is_null() ||
+                        value.as_u64().is_some_and(|id| (1..=9_007_199_254_740_991).contains(&id)))),
+                Some("consent" | "restart_consent" | "rejection_consent" | "workflow_consent") =>
+                    body.len() == 2 && body.get("enabled").and_then(Value::as_bool).is_some(),
+                Some("review" | "dismiss" | "restore" | "workflow_review" | "workflow_dismiss" | "workflow_restore") =>
+                    body.len() == 2 && body.get("event_id").and_then(Value::as_u64)
                     .is_some_and(|id| (1..=9_007_199_254_740_991).contains(&id)),
                 _ => false,
             }

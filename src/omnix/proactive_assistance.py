@@ -69,6 +69,9 @@ def _suggestions(db, allowance, restart, rejection, event_id=None, *, dismissed=
 
 
 def proactive_request(store, body):
+    if isinstance(body, dict) and isinstance(body.get("action"), str) and body["action"].startswith("workflow_"):
+        from .workflow_proactive import workflow_proactive_request
+        return workflow_proactive_request(store, body)
     if not isinstance(body, dict) or body.get("action") not in {"list", "dismissed", "consent", "restart_consent", "rejection_consent", "review", "dismiss", "restore"}:
         raise ValueError("Invalid local assistance request.")
     action = body["action"]

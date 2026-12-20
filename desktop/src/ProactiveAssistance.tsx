@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import WorkflowProactiveAssistance from "./WorkflowProactiveAssistance";
 
 type Suggestion = { event_id: number; goal_id: string; milestone: number; kind: "allowance" | "restart" | "rejection"; draft: string };
 type LocalState = { enabled: boolean; restart_enabled: boolean; rejection_enabled: boolean; suggestions: Suggestion[]; next_before?: number | null };
@@ -102,7 +103,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
   }
 
   if (compact) return <section aria-label="Local suggestions">
-    <button type="button" onClick={onOpen}>Local suggestions{state?.enabled || state?.restart_enabled || state?.rejection_enabled ? ` · ${state.suggestions.length}${state.next_before ? "+" : ""}` : state ? " · set up" : " · status unavailable"}</button>
+    <button type="button" onClick={onOpen}>Local suggestions{state?.enabled || state?.restart_enabled || state?.rejection_enabled ? ` · Goal ${state.suggestions.length}${state.next_before ? "+" : ""}` : ""}</button>
   </section>;
   return <section className="candidate" aria-label="Local proactive assistance">
     <h3>Local proactive assistance</h3>
@@ -137,5 +138,6 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
       </fieldset>}
     </> : <p className="muted">Local assistance status is unavailable.</p>}
     {notice && <p role="status">{notice}</p>}
+    <WorkflowProactiveAssistance onStage={onStage} />
   </section>;
 }

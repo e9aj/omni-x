@@ -4,7 +4,8 @@ from threading import Event
 import pytest
 
 from omnix.config import Settings
-from omnix.council import CouncilConfig, CouncilService, ModelRef, record_council_usage
+from omnix.council import (Candidate, CouncilConfig, CouncilService, ModelRef, council_candidate_response,
+                           council_usage_response, record_council_usage)
 from omnix.providers import ProviderError
 from omnix.routing import Route
 
@@ -91,3 +92,13 @@ def test_provider_error_text_never_reaches_council_results():
     result = CouncilService(settings, Client).run([])
     assert result.candidates[0].error == "Council provider request failed"
     assert result.errors == ["Council provider request failed"]
+
+
+def test_public_response_distinguishes_unavailable_from_reported_usage():
+    unknown = Candidate("provider", "model", error="CouncilTimeout")
+    assert council_candidate_response(unknown)["usage_reported"] is False
+    assert council_usage_response(unknown)["input_tokens"] is None
+    assert council_usage_response(unknown)["estimated_cost"] is None
+    known = Candidate("provider", "model", input_tokens=3, output_tokens=2, usage_reported=True)
+    assert council_candidate_response(known)["usage_reported"] is True
+    assert council_usage_response(known)["output_tokens"] == 2

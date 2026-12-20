@@ -73,6 +73,20 @@ def record_council_usage(store, task_id: str, candidate: Candidate) -> None:
         store.event(task_id, "provider_usage_unavailable", "Council request did not report a complete token count")
 
 
+def council_candidate_response(candidate: Candidate) -> dict:
+    return {"provider": candidate.provider, "model": candidate.model, "content": candidate.content[:20_000],
+            "content_truncated": len(candidate.content) > 20_000, "latency_ms": candidate.latency_ms,
+            "input_tokens": candidate.input_tokens, "output_tokens": candidate.output_tokens,
+            "usage_reported": candidate.usage_reported, "error": candidate.error}
+
+
+def council_usage_response(candidate: Candidate) -> dict:
+    return {"provider": candidate.provider, "model": candidate.model,
+            "input_tokens": candidate.input_tokens if candidate.usage_reported else None,
+            "output_tokens": candidate.output_tokens if candidate.usage_reported else None,
+            "estimated_cost": 0.0 if candidate.usage_reported else None}
+
+
 def council_error_category(error: Exception) -> str:
     """Expose fixed diagnostics without persisting provider exception text."""
     if isinstance(error, ProviderError) and str(error) == "Task provider policy changed; queue the task again":

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SCREEN_PNG_READBACK_LIMIT, verifyScreenPngReadback } from "./screen-png-readback";
+import ScreenPngReceiptReview from "./ScreenPngReceiptReview";
 
 export default function ScreenPngReadback({ reference, disabled }: { reference: Blob | null; disabled: boolean }) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof verifyScreenPngReadback>>>();
@@ -30,7 +31,7 @@ export default function ScreenPngReadback({ reference, disabled }: { reference: 
       if (ticket === generation.current) setNotice(error instanceof Error ? error.message : "The PNG could not be checked locally.");
     } finally { if (ticket === generation.current) setBusy(false); }
   }
-  return <details className="candidate">
+  return <><details className="candidate">
     <summary>Verify a saved PNG locally</summary>
     <p>Choose the saved file to check its PNG structure, checksums, metadata removal and opaque pixels. If an exact preview is still available, the file is also compared byte for byte. This cannot prove that visible private details were removed.</p>
     <label>Saved PNG file<input type="file" accept=".png,image/png" disabled={disabled || busy} onChange={event => {
@@ -39,5 +40,5 @@ export default function ScreenPngReadback({ reference, disabled }: { reference: 
     {result && <p>{result.width} × {result.height} pixels · {result.bytes.toLocaleString()} bytes · no extra PNG chunks or transparent pixels detected.</p>}
     {notice && <p role="status">{notice}</p>}
     {(result || notice) && <button type="button" disabled={busy} onClick={() => { generation.current++; setResult(undefined); setNotice(""); }}>Clear verification</button>}
-  </details>;
+  </details><ScreenPngReceiptReview disabled={disabled || busy} /></>;
 }

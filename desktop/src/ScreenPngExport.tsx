@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { encodeReviewedScreenPng, screenExportSourceMatches, type ScreenExportSource } from "./screen-png-export";
 import type { ScreenImageLineage } from "./screen-image-lineage";
 import ScreenPngReadback from "./ScreenPngReadback";
+import { createScreenPngReceipt, type ScreenPngReceipt } from "./screen-png-receipt";
 
 type Preview = { source: ScreenExportSource; blob: Blob; url: string };
 
@@ -16,10 +17,11 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [receipt, setReceipt] = useState<ScreenPngReceipt>();
   const generation = useRef(0);
   useEffect(() => {
     generation.current++;
-    setPreview(null); setAcknowledged(false); setStatus(""); setBusy(false);
+    setPreview(null); setAcknowledged(false); setReceipt(undefined); setStatus(""); setBusy(false);
     return () => { generation.current++; };
   }, [source.blob, source.revision, source.width, source.height]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
@@ -27,7 +29,7 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
   async function prepare() {
     if (disabled || busy) return;
     const ticket = ++generation.current;
-    setBusy(true); setAcknowledged(false); setPreview(null); setStatus("Preparing a local PNG preview…");
+    setBusy(true); setAcknowledged(false); setPreview(null); setReceipt(undefined); setStatus("Preparing a local PNG preview…");
     try {
       const blob = await encodeReviewedScreenPng(source);
       if (ticket !== generation.current || !screenExportSourceMatches(source, readCurrent())) return;
@@ -45,16 +47,28 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
       setPreview(null); setAcknowledged(false); setStatus("The screenshot changed. Prepare a new preview."); return;
     }
     setBusy(true);
+    setReceipt(undefined);
     try {
       const bytes = new Uint8Array(await preview.blob.arrayBuffer());
+      const fingerprint = await createScreenPngReceipt(preview.blob);
       if (!screenExportSourceMatches(preview.source, readCurrent())) throw new Error("stale");
       const saved = await invoke<boolean>("save_reviewed_screen_png", bytes);
+      if (saved && screenExportSourceMatches(preview.source, readCurrent())) setReceipt(fingerprint);
       setStatus(saved ? "Reviewed PNG saved to the selected new local file." : "Save cancelled. No file was created.");
       setAcknowledged(false);
     } catch {
       setStatus("The PNG was not confirmed saved. Choose an unused local filename and check the destination if writing failed.");
       setAcknowledged(false);
     } finally { setBusy(false); }
+  }
+
+  function downloadReceipt() {
+    if (!receipt || disabled || busy) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json;charset=utf-8" }));
+    try {
+      const link = document.createElement("a"); link.href = url; link.download = "omnix-screen-png-receipt.json"; link.click();
+      setStatus("Receipt download requested. Keep it separately from the PNG if desired.");
+    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
 
   const currentPreview = preview && screenExportSourceMatches(preview.source, source) ? preview : null;
@@ -79,6 +93,11 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
       <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setStatus("PNG preview discarded."); }}>Discard PNG preview</button>
     </>}
     {status && <p role="status" className="muted">{status}</p>}
+    {receipt && <div className="candidate">
+      <p>The receipt contains only the PNG fingerprint, dimensions and byte count. The fingerprint can link identical copies. It does not contain the image or its path.</p>
+      <button type="button" disabled={disabled || busy} onClick={downloadReceipt}>Download saved PNG receipt</button>
+      <button type="button" onClick={() => setReceipt(undefined)}>Clear receipt</button>
+    </div>}
     <ScreenPngReadback reference={currentPreview?.blob ?? null} disabled={disabled || busy} />
   </section>;
 }

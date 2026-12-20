@@ -62,12 +62,12 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
         setNotice("The saved assessment changed. Refresh assessment records and select findings again."); return;
       }
       setPreview(result);
-      setNotice("Review the exact text and optional disclosures before downloading.");
+      setNotice("Review the exact text and optional disclosures before saving.");
     } catch {
       if (mounted.current) setNotice("The selected saved records could not be validated. Refresh and review again.");
     } finally { if (mounted.current) setBusy(false); }
   }
-  async function download() {
+  async function saveReport() {
     if (disabled || busy || !preview || !acknowledged) return;
     setBusy(true); setNotice("");
     try {
@@ -121,7 +121,7 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
       {preview && <>
         <label>Exact selected report<textarea className="document-preview" readOnly rows={14} value={preview.text} /></label>
         <label><input type="checkbox" checked={acknowledged} disabled={disabled || busy} onChange={(event) => setAcknowledged(event.target.checked)} />I have reviewed the exact text and its disclosures.</label>
-        <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void download()}>Save reviewed selected report as a new file</button>
+        <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void saveReport()}>Save reviewed selected report as a new file</button>
         <fieldset disabled={disabled || busy}>
           <legend>Create a local Brain note</legend>
           <p>The selected report will be stored as local Markdown. Choose a new relative path using letters, numbers, underscores or hyphens.</p>

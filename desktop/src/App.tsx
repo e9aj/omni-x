@@ -565,6 +565,8 @@ export function App() {
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
   const [screenOcrBusy, setScreenOcrBusy] = useState(false);
   const [screenOcrPreview, setScreenOcrPreview] = useState<ScreenOcrPreview | null>(null);
+  const screenOcrPreviewRef = useRef(screenOcrPreview);
+  screenOcrPreviewRef.current = screenOcrPreview;
   const [screenOcrPrerequisites, setScreenOcrPrerequisites] = useState<ScreenOcrPrerequisites | null>(null);
   const [screenOcrPrerequisiteStatus, setScreenOcrPrerequisiteStatus] = useState("");
   const [screenOcrPrerequisiteBusy, setScreenOcrPrerequisiteBusy] = useState(false);
@@ -1836,11 +1838,14 @@ export function App() {
     } finally { if (revision === screenOcrRevisionRef.current) setScreenOcrBusy(false); }
   }
 
-  async function applyScreenshotOcrPreview() {
+  async function applyScreenshotOcrPreview(selection?: import("./screen-ocr-preview").ScreenOcrSelection) {
     if (!screenOcrPreview || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
     try {
-      const { applyReviewedScreenOcr } = await import("./screen-ocr-preview");
-      const text = applyReviewedScreenOcr(screenOcrPreview, clipboardImageRevisionRef.current, latestScreenText.current);
+      const { applyReviewedScreenOcr, applySelectedScreenOcr } = await import("./screen-ocr-preview");
+      if (screenOcrPreviewRef.current !== screenOcrPreview) return;
+      const text = selection
+        ? applySelectedScreenOcr(screenOcrPreview, clipboardImageRevisionRef.current, latestScreenText.current, selection)
+        : applyReviewedScreenOcr(screenOcrPreview, clipboardImageRevisionRef.current, latestScreenText.current);
       applyScreenTextChange(text);
       setScreenNoteSavedPath(""); setScreenNoteVerifiedContent("");
       setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrPreview(null);
@@ -8272,7 +8277,7 @@ export function App() {
               {screenOcrPreview && <FeatureLoadBoundary feature="Local OCR preview"><Suspense fallback={<p role="status">Loading OCR preview…</p>}><ScreenOcrPreviewReview
                 preview={screenOcrPreview} imageRevision={clipboardImageRevisionRef.current} text={screenOcrText}
                 disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}
-                onApply={() => void applyScreenshotOcrPreview()} onDiscard={() => { setScreenOcrPreview(null); setClipboardImageStatus("OCR preview discarded. Current reviewed text was kept."); }} /></Suspense></FeatureLoadBoundary>}
+                onApply={() => void applyScreenshotOcrPreview()} onApplySelected={selection => void applyScreenshotOcrPreview(selection)} onDiscard={() => { setScreenOcrPreview(null); setClipboardImageStatus("OCR preview discarded. Current reviewed text was kept."); }} /></Suspense></FeatureLoadBoundary>}
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}

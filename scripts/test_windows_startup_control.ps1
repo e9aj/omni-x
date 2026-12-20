@@ -60,6 +60,31 @@ $rejected = $false
 try { Get-OmnixWebViewThreadComparison -Samples (@($threadSamples[0..10]) + @($threadSamples[0])) | Out-Null } catch { $rejected = $true }
 if (-not $rejected) { throw 'Duplicate WebView thread comparison sample was accepted' }
 
+$overlapSamples = @()
+foreach ($round in 1..3) {
+  foreach ($mode in @('idle', 'overlap')) {
+    $overlapSamples += [pscustomobject]@{
+      round = $round; mode = $mode; label = 'first-process-fresh-udf'
+      input = 1000 * $round + [int]($mode -eq 'overlap') * 100
+      builder = 500 * $round; backend_launch_lead = if ($mode -eq 'overlap') { 50 } else { $null }
+    }
+  }
+}
+$overlap = Get-OmnixBackendOverlapComparison -Samples $overlapSamples
+if ($overlap.idle_input -ne 2000 -or $overlap.overlap_input -ne 2100 -or $overlap.input_delta -ne 100) {
+  throw 'Backend overlap comparison median failed'
+}
+foreach ($bad in @(
+    { Get-OmnixBackendOverlapComparison -Samples $overlapSamples[0..4] },
+    { Get-OmnixBackendOverlapComparison -Samples (@($overlapSamples[0..4]) + @($overlapSamples[0])) },
+    { $copy = @($overlapSamples | ForEach-Object { $_.PSObject.Copy() }); $copy[1].backend_launch_lead = 2001; Get-OmnixBackendOverlapComparison -Samples $copy },
+    { $copy = @($overlapSamples | ForEach-Object { $_.PSObject.Copy() }); $copy[0].backend_launch_lead = 1; Get-OmnixBackendOverlapComparison -Samples $copy }
+  )) {
+  $rejected = $false
+  try { & $bad | Out-Null } catch { $rejected = $true }
+  if (-not $rejected) { throw 'Invalid backend overlap comparison was accepted' }
+}
+
 # Exercise diagnostic projection with synthetic controls only.
 . (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
 Add-Type -AssemblyName UIAutomationClient

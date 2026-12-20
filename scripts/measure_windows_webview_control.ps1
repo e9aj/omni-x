@@ -1,4 +1,9 @@
-param([Parameter(Mandatory)][string]$ControlPath, [switch]$CompareBuildThreads)
+param(
+  [Parameter(Mandatory)][string]$ControlPath,
+  [switch]$CompareBuildThreads,
+  [switch]$CompareBackendOverlap,
+  [string]$BackendPath
+)
 
 # Diagnostic only. Never run against an owner profile or substitute this for
 # the installed product's accessible-input acceptance probe.
@@ -6,6 +11,13 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
   throw 'The WebView control requires a disposable GitHub-hosted runner'
 }
 if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
+if ($CompareBackendOverlap -and ($env:GITHUB_ACTIONS -ne 'true' -or $CompareBuildThreads -or -not $BackendPath -or -not (Test-Path -LiteralPath $BackendPath -PathType Leaf))) {
+  throw 'Backend overlap requires a packaged backend and cannot be combined with thread comparison'
+}
+if ($CompareBackendOverlap -and ((Split-Path -Leaf $BackendPath) -ne 'omnix-backend.exe' -or
+    -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $BackendPath) '_internal/python313.dll') -PathType Leaf))) {
+  throw 'Hosted packaged backend layout could not be verified'
+}
 Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
 . (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
@@ -50,18 +62,42 @@ $process = $null
 $controlWindow = [IntPtr]::Zero
 $handles = @()
 $results = @()
+$backend = $null
+$backendHeaders = $null
+$backendUri = $null
+$backendLaunchLead = $null
 try {
   foreach ($round in 1..3) {
-    $modes = if (-not $CompareBuildThreads) { @('standard') } elseif ($round % 2) { @('inline', 'background') } else { @('background', 'inline') }
+    $modes = if ($CompareBackendOverlap) {
+      if ($round % 2) { @('idle', 'overlap') } else { @('overlap', 'idle') }
+    } elseif (-not $CompareBuildThreads) { @('standard') } elseif ($round % 2) { @('inline', 'background') } else { @('background', 'inline') }
     foreach ($mode in $modes) {
     $udf = Join-Path $root "round-$round-$mode-webview"
     $env:WEBVIEW2_USER_DATA_FOLDER = $udf
-    foreach ($label in @('first-process-fresh-udf', 'second-process-same-udf')) {
+    $labels = if ($CompareBackendOverlap) { @('first-process-fresh-udf') } else { @('first-process-fresh-udf', 'second-process-same-udf') }
+    foreach ($label in $labels) {
       if ($label -eq 'first-process-fresh-udf' -and (Test-Path -LiteralPath $udf)) {
         throw 'Control WebView directory was not fresh'
       }
       $output = Join-Path $root "round-$round-$mode-$label.txt"
+      if ($CompareBackendOverlap -and $mode -eq 'overlap') {
+        # Start immediately before the control to avoid delaying its input
+        # probe with process-launch work. No provider requests are made.
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        try { $listener.Start(); $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+        $fixture = Join-Path $root "backend-$round"
+        [void][IO.Directory]::CreateDirectory($fixture)
+        $token = [guid]::NewGuid().ToString('N')
+        $backendHeaders = @{ Authorization = "Bearer $token"; Origin = 'tauri://localhost' }
+        $backendUri = "http://127.0.0.1:$port"
+        $backendLaunched = [Diagnostics.Stopwatch]::StartNew()
+        $backend = Start-Process -FilePath $BackendPath -ArgumentList '--port', "$port" -WorkingDirectory $fixture `
+          -Environment @{ OMNIX_IPC_TOKEN = $token; OMNIX_DATA_DIR = $fixture; OMNIX_VAULT_DIR = (Join-Path $fixture 'Brain') } `
+          -RedirectStandardOutput (Join-Path $fixture 'stdout.txt') -RedirectStandardError (Join-Path $fixture 'stderr.txt') -PassThru
+        [void]$backend.Handle
+      }
       $timer = [Diagnostics.Stopwatch]::StartNew()
+      if ($backend) { $backendLaunchLead = $backendLaunched.ElapsedMilliseconds }
       $process = if ($CompareBuildThreads) {
         Start-Process -FilePath $ControlPath -ArgumentList "--compare-build-$mode" -RedirectStandardOutput $output -PassThru
       } else { Start-Process -FilePath $ControlPath -RedirectStandardOutput $output -PassThru }
@@ -108,6 +144,25 @@ try {
         $domReady = (Test-Path -LiteralPath $output) -and [bool](Select-String -LiteralPath $output -Pattern '^control_dom_ready=true$' -Quiet)
         throw "Control input unavailable within 90 seconds; visible=$sawWindow automation=$sawAutomation exact_input=$sawEdit builder_recorded=$builderRecorded page_started=$pageStarted page_finished=$pageFinished dom_ready=$domReady $inputDiagnostic"
       }
+      if ($backend) {
+        # Require the exact launched process to authenticate successfully.
+        # This check occurs after the input timing has been recorded.
+        $health = $null
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        do {
+          if ($backend.HasExited) { throw 'Hosted backend exited before health verification' }
+          try { $health = Invoke-RestMethod -Uri "$backendUri/v1/health" -Headers $backendHeaders -TimeoutSec 1 } catch { }
+          if (-not $health) { Start-Sleep -Milliseconds 100 }
+        } while (-not $health -and [DateTime]::UtcNow -lt $deadline)
+        if (-not $health -or $health.status -ne 'ok' -or [int]$health.pid -ne $backend.Id) {
+          throw 'Hosted backend identity could not be verified'
+        }
+        $stopped = Invoke-RestMethod -Uri "$backendUri/v1/shutdown" -Method Post -Headers $backendHeaders -Body '{}' -ContentType 'application/json' -TimeoutSec 5
+        if (-not $stopped.stopping -or -not $backend.WaitForExit(20000) -or $backend.ExitCode -ne 0) {
+          throw 'Hosted backend did not shut down cleanly'
+        }
+        $backend.Dispose(); $backend = $null; $backendHeaders = $null; $backendUri = $null
+      }
       # Verify the owned WebView uses the synthetic directory after the probe.
       $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name)
       $owned = [Collections.Generic.HashSet[int]]::new()
@@ -139,7 +194,8 @@ try {
         throw 'Control builder timing marker is missing or invalid'
       }
       $phase = if (-not $CompareBuildThreads) { Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value) } else { $null }
-      $results += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms }
+      $results += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms; backend_launch_lead = $backendLaunchLead }
+      $backendLaunchLead = $null
       if (-not [OmnixControlWindow]::Close($controlWindow, $process.Id) -or -not $process.WaitForExit(20000)) {
         throw 'Control window did not close gracefully'
       }
@@ -153,6 +209,16 @@ try {
       $process = $null
     }
     }
+  }
+  if ($CompareBackendOverlap) {
+    foreach ($sample in $results) {
+      Write-Host "Hosted backend overlap: round=$($sample.round); mode=$($sample.mode); input_ms=$($sample.input); builder_ms=$($sample.builder); environment_ms=$($sample.environment); post_environment_ms=$($sample.post_environment); backend_launch_lead_ms=$($sample.backend_launch_lead)"
+    }
+    foreach ($comparison in (Get-OmnixBackendOverlapComparison -Samples $results)) {
+      Write-Host "Hosted backend overlap medians: idle_input_ms=$($comparison.idle_input); overlap_input_ms=$($comparison.overlap_input); input_delta_ms=$($comparison.input_delta); idle_builder_ms=$($comparison.idle_builder); overlap_builder_ms=$($comparison.overlap_builder)"
+    }
+    Write-Host 'Same static control and exact accessible-input probe, alternating order with fresh WebView profiles. The packaged backend starts just before the control process; launch lead is reported. OS caches, antivirus and runner load remain uncontrolled. This does not measure product acceptance.'
+    return
   }
   if ($CompareBuildThreads) {
     foreach ($sample in $results) {
@@ -186,6 +252,20 @@ try {
       if (-not $process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(5000) }
     }
   } finally {
+    if ($backend) {
+      try {
+        if (-not $backend.HasExited -and $backendUri -and $backendHeaders) {
+          try {
+            $health = Invoke-RestMethod -Uri "$backendUri/v1/health" -Headers $backendHeaders -TimeoutSec 1
+            if ([int]$health.pid -eq $backend.Id) {
+              [void](Invoke-RestMethod -Uri "$backendUri/v1/shutdown" -Method Post -Headers $backendHeaders -Body '{}' -ContentType 'application/json' -TimeoutSec 2)
+              [void]$backend.WaitForExit(5000)
+            }
+          } catch { }
+        }
+        if (-not $backend.HasExited) { $backend.Kill($true); [void]$backend.WaitForExit(5000) }
+      } finally { $backend.Dispose() }
+    }
     foreach ($handle in $handles) { $handle.Dispose() }
     if ($process) { $process.Dispose() }
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousUdf

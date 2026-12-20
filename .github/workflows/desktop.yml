@@ -1431,6 +1431,15 @@ jobs:
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required for WebView comparison' }
           ./scripts/measure_windows_webview_control.ps1 -CompareBuildThreads -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe').Path
+      - name: Compare WebView startup with packaged backend overlap
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && contains(github.event.head_commit.message, '[webview-backend-overlap]') }}
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required for backend overlap comparison' }
+          ./scripts/measure_windows_webview_control.ps1 -CompareBackendOverlap `
+            -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe').Path `
+            -BackendPath (Resolve-Path 'dist/omnix-backend/omnix-backend.exe').Path
       - name: Measure native WebView environment and controller phases
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && contains(github.event.head_commit.message, '[webview-phase-experiment]') }}
         shell: pwsh

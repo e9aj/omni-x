@@ -34,6 +34,47 @@ function Get-OmnixWebViewThreadComparison {
   }
 }
 
+function Get-OmnixBackendOverlapComparison {
+  param([Parameter(Mandatory)][object[]]$Samples)
+  if ($Samples.Count -ne 6) { throw 'Backend overlap comparison requires six samples' }
+  $indexed = @{}
+  foreach ($sample in $Samples) {
+    if ([string]$sample.round -notmatch '^[1-3]$' -or $sample.mode -notin @('idle', 'overlap') -or
+        $sample.label -ne 'first-process-fresh-udf' -or
+        [string]$sample.input -notmatch '^[0-9]{1,6}$' -or [long]$sample.input -gt 90000 -or
+        [string]$sample.builder -notmatch '^[0-9]{1,6}$' -or [long]$sample.builder -gt 90000) {
+      throw 'Backend overlap comparison sample is invalid'
+    }
+    if ($sample.mode -eq 'overlap' -and (
+        [string]$sample.backend_launch_lead -notmatch '^[0-9]{1,6}$' -or
+        [long]$sample.backend_launch_lead -gt 2000)) {
+      throw 'Backend launch lead exceeded the comparison bound'
+    }
+    if ($sample.mode -eq 'idle' -and $null -ne $sample.backend_launch_lead) {
+      throw 'Idle sample unexpectedly contains a backend launch'
+    }
+    $key = "$($sample.round):$($sample.mode)"
+    if ($indexed.ContainsKey($key)) { throw 'Backend overlap comparison has duplicate samples' }
+    $indexed[$key] = $sample
+  }
+  $values = @{}
+  foreach ($mode in @('idle', 'overlap')) {
+    $inputs = @(); $builders = @()
+    foreach ($round in 1..3) {
+      $sample = $indexed["${round}:$mode"]
+      if (-not $sample) { throw 'Backend overlap comparison pair is missing' }
+      $inputs += [long]$sample.input
+      $builders += [long]$sample.builder
+    }
+    $values[$mode] = @{ input = @($inputs | Sort-Object)[1]; builder = @($builders | Sort-Object)[1] }
+  }
+  [pscustomobject]@{
+    idle_input = $values.idle.input; overlap_input = $values.overlap.input
+    input_delta = $values.overlap.input - $values.idle.input
+    idle_builder = $values.idle.builder; overlap_builder = $values.overlap.builder
+  }
+}
+
 function Get-OmnixStartupComparison {
   param([Parameter(Mandatory)][object[]]$Product, [Parameter(Mandatory)][object[]]$Control)
 

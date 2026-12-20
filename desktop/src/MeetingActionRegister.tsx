@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MeetingActionsBrainRestore } from "./MeetingActionsBrainRestore";
+import { MeetingActionsFileRestore } from "./MeetingActionsFileRestore";
 import { buildMeetingActionExport, meetingActionExportSignature, extractMeetingActionRegister, meetingActionTaskDraft, previewMeetingActionReconciliation, renderMeetingActionRegister,
   reviewedMeetingActions, validMeetingAction, type MeetingAction } from "./meeting-action-register";
 
@@ -90,6 +91,7 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
     <p>Recognises explicit Action lines or bullets under Actions. Optional metadata uses “| Owner: name | Due: YYYY-MM-DD”. Missing details remain unspecified. No inference or provider request occurs.</p>
     <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start fresh action extraction" : "Extract structured actions locally"}</button>
     <MeetingActionsBrainRestore transcript={transcript} onRestore={restore} />
+    <MeetingActionsFileRestore transcript={transcript} onRestore={restore} />
     {source && !current && <p role="alert">The transcript changed. Preview reconciliation to retain unambiguous unchanged reviews, or start fresh.
       {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={previewReconciliation}>Preview action reconciliation</button></p>}
     {reconciliation && !current && reconciliation.previous === source && reconciliation.current === transcript &&

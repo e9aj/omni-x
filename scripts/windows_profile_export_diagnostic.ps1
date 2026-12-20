@@ -138,7 +138,25 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
       [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) { throw 'The owned file dialog does not have foreground' }
   $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
   if (-not $dialog -or [IntPtr]::new([int]$dialog.Current.NativeWindowHandle) -ne $handle) { throw 'The owned file dialog is unavailable' }
-  $edit = Get-OmnixDialogFilenameControl $dialog
+  try {
+    $edit = Get-OmnixDialogFilenameControl $dialog
+  } catch {
+    # Only a failed UIA lookup may use the native control route. Never retry
+    # after SetValue or an ambiguous write. The native helper independently
+    # verifies the unique edit, owner chain, PID, title and foreground.
+    if ($_.Exception.Message -notmatch '^The owned dialog filename (host has no unique writable control|control is unavailable or ambiguous \(host=)') { throw }
+    if (-not ('OmnixOwnedDialogFilename' -as [type])) {
+      Add-Type -Path (Join-Path $PSScriptRoot 'OmnixOwnedDialogFilename.cs')
+    }
+    if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+        [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle -or
+        -not [OmnixOwnedDialogFilename]::SetVerified($owner, $handle, $title, $path) -or
+        [OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+        [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
+      throw 'The owned native dialog filename could not be verified'
+    }
+    return
+  }
   $verified = Get-OmnixDialogFilenameControl $dialog
   if (($edit.GetRuntimeId() -join ',') -ne ($verified.GetRuntimeId() -join ',')) {
     throw 'The owned dialog filename control changed'

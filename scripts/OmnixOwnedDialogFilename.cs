@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// Hosted acceptance helper. No keyboard or pointer input is sent.
+public static class OmnixOwnedDialogFilename
+{
+    private delegate bool Visit(IntPtr hwnd, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, Visit visit, IntPtr state);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int GetWindowLongW(IntPtr hwnd, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, UIntPtr wParam,
+        string text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, UIntPtr wParam,
+        StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+
+    private static string ClassName(IntPtr hwnd)
+    {
+        var text = new StringBuilder(128);
+        return GetClassNameW(hwnd, text, text.Capacity) > 0 ? text.ToString() : "";
+    }
+
+    private static bool DialogMatches(IntPtr owner, IntPtr dialog, string title, out uint pid)
+    {
+        pid = 0;
+        if (owner == IntPtr.Zero || dialog == IntPtr.Zero || string.IsNullOrEmpty(title) ||
+            GetWindowThreadProcessId(owner, out pid) == 0 || pid == 0 ||
+            GetWindowThreadProcessId(dialog, out var dialogPid) == 0 || dialogPid != pid ||
+            GetForegroundWindow() != dialog || !IsWindowVisible(dialog)) return false;
+        var text = new StringBuilder(512);
+        if (GetWindowTextW(dialog, text, text.Capacity) <= 0 || text.ToString() != title) return false;
+        var current = GetWindow(dialog, 4); // GW_OWNER
+        for (int depth = 0; current != IntPtr.Zero && depth < 16; depth++)
+        {
+            if (current == owner) return true;
+            if (GetWindowThreadProcessId(current, out var currentPid) == 0 || currentPid != pid) return false;
+            current = GetWindow(current, 4);
+        }
+        return false;
+    }
+
+    private static bool EditMatches(IntPtr edit, IntPtr dialog, uint pid)
+    {
+        int style = GetWindowLongW(edit, -16); // GWL_STYLE
+        if (GetWindowThreadProcessId(edit, out var editPid) == 0 || editPid != pid ||
+            GetAncestor(edit, 2) != dialog || !IsWindowVisible(edit) || !IsWindowEnabled(edit) ||
+            !string.Equals(ClassName(edit), "Edit", StringComparison.OrdinalIgnoreCase) ||
+            (style & 0x40000000) == 0 || (style & (0x0800 | 0x0020)) != 0) return false; // WS_CHILD, ES_READONLY, ES_PASSWORD
+        // Common dialog edt1 (1152), or the Edit child of cmb13 (1148).
+        var parent = GetAncestor(edit, 1); // GA_PARENT
+        return IsFilenameControl(GetDlgCtrlID(edit), GetDlgCtrlID(parent), ClassName(parent));
+    }
+
+    public static bool IsFilenameControl(int editId, int parentId, string parentClass)
+    {
+        return editId == 1152 || (parentId == 1148 &&
+            string.Equals(parentClass, "ComboBox", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IntPtr FindEdit(IntPtr dialog, uint pid)
+    {
+        var matches = new List<IntPtr>();
+        EnumChildWindows(dialog, delegate(IntPtr child, IntPtr unused) {
+            if (EditMatches(child, dialog, pid)) matches.Add(child);
+            return true;
+        }, IntPtr.Zero);
+        return matches.Count == 1 ? matches[0] : IntPtr.Zero;
+    }
+
+    public static bool SetVerified(IntPtr owner, IntPtr dialog, string title, string path)
+    {
+        if (string.IsNullOrEmpty(path) || path.Length > 1024 || path.IndexOf('\0') >= 0 ||
+            !DialogMatches(owner, dialog, title, out var pid)) return false;
+        var edit = FindEdit(dialog, pid);
+        if (edit == IntPtr.Zero || !DialogMatches(owner, dialog, title, out _) ||
+            !EditMatches(edit, dialog, pid) || FindEdit(dialog, pid) != edit) return false;
+        const uint flags = 0x0002 | 0x0020; // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+        if (SendMessageTimeoutW(edit, 0x000C, UIntPtr.Zero, path, flags, 1000, out var set) == IntPtr.Zero ||
+            set == UIntPtr.Zero) return false; // WM_SETTEXT
+        if (!DialogMatches(owner, dialog, title, out _) || !EditMatches(edit, dialog, pid) ||
+            FindEdit(dialog, pid) != edit) return false;
+        var result = new StringBuilder(1025);
+        if (SendMessageTimeoutW(edit, 0x000D, new UIntPtr((uint)result.Capacity), result, flags, 1000, out _) == IntPtr.Zero)
+            return false; // WM_GETTEXT
+        return result.ToString() == path && DialogMatches(owner, dialog, title, out _) &&
+            EditMatches(edit, dialog, pid) && FindEdit(dialog, pid) == edit;
+    }
+}

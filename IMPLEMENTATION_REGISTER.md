@@ -1380,3 +1380,9 @@ Migration omission counts now recognise supported visible media types in either 
 ### 20 December 2026 - WebView image-load diagnostics
 
 The opt-in hosted WebView trace decoder now reports launch-relative image mapping times for a fixed set of WebView and desktop binaries in owned processes. It emits no image paths or process IDs. Kernel event attribution can be incomplete and mapping time does not establish load duration or antivirus causation. PowerShell parsing passed locally. Hosted C# compilation and trace evidence remain pending.
+
+### 20 December 2026 - Hosted acceptance and owned filename controls
+
+At 730b905, [Security](https://github.com/e9aj/omni-x/actions/runs/50681893786) passed. [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/50681893767) failed the profile filename control and actual LPAC worker gates. Brain, selective and Markdown import, adaptive learning and Goal journeys passed before the smoke failure. Fresh-profile input measured 958, 969 and 903 ms; reused-profile input measured 920, 927 and 961 ms. OS caches and runner load were uncontrolled. The OS-cold target remains unverified. [CI](https://github.com/e9aj/omni-x/actions/runs/50681893752) was still running at review.
+
+The file-dialog harness now resolves a unique documented native filename edit when UI Automation cannot expose a writable control. It checks the exact owner, process, title and foreground before and after bounded window messages and verifies the value. No keyboard or pointer input is sent. Local compilation, parsing and synthetic identity checks passed. Packaged dialog acceptance remains pending.

@@ -93,3 +93,15 @@ foreach ($dialog in @(
   if (-not $rejected) { throw 'Ambiguous or unavailable filename control was accepted' }
 }
 Write-Host 'Owned dialog filename selection checks passed'
+
+if (-not ('OmnixOwnedDialogFilename' -as [type])) {
+  Add-Type -Path (Join-Path $PSScriptRoot 'OmnixOwnedDialogFilename.cs')
+}
+if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1152, 0, '')) { throw 'Documented edt1 rejected' }
+if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'ComboBox')) { throw 'Filename combo edit rejected' }
+if ([OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'Other') -or
+    [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1153, 'ComboBox') -or
+    [OmnixOwnedDialogFilename]::SetVerified([IntPtr]::Zero, [IntPtr]::Zero, 'Save', 'synthetic.json')) {
+  throw 'Unrelated or unowned native control accepted'
+}
+Write-Host 'Native filename identity checks passed'

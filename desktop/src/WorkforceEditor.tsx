@@ -1,4 +1,6 @@
-import type { Dispatch, SetStateAction, FormEvent } from "react";
+import { useState, type Dispatch, type SetStateAction, type FormEvent } from "react";
+import WorkforceKnowledgeReview from "./WorkforceKnowledgeReview";
+import type { WorkforceKnowledge } from "./workforce-knowledge";
 
 export type Specialist = { role: string; prompt: string; model?: string; allowed_tools?: string[]; connection_id?: string; agent_id?: string };
 export type Workforce = { id: string; name: string; tasks: Specialist[]; shared_context: string; revision: string };
@@ -27,7 +29,7 @@ type Props = {
   workforceSaving: boolean; workforce: Workforce[]; workforceSimulation?: SimulationReport;
   workforceHistory?: WorkforceHistory; workforceVersionSelected?: string;
   setWorkforceVersionSelected: Setter<string | undefined>; workforceRestoring: boolean;
-  startSwarm: (event: FormEvent) => void;
+  startSwarm: (event: FormEvent, knowledge?: WorkforceKnowledge) => void;
   previewWorkforce: () => Promise<unknown>; saveWorkforce: (update?: boolean) => Promise<unknown>;
   refreshWorkforce: () => Promise<unknown>; deleteWorkforce: (team: Workforce) => Promise<unknown>;
   refreshWorkforceHistory: (id: string) => Promise<unknown>;
@@ -42,12 +44,19 @@ export default function WorkforceEditor({
   workforceHistory, workforceVersionSelected, setWorkforceVersionSelected, workforceRestoring,
   startSwarm, previewWorkforce, saveWorkforce, refreshWorkforce, deleteWorkforce, refreshWorkforceHistory, restoreWorkforceVersion, setModelsError
 }: Props) {
-  return (<form className="council-form" onSubmit={startSwarm}>
+  const [knowledge, setKnowledge] = useState<WorkforceKnowledge>();
+  const externalKnowledge = swarmExternalAllowed || swarmTasks.some((task) => !!task.connection_id);
+  const knowledgeModelOverride = swarmTasks.some((task) => !!task.model?.trim());
+  return (<form className="council-form" onSubmit={(event) => {
+    if (knowledge && (externalKnowledge || knowledgeModelOverride)) { event.preventDefault(); return; }
+    startSwarm(event, knowledge); setKnowledge(undefined);
+  }}>
   <h3>Run specialists</h3>
   {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
   <p className="muted">Runs are attributed to a stable agent identity and exact team revision only when the editor matches a saved team. Unsaved runs remain in general role history.</p>
   <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
   <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
+  <WorkforceKnowledgeReview value={knowledge} onChange={setKnowledge} disabled={!status.connected || swarmSubmitting} external={externalKnowledge || knowledgeModelOverride} />
   <label><input type="checkbox" checked={swarmExternalAllowed} onChange={(event) => setSwarmExternalAllowed(event.target.checked)} /> Allow approved external specialists for this run</label>
   <p className="muted">External specialists receive their assignment and shared context after individual approval. Their internal tools, costs and cancellation are not controlled by OMNI-X. The shared allowance limits local admission estimates, not remote spending.</p>
   {swarmTasks.map((item, index) => <div key={index}>
@@ -68,7 +77,7 @@ export default function WorkforceEditor({
     {workforceSimulation.agents?.map((agent) => <article key={agent.index}><strong>{agent.role}</strong><span>Model: {agent.model} · tools: {agent.tools.length ? agent.tools.join(", ") : "none listed"}</span><span>Approval: {agent.approval_condition || (agent.required_approval ? "required" : "none declared")} · possible file effects: {agent.possible_file_effects.join(", ") || "none declared"}</span>{agent.external_transfer && <span>{agent.external_transfer}</span>}{agent.configured_billing && <span>Connection billing label: {agent.configured_billing}; actual remote charges remain outside OMNI-X control.</span>}<small>{agent.risk}</small></article>)}
     <p>{workforceSimulation.shared_context_transfer}</p><p className="muted" role="status" aria-label={`Token usage: ${workforceSimulation.usage.tokens}. Cost: ${workforceSimulation.usage.cost}.`}>Token usage: {workforceSimulation.usage.tokens}. Cost: {workforceSimulation.usage.cost}.</p><p className="muted">{workforceSimulation.limitations.join(" ")}</p>
   </section>}
-  <button type="submit" disabled={!status.connected || swarmSubmitting || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim() || (item.connection_id && (!swarmExternalAllowed || !item.model?.trim())))}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
+  <button type="submit" disabled={!status.connected || swarmSubmitting || (!!knowledge && (externalKnowledge || knowledgeModelOverride)) || !Number.isInteger(swarmLimit) || swarmLimit < 1 || swarmLimit > 100 || !Number.isInteger(swarmTokenLimit) || swarmTokenLimit < 1 || swarmTokenLimit > 10000000 || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim() || (item.connection_id && (!swarmExternalAllowed || !item.model?.trim())))}>{swarmSubmitting ? "Starting…" : "Start specialists"}</button>
   <label>Team name<input maxLength={100} value={workforceName} onChange={(event) => setWorkforceName(event.target.value)} /></label>
   {workforceEditing && <p className="muted">Editing {workforceEditing.name}. Update saves these changes to that team; saving as new leaves it intact.</p>}
   <button type="button" disabled={!status.connected || workforceSaving || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void saveWorkforce(false)}>{workforceEditing ? "Save as new team" : "Save team"}</button>

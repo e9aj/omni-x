@@ -786,6 +786,9 @@ class TaskService:
             # correctly rejects any different job ID for that binding.
             policy.pop("goal_id", None)
             policy.pop("goal_step_id", None)
+        elif parent_job_id:
+            # Only the explicitly reviewed first-level specialists receive notes.
+            policy.pop("reviewed_workforce_knowledge", None)
         ident = self.store.create_job(prompt, parent_job_id=parent_job_id, deadline=deadline, policy=policy, delegation_role=delegation_role, require_running_parent=require_running_parent)
         if start_worker:
             self.start(); self._wake.set()
@@ -938,7 +941,7 @@ class TaskService:
             raise ValueError("external specialist delegation is not authorised")
         return record
 
-    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> str:
+    def start_swarm(self, tasks: list[dict[str, str]], request_limit: int, token_limit: int = 100000, shared_context: str = "", external_allowed: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None, knowledge: dict | None = None) -> str:
         """Queue a free-mode specialist group with one shared provider-attempt allowance."""
         self._validate_specialists(tasks, shared_context)
         settings = self.settings_provider()
@@ -958,6 +961,16 @@ class TaskService:
                 raise ValueError("Workforce editor differs from the saved team; save or reload it before attributing experience")
         if type(external_allowed) is not bool:
             raise ValueError("external delegation opt-in must be a boolean")
+        if knowledge is not None:
+            from .workforce_knowledge import checked_knowledge, knowledge_route, read_knowledge
+            checked_knowledge(knowledge)
+            if external_allowed or any(item.get("connection_id") for item in tasks):
+                raise ValueError("Reviewed Brain notes cannot be shared with external specialist connections")
+            if any(item.get("model") for item in tasks):
+                raise ValueError("Reviewed Brain notes require the configured provider model without specialist overrides")
+            if knowledge["route"] != knowledge_route(settings):
+                raise ValueError("The configured provider changed; review the Brain notes again")
+            read_knowledge(knowledge)
         if any(item.get("connection_id") for item in tasks):
             if not external_allowed:
                 raise ValueError("external delegation requires explicit opt-in")
@@ -981,7 +994,7 @@ class TaskService:
             if any(len(item["prompt"]) > 10000 for item in tasks):
                 raise ValueError("shared context and assignment exceed 10000 characters")
         job_id = self.store.create_swarm_job(tasks, request_limit, token_limit, settings.tool_policy,
-            external_allowed=external_allowed, settings_binding=binding)
+            external_allowed=external_allowed, settings_binding=binding, knowledge=knowledge)
         self.start(); self._wake.set()
         return job_id
 
@@ -1625,6 +1638,17 @@ class TaskService:
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
         policy = json.loads(row.get("policy_json") or "{}")
         effective = self._job_settings(row)
+        knowledge_text = None
+        if "reviewed_workforce_knowledge" in policy:
+            from .workforce_knowledge import knowledge_route, read_knowledge
+            if (policy.get("external_allowed") or policy.get("specialist_connection_id") or policy.get("specialist_model")
+                    or any(item.get("connection_id") or item.get("model") for item in policy.get("swarm_tasks", []))):
+                raise RuntimeError("Reviewed Brain notes cannot be shared with external specialist connections")
+            if policy["reviewed_workforce_knowledge"].get("route") != knowledge_route(effective):
+                raise RuntimeError("The configured provider changed; review the Brain notes again")
+            reviewed = read_knowledge(policy["reviewed_workforce_knowledge"])
+            if row.get("parent_job_id"):
+                knowledge_text = reviewed
         if not row.get("parent_job_id") and policy.get("swarm_tasks"):
             if not policy.get("request_budget_id"):
                 raise RuntimeError("swarm request budget unavailable")
@@ -1663,8 +1687,17 @@ class TaskService:
                                    allowed_tools=policy.get("specialist_tools"),
                                    strict_model=bool(policy.get("specialist_model")),
                                    delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
-            install_runtime_guards(runtime, effective, lambda: self._job_settings(row))
-            result, session_id = runtime.run(row["prompt"], row.get("session_id"))
+            def current_settings():
+                current = self._job_settings(row)
+                if "reviewed_workforce_knowledge" in policy:
+                    from .workforce_knowledge import read_knowledge
+                    read_knowledge(policy["reviewed_workforce_knowledge"])
+                return current
+            install_runtime_guards(runtime, effective, current_settings)
+            if knowledge_text is None:
+                result, session_id = runtime.run(row["prompt"], row.get("session_id"))
+            else:
+                result, session_id = runtime.run(row["prompt"], row.get("session_id"), reference_context=knowledge_text)
             if row.get("parent_job_id") and policy.get("specialist_tools") != []:
                 with runtime_store._lock:
                     tool_events = runtime_store.db.execute("SELECT 1 FROM events WHERE task_id=? AND kind='tool_result' LIMIT 1", (runtime.last_task_id,)).fetchone()

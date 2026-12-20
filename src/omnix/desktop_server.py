@@ -220,10 +220,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"approvals": self.server.approvals.list()})
         elif self.path == "/v1/settings":
             from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT
+            from .workforce_knowledge import knowledge_route
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias})
+            try:
+                reviewed_route = knowledge_route(settings)
+            except (RuntimeError, ValueError):
+                reviewed_route = None
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "workforce_knowledge_route": reviewed_route})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -1994,7 +1999,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"restored": True, "workforce": team})
             elif self.path == "/v1/swarms":
                 body = self._body()
-                task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""), body.get("external_allowed", False), body.get("workforce_id"), body.get("workforce_revision"))
+                task_id = self.server.tasks.start_swarm(body.get("tasks"), body.get("request_limit"), body.get("token_limit", 100000), body.get("shared_context", ""), body.get("external_allowed", False), body.get("workforce_id"), body.get("workforce_revision"), body.get("knowledge"))
                 self._json(200, {"task_id": task_id})
             elif self.path == "/v1/tasks":
                 body = self._body()

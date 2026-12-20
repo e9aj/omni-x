@@ -5568,7 +5568,7 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
-  async function startSwarm(event: FormEvent) {
+  async function startSwarm(event: FormEvent, knowledge?: import("./workforce-knowledge").WorkforceKnowledge) {
     event.preventDefault();
     if (swarmSubmitting || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())) return;
     setSwarmSubmitting(true);
@@ -5576,7 +5576,7 @@ export function App() {
       const normalise = (items: Specialist[]) => items.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), model: item.model?.trim() || "", connection_id: item.connection_id?.trim() || "", allowed_tools: item.connection_id ? [] : [...(item.allowed_tools ?? [])].sort(), agent_id: item.agent_id ?? "" }));
       const savedTeamMatches = Boolean(workforceEditing && workforceEditing.name === workforceName && workforceEditing.shared_context === swarmContext && JSON.stringify(normalise(workforceEditing.tasks)) === JSON.stringify(normalise(swarmTasks)));
       const executionTeam = savedTeamMatches ? workforceEditing : undefined;
-      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), ...(item.connection_id?.trim() ? { connection_id: item.connection_id.trim() } : {}), ...(item.agent_id ? { agent_id: item.agent_id } : {}), allowed_tools: item.connection_id ? [] : (item.allowed_tools ?? []) })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext, externalAllowed: swarmExternalAllowed, workforceId: executionTeam?.id ?? null, workforceRevision: executionTeam?.revision ?? null });
+      const started = await invoke<{ task_id: string }>("backend_swarm_start", { tasks: swarmTasks.map((item) => ({ role: item.role.trim(), prompt: item.prompt.trim(), ...(item.model?.trim() ? { model: item.model.trim() } : {}), ...(item.connection_id?.trim() ? { connection_id: item.connection_id.trim() } : {}), ...(item.agent_id ? { agent_id: item.agent_id } : {}), allowed_tools: item.connection_id ? [] : (item.allowed_tools ?? []) })), requestLimit: swarmLimit, tokenLimit: swarmTokenLimit, sharedContext: swarmContext, externalAllowed: swarmExternalAllowed, workforceBinding: { id: executionTeam?.id ?? null, revision: executionTeam?.revision ?? null, knowledge: knowledge ?? null } });
       try {
         const details = await invoke<SwarmDetails>("backend_swarm_status", { id: started.task_id });
         setSwarmDetails((items) => ({ ...items, [started.task_id]: details }));

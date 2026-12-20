@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { BackupConflictReview } from "./BackupConflictReview";
+import { BackupBatchPlanFile } from "./BackupBatchPlanFile";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { runBackupNoteBatch, type BackupBatchItem } from "./backup-note-batch";
 import { matchesReviewedBackupPlan, planBackupNoteDestinations, type BackupDestinationPlan } from "./backup-note-destination-plan";
@@ -134,6 +135,15 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
     setBatch((items) => [...items, { note, destination: "" }]);
     setBatchPlan([]); setBatchConfirmed(false); setConfirmed(false); setPreview(undefined); setSelected("");
     setNotice("Reviewed note added to the batch. Choose its new destination.");
+  }
+  function reopenBatch(items: BackupBatchItem[]): boolean {
+    if (busy || !connected) return false;
+    if ((batch.length || picked.length || preview || many.length) &&
+        !window.confirm("Replace the current unsaved recovery selection with the reviewed plan? No Brain notes will change.")) return false;
+    setBatch(items); setBatchPlan([]); setBatchConfirmed(false);
+    setPreview(undefined); setSelected(""); setConfirmed(false); clearMany();
+    setNotice("Recovery plan reopened. Check every destination and authorise recovery separately.");
+    return true;
   }
   const readDestination = (path: string) => invoke<unknown>("backend_brain_note", { path });
   async function reviewBatch() {
@@ -278,6 +288,7 @@ export function BackupNoteRecovery({ connected }: { connected: boolean }) {
         </>}
         {picked.length > 0 && <button type="button" onClick={clearMany}>Clear selection and previews</button>}
       </details>}
+      {notes.length > 0 && <BackupBatchPlanFile archive={archive} listing={notes} batch={batch} onImport={reopenBatch} />}
       {batch.length > 0 && <section aria-label="Reviewed recovery batch">
         <h5>Reviewed notes for batch recovery</h5>
         <p>Choose a unique destination for each note. Identical notes can be kept unchanged. Different notes are never overwritten. Recovery stops at the first unverified outcome.</p>

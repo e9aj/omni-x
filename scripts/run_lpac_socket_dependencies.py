@@ -9,10 +9,10 @@ import uuid
 
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
-    from .check_lpac_experimental_core import check_socket_dependencies
+    from .check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
 except ImportError:  # Direct hosted script invocation.
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
-    from check_lpac_experimental_core import check_socket_dependencies
+    from check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
 
 
 def copy_bundle(source: Path, destination: Path) -> None:
@@ -78,7 +78,11 @@ def main() -> int:
         created = True
         bundle = root / "bundle"
         copy_bundle(Path("dist/omnix-backend").absolute(), bundle)
-        success = check_socket_dependencies(bundle, dict(os.environ))
+        environment = dict(os.environ)
+        # Collect both observations even if the first is inconclusive.
+        extension = check_socket_extension(bundle, environment)
+        dependencies = check_socket_dependencies(bundle, environment)
+        success = extension and dependencies
     except (OSError, ValueError, RuntimeError):
         print("LPAC dependency experiment: unavailable")
     finally:

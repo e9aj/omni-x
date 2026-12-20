@@ -330,8 +330,7 @@ fn run() -> i32 {
         "runtime-load-socket-after-core" if args[2] == "_socket.pyd" => {
             // Hosted-only comparison. Keep the exact staged Python DLL loaded
             // while resolving the fixed extension, without calling PyInit.
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let internal = std::path::Path::new(&root).join("_internal");
+            let Some(internal) = staged_internal() else { return 93; };
             let core: Vec<u16> = internal.join("python313.dll").as_os_str().encode_wide().chain(Some(0)).collect();
             let extension: Vec<u16> = internal.join("_socket.pyd").as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
@@ -353,8 +352,8 @@ fn run() -> i32 {
             // Hosted diagnostic only. Resolve one fixed packaged extension
             // using CPython's scoped DLL search flags. Never call PyInit.
             if args[2] != "_socket.pyd" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let image = std::path::Path::new(&root).join("_internal").join("_socket.pyd");
+            let Some(internal) = staged_internal() else { return 93; };
+            let image = internal.join("_socket.pyd");
             let wide: Vec<u16> = image.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);

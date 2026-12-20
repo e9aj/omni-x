@@ -168,3 +168,60 @@ def test_staging_rejects_changed_bytes_even_after_bundle_verification(monkeypatc
     source.write_bytes(b"x" * source.stat().st_size)
     with pytest.raises(worker.LpacUnavailable):
         instance._stage_file(source, stage / source.name)
+
+
+def test_staging_preflight_reads_only_attestation_and_still_rejects_changed_copies(monkeypatch, tmp_path):
+    import omnix.windows_lpac_worker as worker
+
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    original_open = att._open_regular
+    reads = []
+
+    class TrackedStream:
+        def __init__(self, path):
+            self.stream = original_open(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.stream.close()
+
+        def fileno(self):
+            return self.stream.fileno()
+
+        def read(self, size):
+            reads.append(size)
+            return self.stream.read(size)
+
+    def tracked_open(path):
+        return TrackedStream(path) if path.is_relative_to(bundle) else original_open(path)
+
+    monkeypatch.setattr(att, "_open_regular", tracked_open)
+    inventory = att.prepare_worker_staging(bundle, metadata, pin)
+    assert reads == []  # Source content is hashed during staging, once.
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    instance = worker.LpacWorker.__new__(worker.LpacWorker)
+    instance._stage_root, instance._staged_files, instance._verified_inventory = stage, [], inventory
+    monkeypatch.setattr(worker, "_windows_open_pinned_regular_file", lambda path, **_: os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
+    source = bundle / "omnix-isolated-worker.exe"
+    monkeypatch.setattr(worker, "_windows_final_path", lambda _: source)
+    source.write_bytes(b"x" * source.stat().st_size)
+    with pytest.raises(worker.LpacUnavailable):
+        instance._stage_file(source, stage / source.name)
+
+
+@pytest.mark.parametrize("change", ["extra", "missing", "directory", "bad-pin"])
+def test_staging_preflight_rejects_invalid_structure_or_identity(tmp_path, change):
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    if change == "extra":
+        (bundle / "_internal" / "extra.dll").write_bytes(b"extra")
+    elif change == "missing":
+        (bundle / "_internal" / "python313.dll").unlink()
+    elif change == "directory":
+        (bundle / "_internal" / "extra").mkdir()
+    else:
+        pin = "0" * 64
+    with pytest.raises(att.WorkerAttestationError):
+        att.prepare_worker_staging(bundle, metadata, pin)

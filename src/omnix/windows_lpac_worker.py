@@ -345,11 +345,11 @@ class LpacWorker:
         if product_runtime:
             # The release pin must be compiled into the host independently of
             # the untrusted bundle. No pin is currently provisioned.
-            from .worker_bundle_attestation import PRODUCT_WORKER_SIGNING_KEY_SHA256, verify_worker_bundle
+            from .worker_bundle_attestation import PRODUCT_WORKER_SIGNING_KEY_SHA256, prepare_worker_staging
             if not PRODUCT_WORKER_SIGNING_KEY_SHA256 or executable.name != "omnix-isolated-worker.exe":
                 raise LpacUnavailable("protected product worker signing identity is unavailable")
             try:
-                verified_inventory = verify_worker_bundle(executable.parent,
+                verified_inventory = prepare_worker_staging(executable.parent,
                     executable.parent.parent / "isolated-worker-attestation", PRODUCT_WORKER_SIGNING_KEY_SHA256)
             except (OSError, ValueError, RuntimeError):
                 raise LpacUnavailable("protected product worker identity could not be verified") from None

@@ -139,7 +139,10 @@ def verify_signed_inventory(manifest: bytes, signature: bytes, public_key: bytes
     return MappingProxyType(files)
 
 
-def _scan_bundle(bundle: Path, inventory: Mapping[str, tuple[int, str]] | None) -> dict[str, tuple[int, str]]:
+def _scan_bundle(bundle: Path, inventory: Mapping[str, tuple[int, str]] | None, *,
+                 verify_contents: bool = True) -> dict[str, tuple[int, str]]:
+    if not verify_contents and inventory is None:
+        raise ValueError("A signed inventory is required for staging preflight")
     if not bundle.is_absolute() or bundle.resolve(strict=True) != bundle or not bundle.is_dir():
         raise WorkerAttestationError("Worker bundle is unavailable")
     expected_dirs = ({str(parent) for name in inventory for parent in PurePosixPath(name).parents if str(parent) != "."}
@@ -181,17 +184,22 @@ def _scan_bundle(bundle: Path, inventory: Mapping[str, tuple[int, str]] | None) 
                         raise WorkerAttestationError("Worker bundle exceeds its size limit")
                     if inventory is not None and size != inventory[name][0]:
                         raise WorkerAttestationError("Worker bundle file size differs")
-                    checksum = hashlib.sha256()
-                    count = 0
-                    while chunk := stream.read(min(1024 * 1024, size - count + 1)):
-                        count += len(chunk)
-                        if count > size:
+                    if verify_contents:
+                        checksum = hashlib.sha256()
+                        count = 0
+                        while chunk := stream.read(min(1024 * 1024, size - count + 1)):
+                            count += len(chunk)
+                            if count > size:
+                                raise WorkerAttestationError("Worker bundle file changed")
+                            checksum.update(chunk)
+                        if count != size:
                             raise WorkerAttestationError("Worker bundle file changed")
-                        checksum.update(chunk)
-                    if count != size:
-                        raise WorkerAttestationError("Worker bundle file changed")
-                    digest = checksum.hexdigest()
-                if inventory is not None and not hmac.compare_digest(digest, inventory[name][1]):
+                        digest = checksum.hexdigest()
+                    else:
+                        # This is only a structural preflight. The caller MUST
+                        # verify the actual copied bytes before launching.
+                        digest = inventory[name][1]
+                if verify_contents and inventory is not None and not hmac.compare_digest(digest, inventory[name][1]):
                     raise WorkerAttestationError("Worker bundle file hash differs")
                 files[name] = (size, digest)
     file_dirs = {str(parent) for name in files for parent in PurePosixPath(name).parents if str(parent) != "."}
@@ -230,3 +238,22 @@ def verify_worker_bundle(bundle: Path, attestation: Path, trusted_key_sha256: st
         if isinstance(exc, WorkerAttestationError):
             raise
         raise WorkerAttestationError("Worker bundle could not be verified") from None
+
+
+def prepare_worker_staging(bundle: Path, attestation: Path, trusted_key_sha256: str) -> Mapping[str, tuple[int, str]]:
+    """Authenticate the inventory and preflight its tree before verified copying.
+
+    This does not verify source contents. Every staged file must be checked
+    against the returned inventory and the complete staged set checked before
+    process creation. This avoids hashing the entire source twice per launch.
+    """
+    try:
+        inventory = verify_signed_inventory(_read_bounded(attestation / "manifest.json", _MAX_MANIFEST),
+            _read_bounded(attestation / "signature.ed25519", 64), _read_bounded(attestation / "public-key.der", 1024),
+            trusted_key_sha256)
+        _scan_bundle(bundle, inventory, verify_contents=False)
+        return inventory
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, WorkerAttestationError):
+            raise
+        raise WorkerAttestationError("Worker bundle could not be prepared") from None

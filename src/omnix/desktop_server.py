@@ -368,6 +368,20 @@ class Handler(BaseHTTPRequestHandler):
                     query["conversation_id"][0], query["source_sha256"][0], int(index), int(offset)))
             except (ValueError, OSError, UnicodeError):
                 self._json(400, {"error": "The long visible message is unavailable or the export changed."})
+        elif urlsplit(self.path).path == "/v1/brain/import/conversations/complete-part":
+            from .document_intelligence import DocumentExtractor
+            from .migration_complete_parts import inspect_complete_part
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                if set(query) != {"path", "conversation_id", "source_sha256", "part"} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError("multipart request is invalid")
+                part = query["part"][0]
+                if not part.isascii() or not part.isdecimal() or len(part) > 2:
+                    raise ValueError("multipart position is invalid")
+                self._json(200, inspect_complete_part(DocumentExtractor(workspace_dir()), query["path"][0],
+                    query["conversation_id"][0], query["source_sha256"][0], int(part)))
+            except (ValueError, OSError, UnicodeError):
+                self._json(400, {"error": "Complete conversation part unavailable or export changed."})
         elif urlsplit(self.path).path == "/v1/brain/import/conversations/message-window":
             from .document_intelligence import DocumentExtractor
             from .migration_message_window import inspect_message_window
@@ -1202,6 +1216,16 @@ class Handler(BaseHTTPRequestHandler):
                 vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_reviewed_multi_window(DocumentExtractor(workspace_dir()), vault, body["path"],
                     body["conversation_id"], body["source_sha256"], body["pages"], body["note_sha256"], body["destination"])
+                self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/complete-part":
+                from .document_intelligence import DocumentExtractor
+                from .migration_complete_parts import import_complete_part
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"path", "conversation_id", "source_sha256", "part", "note_sha256", "destination"}:
+                    raise ValueError("multipart import request is invalid")
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_complete_part(DocumentExtractor(workspace_dir()), vault, body["path"],
+                    body["conversation_id"], body["source_sha256"], body["part"], body["note_sha256"], body["destination"])
                 self._json(201, result)
             elif self.path == "/v1/brain/import/conversations/message-fragment":
                 from .document_intelligence import DocumentExtractor

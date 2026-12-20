@@ -2108,6 +2108,34 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_inspect_complete_part(path: String, conversation_id: String, source_sha256: String, part: u32) state {
+        let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256) || part >= 40 {
+            return Err("multipart review request is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations/complete-part?path={}&conversation_id={}&source_sha256={}&part={}",
+            encode_query(&path), encode_query(&conversation_id), encode_query(&source_sha256), part), None)
+    }
+}
+
+blocking_backend_command! {
+    backend_brain_import_complete_part(path: String, conversation_id: String, source_sha256: String, part: u32,
+        note_sha256: String, destination: String) state {
+        let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256)
+            || !valid_hash(&note_sha256) || part >= 40 || destination.trim().is_empty() || destination.len() > 400 {
+            return Err("multipart import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/complete-part", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
+            "part": part, "note_sha256": note_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_message_window(path: String, conversation_id: String, source_sha256: String, offset: u32) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
@@ -4405,6 +4433,8 @@ fn main() {
             backend_brain_import_migration_branch,
             backend_brain_inspect_message_fragment,
             backend_brain_inspect_message_window,
+            backend_brain_inspect_complete_part,
+            backend_brain_import_complete_part,
             backend_brain_locate_reviewed_conversation,
             backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,

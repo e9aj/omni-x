@@ -4767,8 +4767,50 @@ export function App() {
     } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
 
-  const migrationRedactedContext = useRef({ full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue });
-  migrationRedactedContext.current = { full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue };
+  const migrationRedactedContext = useRef({ full: migrationFullReview, selection: migrationSelection, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue });
+  migrationRedactedContext.current = { full: migrationFullReview, selection: migrationSelection, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue };
+  async function importReviewedCompletePart(preview: import("./migration-complete-parts").CompleteMigrationPart, destination: string): Promise<boolean> {
+    const context = migrationRedactedContext.current;
+    const current = () => {
+      const latest = migrationRedactedContext.current;
+      return !latest.issue && latest.verified && latest.path === context.path && latest.hash === preview.source_sha256 &&
+        latest.selection === preview.conversation_id;
+    };
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || !current() ||
+        !destination || destination.length > 400 || /[\u0000-\u001f\u007f]/u.test(destination) ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) return false;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let writeStarted = false;
+    try {
+      const { checkedCompleteMigrationPart } = await import("./migration-complete-parts");
+      const checked = await checkedCompleteMigrationPart(preview, preview.conversation_id, preview.source_sha256, preview.part);
+      await migrationTools!.requireMissingMigrationDestinations([destination], path => invoke<unknown>("backend_brain_note", { path }));
+      if (!current()) throw new Error("The migration review changed. No import was attempted.");
+      const pending = { path: destination, conversation_id: checked.conversation_id,
+        source_sha256: checked.source_sha256, content_sha256: checked.note_sha256 };
+      try { journalMigrationNotes([pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      writeStarted = true;
+      const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>(
+        "backend_brain_import_complete_part", { path: context.path, conversationId: checked.conversation_id,
+          sourceSha256: checked.source_sha256, part: checked.part, noteSha256: checked.note_sha256, destination });
+      if (!result || result.path !== destination || result.title !== checked.title || result.source_sha256 !== checked.source_sha256 ||
+          result.note_sha256 !== checked.note_sha256 || result.size !== checked.note_bytes) throw new Error("Multipart import confirmation was invalid.");
+      await migrationTools!.verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
+      try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      setMigrationImportedPath(destination);
+      setMigrationStatus(`Created and verified part ${checked.part + 1} of ${checked.total_parts} at ${destination}. No provider was called.`);
+      noteListRevision.current++;
+      setNotes(items => [...items.filter(item => item.path !== destination), { path: destination, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+      return true;
+    } catch (error) {
+      if (writeStarted && current()) setMigrationSourceVerified(false);
+      setMigrationStatus(writeStarted ? `The part outcome could not be confirmed: ${String(error)} Check the exact Brain note before retrying.` : String(error));
+      return false;
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function importReviewedBranch(preview: import("./migration-branches").BranchPreview, destination: string): Promise<boolean> {
     const context = migrationRedactedContext.current;
     const current = () => {
@@ -8017,6 +8059,7 @@ export function App() {
   studioSaving,
   stageReviewedLocalDraft,
   importReviewedBranch,
+  importReviewedCompletePart,
   importReviewedConversationExcerpt,
   importReviewedRedactedConversation,
   importReviewedMessageWindow,

@@ -81,7 +81,8 @@ def _literal_message(text: str) -> str:
 
 def _parse_conversation(item: object, index: int, *, contains_visible: str | None = None,
                         exclusions: list[str] | None = None,
-                        visible_window: dict | None = None) -> ImportedConversation | None:
+                        visible_window: dict | None = None,
+                        full_visible: list | None = None) -> ImportedConversation | None:
     def excluded(reason: str) -> None:
         # Optional fixed categories for the read-only coverage view. Never include source text.
         if exclusions is not None:
@@ -133,6 +134,8 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
     candidates: list[tuple[float, int, str, str, bool]] = []
     fragment = visible_window.get("fragment") if visible_window is not None else None
     fragment_messages = {} if fragment is not None else None
+    full_messages = {} if full_visible is not None else None
+    full_characters = 0
     for order, node in enumerate(nodes):
         message = node.get("message") if isinstance(node, dict) else None
         if not isinstance(message, dict):
@@ -169,10 +172,22 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
         if not math.isfinite(created):
             created = 0
         candidates.append((created, order, role, text, message_truncated))
+        if full_messages is not None:
+            full = _full_message_text(message)
+            full_characters += len(full)
+            if len(candidates) > 1000 or full_characters > 500_000:
+                raise ConversationImportError("conversation exceeds the complete multipart review limit")
+            try:
+                full.encode("utf-8", errors="strict")
+            except UnicodeError:
+                raise ConversationImportError("conversation contains invalid text") from None
+            full_messages[order] = full
         if fragment_messages is not None:
             fragment_messages[order] = message
     if not active_branch:
         candidates.sort(key=lambda entry: (entry[0], entry[1]))
+    if full_visible is not None:
+        full_visible.extend((role, full_messages[order]) for _, order, role, _, _ in candidates)
     if visible_window is not None:
         offset = visible_window["offset"]
         visible_window["total"] = len(candidates)

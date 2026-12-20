@@ -13,6 +13,7 @@ import { StudioMatrixCarry } from "./StudioMatrixCarry";
 import { StudioMatrixBrain } from "./StudioMatrixBrain";
 import { StudioLocalMarkdown } from "./StudioLocalMarkdown";
 import { StudioDraftCheckpoints } from "./StudioDraftCheckpoints";
+import { renameStudioMatrixCriterion, renameStudioMatrixOption } from "./studio-matrix-identity";
 
 export type StudioViewProps = {
   studioSaving: boolean;
@@ -63,6 +64,17 @@ export type StudioViewProps = {
 };
 
 export default function StudioView({ stageLocalDraft, studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus, stageStudioMatrix }: StudioViewProps) {
+  function renameOption(index: number, label: string) {
+    const result = renameStudioMatrixOption({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }, index, label);
+    if (result.affected && !window.confirm("Changing this option clears its scores and all criterion notes. Continue and review the new option?")) return;
+    editMatrixOption(index, label);
+    if (result.changed) setMatrixCriteria(result.next.criteria);
+  }
+  function renameCriterion(index: number, label: string) {
+    const result = renameStudioMatrixCriterion({ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }, index, label);
+    if (result.affected && !window.confirm("Changing this criterion resets its weight, scores and note. Continue and review the new criterion?")) return;
+    editMatrixCriterion(index, result.next.criteria[index]);
+  }
   return (
           <section className="panel panel-studio" aria-label="Studio artefact editor">
             <p className="eyebrow">Local artefact workspace</p>
@@ -98,14 +110,14 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
               </div>
               <h4>Options</h4>
               <div className="matrix-options">
-                {matrixOptions.map((option, index) => <label key={index}>Option {index + 1}<span><input aria-label={`Option ${index + 1} name`} maxLength={80} disabled={matrixSaving} value={option} onChange={(event) => editMatrixOption(index, event.target.value)} />{matrixOptions.length > 2 && <button type="button" disabled={matrixSaving} aria-label={`Remove option ${index + 1}`} onClick={() => removeMatrixOption(index)}>Remove</button>}</span></label>)}
+                {matrixOptions.map((option, index) => <label key={index}>Option {index + 1}<span><input aria-label={`Option ${index + 1} name`} maxLength={80} disabled={matrixSaving} value={option} onChange={(event) => renameOption(index, event.target.value)} />{matrixOptions.length > 2 && <button type="button" disabled={matrixSaving} aria-label={`Remove option ${index + 1}`} onClick={() => removeMatrixOption(index)}>Remove</button>}</span></label>)}
               </div>
               <button type="button" disabled={matrixSaving || matrixOptions.length >= 5} onClick={() => { setMatrixOptions((items) => [...items, ""]); setMatrixCriteria((items) => items.map((item) => ({ ...item, scores: [...item.scores, null] }))); }}>Add option</button>
               <h4>Criteria</h4>
               {matrixCriteria.map((criterion, index) => <fieldset className="matrix-criterion" key={index} disabled={matrixSaving}>
                 <legend>Criterion {index + 1}</legend>
                 <div className="matrix-criterion-head">
-                  <label>Name<input aria-label={`Criterion ${index + 1} name`} maxLength={100} value={criterion.label} onChange={(event) => editMatrixCriterion(index, { label: event.target.value })} /></label>
+                  <label>Name<input aria-label={`Criterion ${index + 1} name`} maxLength={100} value={criterion.label} onChange={(event) => renameCriterion(index, event.target.value)} /></label>
                   <label>Weight (1–5)<select aria-label={`Criterion ${index + 1} weight`} value={criterion.weight} onChange={(event) => editMatrixCriterion(index, { weight: Number(event.target.value) })}>{[1, 2, 3, 4, 5].map((weight) => <option key={weight} value={weight}>{weight}</option>)}</select></label>
                   {matrixCriteria.length > 1 && <button type="button" aria-label={`Remove criterion ${index + 1}`} onClick={() => setMatrixCriteria((items) => items.filter((_, position) => position !== index))}>Remove criterion</button>}
                 </div>

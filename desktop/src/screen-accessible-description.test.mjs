@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./screen-accessible-description.ts", import.meta.url), "utf8");
+const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", script)(module, module.exports);
+const { prepareScreenDescription: prepare, reviewedScreenDescription: reviewed } = module.exports;
+const fields = { summary: "A line chart", detail: "The series rises from 2 to 5. <script> is a label.", order: "Read title\r\nRead axes\r\nRead values" };
+
+test("creates a text-only, escaped alternative with ordered steps", () => {
+  const result = prepare(7, fields);
+  assert.match(result.markdown, /## Short alternative/);
+  assert.match(result.markdown, /&lt;script&gt;/);
+  assert.match(result.markdown, /1\. Read title\n2\. Read axes\n3\. Read values/);
+  assert.match(result.markdown, /No image is included/);
+  assert.equal(reviewed(result, 7, fields), result.markdown);
+  assert.doesNotMatch(result.markdown, /<script>/);
+});
+
+test("changed screenshot, text or forged preview cannot be staged", () => {
+  const result = prepare(7, fields);
+  assert.throws(() => reviewed(result, 8, fields), /changed/);
+  assert.throws(() => reviewed(result, 7, { ...fields, detail: "Changed" }), /changed/);
+  assert.throws(() => reviewed({ ...result, markdown: "changed" }, 7, fields), /changed/);
+});
+
+test("rejects malformed, hidden and oversized descriptions without including source pixels", () => {
+  for (const patch of [{ summary: "" }, { detail: " " }, { summary: "x".repeat(161) },
+    { detail: "x".repeat(2001) }, { detail: "hidden\u202e text" }, { order: Array(11).fill("step").join("\n") },
+    { order: "x".repeat(251) }, { summary: "two\nlines" }]) assert.throws(() => prepare(7, { ...fields, ...patch }));
+  assert.throws(() => prepare(-1, fields));
+  assert.doesNotMatch(prepare(0, { ...fields, order: "" }).markdown, /Suggested reading order/);
+});

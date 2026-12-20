@@ -8570,6 +8570,7 @@ export function App() {
               {clipboardImageUrl && <>
                 <FeatureLoadBoundary feature="Screenshot handoff review"><Suspense fallback={<p role="status">Loading handoff review…</p>}><ScreenHandoffReview
                   key={clipboardImageRevisionRef.current} text={screenOcrText} imageRevision={clipboardImageRevisionRef.current}
+                  onStageDescription={(content, title, revision) => revision === clipboardImageRevisionRef.current && !!clipboardImageUrlRef.current && stageReviewedLocalDraft(content, title)}
                   disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving}
                   chatDisabled={running || !!queuedDraftId}
                   onHandoff={(destination) => { if (destination === "chat") addScreenshotTextToChat(); else stageReviewedScreenshotInStudio(); }}

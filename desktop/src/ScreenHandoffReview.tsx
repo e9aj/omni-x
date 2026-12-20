@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { confirmScreenHandoffReview, prepareScreenHandoffReview, type ScreenHandoffDestination, type ScreenHandoffReview as Review } from "./screen-handoff-review";
 import { scanScreenSensitiveText } from "./screen-sensitive-scan";
 import { SCREEN_SENSITIVE_CATEGORIES } from "./screen-redaction";
+import ScreenAccessibleDescription from "./ScreenAccessibleDescription";
 
-export default function ScreenHandoffReview({ text, imageRevision, disabled, chatDisabled, onHandoff }: {
+export default function ScreenHandoffReview({ text, imageRevision, disabled, chatDisabled, onHandoff, onStageDescription }: {
   text: string; imageRevision: number; disabled: boolean; chatDisabled: boolean; onHandoff: (destination: ScreenHandoffDestination) => void;
+  onStageDescription: (content: string, title: string, revision: number) => boolean;
 }) {
   const [destination, setDestination] = useState<ScreenHandoffDestination>("studio");
   const [review, setReview] = useState<Review>();
@@ -26,8 +28,8 @@ export default function ScreenHandoffReview({ text, imageRevision, disabled, cha
     clear(); setNotice("Local handoff requested. Review the destination before taking further action.");
   }
   const counts = current ? scanScreenSensitiveText(text) : null;
-  if (!text.trim()) return null;
-  return <details className="candidate">
+  return <><ScreenAccessibleDescription key={imageRevision} revision={imageRevision} disabled={disabled} onStage={onStageDescription} />
+    {text.trim() && <details className="candidate">
     <summary>Review a screenshot text handoff</summary>
     <p className="muted">Inspect the exact text fragment before opening it in Chat or Studio. This action copies no image, sends no request and creates no note.</p>
     <fieldset disabled={disabled}>
@@ -48,5 +50,5 @@ export default function ScreenHandoffReview({ text, imageRevision, disabled, cha
       </>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}
-  </details>;
+  </details>}</>;
 }

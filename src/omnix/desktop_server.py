@@ -1094,6 +1094,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"text": result, "local": True})
             elif self.path == "/v1/voice/record":
                 body = self._body()
+                if "session_id" in body and set(body) != {"path", "duration_seconds", "device", "session_id"}:
+                    raise ValueError("recording session fields are invalid")
                 relative = body.get("path", "voice-notes/recording.wav")
                 if not isinstance(relative, str) or not relative.strip() or Path(relative).is_absolute():
                     raise ValueError("voice-note path must be relative to the workspace")
@@ -1107,8 +1109,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not isinstance(device, (int, type(None))):
                     raise ValueError("recording options are invalid")
                 from .voice import VoiceService
-                result = VoiceService(permission=self.server.approvals.request).record(output, duration_seconds=float(duration), device=device)
+                session_id = body.get("session_id")
+                if "session_id" in body and session_id is None:
+                    raise ValueError("recording session identifier is invalid")
+                def recording_service(stop):
+                    def permission(action):
+                        detail = f"{action} · local WAV · up to {duration:g} seconds" if session_id else action
+                        return self.server.approvals.request(detail, cancel_event=stop)
+                    return VoiceService(permission=permission)
+                result = self.server.voice_recordings.record(recording_service, output, duration, device, session_id)
                 self._json(200, {"path": result, "local": True})
+            elif self.path == "/v1/voice/record/stop":
+                body = self._body()
+                if set(body) != {"session_id"}:
+                    raise ValueError("recording stop fields are invalid")
+                self._json(200, {"stopped": self.server.voice_recordings.stop(body["session_id"])})
             elif self.path == "/v1/voice/speak":
                 body = self._body()
                 text = body.get("text")
@@ -2279,6 +2294,11 @@ class DesktopServer(ThreadingHTTPServer):
         self.tasks = TaskService(settings, Store(), Path.cwd(), approver=self.approvals.request,
                                  cancellable_approver=lambda action, cancel, deadline=None: self.approvals.request(action, cancel_event=cancel, deadline=deadline),
                                  settings_provider=current_task_settings)
+
+    @_lazy_desktop_service
+    def voice_recordings(self):
+        from .voice_recording_sessions import VoiceRecordingSessions
+        return VoiceRecordingSessions()
 
     @_lazy_desktop_service
     def public_sources(self):

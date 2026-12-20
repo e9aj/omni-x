@@ -26,16 +26,26 @@ def test_incomplete_turn_excludes_entire_task_from_matched_evidence(tmp_path):
     try:
         runtime = SimpleNamespace(store=store)
         route = Route("fixture", "model")
-        AgentRuntime._record_usage(runtime, "partial", route, {"prompt_tokens": 10, "completion_tokens": 2}, 1)
-        AgentRuntime._record_usage(runtime, "partial", route, {"prompt_tokens": 5}, 1)
-        AgentRuntime._record_usage(runtime, "complete", route, {"prompt_tokens": 8, "completion_tokens": 2}, 1)
-        assert unreported_usage_tasks(store.db, ["partial", "complete"]) == {"partial"}
-        assert store.db.execute("SELECT COUNT(*) FROM usage WHERE task_id='partial'").fetchone()[0] == 1
-        policy = json.dumps({"specialist_tools": [], "specialist_model": None, "specialist_connection_id": None})
-        rows = [{"id": ident, "policy_json": policy, "started": 1, "finished": 2, "state": "completed"}
-                for ident in ("partial", "complete")]
+        team_id = store.save_workforce("Fixture", [{"role": "Reviewer", "prompt": "Review evidence"}], "")
+        team = next(t for t in store.workforce() if t["id"] == team_id)
+        specialist = team["tasks"][0]
+        parent = store.create_job("Synthetic parent")
+        policy = {"specialist_tools": [], "specialist_model": None, "specialist_connection_id": None,
+                  "workforce_id": team_id, "workforce_revision": team["revision"], "agent_id": specialist["agent_id"]}
+        prompt = "Shared task context (user supplied):\nSynthetic task\n\nSpecialist assignment:\n" + specialist["prompt"]
+        partial, complete = [store.create_job(prompt, parent_job_id=parent, delegation_role="Reviewer", policy=policy)
+                             for _ in range(2)]
+        AgentRuntime._record_usage(runtime, partial, route, {"prompt_tokens": 10, "completion_tokens": 2}, 1)
+        AgentRuntime._record_usage(runtime, partial, route, {"prompt_tokens": 5}, 1)
+        AgentRuntime._record_usage(runtime, complete, route, {"prompt_tokens": 8, "completion_tokens": 2}, 1)
+        assert unreported_usage_tasks(store.db, [partial, complete]) == {partial}
+        assert store.db.execute("SELECT COUNT(*) FROM usage WHERE task_id=?", (partial,)).fetchone()[0] == 1
+        rows = store.db.execute("SELECT j.*, 'Reviewer' AS delegation_role FROM jobs j WHERE id IN (?,?)",
+                                (partial, complete)).fetchall()
         matched = _groups(store.db, rows)
-        assert [entry["id"] for group in matched.values() for entry in group] == ["complete"]
+        assert [entry["id"] for group in matched.values() for entry in group] == [complete]
+        complete_row = next(row for row in rows if row["id"] == complete)
+        assert _groups(store.db, [dict(complete_row, prompt="Changed assignment")]) == {}
     finally:
         store.db.close()
 

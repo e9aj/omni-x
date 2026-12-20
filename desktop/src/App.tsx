@@ -1141,6 +1141,12 @@ export function App() {
   const [voiceDecisions, setVoiceDecisions] = useState<string[]>([]);
   const [voiceDecisionStatus, setVoiceDecisionStatus] = useState("");
   const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceRecordingDuration, setVoiceRecordingDuration] = useState(5);
+  const [voiceRecordingSession, setVoiceRecordingSession] = useState<string | null>(null);
+  const [voiceRecordingNotice, setVoiceRecordingNotice] = useState("");
+  const voiceRecordingSessionRef = useRef<string | null>(null);
+  const voiceRecordingStopRef = useRef(false);
+  const voiceSkipTranscriptionRef = useRef(false);
   const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localSpeechVoice, setLocalSpeechVoice] = useState("");
@@ -4653,31 +4659,71 @@ export function App() {
   }
 
   async function recordAndTranscribeVoice() {
-    if (voiceBusy || !voiceNotePath.trim() || !voiceModel.trim()) return;
+    if (voiceBusy || voiceRecordingSessionRef.current || !voiceNotePath.trim() || !voiceModel.trim() ||
+        ![5, 30, 60, 120, 300].includes(voiceRecordingDuration)) return;
+    if (voiceText.trim() && !window.confirm("Replace the current transcript after the new local recording is transcribed?")) return;
+    let session: string;
+    try { session = crypto.randomUUID(); } catch { setModelsError("A secure local recording session could not be created."); return; }
+    const path = voiceNotePath, model = voiceModel, duration = voiceRecordingDuration;
+    voiceRecordingSessionRef.current = session;
+    voiceSkipTranscriptionRef.current = false;
+    setVoiceRecordingSession(session);
     setVoiceBusy(true);
     setModelsError(undefined);
-    setLocalSpeechStatus("Recording locally. Approve microphone access when prompted.");
+    setVoiceRecordingNotice("Recording locally. Approve microphone access when prompted.");
     try {
-      await invoke<{ path: string }>("backend_voice_record", {
-        path: voiceNotePath, durationSeconds: 5, device: null,
+      await invoke<{ path: string }>("backend_voice_meeting_record", {
+        path, durationSeconds: duration, sessionId: session,
       });
+      voiceRecordingSessionRef.current = null;
+      setVoiceRecordingSession(null);
       // The backend returns a resolved filesystem path for display. The next
       // API intentionally accepts only workspace-relative input, so retain the
       // validated path the user entered instead of reusing the absolute result.
-      setVoicePath(voiceNotePath);
-      setLocalSpeechStatus("Recording saved locally. Approve local transcription when prompted.");
+      setVoicePath(path);
+      if (voiceSkipTranscriptionRef.current) {
+        setVoiceRecordingNotice("Recording saved locally. Transcribe it explicitly when ready.");
+        return;
+      }
+      setVoiceRecordingNotice("Recording saved locally. Approve local transcription when prompted.");
       const transcription = await invoke<{ text: string }>("backend_voice_transcribe", {
-        path: voiceNotePath, model: voiceModel,
+        path, model,
       });
       updateVoiceTranscript(transcription.text);
-      setLocalSpeechStatus("Transcription complete. Text remains here until you choose what to do with it.");
+      setVoiceRecordingNotice("Transcription complete. Text remains here until you choose what to do with it.");
     } catch (error) {
-      setLocalSpeechStatus("Voice task stopped. Any recording already made remains at the selected local path.");
+      setVoiceRecordingNotice("Voice task stopped. Any recording already made remains at the selected local path.");
       setModelsError(String(error));
     } finally {
+      if (voiceRecordingSessionRef.current === session) voiceRecordingSessionRef.current = null;
+      setVoiceRecordingSession(null);
       setVoiceBusy(false);
     }
   }
+
+  async function stopVoiceMeetingRecording() {
+    const session = voiceRecordingSessionRef.current;
+    if (!session || voiceRecordingStopRef.current) return;
+    voiceRecordingStopRef.current = true;
+    try {
+      // A stop may arrive before the start request registers on the local host.
+      for (let attempt = 0; attempt < 20 && voiceRecordingSessionRef.current === session; attempt++) {
+        const result = await invoke<{ stopped: boolean }>("backend_voice_meeting_stop", { sessionId: session });
+        if (result.stopped) { setVoiceRecordingNotice("Stop requested. Any captured audio will be saved locally."); return; }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (voiceRecordingSessionRef.current === session) setVoiceRecordingNotice("Stop was not confirmed. Recording may continue until the selected limit.");
+    } catch {
+      setVoiceRecordingNotice("Stop was not confirmed. Recording may continue until the selected limit.");
+    } finally { voiceRecordingStopRef.current = false; }
+  }
+
+  useEffect(() => {
+    if (section !== "Voice" && voiceRecordingSessionRef.current) {
+      voiceSkipTranscriptionRef.current = true;
+      void stopVoiceMeetingRecording();
+    }
+  }, [section]);
 
   function useVoiceTranscriptInChat() {
     const transcript = voiceText.trim();
@@ -7305,14 +7351,24 @@ export function App() {
             <h3>Offline dictation</h3>
             <p className="muted">Choose a WAV file in the workspace and an existing local Whisper model directory. No model is downloaded.</p>
             <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="audio/recording.wav" /></label>
-            <label>Local Whisper model directory<input value={voiceModel} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
-            <button disabled={!status.connected || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
-            <button type="button" disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>{voiceBusy ? "Recording and transcribing…" : "Record and transcribe locally"}</button>
-            <p className="muted">Records five seconds, then uses the selected on-device Whisper model. Microphone and transcription each require approval. No audio or transcript is uploaded or sent to chat.</p>
+            <label>Local Whisper model directory<input value={voiceModel} disabled={voiceBusy} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
+            <button disabled={!status.connected || voiceBusy || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            <fieldset disabled={voiceBusy && !voiceRecordingSession}>
+              <legend>Local meeting recording</legend>
+              <label>New workspace WAV path<input value={voiceNotePath} disabled={voiceBusy} onChange={(event) => setVoiceNotePath(event.target.value)} /></label>
+              <label>Maximum recording duration<select value={voiceRecordingDuration} disabled={voiceBusy} onChange={(event) => setVoiceRecordingDuration(Number(event.target.value))}>
+                {[5, 30, 60, 120, 300].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+              </select></label>
+              <p className="muted">Microphone approval is required. Recording stops at the selected limit. Leaving Voice requests a stop and skips transcription. The WAV is created locally without overwriting an existing file.</p>
+              <button type="button" disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>Record and transcribe locally</button>
+              {voiceRecordingSession && <button type="button" disabled={!status.connected} onClick={() => void stopVoiceMeetingRecording()}>Stop local recording</button>}
+              {voiceRecordingNotice && <p role="status">{voiceRecordingNotice}</p>}
+            </fieldset>
+            <p className="muted">The selected on-device Whisper model transcribes after recording. Microphone and transcription each require approval. No audio or transcript is uploaded or sent to chat.</p>
             </section>
             <section>
             <h3>Speech and voice notes</h3>
-            <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
+            <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving || voiceBusy} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">
               <h3>Prepare meeting drafts</h3>
@@ -7365,7 +7421,7 @@ export function App() {
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || localSpeechVoices.length === 0} onClick={speakWithLocalWindowsVoice}>Speak with local Windows voice</button>
             <button type="button" disabled={!localSpeechActive && !localSpeechStatus.startsWith("Starting")} onClick={stopLocalWindowsSpeech}>Stop local speech</button>
             <p className="muted" role="status" aria-live="polite">{localSpeechStatus || (localSpeechVoices.length === 0 ? "No device-local WebView voice is exposed. Install a Windows speech voice to use this path." : "Playback stays on this device and starts only when you select Speak. Text is not sent to a speech service.")}</p>
-            <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><label>Voice note path<input value={voiceNotePath} onChange={(event) => setVoiceNotePath(event.target.value)} /></label><button disabled={!status.connected || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
+            <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><button disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
             {voiceDevices.map((device) => <small key={device}>{device}</small>)}
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>
             </section>

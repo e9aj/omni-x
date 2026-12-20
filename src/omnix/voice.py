@@ -54,6 +54,8 @@ class VoiceService:
                stop_event: threading.Event | None = None, device: int | None = None) -> str:
         """Record a bounded local WAV after explicit microphone approval."""
         self._allow("microphone.record")
+        if stop_event and stop_event.is_set():
+            raise VoiceUnavailable("Recording stopped before microphone access.")
         if (isinstance(duration_seconds, bool) or not isinstance(duration_seconds, (int, float))
                 or not math.isfinite(duration_seconds) or not 0 < duration_seconds <= 300):
             raise ValueError("recording duration must be between 0 and 300 seconds")
@@ -75,6 +77,8 @@ class VoiceService:
                 self._record("record_status", str(status))
             chunks.append(bytes(indata))
         try:
+            if stop_event and stop_event.is_set():
+                raise VoiceUnavailable("Recording stopped before microphone access.")
             with sounddevice.RawInputStream(samplerate=sample_rate, blocksize=800, device=device,
                                             channels=channels, dtype="int16", callback=callback):
                 deadline = time.monotonic() + duration_seconds

@@ -741,7 +741,7 @@ fn request(
         method,
         path,
         payload,
-        Duration::from_secs(if quick_request { 5 } else { 180 }),
+        Duration::from_secs(if path == "/v1/voice/record" { 375 } else if quick_request { 5 } else { 180 }),
         false,
     )
 }
@@ -3059,6 +3059,32 @@ blocking_backend_command! {
     }
 }
 
+fn valid_voice_session_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36 && bytes.iter().enumerate().all(|(index, byte)| {
+        if matches!(index, 8 | 13 | 18 | 23) { *byte == b'-' }
+        else { byte.is_ascii_digit() || (b'a'..=b'f').contains(byte) }
+    }) && bytes[14] == b'4' && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+}
+
+blocking_backend_command! {
+    backend_voice_meeting_record(path: String, duration_seconds: u32, session_id: String) state {
+        if !valid_voice_session_id(&session_id) || !(5..=300).contains(&duration_seconds) || path.len() > 400 {
+            return Err("invalid local recording session".into());
+        }
+        request(&state, "POST", "/v1/voice/record", Some(json!({
+            "path": path, "duration_seconds": duration_seconds, "device": null, "session_id": session_id
+        })))
+    }
+}
+
+blocking_backend_command! {
+    backend_voice_meeting_stop(session_id: String) state {
+        if !valid_voice_session_id(&session_id) { return Err("invalid local recording session".into()); }
+        request(&state, "POST", "/v1/voice/record/stop", Some(json!({"session_id": session_id})))
+    }
+}
+
 blocking_backend_command! {
     backend_voice_speak(
         text: String,
@@ -3796,6 +3822,8 @@ fn main() {
             backend_voice_devices,
             backend_voice_transcribe,
             backend_voice_record,
+            backend_voice_meeting_record,
+            backend_voice_meeting_stop,
             backend_voice_speak,
             backend_browser_local_html_review,
             backend_browser_fetch,

@@ -95,13 +95,13 @@ def test_record_does_not_overwrite_a_file_created_during_capture(tmp_path, monke
 
         def __enter__(self):
             destination.write_bytes(b"other writer")
+            stopped.set()
 
         def __exit__(self, *_args):
             return False
 
     import threading
     stopped = threading.Event()
-    stopped.set()
     monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: object())
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
     with pytest.raises(ValueError, match="already exists"):
@@ -120,12 +120,12 @@ def test_record_writes_a_local_wav_with_exclusive_creation(tmp_path, monkeypatch
 
         def __enter__(self):
             self.callback(b"\x01\x00" * 16, 16, None, None)
+            stopped.set()
 
         def __exit__(self, *_args):
             return False
 
     stopped = threading.Event()
-    stopped.set()
     monkeypatch.setattr("omnix.voice.importlib.util.find_spec", lambda _name: object())
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
     destination = tmp_path / "new.wav"

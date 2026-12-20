@@ -201,7 +201,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         if self.path == "/v1/health":
-            self._json(200, {"status": "ok", "version": __version__, "pid": os.getpid()})
+            from .process_identity import health_process_creation_time
+            self._json(200, {"status": "ok", "version": __version__, "pid": os.getpid(),
+                             "process_created": health_process_creation_time()})
         elif self.path == "/v1/diagnostics":
             self._json(200, {"diagnostics": {"version": __version__,
                 "captured_at": time.time(), **self._store().diagnostics_snapshot()}})

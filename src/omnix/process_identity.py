@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import os
+from functools import lru_cache
 
 
 def windows_creation_time(handle) -> int:
@@ -22,6 +24,17 @@ def current_windows_creation_time() -> int:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
     return windows_creation_time(kernel.GetCurrentProcess())
+
+
+@lru_cache(maxsize=1)
+def health_process_creation_time() -> int | None:
+    """Return a Windows process identity, or leave orphan recovery unavailable."""
+    if os.name != "nt":
+        return None
+    try:
+        return current_windows_creation_time()
+    except OSError:
+        return None
 
 
 def duplicate_parent_watch_handle(child_process) -> int:

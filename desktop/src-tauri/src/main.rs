@@ -3,6 +3,8 @@
 mod screen_png_export;
 #[cfg(windows)]
 mod startup_io;
+#[cfg(windows)]
+mod orphan_identity;
 mod startup_log;
 
 use serde::Serialize;
@@ -787,14 +789,17 @@ fn encode_query(value: &str) -> String {
         .collect()
 }
 
-fn terminate_authenticated_orphan(pid: u32) -> Result<(), String> {
+fn terminate_authenticated_orphan(pid: u32, created: u64) -> Result<(), String> {
     if pid == std::process::id() {
         return Err("refusing to terminate the desktop process".into());
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        let _pinned = orphan_identity::pin_authenticated_process(pid, created)?;
         let status = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x0800_0000)
             .status()
             .map_err(|error| format!("failed to terminate owned backend {pid}: {error}"))?;
         if status.success() {
@@ -805,7 +810,7 @@ fn terminate_authenticated_orphan(pid: u32) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = pid;
+        let _ = (pid, created);
         Err("orphan backend recovery is only supported on Windows".into())
     }
 }
@@ -903,11 +908,14 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
         preflight_started.elapsed().as_millis()
     ));
     if let Some(value) = existing_health? {
-        if let Some(pid) = value["pid"].as_u64().map(|value| value as u32) {
+        if let (Some(pid), Some(created)) = (
+            value["pid"].as_u64().and_then(|value| u32::try_from(value).ok()),
+            value["process_created"].as_u64(),
+        ) {
             supervisor_log(&format!(
                 "authenticated orphan detected pid={pid}; terminating exact PID"
             ));
-            terminate_authenticated_orphan(pid)?;
+            terminate_authenticated_orphan(pid, created)?;
             for _ in 0..20 {
                 if request(state, "GET", "/v1/health", None).is_err() {
                     break;
@@ -915,7 +923,7 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
                 thread::sleep(Duration::from_millis(100));
             }
         } else {
-            return Err("authenticated backend is reachable without a verifiable PID".into());
+            return Err("authenticated backend is reachable without a verifiable process identity".into());
         }
     }
     let resource_dir = app
@@ -4193,7 +4201,7 @@ mod tests {
 
     #[test]
     fn orphan_cleanup_never_targets_desktop_process() {
-        assert!(terminate_authenticated_orphan(std::process::id()).is_err());
+        assert!(terminate_authenticated_orphan(std::process::id(), 1).is_err());
     }
 
     #[cfg(windows)]

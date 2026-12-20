@@ -138,6 +138,7 @@ const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
 const MigrationRecoveryComparison = lazy(() => import("./MigrationRecoveryComparison"));
 const MigrationWindowRecovery = lazy(() => import("./MigrationWindowRecovery"));
+const MigrationFragmentRecovery = lazy(() => import("./MigrationFragmentRecovery"));
 const MigrationMultiWindowRecovery = lazy(() => import("./MigrationMultiWindowRecovery"));
 const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MigrationImportPreflight = lazy(() => import("./MigrationImportPreflight"));
@@ -4609,7 +4610,11 @@ export function App() {
       const pending = { path: destination, conversation_id: checked.fragment.conversation_id,
         source_sha256: checked.fragment.source_sha256, content_sha256: digest };
       try { journalMigrationNotes([pending]); }
-      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      catch {
+        try { forgetFragmentRecovery(localStorage, pending); } catch { /* Ordinary recovery remains authoritative. */ }
+        setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+        throw new Error("Recovery could not be saved. No import was attempted.");
+      }
       writeStarted = true;
       const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>(
         "backend_brain_import_message_fragment", { path: context.path, conversationId: checked.fragment.conversation_id,
@@ -4621,6 +4626,9 @@ export function App() {
       try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
       setMigrationImportedPath(destination);
+      const { recordFragmentRecovery, forgetFragmentRecovery } = await import("./migration-fragment-recovery");
+      if (!current()) throw new Error("The migration review changed. No import was attempted.");
+      recordFragmentRecovery(localStorage, pending, checked, migrationUnconfirmedNotes);
       if (current()) setMigrationFullReview(undefined);
       setMigrationStatus(`Created and verified the exact selected passage at ${destination}. No provider was called.`);
       noteListRevision.current++;
@@ -4633,6 +4641,7 @@ export function App() {
   async function importReviewedMessageWindow(draft: import("./migration-message-window").WindowDraft, destination: string) {
     const context = migrationRedactedContext.current;
     const current = () => {
+      try { forgetFragmentRecovery(localStorage, pending); } catch { /* Orphan metadata cannot unlock a note. */ }
       const latest = migrationRedactedContext.current;
       return !latest.issue && latest.verified && latest.path === context.path &&
         latest.hash === draft.window.source_sha256 && latest.full?.conversation_id === draft.window.conversation_id &&
@@ -7943,7 +7952,7 @@ export function App() {
                   note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
                   sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
                   conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
-                /></MigrationWindowRecovery></Suspense></MigrationMultiWindowRecovery></Suspense>
+                /></MigrationFragmentRecovery></Suspense></MigrationWindowRecovery></Suspense></MigrationMultiWindowRecovery></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
               </section>}
@@ -7952,6 +7961,10 @@ export function App() {
                 {migrationPlanIssue && <p role="alert">{migrationPlanIssue}</p>}
                 {migrationSelectionPlan && <>
                   <p>Source SHA-256 {migrationSelectionPlan.source_sha256} · destination folder {migrationSelectionPlan.folder}</p>
+                ><Suspense fallback={<p role="status">Loading passage recovery…</p>}><MigrationFragmentRecovery
+                  note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
+                  sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
+                  disabled={!status.connected || migrationBusy || !migrationSourceVerified}
                   <p>Export positions: {migrationSelectionPlan.positions.map((position) => position + 1).join(", ")}</p>
                   <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || migrationSourceHash !== migrationSelectionPlan.source_sha256} onClick={() => void restoreSavedMigrationSelectionPlan()}>Restore selection from exact export</button>
                   <p className="muted">Inspect the same export first. Restoring reads its selected pages and requires fresh full-note reviews. No import is started.</p>

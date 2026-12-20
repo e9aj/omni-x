@@ -1696,6 +1696,13 @@ jobs:
         env:
           OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC: '1'
         run: python scripts/run_lpac_importer_probe.py
+      - name: Experimental minimal LPAC worker entry point
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-minimal-worker]') }}
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          OMNIX_LPAC_MINIMAL_WORKER: '1'
+        run: python scripts/run_lpac_minimal_worker_probe.py
       - name: Experimental protected LPAC runtime staging
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_immutable_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-immutable-experiment]'))) }}
         shell: pwsh

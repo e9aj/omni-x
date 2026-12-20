@@ -203,3 +203,18 @@ def test_fatal_import_reason_is_fixed(error, reason):
     result = classify_lpac_boot(trace, b"", 1, "exit")
     assert result["fatal_import_reason"] == reason
     assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(("message", "code", "status"), [
+    ("WSAStartup failed: network not ready", "unavailable", "network_not_ready"),
+    ("WSAStartup failed: requested version not supported", "unavailable", "version_unsupported"),
+    ("WSAStartup failed: error code 10013", "10013", "error_code"),
+    ("WSAStartup failed: error code 123456 private", "unavailable", "other_failure"),
+])
+def test_fatal_winsock_failure_is_fixed_and_redacted(message, code, status):
+    trace = f'Traceback (most recent call last):\n  File "socket.py", line 48, in <module>\nImportError: {message}\n'
+    result = classify_lpac_boot(trace.encode(), b"", 1, "exit")
+    assert result["fatal_import_reason"] == "winsock_initialisation_failed"
+    assert result["fatal_wsa_error"] == code
+    assert result["fatal_wsa_status"] == status
+    assert "private" not in str(result)

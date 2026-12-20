@@ -182,7 +182,8 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
     """
     result = {"fatal_traceback": "absent", "fatal_error": "unavailable", "fatal_site": "unavailable",
               "fatal_operation": "unavailable", "fatal_target": "unavailable", "fatal_import_reason": "unavailable",
-              "fatal_extension_cause": "unavailable", "fatal_winerror": "unavailable",
+              "fatal_extension_cause": "unavailable", "fatal_winerror": "unavailable", "fatal_wsa_error": "unavailable",
+              "fatal_wsa_status": "unavailable",
               "fatal_probe_correlation": "unavailable"}
     if at_limit:
         result["fatal_traceback"] = "at_limit"
@@ -205,7 +206,16 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
         return result
     result["fatal_error"] = kind
     if kind in {"importerror", "modulenotfounderror"}:
-        if "partially initialized module" in line:
+        if line.startswith("importerror: wsastartup failed:"):
+            reason = "winsock_initialisation_failed"
+            status = {"importerror: wsastartup failed: network not ready": "network_not_ready",
+                      "importerror: wsastartup failed: requested version not supported": "version_unsupported"}
+            result["fatal_wsa_status"] = status.get(line, "other_failure")
+            code = re.fullmatch(r"importerror: wsastartup failed: error code (10013|10014|10022|10036|10067|10091|10092|10093)", line)
+            if code:
+                result["fatal_wsa_error"] = code.group(1)
+                result["fatal_wsa_status"] = "error_code"
+        elif "partially initialized module" in line:
             reason = "circular_import"
         elif line.startswith("importerror: cannot import name "):
             reason = "missing_symbol"

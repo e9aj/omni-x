@@ -1,0 +1,47 @@
+"""Synthetic validation of the hosted-only narrow worker probe."""
+from types import SimpleNamespace
+
+import pytest
+
+import omnix_isolated_entry
+from scripts import run_lpac_minimal_worker_probe as probe
+
+
+def test_entry_rejects_all_other_routes():
+    for arguments in ([], ["--provider-worker"], ["--desktop"], ["--guardian-secret-worker", "extra"]):
+        assert omnix_isolated_entry.main(arguments) == 2
+
+
+def test_archive_requires_both_workers_and_no_network_provider_or_multiprocessing_hook(tmp_path):
+    class Reader:
+        toc = {"PYZ.pyz": (0, 1, 1, 0, "z")}
+        modules = dict.fromkeys(probe._REQUIRED)
+        def __init__(self, _path): pass
+        def open_embedded_archive(self, _name): return SimpleNamespace(toc=self.modules)
+
+    probe.verify_archive(tmp_path / "fixture.exe", Reader)
+    Reader.modules = Reader.modules | {"omnix.providers": None}
+    with pytest.raises(ValueError, match="module graph"):
+        probe.verify_archive(tmp_path / "fixture.exe", Reader)
+    Reader.modules = {}
+    with pytest.raises(ValueError, match="module graph"):
+        probe.verify_archive(tmp_path / "fixture.exe", Reader)
+    Reader.toc = Reader.toc | {"pyi_rth_multiprocessing": (0, 1, 1, 0, "s")}
+    with pytest.raises(ValueError, match="multiprocessing"):
+        probe.verify_archive(tmp_path / "fixture.exe", Reader)
+
+
+def test_broker_request_requires_a_real_handle(monkeypatch):
+    monkeypatch.setattr(probe.os, "getpid", lambda: 123)
+    with pytest.raises(ValueError):
+        probe._broker_request(0, 456, False)
+    valid = probe.json.loads(probe._broker_request(7, 456, False))
+    forged = probe.json.loads(probe._broker_request(7, 456, True))
+    assert valid["parent_pid"] == 123 and valid["parent_watch_handle"] == 7
+    assert forged["parent_created"] == valid["parent_created"] + 1
+
+
+def test_hosted_probe_is_off_by_default(monkeypatch, capsys):
+    monkeypatch.delenv("OMNIX_LPAC_MINIMAL_WORKER", raising=False)
+    assert probe.main() == 1
+    assert "hosted opt-in required" in capsys.readouterr().out

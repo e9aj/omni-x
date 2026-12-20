@@ -323,6 +323,10 @@ class Handler(BaseHTTPRequestHandler):
                              "gateway_admission": review_gateway_admission(settings, discovery)})
         elif self.path == "/v1/brain/notes":
             self._json(200, {"notes": _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).list_notes()})
+        elif self.path == "/v1/brain/import/workspace-root":
+            # Native source selection uses the same workspace authority as the
+            # authenticated import reader. No directory listing is exposed.
+            self._json(200, {"workspace": str(workspace_dir())})
         elif self.path == "/v1/brain/graph":
             self._json(200, _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))).graph())
         elif self.path == "/v1/brain/attachments":

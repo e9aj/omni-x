@@ -12,6 +12,7 @@ import type { LongMessageDraft } from "./migration-long-message";
 import { migrationFullReviewPagesShown } from "./migration-full-review";
 import { migrationPreflightTargets } from "./migration-import-preflight";
 import MigrationMediaWarning from "./MigrationMediaWarning";
+import MigrationSourcePicker from "./MigrationSourcePicker";
 
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean; omitted_media_blocks?: number };
 type BackendStatus = { connected: boolean };
@@ -227,11 +228,19 @@ export default function MigrationConversationView({
   migrationBatchStatus,
   migrationBatchImportedPaths
 }: Props) {
+  function changeSource(value: string) {
+    setMigrationPath(value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSourceVerified(false);
+    setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0);
+    setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null);
+    setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]);
+    setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]);
+  }
   return (
 <section className="candidate" aria-label="Selective AI conversation import">
               <h3>Selective AI conversation import</h3>
               <p className="muted">Choose a user-exported ChatGPT or Claude conversations.json file or ZIP in the local workspace. ZIPs may contain one conversations.json or complete numbered conversation shards. Claude support requires a single complete parent chain and accepts text blocks only. Ambiguous branches and unsupported formats are skipped. Inspect and select only the conversations you want before creating Brain notes. Source text is untrusted, stays local, and is not sent to a provider or added to agent memory. Tool/private analysis messages are excluded; each import is capped at 100 messages and 100,000 characters.</p>
-              <label>Export file path<input aria-label="AI conversation export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => { setMigrationPath(event.target.value); setMigrationItems([]); setMigrationSourceHash(""); setMigrationSourceVerified(false); setMigrationTitleSearch(undefined); setMigrationTitleSearchNotice(""); setMigrationOffset(0); setMigrationTotal(0); setMigrationNextOffset(null); setMigrationSelection(""); setMigrationFullReview(undefined); setMigrationSingleReviewed(null); setMigrationImportedPath(""); setMigrationConfirming(false); setMigrationBatchSelected([]); setMigrationBatchReviewed([]); setMigrationBatchConfirming(false); setMigrationBatchStatus(""); setMigrationBatchImportedPaths([]); }} placeholder="relative/path/to/export.zip" /></label>
+              <label>Export file path<input aria-label="AI conversation export path" maxLength={400} disabled={migrationBusy} value={migrationPath} onChange={(event) => changeSource(event.target.value)} placeholder="relative/path/to/export.zip" /></label>
+              <MigrationSourcePicker kind="conversation" disabled={!status.connected || migrationBusy} onSelect={changeSource} />
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport(migrationSourceHash && !migrationSourceVerified ? migrationOffset : 0, migrationSourceHash && !migrationSourceVerified ? migrationSelection : undefined, true)}>{migrationBusy ? "Reading export…" : migrationSourceHash && !migrationSourceVerified ? "Recheck exact export and resume" : "Inspect export"}</button>
               {(migrationPath || migrationSourceHash || migrationItems.length > 0 || migrationBatchSelected.length > 0) && <button type="button" disabled={migrationBusy} onClick={discardInspectedConversationExport}>Discard inspected export from this window</button>}
               {migrationUnconfirmedNotes.length > 0 && <p role="status">Unconfirmed Brain note destinations remain locked across restart and remain available below for authenticated readback, even after discarding this export review.</p>}

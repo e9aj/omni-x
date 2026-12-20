@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_profile_export_journey.ps1')
+. (Join-Path $PSScriptRoot 'windows_workspace_apply_diagnostic.ps1')
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -TypeDefinition @'
 using System;
@@ -1302,16 +1303,40 @@ function Test-DesktopSettingsPersistence {
     Select-DesktopTab 'Appearance'
     Refresh-DesktopWindow
     $savedWorkspace = Find-DesktopControl "Apply workspace profile: $workspaceProfileName" ([System.Windows.Automation.ControlType]::Button)
-    Invoke-DesktopButton 'Collapse navigation sidebar'
-    Invoke-DesktopButton "Apply workspace profile: $workspaceProfileName" -ForcePointer
-    Confirm-DesktopDialog 'OK'
-    # Profile application includes an authorised runtime update and a Brain
-    # note read. Wait for its accessible completion status before navigating;
-    # otherwise a fast UIA client can race the async handler and read the old
-    # workflow editor state.
     $appliedNotice = 'Applied “{0}”. No agent or workflow was executed.' -f $workspaceProfileName
-    [void](Find-DesktopTextContaining -fragment $appliedNotice -attempts 100)
-    [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
+    try {
+      Invoke-DesktopButton 'Collapse navigation sidebar'
+      Invoke-DesktopButton "Apply workspace profile: $workspaceProfileName" -ForcePointer
+      Confirm-DesktopDialog 'OK'
+      # Require the exact completion notice and the restored expanded sidebar.
+      # Profile application can await runtime updates and a Brain note read.
+      [void](Find-DesktopTextContaining -fragment $appliedNotice -attempts 100)
+      [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
+    } catch {
+      # Report only fixed status categories. Never print other UI text.
+      try {
+        Refresh-DesktopWindow
+        $names = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+          [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+            try { [string]$_.Current.Name } catch { '' }
+          })
+        $category = Get-OmnixWorkspaceApplyCategory -Names $names -ExpectedNotice $appliedNotice
+        $expanded = Test-DesktopControlPresent 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button)
+        $collapsed = Test-DesktopControlPresent 'Expand navigation sidebar' ([System.Windows.Automation.ControlType]::Button)
+        Write-Host "Workspace profile application evidence: status=$category sidebar_expanded=$expanded sidebar_collapsed=$collapsed"
+      } catch { Write-Host 'Workspace profile application evidence: unavailable' }
+      throw
+    } finally {
+      # A failed application must remain a failure. Restore only the synthetic
+      # fixture's sidebar state so later independent journeys are not affected.
+      try {
+        Refresh-DesktopWindow
+        if (Test-DesktopControlPresent 'Expand navigation sidebar' ([System.Windows.Automation.ControlType]::Button)) {
+          Invoke-DesktopButton 'Expand navigation sidebar' -ForcePointer
+          [void](Find-DesktopControl 'Collapse navigation sidebar' ([System.Windows.Automation.ControlType]::Button))
+        }
+      } catch { Write-Warning 'Synthetic workspace profile sidebar cleanup could not be verified' }
+    }
     Select-DesktopTab 'Profile'
     $restoredCommunication = Get-DesktopSelectedValue (Find-DesktopControl 'Communication preference' ([System.Windows.Automation.ControlType]::ComboBox))
     if (-not [string]::Equals($restoredCommunication, 'detailed', [System.StringComparison]::OrdinalIgnoreCase)) { throw "Applying the saved workspace profile did not restore detailed communication preference: '$restoredCommunication'" }

@@ -127,3 +127,11 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - Import a small UTF-8 text file with Windows line endings into the queue. Restart, review the exact attachment and confirm its digest before sending.
 - Select a subset of portable skill changes and review the exact separate disabled draft. Check name collisions.
 - Review a Guardian worklist draft and a screenshot comparison handoff. Confirm neither starts execution or saves content automatically.
+
+### 20 December 2026 — next candidate checks
+
+- [ ] Record the exact source SHA and installer hash. Verify Brain Save, selective import, profile import/export, Markdown import, shutdown and restart against the installed package using synthetic data.
+- [ ] Check the expanded and collapsed sidebar states independently before responsive capture. Verify profile application and its visible confirmation without sending input to another application.
+- [ ] Exercise Goal dispatch-window expiry, Screen selective recovery, Guardian passing retest review, Workforce post-rollback decisions, Studio threshold preview and Voice action import. Confirm each requires the documented review.
+- [ ] Capture comparable fresh-profile, reused-profile and OS-cold input timings. Retain outliers and separate WebView creation from application work.
+- [ ] Require actual packaged worker filesystem, network, process and credential denial evidence. Keep restricted execution disabled while any boundary remains unverified.

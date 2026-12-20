@@ -55,7 +55,9 @@ jobs:
           npm run build
       - name: Validate packaged layout geometry calculations
         shell: pwsh
-        run: ./scripts/test_windows_layout_geometry.ps1
+        run: |
+          ./scripts/test_windows_layout_geometry.ps1
+          ./scripts/test_windows_workspace_apply_diagnostic.ps1
       - name: Build managed Python backend sidecar
         run: |
           python -m pip install --upgrade pip pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
@@ -479,16 +481,6 @@ jobs:
             }
             Write-Host "Startup process resource category=$kind count=$($members.Count) private_bytes=$memory idle_cpu_seconds=$cpu (same two-second process-tree sample)"
           }
-          # Exercise the synthetic ChatGPT account lifecycle before later
-          # repeated-launch checks can independently fail. This never opens
-          # OAuth, contacts OpenAI or sends inference.
-          $chatGPTJourneyError = $null
-          try {
-            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -ChatGPTOnly -WorkspaceProfileName $workspaceProfileFixtureName
-          } catch {
-            $chatGPTJourneyError = $_.Exception.Message
-            Write-Warning "Packaged ChatGPT account journey failed; continuing independent lifecycle checks: $chatGPTJourneyError"
-          }
           Add-Type -AssemblyName System.Drawing
           Add-Type -TypeDefinition @'
           using System;
@@ -730,6 +722,17 @@ jobs:
           Start-Sleep -Milliseconds 300
           [void][OmnixWindowCapture]::SetWindowPos($desktop.MainWindowHandle, [IntPtr]::Zero, $originalWindowRect.Left, $originalWindowRect.Top, $originalWidth, $originalHeight, $restoreFlags)
           Start-Sleep -Milliseconds 250
+          # The account/profile journey deliberately collapses the sidebar.
+          # Its failure may leave that preference applied. Measure the default
+          # responsive layout first, then run the unchanged journey and retain
+          # its failure for the lifecycle gate below.
+          $chatGPTJourneyError = $null
+          try {
+            ./scripts/windows_ui_brain_journey.ps1 -WindowHandle $desktop.MainWindowHandle -Base $base -Headers $headers -ChatGPTOnly -WorkspaceProfileName $workspaceProfileFixtureName
+          } catch {
+            $chatGPTJourneyError = $_.Exception.Message
+            Write-Warning "Packaged ChatGPT account journey failed; continuing independent lifecycle checks: $chatGPTJourneyError"
+          }
           # Open each process handle while its exact owned backend identity is
           # live. GetProcessById alone is lazy and can bind to a reused PID when
           # HasExited first accesses the handle much later.

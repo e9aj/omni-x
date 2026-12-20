@@ -737,3 +737,11 @@ Hosted diagnostics are the current path. If an owner later approves a local inte
 ### Backend startup import deferral
 
 The workflow engine now loads on explicit workflow use. In 10 alternating fresh-process runs per variant using `python scripts/benchmark_desktop_initialisation.py --runs 1` on disposable synthetic data, baseline/candidate median import times were 99.578/97.927 ms and total initialisation times were 231.483/224.721 ms. OS caches were uncontrolled. These measurements do not establish packaged WebView startup performance. Focused workflow, task and startup tests passed (77 passed, 1 skipped).
+
+## 20 December 2026 — current development gate
+
+**Not release-ready.** [Windows run 50573864632](https://github.com/e9aj/omni-x/actions/runs/50573864632) failed packaged smoke and actual LPAC worker checks at d784d72. The native fixture passed, but it cannot establish product isolation. A source-built Python/socket comparison and a redacted importer probe remain diagnostic only. Restricted execution stays disabled.
+
+The 524bf70 hosted samples recorded fresh-profile input at 999, 943 and 998 ms and reused-profile input at 1,039, 923 and 800 ms. OS caches were uncontrolled. The earlier cold outlier remains unexplained. A later startup change defers hidden workspace controls. OS-cold three-second acceptance remains open.
+
+Exact 8778abb passed the local isolated Python suite, 305 frontend tests, type checking and production build. Rust passed 33 tests with one ignored and Clippy at 1ecce94 using compile-only bundle configuration. These results do not establish current packaged acceptance. Require exact-head CI, Security and Windows Desktop gates before reconsidering readiness.

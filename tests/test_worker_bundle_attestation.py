@@ -52,6 +52,46 @@ def test_exact_bundle_and_copy_identity(tmp_path):
         att.verify_staged_identity(inventory, "_internal/extra.dll", 1, bytes(32))
 
 
+def test_prepared_manifest_is_canonical_and_verifies_with_independent_signature(tmp_path):
+    bundle, metadata, pin, _, _, raw, *_ = signed_fixture(tmp_path)
+    assert att.prepare_worker_manifest(bundle) == raw
+    assert att.verify_worker_bundle(bundle, metadata, pin)
+    (bundle / "_internal" / "empty").mkdir()
+    with pytest.raises(att.WorkerAttestationError):
+        att.prepare_worker_manifest(bundle)
+
+
+def test_preparation_never_overwrites_or_writes_into_bundle(tmp_path):
+    from scripts.prepare_worker_attestation import write_new_manifest
+
+    bundle, _, _, _, _, raw, *_ = signed_fixture(tmp_path)
+    output = tmp_path / "unsigned.json"
+    write_new_manifest(bundle, output)
+    assert output.read_bytes() == raw
+    with pytest.raises(FileExistsError):
+        write_new_manifest(bundle, output)
+    with pytest.raises(att.WorkerAttestationError):
+        write_new_manifest(bundle, bundle / "unsigned.json")
+    assert output.read_bytes() == raw
+    assert not (bundle / "unsigned.json").exists()
+
+
+def test_offline_verifier_requires_independent_pin(monkeypatch, capsys, tmp_path):
+    import sys
+    from scripts.prepare_worker_attestation import main
+
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["worker-attestation", "verify", str(bundle), str(metadata),
+                                     "--trusted-key-sha256", pin])
+    assert main() == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["worker-attestation", "verify", str(bundle), str(metadata),
+                                     "--trusted-key-sha256", "0" * 64])
+    assert main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == "Worker attestation operation failed.\n"
+
+
 @pytest.mark.parametrize("change", ["tamper", "extra", "missing", "directory", "hardlink"])
 def test_rejects_changed_bundle(tmp_path, change):
     bundle, metadata, pin, *_ = signed_fixture(tmp_path)

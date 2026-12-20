@@ -139,56 +139,92 @@ def verify_signed_inventory(manifest: bytes, signature: bytes, public_key: bytes
     return MappingProxyType(files)
 
 
+def _scan_bundle(bundle: Path, inventory: Mapping[str, tuple[int, str]] | None) -> dict[str, tuple[int, str]]:
+    if not bundle.is_absolute() or bundle.resolve(strict=True) != bundle or not bundle.is_dir():
+        raise WorkerAttestationError("Worker bundle is unavailable")
+    expected_dirs = ({str(parent) for name in inventory for parent in PurePosixPath(name).parents if str(parent) != "."}
+                     if inventory is not None else None)
+    files: dict[str, tuple[int, str]] = {}
+    folded: set[str] = set()
+    found_dirs: set[str] = set()
+    pending = [(bundle, "")]
+    directories = total = 0
+    while pending:
+        current, prefix = pending.pop()
+        directories += 1
+        if directories > 501:
+            raise WorkerAttestationError("Worker bundle exceeds its directory limit")
+        info = current.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & 0x400 or current.resolve(strict=True) != current):
+            raise WorkerAttestationError("Worker bundle contains an unsupported entry")
+        with os.scandir(current) as entries:
+            for entry in entries:
+                name = f"{prefix}/{entry.name}" if prefix else entry.name
+                if name.casefold() in folded:
+                    raise WorkerAttestationError("Worker bundle contains a duplicate entry")
+                folded.add(name.casefold())
+                if entry.is_dir(follow_symlinks=False):
+                    if (not _valid_path(name + "/x") or expected_dirs is not None and name not in expected_dirs
+                            or directories + len(pending) >= 501):
+                        raise WorkerAttestationError("Worker bundle contains an unexpected directory")
+                    found_dirs.add(name)
+                    pending.append((Path(entry.path), name))
+                    continue
+                if (not _valid_path(name) or len(files) >= _MAX_FILES
+                        or inventory is not None and name not in inventory):
+                    raise WorkerAttestationError("Worker bundle contains an unexpected file")
+                with _open_regular(Path(entry.path)) as stream:
+                    size = os.fstat(stream.fileno()).st_size
+                    total += size
+                    if not 0 <= size <= _MAX_FILE or total > _MAX_TOTAL:
+                        raise WorkerAttestationError("Worker bundle exceeds its size limit")
+                    if inventory is not None and size != inventory[name][0]:
+                        raise WorkerAttestationError("Worker bundle file size differs")
+                    checksum = hashlib.sha256()
+                    count = 0
+                    while chunk := stream.read(min(1024 * 1024, size - count + 1)):
+                        count += len(chunk)
+                        if count > size:
+                            raise WorkerAttestationError("Worker bundle file changed")
+                        checksum.update(chunk)
+                    if count != size:
+                        raise WorkerAttestationError("Worker bundle file changed")
+                    digest = checksum.hexdigest()
+                if inventory is not None and not hmac.compare_digest(digest, inventory[name][1]):
+                    raise WorkerAttestationError("Worker bundle file hash differs")
+                files[name] = (size, digest)
+    file_dirs = {str(parent) for name in files for parent in PurePosixPath(name).parents if str(parent) != "."}
+    if (not _REQUIRED.issubset(files) or found_dirs != file_dirs
+            or inventory is not None and set(files) != set(inventory)):
+        raise WorkerAttestationError("Worker bundle is incomplete")
+    return dict(sorted(files.items()))
+
+
+def prepare_worker_manifest(bundle: Path) -> bytes:
+    """Produce unsigned canonical bytes for independent, offline release signing."""
+    try:
+        files = _scan_bundle(bundle, None)
+        manifest = json.dumps({"schema": 1, "product": "OMNI-X", "purpose": "windows-lpac-worker",
+            "version": __version__, "files": [{"path": name, "size": size, "sha256": digest}
+                                              for name, (size, digest) in files.items()]},
+            ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        if len(manifest) > _MAX_MANIFEST:
+            raise WorkerAttestationError("Worker attestation exceeds its size limit")
+        return manifest
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, WorkerAttestationError):
+            raise
+        raise WorkerAttestationError("Worker bundle could not be inventoried") from None
+
+
 def verify_worker_bundle(bundle: Path, attestation: Path, trusted_key_sha256: str) -> Mapping[str, tuple[int, str]]:
     """Verify every file against the signed inventory before any worker launch."""
     try:
-        if not bundle.is_absolute() or bundle.resolve(strict=True) != bundle or not bundle.is_dir():
-            raise WorkerAttestationError("Worker bundle is unavailable")
         inventory = verify_signed_inventory(_read_bounded(attestation / "manifest.json", _MAX_MANIFEST),
             _read_bounded(attestation / "signature.ed25519", 64), _read_bounded(attestation / "public-key.der", 1024),
             trusted_key_sha256)
-        expected_dirs = {str(parent) for name in inventory for parent in PurePosixPath(name).parents if str(parent) != "."}
-        seen: set[str] = set()
-        pending = [(bundle, "")]
-        directories = 0
-        while pending:
-            current, prefix = pending.pop()
-            directories += 1
-            if directories > 501:
-                raise WorkerAttestationError("Worker bundle exceeds its directory limit")
-            info = current.lstat()
-            if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
-                    or getattr(info, "st_file_attributes", 0) & 0x400 or current.resolve(strict=True) != current):
-                raise WorkerAttestationError("Worker bundle contains an unsupported entry")
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    name = f"{prefix}/{entry.name}" if prefix else entry.name
-                    if entry.is_dir(follow_symlinks=False):
-                        if name not in expected_dirs or len(pending) >= 500:
-                            raise WorkerAttestationError("Worker bundle contains an unexpected directory")
-                        pending.append((Path(entry.path), name))
-                        continue
-                    if name not in inventory or name in seen:
-                        raise WorkerAttestationError("Worker bundle contains an unexpected file")
-                    size, digest = inventory[name]
-                    with _open_regular(Path(entry.path)) as stream:
-                        if os.fstat(stream.fileno()).st_size != size:
-                            raise WorkerAttestationError("Worker bundle file size differs")
-                        checksum = hashlib.sha256()
-                        count = 0
-                        while chunk := stream.read(min(1024 * 1024, size - count + 1)):
-                            count += len(chunk)
-                            if count > size:
-                                raise WorkerAttestationError("Worker bundle file changed")
-                            checksum.update(chunk)
-                        if count != size:
-                            raise WorkerAttestationError("Worker bundle file changed")
-                        actual = checksum.hexdigest()
-                    if not hmac.compare_digest(actual, digest):
-                        raise WorkerAttestationError("Worker bundle file hash differs")
-                    seen.add(name)
-        if seen != set(inventory):
-            raise WorkerAttestationError("Worker bundle is incomplete")
+        _scan_bundle(bundle, inventory)
         return inventory
     except (OSError, ValueError) as exc:
         if isinstance(exc, WorkerAttestationError):

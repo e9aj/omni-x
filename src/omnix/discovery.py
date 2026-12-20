@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 import time
 from urllib.parse import urlsplit, urlunsplit
@@ -46,6 +47,19 @@ def _is_explicitly_free(model: dict[str, Any]) -> bool:
     return False
 
 
+def _valid_model_id(value: Any) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= 200 and value == value.strip()
+            and not any(ord(char) < 32 or ord(char) == 127 for char in value))
+
+
+def _verified_free_catalogue(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # An identifier with multiple catalogue entries cannot establish which
+    # price or capabilities the gateway will use for inference.
+    counts = Counter(model["id"] for model in models if _valid_model_id(model.get("id")))
+    return [model for model in models if _valid_model_id(model.get("id"))
+            and counts[model["id"]] == 1 and _is_explicitly_free(model)]
+
+
 def discover_omniroute(settings: Settings) -> Discovery:
     base = (settings.base_url or "http://127.0.0.1:20128/v1").rstrip("/")
     started = time.perf_counter()
@@ -74,7 +88,7 @@ def discover_omniroute(settings: Settings) -> Discovery:
         if not isinstance(data, list) or len(data) > 5000:
             raise ValueError("invalid catalogue")
         models = [item for item in data if isinstance(item, dict)]
-        free = [model for model in models if isinstance(model, dict) and _is_explicitly_free(model)]
+        free = _verified_free_catalogue(models)
         return Discovery(base, True, False, models, free, (time.perf_counter() - started) * 1000)
     except (OSError, ValueError, TypeError, PermissionError, PinnedTransportError):
         return Discovery("configured gateway", False, False, [], [], (time.perf_counter() - started) * 1000,

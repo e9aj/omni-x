@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from omnix.config import Settings
 import pytest
 
-from omnix.discovery import _is_explicitly_free, choose_free_model, discover_omniroute, selected_free_models
+from omnix.discovery import _is_explicitly_free, _verified_free_catalogue, choose_free_model, discover_omniroute, selected_free_models
 
 
 class DiscoveryHandler(BaseHTTPRequestHandler):
@@ -48,6 +48,13 @@ def test_discovery_only_selects_explicitly_free_models():
 ])
 def test_free_discovery_rejects_ambiguous_or_conflicting_prices(model):
     assert not _is_explicitly_free(model)
+
+
+def test_free_catalogue_rejects_ambiguous_and_invalid_identifiers():
+    models = [{"id": "duplicate", "free": True}, {"id": "duplicate", "free": False},
+              {"id": " padded", "free": True}, {"id": "bad\nname", "free": True},
+              {"id": "x" * 201, "free": True}, {"id": "valid", "free": True}]
+    assert _verified_free_catalogue(models) == [models[-1]]
 
 
 def test_free_selection_refreshes_exact_gateway_catalogue(monkeypatch):

@@ -766,3 +766,7 @@ Medium - hosted Windows foreground interference persists. [Run 50620918753](http
 ### Signed candidate follow-up
 
 High - production isolation remains unproven and restricted execution remains disabled. [Run 50623541367](https://github.com/e9aj/omni-x/actions/runs/50623541367) passed narrow signed-candidate broker and Guardian handshakes with an ephemeral test key. The full legacy workers failed Winsock initialisation and the instrumented controls did not pass. The added signed-candidate DPAPI test checks impersonation only; primary-token credential and network boundaries and a trusted release signing identity remain outstanding. No production pin or routing gate has changed.
+
+### Hosted startup and acceptance follow-up
+
+Medium - [run 50624749750](https://github.com/e9aj/omni-x/actions/runs/50624749750) failed the strict owned profile filename-control check. No input was sent to an unverified target. The three-second OS-cold target remains unproven. The updated hosted ETW decoder emits only fixed category names and timing counts; no raw trace, event names or payloads are published.

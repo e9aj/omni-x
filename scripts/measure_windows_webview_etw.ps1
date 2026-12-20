@@ -12,6 +12,8 @@ if (Test-Path -LiteralPath $root) { throw 'Trace directory already exists' }
 [void][IO.Directory]::CreateDirectory($root)
 $profile = Join-Path $root 'WebView2.wprp'
 $trace = Join-Path $root 'startup.etl'
+$pidFile = Join-Path $root 'owned-pids.txt'
+$traceProject = Join-Path $PSScriptRoot 'lpac_trace_probe/LpacTraceProbe.csproj'
 # MicrosoftEdge/WebView2Feedback, pinned to the reviewed revision and bytes.
 $source = 'https://raw.githubusercontent.com/MicrosoftEdge/WebView2Feedback/8521755149801fc1b30d074b5fc467a492bd7971/diagnostics/resources/WebView2.wprp'
 $expected = '1D0F1186E60DECBFF6B282A013E5304189E2A0B53015B6A91B0AD976FC994158'
@@ -21,6 +23,10 @@ foreach ($key in $keys) { $previous[$key] = [Environment]::GetEnvironmentVariabl
 $started = $false
 $desktop = $null
 try {
+  & dotnet build $traceProject --configuration Release --nologo --verbosity quiet *> $null
+  if ($LASTEXITCODE -ne 0) { throw 'Trace decoder could not be built' }
+  & dotnet run --project $traceProject --configuration Release --no-build -- --webview --self-test *> $null
+  if ($LASTEXITCODE -ne 0) { throw 'Trace decoder self-test failed' }
   Invoke-WebRequest -Uri $source -OutFile $profile -ErrorAction Stop
   if ((Get-FileHash -LiteralPath $profile -Algorithm SHA256).Hash -ne $expected) {
     throw 'Microsoft trace profile hash mismatch'
@@ -62,30 +68,17 @@ try {
   & wpr.exe -stop $trace 'OMNI-X synthetic startup' *> $null
   if ($LASTEXITCODE -ne 0) { throw 'Windows Performance Recorder could not stop' }
   $started = $false
-  $provider = [guid]'E16EC3D2-BB0F-4E8F-BDB8-DE0BEA82DC3D'
-  $counts = @{}
-  # Read event headers only. Never print messages, paths or payloads.
-  Get-WinEvent -Path $trace -Oldest -ErrorAction Stop | ForEach-Object {
-    if ($_.ProviderId -eq $provider -and $null -ne $_.ProcessId -and $owned.Contains([int]$_.ProcessId)) {
-      $id = [int]$_.Id
-      if (-not $counts.ContainsKey($id)) { $counts[$id] = @{ count = 0; first = $null; last = $null } }
-      $counts[$id].count++
-      if ($null -ne $_.TimeCreated) {
-        $offset = [int]($_.TimeCreated.ToUniversalTime() - $launched).TotalMilliseconds
-        if ($offset -ge 0 -and $offset -le 180000) {
-          if ($null -eq $counts[$id].first -or $offset -lt $counts[$id].first) { $counts[$id].first = $offset }
-          if ($null -eq $counts[$id].last -or $offset -gt $counts[$id].last) { $counts[$id].last = $offset }
-        }
-      }
-    }
+  # TraceLogging uses event ID zero for many events. Decode names into a fixed
+  # category allowlist without publishing names, payloads, paths or process IDs.
+  [IO.File]::WriteAllLines($pidFile, [string[]]@($owned | ForEach-Object { $_.ToString() }))
+  $launchedMs = ([DateTimeOffset]$launched).ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture)
+  Write-Host "WebView ETW instrumented input_ms=$inputMs owned_processes=$($owned.Count)"
+  $summary = @(& dotnet run --project $traceProject --configuration Release --no-build -- --webview $trace $pidFile $launchedMs 2>$null)
+  if ($LASTEXITCODE -ne 0) { throw 'Trace category decoding failed' }
+  foreach ($line in $summary) {
+    if ($line -match '^WebView ETW category=(environment|controller|navigation|renderer|gpu|browser|other) count=\d+ first_ms=\d+ last_ms=\d+$' -or
+        $line -ceq 'WebView ETW named event categories unavailable') { Write-Host $line }
   }
-  $total = 0
-  foreach ($entry in $counts.Values) { $total += $entry.count }
-  Write-Host "WebView ETW instrumented input_ms=$inputMs owned_processes=$($owned.Count) provider_events=$total"
-  foreach ($id in @($counts.Keys | Sort-Object | Select-Object -First 30)) {
-    Write-Host "WebView ETW event_id=$id count=$($counts[$id].count) first_ms=$($counts[$id].first) last_ms=$($counts[$id].last)"
-  }
-  if ($counts.Count -eq 0) { Write-Host 'WebView ETW provider headers unavailable for owned processes' }
 } catch {
   # Errors from tracing tools can include private paths or event payloads.
   throw 'Hosted WebView trace could not be completed; no raw trace was published'
@@ -105,8 +98,8 @@ try {
     $desktop.Dispose()
   }
   foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key], 'Process') }
-  # Delete only the two known files in this freshly created hosted directory.
-  foreach ($file in @($trace, $profile)) {
+  # Delete only the known files in this freshly created hosted directory.
+  foreach ($file in @($trace, $profile, $pidFile)) {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($file)) -ne [IO.Path]::GetFullPath($root)) {
       throw 'Trace cleanup path failed validation'
     }

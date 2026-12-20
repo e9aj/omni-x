@@ -11,7 +11,7 @@ function load(name, deps = {}) {
   return module.exports;
 }
 const register = load("meeting-action-register");
-const { followUpBucket: bucket, validFollowUpDate: valid, prepareMeetingFollowUpPlan: plan } =
+const { followUpBucket: bucket, validFollowUpDate: valid, prepareMeetingFollowUpPlan: plan, previewFollowUpCarry: carry } =
   load("meeting-follow-up-plan", { "./meeting-action-register": register });
 assert.equal(valid("2024-02-29"), true);
 assert.equal(valid("2025-02-29"), false);
@@ -38,4 +38,25 @@ assert.throws(() => plan(items, source, source, statuses, "2026-02-30"));
 assert.throws(() => plan([{ ...items[0], source: "altered" }, ...items.slice(1)], source, source, statuses, "2026-12-20"));
 const hostile = [{ ...items[0], action: "<script>bad</script> [link](x)" }, ...items.slice(1)];
 assert.doesNotMatch(plan(hostile, source, source, statuses, "2026-12-20"), /<script>|\[link\]\(x\)/);
+// A shifted, unchanged source line can be proposed for explicit review. Changed details cannot.
+const revised = "Heading\nAction: Review draft | Owner: Alex | Due: 2026-12-19\nAction: Send notes";
+const revisedItems = register.previewMeetingActionReconciliation(items, source, revised).items;
+const previous = { items, source, statuses };
+assert.deepEqual(carry(previous, revisedItems, revised, revised), { candidates: [
+  { line: 2, previousLine: 1, state: "blocked", action: "Review draft", owner: "Alex", due: "2026-12-19" },
+  { line: 3, previousLine: 2, state: "unknown", action: "Send notes", owner: "", due: "" },
+], reset: 0 });
+const edited = revisedItems.map((item, index) => index ? item : { ...item, owner: "Sam" });
+assert.deepEqual(carry(previous, edited, revised, revised).candidates.map(item => item.line), [3]);
+assert.equal(carry(previous, edited, revised, revised).reset, 1);
+const changed = "Action: Review final draft | Owner: Alex | Due: 2026-12-19\nAction: Send notes";
+const changedItems = register.previewMeetingActionReconciliation(items, source, changed).items.map(item => ({ ...item, reviewed: true }));
+assert.deepEqual(carry(previous, changedItems, changed, changed).candidates.map(item => item.line), [2]);
+const repeated = "Action: Send notes\nAction: Send notes";
+const repeatedItems = register.extractMeetingActionRegister(repeated).items.map(item => ({ ...item, reviewed: true }));
+assert.equal(carry(previous, repeatedItems, repeated, repeated).candidates.length, 0);
+assert.throws(() => carry(previous, revisedItems, revised, revised + " changed"));
+assert.throws(() => carry({ ...previous, statuses: [statuses[0], statuses[0]] }, revisedItems, revised, revised));
+assert.throws(() => carry({ ...previous, statuses: [{ line: 1, state: "invented" }] }, revisedItems, revised, revised));
+assert.deepEqual(previous.statuses, statuses);
 console.log("Meeting follow-up plan checks passed");

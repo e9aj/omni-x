@@ -1,8 +1,33 @@
-import { buildMeetingActionExport, type MeetingAction } from "./meeting-action-register";
+import { buildMeetingActionExport, previewMeetingActionReconciliation, type MeetingAction } from "./meeting-action-register";
 
 export const FOLLOW_UP_STATES = ["open", "blocked", "done", "unknown"] as const;
 export type FollowUpState = typeof FOLLOW_UP_STATES[number];
 export type FollowUpStatus = { line: number; state: FollowUpState };
+export type FollowUpCarry = FollowUpStatus & { previousLine: number; action: string; owner: string; due: string };
+
+/** Suggest choices for review only when the source line and reviewed metadata still match. */
+export function previewFollowUpCarry(previous: { items: MeetingAction[]; source: string; statuses: FollowUpStatus[] },
+  items: MeetingAction[], source: string, current: string): { candidates: FollowUpCarry[]; reset: number } {
+  if (!source || source !== current) throw new Error("Review the current transcript first.");
+  buildMeetingActionExport(previous.items, previous.source, previous.source);
+  buildMeetingActionExport(items, source, current);
+  const prior = previous.items.filter(item => item.reviewed);
+  if (previous.statuses.length > prior.length || new Set(previous.statuses.map(item => item.line)).size !== previous.statuses.length ||
+      previous.statuses.some(status => !Number.isSafeInteger(status.line) || !FOLLOW_UP_STATES.includes(status.state) ||
+        !prior.some(item => item.line === status.line))) throw new Error("The previous status choices are invalid.");
+  const reconciled = previewMeetingActionReconciliation(previous.items, previous.source, source).items;
+  const candidates: FollowUpCarry[] = [];
+  for (const item of items.filter(entry => entry.reviewed)) {
+    const match = reconciled.find(entry => entry.line === item.line && entry.source === item.source && entry.reviewed &&
+      entry.action === item.action && entry.owner === item.owner && entry.due === item.due);
+    if (!match) continue;
+    const old = prior.find(entry => entry.source === match.source);
+    const status = old && previous.statuses.find(entry => entry.line === old.line);
+    if (old && status) candidates.push({ line: item.line, previousLine: old.line, state: status.state,
+      action: item.action, owner: item.owner, due: item.due });
+  }
+  return { candidates, reset: previous.statuses.length - candidates.length };
+}
 export type FollowUpBucket = "date_passed" | "today" | "upcoming" | "unscheduled" | "done";
 
 export function validFollowUpDate(value: string): boolean {

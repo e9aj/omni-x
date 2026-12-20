@@ -9,7 +9,9 @@ const options = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.Sc
 const exportSource = await readFile(fileURLToPath(new URL('../src/workspace-profile-export.ts', import.meta.url)), 'utf8');
 const exportModule = ts.transpileModule(exportSource, options).outputText;
 const exportUrl = `data:text/javascript;base64,${Buffer.from(exportModule).toString('base64')}`;
-const javascript = ts.transpileModule(source, options).outputText.replace('"./workspace-profile-export"', JSON.stringify(exportUrl));
+const compiled = ts.transpileModule(source, options).outputText;
+assert.ok(compiled.includes('"./workspace-profile-export.ts"'));
+const javascript = compiled.replace('"./workspace-profile-export.ts"', JSON.stringify(exportUrl));
 const { exportableWorkspaceProfile, reviewWorkspaceProfileImport, confirmWorkspaceProfileImport } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
 const appearance = { theme: 'dark', density: 'comfortable', fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: 'silver' };

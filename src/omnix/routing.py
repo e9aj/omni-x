@@ -38,6 +38,19 @@ class Router:
         self.route_guard = None
         self.routes = self._routes()
 
+    def _health_for_models(self, models):
+        """Read only relevant evidence for small sets, or one catalogue for large sets."""
+        models = list(dict.fromkeys(models))
+        if self.model_health_lookup is None or len(models) > 3 or not all(_valid_model_id(m) for m in models):
+            health = self.model_health_provider()
+            return health if isinstance(health, dict) else {}
+        health = {}
+        for model in models:
+            rows = self.model_health_lookup(model)
+            if isinstance(rows, dict) and model in rows:
+                health[model] = rows[model]
+        return health
+
     def _routes(self) -> list[Route]:
         requested = Route(self.settings.provider, self.settings.model)
         # ChatGPT plan usage is an explicit, account-scoped route. It must not
@@ -46,19 +59,8 @@ class Router:
             return [requested]
         candidates = [requested]
         if self.settings.mode in {"FREE", "SMART"} and self.settings.provider == "omniroute":
-            models = list(dict.fromkeys([requested.model, *(model for model in self.settings.free_models
-                                                            if _valid_model_id(model))]))
-            # Small route sets need only their own indexed evidence. Large sets
-            # use the catalogue snapshot to avoid one query per model.
-            if self.model_health_lookup is not None and len(models) <= 3 and all(_valid_model_id(m) for m in models):
-                health = {}
-                for model in models:
-                    row = self.model_health_lookup(model)
-                    if isinstance(row, dict) and model in row:
-                        health[model] = row[model]
-            else:
-                health = self.model_health_provider()
-            health = health if isinstance(health, dict) else {}
+            health = self._health_for_models([requested.model, *(model for model in self.settings.free_models
+                                                                 if _valid_model_id(model))])
 
             def failed_probe(model):
                 row = health.get(model)
@@ -110,7 +112,7 @@ class Router:
         else:
             routes = self.routes
             if (requires_tools or tools) and self.settings.mode == "FREE" and self.settings.provider == "omniroute":
-                health = self.model_health_provider()
+                health = self._health_for_models(route.model for route in routes if route.provider == "omniroute")
                 # Prefer measured tool-capable routes over an untested model
                 # for tool tasks. Preserve the original order within each tier.
                 def tool_tier(route):

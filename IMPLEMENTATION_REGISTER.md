@@ -1064,3 +1064,9 @@ c15cbf3 adds explicitly reviewed local Brain references to Workforce runs. Conse
 08c0677 and the subsequent routing batch use indexed, fresh per-model evidence for tool checks and small route sets. The [synthetic SQLite benchmark](scripts/benchmark_routing_health_lookup.py) compared equal results over 20 alternating samples with 20,000 models and five checks. Full reads measured 191.206 ms median and indexed reads 0.043 ms. This is a local synthetic measurement, not a provider latency result.
 
 Exact a87e686 passed frontend tests, type checking, production build, 33 Rust tests with one ignored, Clippy, Bandit and npm audit locally. Its full Python suite and hosted results require separate verification. [Windows run 50581018955](https://github.com/e9aj/omni-x/actions/runs/50581018955) at a1db89c failed. The hosted ID3 source-built comparison verified resource hashes and exports and passed host controls, but the actual protected workers still failed in the Python importer. Restricted execution remains disabled.
+
+### 20 December 2026 — route ranking validation
+
+Exact a87e686 passed 1,990 Python tests with 47 skipped, including provider-process tests. Its frontend tests, type checking and production build passed. Exact b8bbe89 passed frontend tests, type checking and build. Its full Python run is pending.
+
+Small route sets now use scoped evidence for initial and tool ranking as well as fresh checks before each attempt. Large sets retain a single catalogue read for ranking. Focused routing and zero-price tests passed.

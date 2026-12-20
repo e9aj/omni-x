@@ -45,3 +45,27 @@ def test_large_route_sets_use_one_catalogue_for_initial_ranking():
                     model_health_lookup=lambda model: calls.append(model) or {})
     assert len(router.routes) == 5
     assert calls == ["catalogue"]
+
+
+def test_tool_ranking_uses_scoped_evidence_and_rechecks_selected_route(monkeypatch):
+    evidence = {"first": {"tested": 0}, "second": {"tested": 1, "available": 1, "tool_verified": 1}}
+    calls = []
+
+    def lookup(model):
+        calls.append(model)
+        return {model: dict(evidence[model])}
+
+    class Client:
+        def __init__(self, settings):
+            assert settings.model == "second"
+
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "fixture"}}], "usage": {}}
+
+    monkeypatch.setattr("omnix.routing.ModelClient", Client)
+    settings = Settings(provider="omniroute", model="first", mode="FREE", free_models=["first", "second"])
+    router = Router(settings, model_health_provider=lambda: (_ for _ in ()).throw(AssertionError("full read")),
+                    model_health_lookup=lookup)
+    _, route = router.complete([], requires_tools=True)
+    assert route.model == "second"
+    assert calls == ["first", "second", "first", "second", "second"]

@@ -3,9 +3,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
+
+from omnix.python_process import python_command
 
 from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
 from omnix.providers import PROVIDERS
@@ -43,7 +44,8 @@ def test_actual_provider_worker_checks_duplicated_parent_handle(case):
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     code = "from omnix.provider_worker import worker_main; raise SystemExit(worker_main())"
-    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+    command, env = python_command(["-c", code], env)
+    with subprocess.Popen(command, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as child:
         try:
             handle = duplicate_parent_watch_handle(int(child._handle))

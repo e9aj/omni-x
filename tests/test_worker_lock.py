@@ -1,11 +1,11 @@
 import os
 import subprocess
-import sys
 import time
 
 import pytest
 
 from omnix.worker_lock import WorkerLock
+from omnix.python_process import python_command
 
 
 @pytest.mark.skipif(os.environ.get("OMNIX_RUN_PROVIDER_PROCESS_TESTS") != "1", reason="real process test runs in hosted CI")
@@ -18,7 +18,8 @@ def test_worker_lock_excludes_other_process_and_releases_on_exit(tmp_path):
         "assert lock.acquire(); pathlib.Path(sys.argv[2]).write_text('ready'); "
         "sys.stdin.read(1)"
     )
-    process = subprocess.Popen([sys.executable, "-c", code, str(database), str(marker)],
+    command, environment = python_command(["-c", code, str(database), str(marker)])
+    process = subprocess.Popen(command, env=environment,
                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     contender = WorkerLock(database)
     try:

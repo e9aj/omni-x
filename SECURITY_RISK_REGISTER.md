@@ -543,3 +543,7 @@ Gateway inference rechecks free catalogue evidence for unpaid requests and decla
 High - Hosted run 50560003107 still failed actual worker loading and packaged smoke. Direct imports and symbols resolved, while a disposable manifest-removed socket comparison loaded. Manifest changes invalidate signed images and are not an approved production correction. Production worker isolation remains unproven and restricted execution remains disabled.
 
 Local transcription results now require explicit review before replacing the current editable transcript. No audio or transcript is sent to a provider by this review.
+
+### 20 December 2026 - Windows interpreter ownership
+
+Windows virtual-environment launchers create an intermediate process. Native development worker launches now preserve the virtual environment while binding the actual interpreter PID to the existing job. Frozen product execution and isolation gates are unchanged. Focused real-process tests passed. Production LPAC and packaged acceptance remain unproven.

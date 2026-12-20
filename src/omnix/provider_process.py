@@ -14,6 +14,7 @@ from typing import Any
 
 from .config import Settings
 from .process_isolation import OwnedProcessJob
+from .python_process import python_command
 from .providers import PROVIDERS, ProviderError
 from .secrets import get_secret
 
@@ -115,11 +116,14 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
         raise ProviderError("Provider request is invalid") from exc
     if len(payload) > _MAX_MESSAGE:
         raise ProviderError("Provider request exceeded size limit")
-    command = ([sys.executable, "--provider-worker"] if getattr(sys, "frozen", False)
-               else [sys.executable, "-m", "omnix.provider_worker"])
     try:
+        environment = _worker_environment(settings)
+        if getattr(sys, "frozen", False):
+            command = [sys.executable, "--provider-worker"]
+        else:
+            command, environment = python_command(["-m", "omnix.provider_worker"], environment)
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   env=_worker_environment(settings),
+                                   env=environment,
                                    creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                                                   | (0x00000004 if os.name == "nt" else 0)),  # CREATE_SUSPENDED
                                    start_new_session=(os.name != "nt"))

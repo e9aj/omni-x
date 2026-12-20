@@ -1,10 +1,11 @@
 """Synthetic parent-watch checks. No provider, credentials or network are used."""
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from omnix.python_process import python_command
 
 from omnix.process_identity import duplicate_parent_watch_handle, verified_windows_parent_watch
 from omnix.provider_worker import _watch_parent
@@ -51,7 +52,8 @@ print('verified', flush=True)
 """
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
-    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    command, env = python_command(["-c", code], env)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, env=env) as child:
         try:
             handle = duplicate_parent_watch_handle(int(child._handle))

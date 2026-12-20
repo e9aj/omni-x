@@ -979,3 +979,9 @@ The optional hosted LPAC dependency experiment was dispatched against exact 7d91
 Local voice transcription now stages a bounded proposed transcript for explicit review before replacing editable text. Recording and manual transcription share an in-flight guard. Discard preserves the existing text. Frontend typecheck, production build and all frontend tests passed.
 
 Exact 2371298 passed 1,760 Python tests with 47 skipped. Hosted Windows diagnostic run 50560003107 failed actual provider and Guardian loading. Removing manifests in the disposable socket comparison allowed loading, while actual Python 3.11 workers still failed. This does not prove a production fix. Restricted execution remains disabled.
+
+### 20 December 2026 - Windows interpreter ownership
+
+The exact 2acfa1d full suite exposed Windows virtual-environment redirector PIDs, which prevented job-limited workers and invalidated handle-identity checks. A native interpreter launch now follows CPython multiprocessing's virtual-environment pattern. Packaged workers keep their existing executable and process limits. All 57 focused Windows tests passed with provider-process tests enabled. Full exact-head validation remains necessary.
+
+Recent local batches add bounded Extension Hub history, reviewed transcription, Goal recovery task inspection, Guardian historical retest inspection and position-based redacted migration recovery. These remain subject to packaged acceptance.

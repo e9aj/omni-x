@@ -1,0 +1,33 @@
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from omnix import python_process
+
+
+def test_windows_venv_launches_native_interpreter_with_venv_identity(monkeypatch):
+    monkeypatch.setattr(python_process, "os", SimpleNamespace(name="nt", path=os.path, environ={}))
+    monkeypatch.setattr(python_process, "sys", SimpleNamespace(
+        executable=os.path.abspath("venv-python.exe"), _base_executable=os.path.abspath("base-python.exe"),
+        prefix="venv", base_prefix="base", frozen=False))
+    command, env = python_process.python_command(["-m", "worker"], {"__pyvenv_launcher__": "untrusted", "PATH": "safe"})
+    assert command == [os.path.abspath("base-python.exe"), "-m", "worker"]
+    assert env == {"PATH": "safe", "__PYVENV_LAUNCHER__": os.path.abspath("venv-python.exe")}
+
+
+def test_frozen_and_non_venv_use_original_executable(monkeypatch):
+    monkeypatch.setattr(python_process, "os", SimpleNamespace(name="nt", path=os.path, environ={}))
+    runtime = SimpleNamespace(executable="app.exe", prefix="venv", base_prefix="base", frozen=True)
+    monkeypatch.setattr(python_process, "sys", runtime)
+    assert python_process.python_command(["--worker"], {}) == (["app.exe", "--worker"], {})
+    runtime.frozen, runtime.prefix = False, "base"
+    assert python_process.python_command(["-m", "worker"], {}) == (["app.exe", "-m", "worker"], {})
+
+
+def test_windows_venv_without_native_interpreter_fails_closed(monkeypatch):
+    monkeypatch.setattr(python_process, "os", SimpleNamespace(name="nt", path=os.path, environ={}))
+    monkeypatch.setattr(python_process, "sys", SimpleNamespace(
+        executable="venv.exe", prefix="venv", base_prefix="base", frozen=False))
+    with pytest.raises(OSError, match="Native virtual environment interpreter"):
+        python_process.python_command([], {})

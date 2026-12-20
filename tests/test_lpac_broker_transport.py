@@ -3,11 +3,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import threading
 import time
 
 import pytest
+
+from omnix.python_process import python_command
 
 from omnix import lpac_provider_broker as broker
 from omnix.bounded_worker_pipes import exchange_owned_pipes
@@ -94,7 +95,7 @@ def test_real_handshake_worker_accepts_only_parent_bound_opaque_request():
     from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
-    command = [sys.executable, "-c", "from omnix.lpac_provider_worker import broker_worker_main; raise SystemExit(broker_worker_main())"]
+    command, env = python_command(["-c", "from omnix.lpac_provider_worker import broker_worker_main; raise SystemExit(broker_worker_main())"], env)
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, env=env) as child:
         try:

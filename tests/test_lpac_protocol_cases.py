@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnix.python_process import python_command
+
 from scripts.check_packaged_lpac_protocol_boundaries import protocol_cases
 
 
@@ -66,8 +68,9 @@ def test_synthetic_protocol_cases_against_real_unisolated_workers():
     modules = {"--guardian-secret-worker": "omnix.guardian_isolated_worker",
                "--provider-worker": "omnix.provider_worker"}
     for label, argument, request, expected_code, expected in protocol_cases(os.getpid(), created):
-        result = subprocess.run([sys.executable, "-m", modules[argument]], input=request,
-                                capture_output=True, timeout=10, env=env, check=False)
+        command, worker_env = python_command(["-m", modules[argument]], env)
+        result = subprocess.run(command, input=request,
+                                capture_output=True, timeout=10, env=worker_env, check=False)
         assert result.returncode == expected_code, label
         assert json.loads(result.stdout) == expected, label
         assert b"synthetic-" not in result.stdout + result.stderr, label

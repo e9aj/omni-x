@@ -21,6 +21,7 @@ from omnix.provider_process import _worker_environment, execute_provider
 from omnix.provider_worker import _watch_parent, worker_main
 from omnix.providers import ProviderError
 from omnix.process_isolation import ProcessIsolationError
+from omnix.python_process import python_command
 
 
 class _FakeOwnedProcessJob:
@@ -444,7 +445,8 @@ boundary.subprocess.Popen = capture
 settings = Settings(**json.loads(sys.stdin.readline()))
 boundary.execute_provider(settings, [], None, None, lambda text: print('partial', flush=True), threading.Event())
 """
-    wrapper = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    command, environment = python_command(["-c", code])
+    wrapper = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, text=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                start_new_session=(os.name != "nt"))

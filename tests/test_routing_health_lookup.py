@@ -1,6 +1,7 @@
 """Tool admission checks each attempted model against fresh, scoped evidence."""
 from omnix.config import Settings
 from omnix.routing import Route, Router
+from omnix.model_probe_scope import gateway_probe_scope
 
 
 def test_fallback_tool_checks_use_fresh_per_model_evidence(monkeypatch):
@@ -26,6 +27,8 @@ def test_fallback_tool_checks_use_fresh_per_model_evidence(monkeypatch):
     monkeypatch.setattr("omnix.routing.ModelClient", Client)
     settings = Settings(provider="omniroute", model="first", mode="SMART", allow_paid=True,
                         free_models=["first", "second"])
+    catalogue["second"]["tool_probe_scope"] = gateway_probe_scope(settings)
+    catalogue["first"]["tool_probe_scope"] = gateway_probe_scope(settings)
     router = Router(settings, model_health_provider=full, model_health_lookup=lookup)
     router.routes = [Route("omniroute", "first"), Route("omniroute", "second")]
     _, selected = router.complete([], requires_tools=True)
@@ -65,6 +68,7 @@ def test_tool_ranking_uses_scoped_evidence_and_rechecks_selected_route(monkeypat
 
     monkeypatch.setattr("omnix.routing.ModelClient", Client)
     settings = Settings(provider="omniroute", model="first", mode="FREE", free_models=["first", "second"])
+    evidence["second"]["tool_probe_scope"] = gateway_probe_scope(settings)
     router = Router(settings, model_health_provider=lambda: (_ for _ in ()).throw(AssertionError("full read")),
                     model_health_lookup=lookup)
     _, route = router.complete([], requires_tools=True)

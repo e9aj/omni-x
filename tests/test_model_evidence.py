@@ -31,9 +31,12 @@ def test_desktop_model_list_returns_only_safe_saved_probe_fields(monkeypatch, tm
 
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-test-token")
-    save_settings(Settings(provider="omniroute", mode="FREE", model="fixture-free"))
+    from omnix.model_probe_scope import gateway_probe_scope
+    settings = Settings(provider="omniroute", mode="FREE", model="fixture-free")
+    save_settings(settings)
     store = Store()
     store.record_model_probe({"model": "fixture-free", "available": True, "tool_verified": True,
+                              "tool_probe_scope": gateway_probe_scope(settings),
                               "successes": 1, "latency_ms": 42, "last_error": "private diagnostic"})
     store.db.close()
     model = {"id": "fixture-free", "free": True}

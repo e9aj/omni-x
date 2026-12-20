@@ -16,6 +16,7 @@ try:
     from .check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
                                                 report_boundary_failure, verify_copy_identity)
     from .check_lpac_packaged_backend_candidate import check_packaged_backend
+    from .check_lpac_signed_candidate import check_signed_candidate
     from .check_lpac_python_pe import inspect_python_pe
     from .cleanup_lpac_cpython_experiment import _checked
     from .run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -26,6 +27,7 @@ except ImportError:
     from check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
                                                report_boundary_failure, verify_copy_identity)
     from check_lpac_packaged_backend_candidate import check_packaged_backend
+    from check_lpac_signed_candidate import check_signed_candidate
     from check_lpac_python_pe import inspect_python_pe
     from cleanup_lpac_cpython_experiment import _checked
     from run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -138,6 +140,7 @@ def main() -> None:
     try:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
         backend_ok = check_packaged_backend(args.destination)
+        signed_ok = check_signed_candidate(isolated_copy)
         isolated_ok = True
         for stage, check in (
             ("candidate", lambda: check_candidate(isolated_copy, packaged=True, winsock_diagnostic=True)),
@@ -157,7 +160,7 @@ def main() -> None:
             os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = previous
     print(f"Experimental no-DLL-manifest workers: legacy={'passed' if legacy else 'failed'} "
           f"isolated={'passed' if isolated_ok else 'failed'}")
-    if not backend_ok or not legacy or not isolated_ok:
+    if not signed_ok or not backend_ok or not legacy or not isolated_ok:
         raise SystemExit("experimental actual worker checks failed")
 
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { previewStudioChecklist, reviewedStudioChecklist, type ChecklistItem, type ChecklistPreview } from "./studio-checklist";
 import { StudioChecklistImport } from "./StudioChecklistImport";
 import { StudioChecklistBrain } from "./StudioChecklistBrain";
+import { StudioChecklistCarry } from "./StudioChecklistCarry";
 import { studioMarkdownFilename } from "./studio-local-markdown";
 
 export function StudioChecklist({ connected, disabled, onStage }: { connected: boolean; disabled: boolean; onStage: (content: string, title: string) => boolean }) {
@@ -58,6 +59,7 @@ export function StudioChecklist({ connected, disabled, onStage }: { connected: b
       <button type="button" disabled={disabled} onClick={stage}>Stage reviewed checklist in Studio</button>
       <button type="button" disabled={disabled} onClick={download}>Download reviewed checklist</button></>}
     <p role="status">{notice}</p>
+    <StudioChecklistCarry controls={{ title, items }} disabled={disabled} onApply={(next) => { change(next.items); setNotice("Selected checklist progress applied locally."); }} />
     <StudioChecklistImport disabled={disabled} onReplace={restore} />
     <StudioChecklistBrain connected={connected} disabled={disabled} onReplace={restore} />
   </section>;

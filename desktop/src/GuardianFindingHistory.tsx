@@ -32,6 +32,7 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
         {event.state && ` · ${event.state.replaceAll("_", " ")}`}
         {event.cause && ` · ${event.from_state} · ${event.cause.replaceAll("_", " ")}`}
         {event.outcome && ` · owner observed ${event.outcome}`}
+        {event.changed_fields && ` · ${event.changed_fields.join(", ")} · fresh triage required`}
         {event.due_date && ` · due ${event.due_date}`}{event.review_due_date && ` · review by ${event.review_due_date}`}
         {event.verification_note_recorded && " · user verification note recorded"}
         {event.due_change_reason_recorded && " · due-date change reason recorded"}

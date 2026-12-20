@@ -6,7 +6,7 @@ export const TIMELINE_LABELS = {
   passive_http_review_completed: "Passive review recorded", sarif_imported: "SARIF imported", bandit_imported: "Bandit imported",
   finding_recorded: "Finding recorded", finding_state_changed: "Finding state changed",
   finding_reopened: "Finding reopened", finding_remediation_updated: "Remediation updated",
-  finding_retest_recorded: "Owner retest recorded",
+  finding_retest_recorded: "Owner retest recorded", finding_metadata_corrected: "Manual finding corrected",
   finding_risk_accepted: "Risk accepted", finding_risk_reviewed: "Risk review renewed",
   unrecognised: "Unrecognised activity",
 } as const;
@@ -21,7 +21,7 @@ const CATEGORY_KINDS: Record<Exclude<TimelineCategory, "all">, readonly Timeline
   reviews: ["source_review_completed", "secret_review_completed", "dependency_review_completed",
     "passive_http_review_completed", "sarif_imported", "bandit_imported"],
   decisions: ["finding_recorded", "finding_state_changed", "finding_reopened",
-    "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed", "finding_retest_recorded"],
+    "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed", "finding_retest_recorded", "finding_metadata_corrected"],
   authorisation: ["created", "state_changed", "authorization_renewed", "draft_authorised", "closure_acknowledged"],
 };
 export type TimelinePage = { assessment_id: string; updated: number; events: TimelineEvent[];

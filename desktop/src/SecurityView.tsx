@@ -16,6 +16,7 @@ import { GuardianFindingComparison } from "./GuardianFindingComparison";
 import { GuardianCarryForward } from "./GuardianCarryForward";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
+import GuardianFindingCorrection from "./GuardianFindingCorrection";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
 import GuardianWorklistTaskDraft from "./GuardianWorklistTaskDraft";
 import { GuardianRetestNote } from "./GuardianRetestNote";
@@ -390,6 +391,7 @@ export default function SecurityView({
                 </form>}
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} tabIndex={-1} aria-label={`Finding: ${finding.title}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") || finding.source.startsWith("Imported Bandit JSON;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>
+                  <GuardianFindingCorrection key={`correction-${finding.id}-${finding.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={!status.connected || securityBusy} onRecorded={() => refreshSecurityAssessments(selectedSecurityAssessment.id)} />
                   <GuardianFindingHistory key={`history-${finding.id}-${finding.updated}`} assessmentId={selectedSecurityAssessment.id} findingId={finding.id} updated={finding.updated} disabled={!status.connected || securityBusy} />
                   {selectedSecurityAssessment.state !== "closed" && ["open", "triaged", "remediation_approved"].includes(finding.state) && <GuardianTaskDraft key={`task-${finding.id}-${finding.updated}-${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} finding={finding} disabled={!status.connected || securityBusy} onStage={stageGuardianTask} />}
                   {finding.remediation && <p>Remediation: {finding.remediation.owner} · due {finding.remediation.due_date || "not set"} · {finding.remediation.plan}{finding.remediation.verification_note ? (finding.remediation.verification_current ? " · Verification note recorded (user attested)" : " · Previous verification note is no longer current") : ""}</p>}

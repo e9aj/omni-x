@@ -944,13 +944,21 @@ class Store:
             finding["latest_retest"] = dict(json.loads(retest["detail"]), recorded_at=retest["created"]) if retest else None
             finding["remediation_history"] = remediation_history.get(finding["id"], [])
             finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
-        item["events"] = [dict(value) for value in self.db.execute("SELECT id,finding_id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
+        item["events"] = [dict(value) for value in self.db.execute(
+            "SELECT id,finding_id,kind,CASE WHEN kind='finding_metadata_corrected' THEN 'Manual finding corrected for fresh triage' ELSE detail END AS detail,created "
+            "FROM security_assessment_events WHERE assessment_id=? ORDER BY id DESC LIMIT 100", (ident,)).fetchall()][::-1]
         return item
 
     @_locked
     def security_assessment_timeline(self, assessment_id: str, body: dict) -> dict:
         from .guardian_assessment_timeline import read_assessment_timeline
         return read_assessment_timeline(self.db, assessment_id, body)
+
+    @_locked
+    def correct_security_finding(self, assessment_id: str, finding_id: str, body: dict) -> dict:
+        from .guardian_finding_correction import correct_manual_finding
+        correct_manual_finding(self.db, assessment_id, finding_id, body)
+        return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == finding_id)
 
     @_locked
     def security_finding_history(self, assessment_id: str, finding_id: str, body: dict) -> dict:

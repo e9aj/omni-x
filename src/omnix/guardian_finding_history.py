@@ -9,7 +9,7 @@ import re
 from .security_assessments import FINDING_STATES, REOPEN_CAUSES
 
 EVENT_KINDS = ("finding_recorded", "finding_state_changed", "finding_reopened",
-               "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed", "finding_retest_recorded")
+               "finding_remediation_updated", "finding_risk_accepted", "finding_risk_reviewed", "finding_retest_recorded", "finding_metadata_corrected")
 PAGE_SIZE = 25
 
 
@@ -38,6 +38,19 @@ def finding_history_event(row: dict) -> dict:
         if not isinstance(detail, str) or not detail.startswith(prefix) or detail[len(prefix):] not in FINDING_STATES:
             raise ValueError("finding history state is invalid")
         result["state"] = detail[len(prefix):]
+    elif kind == "finding_metadata_corrected":
+        try:
+            detail = json.loads(row["detail"])
+        except (TypeError, ValueError):
+            raise ValueError("finding correction history is invalid") from None
+        from .guardian_finding_correction import FIELDS
+        if (not isinstance(detail, dict) or detail.get("provenance") != "owner_reviewed_manual_correction"
+                or not isinstance(detail.get("previous_state"), str) or detail["previous_state"] not in {"open", "triaged"}
+                or not isinstance(detail.get("changed_fields"), list) or not detail["changed_fields"]
+                or any(not isinstance(key, str) or key not in FIELDS for key in detail["changed_fields"])
+                or len(set(detail["changed_fields"])) != len(detail["changed_fields"])):
+            raise ValueError("finding correction history is invalid")
+        result.update(changed_fields=detail["changed_fields"])
     elif kind == "finding_retest_recorded":
         from .guardian_retest import retest_metadata
         result.update(retest_metadata(row["detail"]))
@@ -86,7 +99,7 @@ def read_finding_history(db, assessment_id: str, finding_id: str, body: object) 
             raise ValueError("finding history cursor is invalid")
     rows = db.execute(
         "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
-        "AND kind IN (?,?,?,?,?,?,?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+        "AND kind IN (?,?,?,?,?,?,?,?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
         (assessment_id, finding_id, *EVENT_KINDS, before, before, PAGE_SIZE + 1)).fetchall()
     events = [finding_history_event(dict(row)) for row in rows[:PAGE_SIZE]]
     return {"assessment_id": assessment_id, "finding_id": finding_id, "updated": updated,

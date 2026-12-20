@@ -4,6 +4,7 @@ const labels: Record<string, string> = {
   draft_authorised: "Owner authorised unchanged draft scope",
   closure_acknowledged: "Closure counts acknowledged",
   finding_recorded: "Finding recorded",
+  finding_metadata_corrected: "Manual finding corrected for fresh triage",
   finding_state_changed: "Finding state changed",
   finding_reopened: "Owner reopened finding for review",
   finding_remediation_updated: "Remediation plan updated",

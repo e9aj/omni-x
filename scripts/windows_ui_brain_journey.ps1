@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_profile_export_journey.ps1')
 . (Join-Path $PSScriptRoot 'windows_workspace_apply_diagnostic.ps1')
+. (Join-Path $PSScriptRoot 'windows_pointer_occlusion.ps1')
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -TypeDefinition @'
 using System;
@@ -732,60 +733,40 @@ function Invoke-DesktopButton([string]$name, [switch]$ForcePointer) {
   }
   $point = Assert-DesktopPointerBounds $button "button: $name"
   Assert-DesktopForeground "button activation: $name"
-  if ($name -eq 'Import from JSON') {
-    # The second packaged journey has repeatedly observed the toggle still
-    # closed after a foreground-safe click. Check whether its UIA centre is
-    # really inside this exact button before sending another pointer event.
-    # A fixed role/boolean is logged; no window text or profile JSON is read.
-    $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
-      [System.Windows.Point]::new($point.X, $point.Y))
-    $hitsButton = $false
-    $hitRole = if ($hit) { $hit.Current.ControlType.ProgrammaticName } else { 'unavailable' }
-    for ($ancestor = 0; $hit -and $ancestor -lt 16; $ancestor++) {
-      if ([System.Windows.Automation.Automation]::Compare($hit, $button)) { $hitsButton = $true; break }
-      if ([System.Windows.Automation.Automation]::Compare($hit, $window)) { break }
-      $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
-    }
-    Write-Host "Packaged profile toggle hit test: exact_button=$hitsButton hit_role=$hitRole"
-    if (-not $hitsButton) {
-      # UIA ScrollIntoView can place a logically visible control beneath the
-      # sticky workspace header. Only in that measured top strip, scroll the
-      # exact OMNI-X container by one bounded increment and recheck the exact
-      # button. No pointer event is sent until FromPoint confirms its ancestry.
-      $relativeY = [int]($point.Y - $window.Current.BoundingRectangle.Top)
-      $nearHeader = $relativeY -ge 0 -and $relativeY -lt 120
-      Write-Host "Packaged profile toggle occlusion: near_header=$nearHeader hit_role=$hitRole"
-      if ($nearHeader) {
-        $candidate = $button
-        for ($level = 0; $candidate -and $level -lt 16; $level++) {
-          try {
-            $scroll = $candidate.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-            if ($scroll.Current.VerticallyScrollable) {
-              Assert-DesktopForeground 'profile toggle scroll recovery'
-              $scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,
-                [System.Windows.Automation.ScrollAmount]::SmallIncrement)
-              Start-Sleep -Milliseconds 100
-              Refresh-DesktopWindow
-              $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
-              $point = Assert-DesktopPointerBounds $button "button: $name"
-              $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
-                [System.Windows.Point]::new($point.X, $point.Y))
-              $hitsButton = $false
-              $hitRole = if ($hit) { $hit.Current.ControlType.ProgrammaticName } else { 'unavailable' }
-              for ($ancestor = 0; $hit -and $ancestor -lt 16; $ancestor++) {
-                if ([System.Windows.Automation.Automation]::Compare($hit, $button)) { $hitsButton = $true; break }
-                if ([System.Windows.Automation.Automation]::Compare($hit, $window)) { break }
-                $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
-              }
-              Write-Host "Packaged profile toggle after bounded scroll: exact_button=$hitsButton hit_role=$hitRole"
-              break
-            }
-          } catch { }
-          $candidate = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($candidate)
-        }
+  # Distinguish a sticky in-app header from another application's window.
+  # Scroll only the exact in-app ancestor. The final hit and foreground checks
+  # still run before any pointer input is sent.
+  $hit = [System.Windows.Automation.AutomationElement]::FromPoint(
+    [System.Windows.Point]::new($point.X, $point.Y))
+  $exact = $false
+  $inside = $false
+  for ($level = 0; $hit -and $level -lt 24; $level++) {
+    if ([System.Windows.Automation.Automation]::Compare($hit, $button)) { $exact = $true }
+    if ([System.Windows.Automation.Automation]::Compare($hit, $script:window)) { $inside = $true; break }
+    $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+  }
+  $relativeY = [int]($point.Y - $script:window.Current.BoundingRectangle.Top)
+  if (-not $exact) {
+    Write-Host "Packaged pointer occlusion: inside_verified_window=$inside near_header=$($relativeY -ge 0 -and $relativeY -lt 120)"
+  }
+  if (Test-OmnixStickyHeaderRecovery $exact $inside $relativeY) {
+    $candidate = $button
+    for ($level = 0; $candidate -and $level -lt 16; $level++) {
+      $scroll = $null
+      try { $scroll = $candidate.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern) } catch { }
+      if ($scroll -and $scroll.Current.VerticallyScrollable) {
+        Assert-DesktopForeground 'in-window header scroll recovery'
+        # Move content down to uncover a control underneath the top header.
+        $scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,
+          [System.Windows.Automation.ScrollAmount]::SmallDecrement)
+        Start-Sleep -Milliseconds 100
+        Refresh-DesktopWindow
+        $button = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Button) 20
+        $point = Assert-DesktopPointerBounds $button "button: $name"
+        break
       }
+      $candidate = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($candidate)
     }
-    if (-not $hitsButton) { throw 'Packaged profile toggle centre is occluded; no pointer input was sent' }
   }
   Assert-DesktopPointerControl $button $point "button: $name"
   if (-not [OmnixUiNativeWindow]::SetCursorPos($point.X, $point.Y)) { throw "Could not position pointer for packaged desktop button: $name" }

@@ -65,6 +65,7 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/test_windows_layout_geometry.ps1
+          ./scripts/test_windows_pointer_occlusion.ps1
           ./scripts/test_windows_workspace_apply_diagnostic.ps1
       - name: Build managed Python backend sidecar
         run: |

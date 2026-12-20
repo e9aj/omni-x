@@ -44,6 +44,30 @@ MINIMAL_CONTROL_MANIFEST = (
 )
 
 
+def manifest_file_context_label(code: int) -> str:
+    """Decode only fixed native results; unexpected codes are inconclusive."""
+    read_errors = {76: "read_denied", 77: "read_failed", 78: "read_invalid"}
+    if code in read_errors:
+        return read_errors[code]
+    labels = ("created", "access_denied", "resource_missing", "sxs_configuration",
+              "manifest_configuration", "other_failure")
+    value = code - 1000
+    if not 0 <= value <= 55 or value // 10 >= len(labels) or value % 10 >= len(labels):
+        raise ValueError("unrecognised manifest file context result")
+    return f"read_allowed default={labels[value // 10]} explicit_directory={labels[value % 10]}"
+
+
+def check_manifest_file_context(probe: Path, host_env: dict[str, str]) -> str:
+    """Separate file access from context construction for the fixed minimal manifest."""
+    arguments = ("runtime-actctx-file-control", "minimal")
+    host = subprocess.run([str(probe), *arguments], env=host_env, timeout=20, capture_output=True)
+    if host.returncode != 1000:
+        raise ValueError("manifest file context host control unavailable")
+    with LpacWorker(probe, arguments, stage_bundle=True) as worker:
+        code = worker.wait(20_000)
+    return "minimal manifest file/context: host=created lpac=" + manifest_file_context_label(code)
+
+
 def direct_runtime_imports(runtime: Path) -> tuple[str, ...]:
     """Read only bounded PE import names; no dependency content or path leaves CI."""
     if runtime.stat().st_size > 64 * 1024 * 1024:
@@ -315,6 +339,8 @@ def check_external_activation_context(bundle: Path, probe: Path, host_env: dict[
             if code not in ACTIVATION_LABELS:
                 raise ValueError("unrecognised external activation result")
             observations.append(f"{name} host created, LPAC {ACTIVATION_LABELS[code]}")
+            if name == "omnix-lpac-minimal.manifest":
+                observations.append(check_manifest_file_context(probe, host_env))
         finally:
             if created:
                 path.unlink()

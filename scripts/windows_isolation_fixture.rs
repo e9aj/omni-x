@@ -157,10 +157,19 @@ fn probe_external_activation_context(name: &str) -> i32 {
 }
 
 fn create_diagnostic_context(path: &std::path::Path, resource: Option<usize>) -> i32 {
+    create_diagnostic_context_in_directory(path, resource, false)
+}
+
+fn create_diagnostic_context_in_directory(path: &std::path::Path, resource: Option<usize>,
+                                          explicit_directory: bool) -> i32 {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let context = ActCtx { size: std::mem::size_of::<ActCtx>() as u32, flags: if resource.is_some() { 8 } else { 0 },
+    let Some(parent) = path.parent() else { return 75; };
+    let directory: Vec<u16> = parent.as_os_str().encode_wide().chain(Some(0)).collect();
+    let context = ActCtx { size: std::mem::size_of::<ActCtx>() as u32,
+        flags: (if resource.is_some() { 8 } else { 0 }) | (if explicit_directory { 4 } else { 0 }),
         source: wide.as_ptr(), architecture: 0, language: 0,
-        assembly_directory: ptr::null(), resource_name: resource.unwrap_or(0) as *const u16,
+        assembly_directory: if explicit_directory { directory.as_ptr() } else { ptr::null() },
+        resource_name: resource.unwrap_or(0) as *const u16,
         application_name: ptr::null(), module: ptr::null_mut() };
     unsafe {
         let handle = CreateActCtxW(&context);
@@ -169,6 +178,31 @@ fn create_diagnostic_context(path: &std::path::Path, resource: Option<usize>) ->
             5 => 71, 1812..=1815 => 72, 14001 => 73, 14000..=14100 => 74, _ => 75,
         }
     }
+}
+
+// Hosted-only discriminator for the already staged, fixed dependency-free
+// manifest. Reading it and constructing a context are separate operations.
+// No context is activated and no file permissions are changed.
+fn probe_manifest_file_context() -> i32 {
+    let Some(internal) = staged_internal() else { return 93; };
+    let path = internal.join("omnix-lpac-minimal.manifest");
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.raw_os_error() == Some(5) => return 76,
+        Err(_) => return 77,
+    };
+    let mut bytes = Vec::new();
+    if file.take(4097).read_to_end(&mut bytes).is_err() || bytes.is_empty() || bytes.len() > 4096 {
+        return 78;
+    }
+    let classify = |code| match code {
+        0 => Some(0), 71 => Some(1), 72 => Some(2), 73 => Some(3), 74 => Some(4), 75 => Some(5),
+        _ => None,
+    };
+    let Some(default) = classify(create_diagnostic_context_in_directory(&path, None, false)) else { return 75; };
+    let Some(directory) = classify(create_diagnostic_context_in_directory(&path, None, true)) else { return 75; };
+    // The host maps these bounded codes to fixed labels. No paths or error text.
+    1000 + default * 10 + directory
 }
 
 // Hosted diagnostic only. Resolve the exact imported symbols, without invoking
@@ -283,6 +317,7 @@ fn run() -> i32 {
         "runtime-actctx-2" if args[2] == "python313.dll" => probe_activation_context(2),
         "runtime-actctx-3" if args[2] == "python313.dll" => probe_activation_context(3),
         "runtime-actctx-external" => probe_external_activation_context(&args[2]),
+        "runtime-actctx-file-control" if args[2] == "minimal" => probe_manifest_file_context(),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
         "runtime-load-staged-vcruntime" if args[2] == "vcruntime140.dll" => probe_staged_vcruntime(),
         "runtime-load-socket-dependency" => {

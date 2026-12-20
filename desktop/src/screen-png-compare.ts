@@ -1,0 +1,46 @@
+import type { PixelCrop } from "./screen-crop";
+import { checkedScreenPixelRegions, decodeScreenPngPixels } from "./screen-png-region-check";
+import { inspectScreenPngStructure, requireOpaqueScreenPixels, SCREEN_PNG_READBACK_LIMIT } from "./screen-png-readback";
+import { validateScreenImageDimensions } from "./screen-image-limits";
+
+export type ScreenPixelComparison = {
+  width: number; height: number; changed: number; total: number; bounds: PixelCrop | null;
+  region: PixelCrop | null; inside: number | null; outside: number | null;
+};
+
+/** Compare opaque decoded pixels without retaining or exporting either image. */
+export function compareScreenPixels(before: Uint8ClampedArray, after: Uint8ClampedArray,
+  width: number, height: number, region: PixelCrop | null = null): ScreenPixelComparison {
+  validateScreenImageDimensions(width, height);
+  if (!(before instanceof Uint8ClampedArray) || !(after instanceof Uint8ClampedArray) ||
+      before.length !== width * height * 4 || after.length !== before.length) throw new Error("Decoded pixels are invalid.");
+  requireOpaqueScreenPixels(before); requireOpaqueScreenPixels(after);
+  const checked = region ? checkedScreenPixelRegions([region], width, height)[0] : null;
+  let changed = 0, inside = 0, left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (before[i] === after[i] && before[i + 1] === after[i + 1] && before[i + 2] === after[i + 2]) continue;
+      changed++; left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
+      if (checked && x >= checked.left && x < checked.left + checked.width && y >= checked.top && y < checked.top + checked.height) inside++;
+    }
+  }
+  return { width, height, changed, total: width * height,
+    bounds: changed ? { left, top, width: right - left + 1, height: bottom - top + 1 } : null,
+    region: checked, inside: checked ? inside : null, outside: checked ? changed - inside : null };
+}
+
+/** Validate both selected PNGs before decoding; no filesystem or network access. */
+export async function compareScreenPngs(before: Blob, after: Blob, region: PixelCrop | null = null,
+  decode: (blob: Blob, width: number, height: number) => Promise<Uint8ClampedArray> = decodeScreenPngPixels) {
+  if (!before.size || !after.size || before.size > SCREEN_PNG_READBACK_LIMIT || after.size > SCREEN_PNG_READBACK_LIMIT) {
+    throw new Error("Choose two reviewed PNGs of 12 MB or less each.");
+  }
+  const a = inspectScreenPngStructure(new Uint8Array(await before.arrayBuffer()));
+  const b = inspectScreenPngStructure(new Uint8Array(await after.arrayBuffer()));
+  if (a.width !== b.width || a.height !== b.height) throw new Error("PNG dimensions differ. Pixel alignment cannot be compared.");
+  if (region) checkedScreenPixelRegions([region], a.width, a.height);
+  const first = await decode(before, a.width, a.height);
+  const second = await decode(after, b.width, b.height);
+  return compareScreenPixels(first, second, a.width, a.height, region);
+}

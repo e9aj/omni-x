@@ -44,7 +44,7 @@ export function countScreenBlackPixels(pixels: Uint8ClampedArray, width: number,
   });
 }
 
-async function decodePixels(blob: Blob, width: number, height: number): Promise<Uint8ClampedArray> {
+export async function decodeScreenPngPixels(blob: Blob, width: number, height: number): Promise<Uint8ClampedArray> {
   const bitmap = await createImageBitmap(blob);
   try {
     if (bitmap.width !== width || bitmap.height !== height) throw new Error("The decoded PNG dimensions differ.");
@@ -58,7 +58,7 @@ async function decodePixels(blob: Blob, width: number, height: number): Promise<
 
 /** Read a user-selected PNG locally. No file writes or network requests. */
 export async function checkScreenPngRegions(blob: Blob, regions: PixelCrop[],
-  decode: (blob: Blob, width: number, height: number) => Promise<Uint8ClampedArray> = decodePixels) {
+  decode: (blob: Blob, width: number, height: number) => Promise<Uint8ClampedArray> = decodeScreenPngPixels) {
   if (!blob.size || blob.size > SCREEN_PNG_READBACK_LIMIT) throw new Error("Choose a PNG of 12 MB or less.");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const { width, height } = inspectScreenPngStructure(bytes);

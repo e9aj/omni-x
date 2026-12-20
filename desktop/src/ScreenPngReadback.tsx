@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SCREEN_PNG_READBACK_LIMIT, verifyScreenPngReadback } from "./screen-png-readback";
 import ScreenPngReceiptReview from "./ScreenPngReceiptReview";
 import ScreenPngRegionReview from "./ScreenPngRegionReview";
+import ScreenPngComparison from "./ScreenPngComparison";
 
 export default function ScreenPngReadback({ reference, disabled }: { reference: Blob | null; disabled: boolean }) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof verifyScreenPngReadback>>>();
@@ -42,5 +43,6 @@ export default function ScreenPngReadback({ reference, disabled }: { reference: 
     {notice && <p role="status">{notice}</p>}
     {(result || notice) && <button type="button" disabled={busy} onClick={() => { generation.current++; setResult(undefined); setNotice(""); }}>Clear verification</button>}
   </details><ScreenPngReceiptReview disabled={disabled || busy} />
-    <ScreenPngRegionReview reference={reference} disabled={disabled || busy} /></>;
+    <ScreenPngRegionReview reference={reference} disabled={disabled || busy} />
+    <ScreenPngComparison disabled={disabled || busy} /></>;
 }

@@ -8,7 +8,8 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from omnix.queued_text_files import open_text_attachment, read_queued_text_file, seal_text_attachment
+from omnix.queued_text_files import (open_text_attachment, open_text_bundle, public_text_bundle,
+                                     read_queued_text_file, seal_text_attachment, seal_text_bundle)
 from omnix.desktop_server import Handler
 from omnix.store import Store
 
@@ -63,6 +64,46 @@ def test_invalid_text_and_unprotected_fail_closed(monkeypatch):
         seal_text_attachment("session", supplied())
 
 
+def test_bundle_is_ordered_session_bound_and_rechecked_atomically(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-fixture-key-not-a-credential")
+    monkeypatch.setattr("omnix.queued_text_files.secrets._dpapi_protect", lambda _data: None)
+    monkeypatch.setattr("omnix.queued_text_files.secrets._is_windows", lambda: False)
+    store = Store(tmp_path / "bundle.sqlite")
+    try:
+        session, other = store.new_session("Fixture"), store.new_session("Other")
+        files = [supplied("First synthetic text"), {**supplied("Second synthetic text"), "name": "second.txt"}]
+        sealed = seal_text_bundle(session, files)
+        public = public_text_bundle(sealed)
+        assert [file["path"] for file in public["files"]] == ["meeting.md", "second.txt"]
+        item = store.add_queued_message(session, "Review both", sealed)
+        assert item["attachment"] == public
+        assert "sealed" not in json.dumps(item) and "synthetic text" not in json.dumps(item)
+        assert read_queued_text_file(store, session, item["id"])["files"] == [
+            {"path": file["name"], "content": file["content"]} for file in files]
+        with pytest.raises(ValueError):
+            open_text_bundle(other, sealed)
+        for snapshot in (None, {**public, "files": list(reversed(public["files"]))}):
+            with pytest.raises(ValueError, match="changed"):
+                store.claim_queued_message(session, item["id"], "Review both", expected_attachment=snapshot)
+        assert store.claim_queued_message(session, item["id"], "Review both", expected_attachment=public)["claimed"]
+    finally:
+        store.db.close()
+
+
+def test_bundle_rejects_duplicates_size_tampering_and_invalid_file(monkeypatch):
+    first = supplied("a" * 4000)
+    second = {**supplied("b" * 4000), "name": "second.txt"}
+    third = {**supplied("c"), "name": "third.md"}
+    for files in ([first], [first, {**second, "name": "MEETING.md"}], [first, second, third],
+                  [first, {**second, "sha256": "0" * 64}], [first, {**second, "name": "../x.txt"}]):
+        with pytest.raises(ValueError):
+            seal_text_bundle("synthetic-session", files)
+    monkeypatch.setattr("omnix.queued_text_files.secrets._dpapi_protect", lambda _data: None)
+    monkeypatch.setattr("omnix.queued_text_files.secrets._is_windows", lambda: True)
+    with pytest.raises(RuntimeError, match="protect"):
+        seal_text_bundle("synthetic-session", [first, second])
+
+
 def test_authenticated_review_restart_and_retry(tmp_path, monkeypatch):
     monkeypatch.setenv("OMNIX_IPC_TOKEN", "synthetic-queue-token")
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
@@ -100,6 +141,16 @@ def test_authenticated_review_restart_and_retry(tmp_path, monkeypatch):
         post({"action": "review", "id": item["id"]})
         denied({"action": "retry", "id": item["id"], "content": "Review", "attachment_snapshot": {**item["attachment"], "file": {}}})
         assert post({"action": "retry", "id": item["id"], "content": "Review", "attachment_snapshot": item["attachment"]})["claimed"]
+        post({"action": "complete", "id": item["id"]})
+        files = [supplied("First synthetic text"), {**supplied("Second synthetic text"), "name": "second.txt"}]
+        denied({"action": "add", "content": "Review", "attachment_files": files, "attachment_file": files[0]})
+        bundle = post({"action": "add", "content": "Review both", "attachment_files": files})["item"]
+        assert bundle["attachment"]["version"] == 4 and "sealed" not in json.dumps(bundle)
+        denied({"action": "read_attachment", "id": bundle["id"]}, scope=other)
+        assert [file["content"] for file in post({"action": "read_attachment", "id": bundle["id"]})["files"]] == [file["content"] for file in files]
+        wrong = {**bundle["attachment"], "files": list(reversed(bundle["attachment"]["files"]))}
+        denied({"action": "claim", "id": bundle["id"], "content": "Review both", "attachment_snapshot": wrong})
+        assert post({"action": "claim", "id": bundle["id"], "content": "Review both", "attachment_snapshot": bundle["attachment"]})["claimed"]
     finally:
         server.shutdown()
         server.server_close()
@@ -107,7 +158,7 @@ def test_authenticated_review_restart_and_retry(tmp_path, monkeypatch):
     reopened = Store()
     try:
         assert reopened.recover_interrupted_queue_dispatches() == 1
-        assert read_queued_text_file(reopened, session, item["id"])["content"] == supplied()["content"]
+        assert [file["content"] for file in read_queued_text_file(reopened, session, bundle["id"])["files"]] == [file["content"] for file in files]
     finally:
         reopened.db.close()
 
@@ -120,3 +171,13 @@ def test_windows_dpapi_synthetic_round_trip():
     assert open_text_attachment("synthetic-session", sealed)["content"] == source["content"]
     with pytest.raises(ValueError):
         open_text_attachment("different-session", sealed)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI only")
+def test_windows_dpapi_bundle_synthetic_round_trip():
+    files = [supplied("First synthetic text"), {**supplied("Second synthetic text"), "name": "second.txt"}]
+    sealed = seal_text_bundle("synthetic-session", files)
+    assert all(file["sealed"]["kind"] == "dpapi" for file in sealed["files"])
+    assert [file["content"] for file in open_text_bundle("synthetic-session", sealed)["files"]] == [file["content"] for file in files]
+    with pytest.raises(ValueError):
+        open_text_bundle("different-session", sealed)

@@ -857,6 +857,10 @@ class Handler(BaseHTTPRequestHandler):
                     from .queued_text_files import seal_text_attachment
                     attachment = seal_text_attachment(session_id, body["attachment_file"])
                     result = {"item": store.add_queued_message(session_id, body["content"], attachment)}
+                elif action == "add" and set(body) == {"action", "content", "attachment_files"}:
+                    from .queued_text_files import seal_text_bundle
+                    attachment = seal_text_bundle(session_id, body["attachment_files"])
+                    result = {"item": store.add_queued_message(session_id, body["content"], attachment)}
                 elif action == "read_attachment" and set(body) == {"action", "id"}:
                     from .queued_text_files import read_queued_text_file
                     result = read_queued_text_file(store, session_id, body["id"])
@@ -878,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                     from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        if head[0]["attachment"].get("version") == 3:
+                        if head[0]["attachment"].get("version") in (3, 4):
                             from .queued_text_files import read_queued_text_file
                             read_queued_text_file(store, session_id, body["id"])
                         else:
@@ -888,7 +892,7 @@ class Handler(BaseHTTPRequestHandler):
                     from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        if head[0]["attachment"].get("version") == 3:
+                        if head[0]["attachment"].get("version") in (3, 4):
                             from .queued_text_files import read_queued_text_file
                             read_queued_text_file(store, session_id, body["id"])
                         else:

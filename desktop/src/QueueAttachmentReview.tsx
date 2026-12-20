@@ -29,7 +29,7 @@ export default function QueueAttachmentReview({ sessionId, item, disabled, onLoa
       }, (path) => readQueueAttachmentSource(snapshot.attachment, sessionId, item.id, path));
       if (matches()) setPreview({ sessionId, item: snapshot, draft });
     } catch {
-      if (matches()) setNotice("The saved queue item or Brain note could not be verified. Refresh the queue and review the note again. Nothing was sent.");
+      if (matches()) setNotice("The saved queue item or attachment could not be verified. Refresh the queue and review the attachments again. Nothing was sent.");
     } finally { setBusy(false); }
   }
 
@@ -37,7 +37,7 @@ export default function QueueAttachmentReview({ sessionId, item, disabled, onLoa
     <button type="button" disabled={disabled || busy} onClick={() => void review()}>{busy ? "Verifying attachment…" : "Preview exact attached draft"}</button>
     {visible && <div className="candidate">
       <p className="muted">Read-only preview of the saved message and verified attachments. Loading opens the composer for another check and explicit Send.</p>
-      <pre aria-label="Exact queued draft with attached Brain notes">{visible.draft}</pre>
+      <pre aria-label="Exact queued draft with attachments">{visible.draft}</pre>
       <button type="button" disabled={disabled} onClick={() => { setPreview(undefined); onLoad(); }}>Load for explicit send</button>
       <button type="button" onClick={() => setPreview(undefined)}>Close preview</button>
     </div>}

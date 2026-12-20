@@ -3558,6 +3558,7 @@ async fn backend_session_queue(
     position: Option<u64>,
     attachment_paths: Option<Vec<String>>,
     attachment_file: Option<Value>,
+    attachment_files: Option<Vec<Value>>,
     attachment_snapshot: Option<Value>,
     app: AppHandle,
 ) -> Result<Value, String> {
@@ -3575,22 +3576,37 @@ async fn backend_session_queue(
         || position.is_some_and(|value| value >= 50) {
         return Err("queue action parameters are invalid".into());
     }
-    if let Some(file) = attachment_file.as_ref() {
-        let valid = action == "add" && attachment_paths.is_none() && file.as_object().is_some_and(|object| {
+    let valid_file = |file: &Value| file.as_object().is_some_and(|object| {
             object.len() == 3 && object.get("name").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
                 && object.get("content").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 4000)
                 && object.get("sha256").and_then(Value::as_str).is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         });
+    if let Some(file) = attachment_file.as_ref() {
+        let valid = action == "add" && attachment_paths.is_none() && attachment_files.is_none() && valid_file(file);
         if !valid { return Err("invalid queued text file".into()); }
+    }
+    if let Some(files) = attachment_files.as_ref() {
+        let mut names = std::collections::HashSet::new();
+        let valid = action == "add" && attachment_paths.is_none() && attachment_file.is_none()
+            && (2..=3).contains(&files.len()) && files.iter().all(|file| valid_file(file)
+                && file.get("name").and_then(Value::as_str).is_some_and(|name| names.insert(name.to_ascii_lowercase())))
+            && files.iter().filter_map(|file| file.get("content").and_then(Value::as_str)).map(str::len).sum::<usize>() <= 8000;
+        if !valid { return Err("invalid queued text files".into()); }
     }
     if let Some(snapshot) = attachment_snapshot.as_ref() {
         let valid = matches!(action.as_str(), "claim" | "retry") && snapshot.as_object().is_some_and(|object| {
-            object.len() == 2 && object.get("version").and_then(Value::as_u64) == Some(3)
-                && object.get("file").and_then(Value::as_object).is_some_and(|file| {
+            let valid_metadata = |file: &Value| file.as_object().is_some_and(|file| {
                     file.len() == 3 && file.get("path").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
                         && file.get("sha256").and_then(Value::as_str).is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
                         && file.get("bytes").and_then(Value::as_u64).is_some_and(|n| (1..=4000).contains(&n))
-                })
+                });
+            object.len() == 2 && match object.get("version").and_then(Value::as_u64) {
+                Some(3) => object.get("file").is_some_and(valid_metadata),
+                Some(4) => object.get("files").and_then(Value::as_array).is_some_and(|files|
+                    (2..=3).contains(&files.len()) && files.iter().all(valid_metadata)
+                    && files.iter().filter_map(|f| f.get("bytes").and_then(Value::as_u64)).sum::<u64>() <= 8000),
+                _ => false,
+            }
         });
         if !valid { return Err("invalid queued file snapshot".into()); }
     }
@@ -3606,6 +3622,7 @@ async fn backend_session_queue(
             if let Some(index) = position { body.insert("position".into(), json!(index)); }
             if let Some(paths) = attachment_paths { body.insert("attachment_paths".into(), json!(paths)); }
             if let Some(file) = attachment_file { body.insert("attachment_file".into(), file); }
+            if let Some(files) = attachment_files { body.insert("attachment_files".into(), json!(files)); }
             if let Some(snapshot) = attachment_snapshot { body.insert("attachment_snapshot".into(), snapshot); }
             request(&state, "POST", &format!("/v1/sessions/{session_id}/queue"), Some(Value::Object(body)))
         }

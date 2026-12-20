@@ -9,6 +9,7 @@ from . import secrets
 from .store import _LEARNING_SECRET_MARKERS
 
 MAX_BYTES = 4000
+MAX_BUNDLE_BYTES = 8000
 
 
 def _metadata(value):
@@ -94,6 +95,45 @@ def open_text_attachment(session_id, attachment):
         raise ValueError("The queued text file could not be verified. Remove it and import a fresh copy.") from exc
 
 
+def public_text_bundle(value):
+    """Validate an ordered bundle of independently protected files."""
+    if (not isinstance(value, dict) or set(value) != {"version", "files"}
+            or type(value["version"]) is not int or value["version"] != 4
+            or not isinstance(value["files"], list) or not 2 <= len(value["files"]) <= 3):
+        raise ValueError("Invalid queued text file bundle.")
+    files = [public_text_attachment(item) for item in value["files"]]
+    metadata = [item["file"] for item in files]
+    if (len({item["path"].casefold() for item in metadata}) != len(metadata)
+            or sum(item["bytes"] for item in metadata) > MAX_BUNDLE_BYTES):
+        raise ValueError("Queued text files must have distinct names and total at most 8000 bytes.")
+    return {"version": 4, "files": metadata}
+
+
+def seal_text_bundle(session_id, supplied):
+    if not isinstance(supplied, list) or not 2 <= len(supplied) <= 3:
+        raise ValueError("Select two or three queued text files.")
+    # Validate all supplied content and aggregate bounds before protecting anything.
+    metadata = []
+    for item in supplied:
+        if not isinstance(item, dict) or set(item) != {"name", "content", "sha256"}:
+            raise ValueError("Invalid selected text file.")
+        data = _text(item["content"])
+        file = _metadata({"path": item["name"], "sha256": item["sha256"], "bytes": len(data)})
+        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), file["sha256"]):
+            raise ValueError("Selected text file changed. Review it again.")
+        metadata.append(file)
+    if len({item["path"].casefold() for item in metadata}) != len(metadata) or sum(item["bytes"] for item in metadata) > MAX_BUNDLE_BYTES:
+        raise ValueError("Queued text files must have distinct names and total at most 8000 bytes.")
+    bundle = {"version": 4, "files": [seal_text_attachment(session_id, item) for item in supplied]}
+    public_text_bundle(bundle)
+    return bundle
+
+
+def open_text_bundle(session_id, attachment):
+    public_text_bundle(attachment)
+    return {"files": [open_text_attachment(session_id, item) for item in attachment["files"]]}
+
+
 def read_queued_text_file(store, session_id, ident):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9-]{36}", ident):
         raise ValueError("Invalid queued attachment identifier.")
@@ -102,4 +142,7 @@ def read_queued_text_file(store, session_id, ident):
                                (session_id, ident)).fetchone()
         if not row or row["dispatch_state"] not in {"pending", "review"} or not row["attachment_json"]:
             raise ValueError("The queued text file is unavailable for review.")
-        return open_text_attachment(session_id, json.loads(row["attachment_json"]))
+        attachment = json.loads(row["attachment_json"])
+        if isinstance(attachment, dict) and attachment.get("version") == 4:
+            return open_text_bundle(session_id, attachment)
+        return open_text_attachment(session_id, attachment)

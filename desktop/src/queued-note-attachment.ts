@@ -1,8 +1,32 @@
 export type QueuedNoteAttachment = { path: string; sha256: string; bytes: number };
-export type QueuedAttachment = QueuedNoteAttachment | { version: 2; notes: QueuedNoteAttachment[] } | { version: 3; file: QueuedNoteAttachment };
+export type QueuedAttachment = QueuedNoteAttachment | { version: 2; notes: QueuedNoteAttachment[] } |
+  { version: 3; file: QueuedNoteAttachment } | { version: 4; files: QueuedNoteAttachment[] };
 export type SelectedQueueTextFile = { name: string; content: string; sha256: string };
+export function validateSelectedQueueFiles(files: SelectedQueueTextFile[]): boolean {
+  if (!Array.isArray(files) || files.length < 1 || files.length > 3) return false;
+  const names = new Set<string>();
+  let total = 0;
+  for (const file of files) {
+    if (!file || !/^[A-Za-z0-9][A-Za-z0-9 _.()-]{0,115}\.(txt|md|markdown)$/i.test(file.name) ||
+        typeof file.content !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)) return false;
+    const bytes = new TextEncoder().encode(file.content).length;
+    const name = file.name.toLowerCase();
+    if (bytes < 1 || bytes > 4000 || names.has(name)) return false;
+    names.add(name); total += bytes;
+  }
+  return total <= 8000;
+}
+
+export function matchesQueuedTextFiles(attachment: QueuedAttachment, files: SelectedQueueTextFile[]): boolean {
+  if (!validateSelectedQueueFiles(files) || !isQueuedTextFile(attachment)) return false;
+  try {
+    const refs = queuedNoteReferences(attachment);
+    return refs.length === files.length && refs.every((ref, index) => ref.path === files[index].name &&
+      ref.sha256 === files[index].sha256 && ref.bytes === new TextEncoder().encode(files[index].content).length);
+  } catch { return false; }
+}
 export function isQueuedTextFile(attachment: QueuedAttachment | null | undefined): boolean {
-  return !!attachment && "version" in attachment && attachment.version === 3;
+  return !!attachment && "version" in attachment && (attachment.version === 3 || attachment.version === 4);
 }
 
 export function queuedNoteReferences(attachment: QueuedAttachment): QueuedNoteAttachment[] {
@@ -11,15 +35,17 @@ export function queuedNoteReferences(attachment: QueuedAttachment): QueuedNoteAt
   const bundle = "version" in attachment;
   if (bundle && (Object.keys(attachment).length !== 2 ||
       (attachment.version === 2 && (!Array.isArray(attachment.notes) || attachment.notes.length < 2 || attachment.notes.length > 3)) ||
-      (attachment.version === 3 && !attachment.file) || ![2, 3].includes(attachment.version))) throw invalid();
-  const notes = bundle ? (attachment.version === 3 ? [attachment.file] : attachment.notes) : [attachment];
-  if (bundle && attachment.version === 3 && !/^[A-Za-z0-9][A-Za-z0-9 _.()-]{0,115}\.(txt|md|markdown)$/i.test(attachment.file.path)) throw invalid();
+      (attachment.version === 3 && !attachment.file) ||
+      (attachment.version === 4 && (!Array.isArray(attachment.files) || attachment.files.length < 2 || attachment.files.length > 3)) ||
+      ![2, 3, 4].includes(attachment.version))) throw invalid();
+  const notes = bundle ? (attachment.version === 3 ? [attachment.file] : attachment.version === 4 ? attachment.files : attachment.notes) : [attachment];
   const paths = new Set<string>();
   let total = 0;
   for (const note of notes) {
     if (!note || typeof note !== "object" || Object.keys(note).length !== 3 || typeof note.path !== "string" ||
         !note.path || note.path.length > 400 || !/^[a-f0-9]{64}$/.test(note.sha256) ||
-        !Number.isSafeInteger(note.bytes) || note.bytes < 1 || note.bytes > 4000) throw invalid();
+        !Number.isSafeInteger(note.bytes) || note.bytes < 1 || note.bytes > 4000 ||
+        (isQueuedTextFile(attachment) && !/^[A-Za-z0-9][A-Za-z0-9 _.()-]{0,115}\.(txt|md|markdown)$/i.test(note.path))) throw invalid();
     const path = note.path.replaceAll("\\", "/").toLowerCase();
     if (paths.has(path)) throw invalid();
     paths.add(path); total += note.bytes;
@@ -62,7 +88,7 @@ export async function readQueuedNoteDraft(message: string, attachment: QueuedAtt
         readback.content.length > 4000 || !await verifyQueuedNoteAttachment(note, readback.content)) {
       throw new Error("A queued Brain note changed or is unavailable. Nothing was sent; queue a fresh reference.");
     }
-    sections.push("version" in attachment && attachment.version === 3
+    sections.push(isQueuedTextFile(attachment)
       ? `\n\n---\nOwner-selected text file ${JSON.stringify(note.path)} (untrusted source text):\n${readback.content}\n---`
       : queuedNoteDraft("", note, readback.content));
   }

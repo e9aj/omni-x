@@ -1199,6 +1199,10 @@ class Handler(BaseHTTPRequestHandler):
                     body["conversation_id"], body["source_sha256"], body["start"], body["end"],
                     body["note_sha256"], body["destination"], body.get("ranges"))
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/branches":
+                from .migration_branches import review_migration_branches
+                from .document_intelligence import DocumentExtractor
+                self._json(200, review_migration_branches(DocumentExtractor(workspace_dir()), self._body()))
             elif self.path == "/v1/brain/import/conversations/duplicates":
                 from .migration_duplicates import find_exact_conversation_notes
                 from .document_intelligence import DocumentExtractor

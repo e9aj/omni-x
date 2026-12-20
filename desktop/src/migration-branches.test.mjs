@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { createHash, webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const source = readFileSync(new URL("./migration-branches.ts", import.meta.url), "utf8");
+const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", code)(module, module.exports);
+const { parseMigrationBranches: list, parseMigrationBranchPreview: preview } = module.exports;
+const context = { conversation_id: "fixture@0", source_sha256: "a".repeat(64) };
+const branch = { branch_id: "b".repeat(64), message_count: 2, import_truncated: false };
+const content = "Synthetic visible branch";
+const content_sha256 = createHash("sha256").update(content).digest("hex");
+const response = { ...context, ...branch, content, content_sha256 };
+assert.deepEqual(list({ ...context, branches: [branch] }, context), [branch]);
+assert.deepEqual(await preview(response, context, branch), response);
+assert.throws(() => list({ ...context, branches: [branch, branch] }, context));
+assert.throws(() => list({ ...context, branches: [{ ...branch, message_count: 101 }] }, context));
+assert.throws(() => list({ ...context, source_sha256: "c".repeat(64), branches: [branch] }, context));
+await assert.rejects(preview({ ...response, content: "Changed" }, context, branch));
+await assert.rejects(preview({ ...response, branch_id: "d".repeat(64) }, context, branch));
+await assert.rejects(preview({ ...response, source_sha256: "c".repeat(64) }, context, branch));
+console.log("Alternate branch review receipt checks passed");

@@ -1648,7 +1648,7 @@ blocking_backend_command! {
         let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
         if archive_a.is_empty() || archive_a.len() > 400 || archive_b.is_empty() || archive_b.len() > 400
             || !valid_password(&passphrase_a) || !valid_password(&passphrase_b)
-            || offset > 2000 || offset % 50 != 0 || sha256_a.is_some() != sha256_b.is_some()
+            || offset > 2000 || !offset.is_multiple_of(50) || sha256_a.is_some() != sha256_b.is_some()
             || (offset > 0 && sha256_a.is_none())
             || sha256_a.as_ref().is_some_and(|s| !valid_hash(s))
             || sha256_b.as_ref().is_some_and(|s| !valid_hash(s))
@@ -2094,6 +2094,25 @@ blocking_backend_command! {
         }
         request(&state, "GET", &format!("/v1/brain/import/conversations/message-window?path={}&conversation_id={}&source_sha256={}&offset={}",
             encode_query(&path), encode_query(&conversation_id), encode_query(&source_sha256), offset), None)
+    }
+}
+
+blocking_backend_command! {
+    backend_brain_migration_branches(action: String, path: String, conversation_id: String,
+        source_sha256: String, branch_id: Option<String>) state {
+        let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256)
+            || !matches!(action.as_str(), "list" | "preview")
+            || (action == "list" && branch_id.is_some())
+            || (action == "preview" && !branch_id.as_ref().is_some_and(|s| valid_hash(s)))
+        {
+            return Err("invalid branch review".into());
+        }
+        let mut body = json!({"action": action, "path": path, "conversation_id": conversation_id,
+            "source_sha256": source_sha256});
+        if let Some(id) = branch_id { body["branch_id"] = json!(id); }
+        request(&state, "POST", "/v1/brain/import/conversations/branches", Some(body))
     }
 }
 
@@ -4288,6 +4307,7 @@ fn main() {
             backend_brain_search_visible_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
+            backend_brain_migration_branches,
             backend_brain_inspect_message_fragment,
             backend_brain_inspect_message_window,
             backend_brain_locate_reviewed_conversation,

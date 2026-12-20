@@ -6,6 +6,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP -or
   throw 'A disposable hosted runner and synthetic IPC token are required'
 }
 . (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
+. (Join-Path $PSScriptRoot 'windows_webview_native_markers.ps1')
 Add-Type -AssemblyName UIAutomationClient
 $root = Join-Path $env:RUNNER_TEMP ('omnix-webview-trace-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $root) { throw 'Trace directory already exists' }
@@ -13,6 +14,7 @@ if (Test-Path -LiteralPath $root) { throw 'Trace directory already exists' }
 $profile = Join-Path $root 'WebView2.wprp'
 $trace = Join-Path $root 'startup.etl'
 $pidFile = Join-Path $root 'owned-pids.txt'
+$supervisorLog = Join-Path $root 'omnix-desktop-supervisor.log'
 $traceProject = Join-Path $PSScriptRoot 'lpac_trace_probe/LpacTraceProbe.csproj'
 # MicrosoftEdge/WebView2Feedback, pinned to the reviewed revision and bytes.
 $source = 'https://raw.githubusercontent.com/MicrosoftEdge/WebView2Feedback/8521755149801fc1b30d074b5fc467a492bd7971/diagnostics/resources/WebView2.wprp'
@@ -73,6 +75,11 @@ try {
   [IO.File]::WriteAllLines($pidFile, [string[]]@($owned | ForEach-Object { $_.ToString() }))
   $launchedMs = ([DateTimeOffset]$launched).ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture)
   Write-Host "WebView ETW instrumented input_ms=$inputMs owned_processes=$($owned.Count)"
+  # Read the same launch's native log only after the trace and input timer stop.
+  # Its process-relative clock is distinct from ETW's launch-relative clock.
+  $native = Get-OmnixTracedNativeMarkers -LogPath $supervisorLog -ProcessId $desktop.Id
+  Write-Host (Format-OmnixTracedNativeMarkers -Markers $native)
+  Write-Host 'WebView ETW native markers are from the traced process; native and ETW offsets use distinct clocks. Ordinary startup samples remain separate.'
   $summary = @(& dotnet run --project $traceProject --configuration Release --no-build -- --webview $trace $pidFile $launchedMs 2>$null)
   if ($LASTEXITCODE -ne 0) { throw 'Trace category decoding failed' }
   foreach ($line in $summary) {
@@ -99,7 +106,7 @@ try {
   }
   foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key], 'Process') }
   # Delete only the known files in this freshly created hosted directory.
-  foreach ($file in @($trace, $profile, $pidFile)) {
+  foreach ($file in @($trace, $profile, $pidFile, $supervisorLog)) {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($file)) -ne [IO.Path]::GetFullPath($root)) {
       throw 'Trace cleanup path failed validation'
     }
